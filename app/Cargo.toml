@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 editor.workspace = true
 markdown = { workspace = true, features = ["mermaid"] }
+mermaid.workspace = true
 motion.workspace = true
 theme.workspace = true
 ui.workspace = true
@@ -19,7 +20,7 @@ gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-markdown2pdf = { version = "1.6.3", default-features = false }
+markdown2pdf = { version = "1.6.3", default-features = false, features = ["svg"] }
 font-kit = "0.14"
 syntax = { workspace = true, features = ["rust", "python", "typescript", "json", "go", "bash", "toml", "sql", "c", "cpp", "asm", "mermaid"] }
 
