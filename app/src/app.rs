@@ -1120,12 +1120,6 @@ impl NotesApp {
         self.tabs.active().copied()
     }
 
-    pub(crate) fn active_note_markdown(&self) -> Option<(String, String)> {
-        let note = self.active_note()?;
-        let n = self.notes.get(note)?;
-        Some((n.title.clone(), n.source.clone()))
-    }
-
     pub(crate) fn active_note_export_info(&self) -> Option<(String, String, Option<std::path::PathBuf>)> {
         let note = self.active_note()?;
         let n = self.notes.get(note)?;

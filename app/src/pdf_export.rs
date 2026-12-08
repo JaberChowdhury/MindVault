@@ -174,6 +174,45 @@ fn parse_f32(value: &str, default: f32) -> f32 {
     value.trim().parse::<f32>().unwrap_or(default)
 }
 
+fn render_mermaid_for_pdf(markdown: &str) -> String {
+    let mut out = String::new();
+    let mut rest = markdown;
+    let mut idx = 0usize;
+    while let Some(start) = rest.find("```mermaid") {
+        let (before, after_fence) = rest.split_at(start);
+        out.push_str(before);
+        let after = &after_fence["```mermaid".len()..];
+        let Some(end) = after.find("```") else {
+            out.push_str(after_fence);
+            return out;
+        };
+        let code = &after[..end];
+        let code = code.strip_prefix("\r\n").or_else(|| code.strip_prefix('\n')).unwrap_or(code);
+        let code = code.trim_end_matches(['\r', '\n']);
+        let rendered = mermaid::render(code, &mermaid::Options::default(), &mermaid::Metrics);
+        if let Ok(drawing) = rendered {
+            let tmp = std::env::temp_dir().join(format!("mindvault-mermaid-{}-{}.svg", std::process::id(), idx));
+            if std::fs::write(&tmp, drawing.svg.as_bytes()).is_ok() {
+                let path = tmp.to_string_lossy().replace('\\', "/");
+                out.push_str("![Mermaid diagram](");
+                out.push_str(&path);
+                out.push_str(")\n\n");
+                idx += 1;
+            } else {
+                out.push_str(&after_fence[..("```mermaid".len() + end + 3)]);
+            }
+        } else {
+            out.push_str(&after_fence[..("```mermaid".len() + end + 3)]);
+        }
+        let mut tail = &after[end + 3..];
+        if let Some(s) = tail.strip_prefix("\r\n") { tail = s; }
+        else if let Some(s) = tail.strip_prefix('\n') { tail = s; }
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Context<NotesApp>) {
     let Some((note_title, markdown, note_path)) = app.active_note_export_info() else {
         app.pdf_export_state_mut().error = Some("No active note to export.".to_string());
@@ -238,6 +277,7 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
         );
 
         let result = (|| -> Result<(), String> {
+            let markdown = render_mermaid_for_pdf(&markdown);
             let style = load_config_strict_with_overrides(ConfigSource::Default, Some(theme), Some(&toml))
                 .map_err(|e| e.to_string())?;
             let fonts = FontConfig::new()
