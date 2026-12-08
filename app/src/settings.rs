@@ -143,7 +143,7 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
         .flex()
         .items_center()
         .justify_center()
-        .bg(gpui::hsla(0.0, 0.0, 0.0, 0.35))
+        .bg(theme.scrim())
         .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
             this.close_settings(cx);
         }))
@@ -274,10 +274,10 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
     if selected_is_glass {
         slider = slider
             .on_drag(SliderDrag(slider_id.clone()), |_, _, _, cx| cx.new(|_| gpui::Empty))
-            .on_drag_move(cx.listener(move |this, event: &gpui::DragMoveEvent<SliderDrag>, _, cx| {
+            .on_drag_move(cx.listener(move |this, event: &gpui::DragMoveEvent<SliderDrag>, window, cx| {
                 let Some(f) = slider_fraction(event, "glass-opacity-slider", cx) else { return; };
                 let pct = (f * 100.0).round().clamp(0.0, 100.0) as u8;
-                this.set_glass_opacity(pct, cx);
+                this.set_glass_opacity(pct, window, cx);
             }));
     } else {
         slider = slider.opacity(0.45).cursor_not_allowed();
@@ -293,8 +293,8 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         .child(group_title(theme, "Glass opacity"))
         .child(setting_row(
             theme,
-            "Window opacity",
-            if selected_is_glass { "Adjust glass transparency (0 = transparent, 100 = opaque)." } else { "Select a Glass theme to enable this slider." },
+            "Glass intensity",
+            if selected_is_glass { "Adjust glass effect (0 = solid, 100 = most transparent)." } else { "Select a Glass theme to enable this slider." },
             slider_row.into_any_element(),
         ));
 
@@ -374,8 +374,8 @@ fn theme_card(app: &NotesApp, theme: &Theme, def: themes::ThemeDef, cx: &mut Con
         .border_color(border)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.apply_theme(name, cx);
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.apply_theme(name, window, cx);
         }))
         .child(
             gpui::div().flex().flex_col().gap(px(2.0))
@@ -504,3 +504,4 @@ fn info_row(theme: &Theme, title: &str, description: &str, value: &str) -> AnyEl
             .into_any_element(),
     )
 }
+

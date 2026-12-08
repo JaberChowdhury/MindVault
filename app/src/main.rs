@@ -25,7 +25,7 @@ fn main() {
         markdown::AppExt::set_highlighter(cx, md_highlight, syntax::registry::names());
         NotesApp::init(cx);
 
-        let bounds = Bounds::centered(None, size(px(1180.0), px(780.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1480.0), px(980.0)), cx);
         // Asking for the frame is the app's call. Linux is where it pays: a
         // compositor with no `xdg-decoration` hands back `Client` whatever was
         // asked for, so the app may as well own its own chrome on all of them.
@@ -54,7 +54,18 @@ fn main() {
             |window, cx| {
                 appearance::observe_window(window, cx).detach();
                 window.request_a11y_tree(true);
-                cx.new(NotesApp::new)
+                let view = cx.new(NotesApp::new);
+                // NotesApp installs its theme during construction; sync the
+                // window background so glass/vibrancy themes take effect on
+                // platforms that don't force a transparent client frame.
+                let theme = Theme::of(cx);
+                let appearance = match (theme.window_background_appearance(), client_frame) {
+                    (WindowBackgroundAppearance::Opaque, true) => WindowBackgroundAppearance::Transparent,
+                    (appearance, _) => appearance,
+                };
+                window.set_background_appearance(appearance);
+                window.set_background_blur(theme.window_blur.into());
+                view
             },
         )
         .expect("opening the notes window");

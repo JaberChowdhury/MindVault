@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prebench": "npm install --no-audit --no-fund",
+    "bench": "node bench.mjs > pele.json && cargo bench -q -p bezel-mermaid --bench mermaid > ours.json && node ../../../../../bench/compare.mjs pele.json ours.json"
+  },
+  "dependencies": {
+    "pele": "1.6.0"
+  }
+}

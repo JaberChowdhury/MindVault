@@ -34,9 +34,13 @@ fn files_for(name: &str) -> &'static [&'static str] {
 /// [`Lang`]; these are what a path is matched against.
 #[rustfmt::skip]
 const FILES: &[(&str, &[&str])] = &[
+    ("asm", &["asm", "s", "S"]),
     ("bash", &[".bash_profile", ".bashrc", ".profile", ".zshrc", "bash", "sh", "zsh"]),
+    ("c", &["c", "h"]),
+    ("cpp", &["cc", "cpp", "cxx", "hpp", "hh", "hxx"]),
     ("go", &["go"]),
     ("json", &["json", "jsonc"]),
+    ("mermaid", &["mermaid", "mmd"]),
     ("python", &["py", "pyi"]),
     ("rust", &["rs"]),
     ("sql", &["sql"]),
@@ -113,6 +117,38 @@ static SQL: Lang = Lang::new(
     include_str!("../queries/sql.scm"),
 );
 
+#[cfg(feature = "c")]
+static C: Lang = Lang::new(
+    "c",
+    &["c"],
+    crate::lang::Grammar::Native(tree_sitter_c::LANGUAGE),
+    include_str!("../queries/c.scm"),
+);
+
+#[cfg(feature = "cpp")]
+static CPP: Lang = Lang::new(
+    "cpp",
+    &["cpp", "c++"],
+    crate::lang::Grammar::Native(tree_sitter_cpp::LANGUAGE),
+    include_str!("../queries/cpp.scm"),
+);
+
+#[cfg(feature = "asm")]
+static ASM: Lang = Lang::new(
+    "asm",
+    &["asm", "assembly", "nasm", "gas"],
+    crate::lang::Grammar::Native(tree_sitter_asm::LANGUAGE),
+    include_str!("../queries/asm.scm"),
+);
+
+#[cfg(feature = "mermaid")]
+static MERMAID: Lang = Lang::new(
+    "mermaid",
+    &["mermaid", "mmd"],
+    crate::lang::Grammar::Native(tree_sitter_mermaid::LANGUAGE),
+    include_str!("../queries/mermaid.scm"),
+);
+
 /// A slice rather than an array: its length is whatever the enabled features
 /// add up to, and an app that highlights one language compiles one grammar.
 pub static LANGS: &[&Lang] = &[
@@ -134,4 +170,12 @@ pub static LANGS: &[&Lang] = &[
     &TOML,
     #[cfg(feature = "sql")]
     &SQL,
+    #[cfg(feature = "c")]
+    &C,
+    #[cfg(feature = "cpp")]
+    &CPP,
+    #[cfg(feature = "asm")]
+    &ASM,
+    #[cfg(feature = "mermaid")]
+    &MERMAID,
 ];

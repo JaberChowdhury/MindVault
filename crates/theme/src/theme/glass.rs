@@ -114,10 +114,8 @@ impl Theme {
 
     /// How the platform should composite the window behind our paint.
     ///
-    /// Windows takes Mica, which is DWM's own backdrop; `Blurred` there is the
-    /// undocumented accent API's acrylic at a zero tint, which reads as plain
-    /// transparency. Mica tints from the desktop wallpaper rather than from
-    /// the windows behind, so what it carries is not what vibrancy carries.
+    /// Vibrancy uses the platform blur-behind material so glass themes get a
+    /// real blurred backdrop (not just plain transparency).
     ///
     /// This is a method rather than a constant because it has to be *re-applied* after
     /// every theme swap: gpui's macOS backend tears the `NSVisualEffectView`
@@ -126,10 +124,9 @@ impl Theme {
     /// user switches back to dark. See zed's `crates/zed/src/main.rs`, which
     /// runs the same loop on every settings change.
     pub fn window_background_appearance(&self) -> WindowBackgroundAppearance {
-        match (self.vibrancy, cfg!(target_os = "windows")) {
-            (false, _) => WindowBackgroundAppearance::Opaque,
-            (true, true) => WindowBackgroundAppearance::MicaBackdrop,
-            (true, false) => WindowBackgroundAppearance::Blurred,
+        match self.vibrancy {
+            false => WindowBackgroundAppearance::Opaque,
+            true => WindowBackgroundAppearance::Blurred,
         }
     }
 

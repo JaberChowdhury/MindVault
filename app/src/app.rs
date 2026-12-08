@@ -159,6 +159,7 @@ pub struct NotesApp {
     window_title: String,
     theme_name: &'static str,
     settings: crate::settings::SettingsState,
+    pdf_export: crate::pdf_export::PdfExportState,
     explorer_menu: ContextMenu<Self, ExplorerMenu>,
     editor_menu: ContextMenu<Self, ()>,
     tabs_menu: ContextMenu<Self, ()>,
@@ -212,13 +213,14 @@ impl NotesApp {
             window_title: "MindVault".into(),
             theme_name: "DBDelve Dark",
             settings: crate::settings::SettingsState::default(),
+            pdf_export: crate::pdf_export::PdfExportState::new(cx),
             explorer_menu: ContextMenu::default(),
             editor_menu: ContextMenu::default(),
             tabs_menu: ContextMenu::default(),
             file_list_scroll: gpui::UniformListScrollHandle::default(),
             readable_line_length: false,
         };
-        this.apply_theme("DBDelve Dark", cx);
+        this.install_theme("DBDelve Dark", cx);
         let state = load_state();
         if let Some(path) = state.vault_path.as_ref().map(PathBuf::from) {
             if path.is_dir() {
@@ -295,6 +297,30 @@ impl NotesApp {
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings.open {
             self.settings.open = false;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pdf_export_state(&self) -> &crate::pdf_export::PdfExportState {
+        &self.pdf_export
+    }
+
+    pub(crate) fn pdf_export_state_mut(&mut self) -> &mut crate::pdf_export::PdfExportState {
+        &mut self.pdf_export
+    }
+
+    pub(crate) fn open_pdf_export(&mut self, cx: &mut Context<Self>) {
+        self.pdf_export.open = true;
+        self.pdf_export.error = None;
+        self.pdf_export.status = None;
+        cx.notify();
+    }
+
+    pub(crate) fn close_pdf_export(&mut self, cx: &mut Context<Self>) {
+        if self.pdf_export.open {
+            self.pdf_export.open = false;
+            self.pdf_export.picking_body_font = false;
+            self.pdf_export.picking_code_font = false;
             cx.notify();
         }
     }
@@ -585,36 +611,36 @@ impl NotesApp {
         let source_mode = self.active_open().map(|open| open.editor.read(cx).mode() == Mode::Source).unwrap_or(false);
         let _ = (has_note, has_path);
         vec![
-            menu::Item::action("Readable line length").checked(self.readable_line_length),
+            menu::Item::action("Readable line length").with_icon(glyph::TextWrap).checked(self.readable_line_length),
             menu::Item::Separator,
-            menu::Item::action("Backlinks in document"),
-            menu::Item::action("Reading view").checked(!source_mode),
-            menu::Item::action("Source mode").checked(source_mode),
+            menu::Item::action("Backlinks in document").with_icon(glyph::Link2),
+            menu::Item::action("Reading view").with_icon(glyph::BookOpen).checked(!source_mode),
+            menu::Item::action("Source mode").with_icon(glyph::Code).checked(source_mode),
             menu::Item::Separator,
-            menu::Item::action("Split right"),
-            menu::Item::action("Split down"),
-            menu::Item::action("Open in new window"),
+            menu::Item::action("Split right").with_icon(glyph::Columns2),
+            menu::Item::action("Split down").with_icon(glyph::Rows2),
+            menu::Item::action("Open in new window").with_icon(glyph::ExternalLink),
             menu::Item::Separator,
-            menu::Item::action("Rename..."),
-            menu::Item::action("Move file to..."),
-            menu::Item::action("Bookmark").checked(bookmarked),
-            menu::Item::action("Merge entire file with..."),
-            menu::Item::action("Publish current file"),
-            menu::Item::action("Add file property"),
-            menu::Item::action("Export to PDF..."),
+            menu::Item::action("Rename...").with_icon(glyph::Pencil),
+            menu::Item::action("Move file to...").with_icon(glyph::FolderInput),
+            menu::Item::action("Bookmark").with_icon(glyph::Bookmark).checked(bookmarked),
+            menu::Item::action("Merge entire file with...").with_icon(glyph::Merge),
+            menu::Item::action("Publish current file").with_icon(glyph::Upload),
+            menu::Item::action("Add file property").with_icon(glyph::ListPlus),
+            menu::Item::action("Export to PDF...").with_icon(glyph::FileDown),
             menu::Item::Separator,
-            menu::Item::action("Find..."),
-            menu::Item::action("Replace..."),
+            menu::Item::action("Find...").with_icon(glyph::Search),
+            menu::Item::action("Replace...").with_icon(glyph::Replace),
             menu::Item::Separator,
-            menu::Item::action("Copy path"),
-            menu::Item::action("Open version history"),
-            menu::Item::action("Open linked view"),
-            menu::Item::action("Open in default app"),
-            menu::Item::action("Show in system explorer"),
-            menu::Item::action("Reveal file in navigation"),
+            menu::Item::action("Copy path").with_icon(glyph::Copy),
+            menu::Item::action("Open version history").with_icon(glyph::Clock),
+            menu::Item::action("Open linked view").with_icon(glyph::Link),
+            menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
+            menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
+            menu::Item::action("Reveal file in navigation").with_icon(glyph::FolderSearch),
             menu::Item::Separator,
-            menu::Item::action("Delete file"),
-            menu::Item::action("New drawing"),
+            menu::Item::action("Delete file").with_icon(glyph::Trash),
+            menu::Item::action("New drawing").with_icon(glyph::PenTool),
         ]
     }
 
@@ -630,6 +656,7 @@ impl NotesApp {
             3 => { self.set_editor_mode(Mode::Blocks, cx); }
             4 => { self.set_editor_mode(Mode::Source, cx); }
             12 => { if let Some(note) = self.active_note() { self.toggle_bookmark(note, cx); } }
+            16 => { self.open_pdf_export(cx); }
             18 => { self.focus_search(window, cx); }
             21 => {
                 if let Some(path) = self.active_note().and_then(|n| self.notes.get(n)).and_then(|n| n.path.clone()) {
@@ -1089,8 +1116,20 @@ impl NotesApp {
 
     // ---- queries ---------------------------------------------------------
 
-    fn active_note(&self) -> Option<usize> {
+    pub(crate) fn active_note(&self) -> Option<usize> {
         self.tabs.active().copied()
+    }
+
+    pub(crate) fn active_note_markdown(&self) -> Option<(String, String)> {
+        let note = self.active_note()?;
+        let n = self.notes.get(note)?;
+        Some((n.title.clone(), n.source.clone()))
+    }
+
+    pub(crate) fn active_note_export_info(&self) -> Option<(String, String, Option<std::path::PathBuf>)> {
+        let note = self.active_note()?;
+        let n = self.notes.get(note)?;
+        Some((n.title.clone(), n.source.clone(), n.path.clone()))
     }
 
     fn active_open(&self) -> Option<&OpenNote> {
@@ -1169,27 +1208,45 @@ impl NotesApp {
 
     // ---- paint -----------------------------------------------------------
 
-    pub(crate) fn apply_theme(&mut self, name: &'static str, cx: &mut Context<Self>) {
-        if let Some(def) = crate::themes::all().iter().find(|d| d.name == name).copied() {
-            let opacity = self.settings.glass_opacity;
-            let theme = crate::themes::build(&def, opacity);
-            let appearance = def.appearance;
-            Theme::install_custom(theme, cx);
-            cx.set_palette(move |_| crate::themes::build(&def, opacity));
-            cx.set_appearance_mode(match appearance {
-                Appearance::Dark => theme::appearance::AppearanceMode::Dark,
-                Appearance::Light => theme::appearance::AppearanceMode::Light,
-            });
-            self.theme_name = def.name;
-            self.persist_state();
-            cx.notify();
+    fn install_theme(&mut self, name: &'static str, cx: &mut Context<Self>) -> bool {
+        let Some(def) = crate::themes::all().iter().find(|d| d.name == name).copied() else {
+            return false;
+        };
+        let opacity = self.settings.glass_opacity;
+        let theme = crate::themes::build(&def, opacity);
+        let appearance = def.appearance;
+        Theme::install_custom(theme, cx);
+        cx.set_palette(move |_| crate::themes::build(&def, opacity));
+        cx.set_appearance_mode(match appearance {
+            Appearance::Dark => theme::appearance::AppearanceMode::Dark,
+            Appearance::Light => theme::appearance::AppearanceMode::Light,
+        });
+        self.theme_name = def.name;
+        self.persist_state();
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn apply_theme(&mut self, name: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.install_theme(name, cx) {
+            let theme = Theme::of(cx);
+            // Client-decorated windows must stay transparent so the frame's
+            // rounded corners and shadow band don't get painted over.
+            let appearance = match (theme.window_background_appearance(), window.window_decorations()) {
+                (gpui::WindowBackgroundAppearance::Opaque, gpui::Decorations::Client { .. }) => {
+                    gpui::WindowBackgroundAppearance::Transparent
+                }
+                (appearance, _) => appearance,
+            };
+            window.set_background_appearance(appearance);
+            window.set_background_blur(theme.window_blur.into());
         }
     }
 
-    pub(crate) fn set_glass_opacity(&mut self, opacity: u8, cx: &mut Context<Self>) {
+    pub(crate) fn set_glass_opacity(&mut self, opacity: u8, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.glass_opacity = opacity.min(100);
         let name = self.theme_name;
-        self.apply_theme(name, cx);
+        self.apply_theme(name, window, cx);
     }
 
     fn title_bar(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1573,16 +1630,19 @@ impl NotesApp {
             .child(
                 shell::icon(theme, painter, "sidebar-open-vault", glyph::FolderOpen, false)
                     .id("sidebar-open-vault")
+                    .tooltip(|window, cx| Tooltip::text("Open vault", window, cx))
                     .on_click(cx.listener(|this, _, window, cx| this.open_vault_picker(window, cx))),
             )
             .child(
                 shell::icon(theme, painter, "sidebar-new-note", glyph::SquarePen, false)
                     .id("sidebar-new-note")
+                    .tooltip(|window, cx| Tooltip::text("New note", window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.add_note(cx))),
             )
             .child(
                 shell::icon(theme, painter, "sidebar-new-folder", glyph::FolderPlus, false)
                     .id("sidebar-new-folder")
+                    .tooltip(|window, cx| Tooltip::text("New folder", window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
             )
             .child(
@@ -1594,6 +1654,7 @@ impl NotesApp {
                     self.sort_alpha,
                 )
                 .id("sidebar-sort")
+                .tooltip(|window, cx| Tooltip::text("Sort alphabetically", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.sort_alpha = !this.sort_alpha;
                     cx.notify();
@@ -1608,6 +1669,7 @@ impl NotesApp {
                     false,
                 )
                 .id("sidebar-collapse")
+                .tooltip(|window, cx| Tooltip::text("Collapse all folders", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.expanded.clear();
                     cx.notify();
@@ -1616,6 +1678,7 @@ impl NotesApp {
             .child(
                 shell::icon(theme, painter, "sidebar-close", glyph::X, false)
                     .id("sidebar-close")
+                    .tooltip(|window, cx| Tooltip::text("Close sidebar", window, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.left_open = false;
                         cx.notify();
@@ -1701,6 +1764,7 @@ impl NotesApp {
                                 )
                                 .id(id)
                                 .h(px(shell::TREE_ROW))
+                                .gap(px(8.0))
                                 .on_secondary_press(cx.listener(move |this, position: &Point<gpui::Pixels>, window, cx| {
                                     let items = this.explorer_menu_items(menu_key);
                                     this.explorer_menu.open(menu_key, Place::At(*position), items, move |this, path, window, cx| {
@@ -2255,6 +2319,9 @@ impl Render for NotesApp {
         let mut frame = gpui::div().relative().size_full().child(ui::window::frame(root, window, cx));
         if self.settings.open {
             frame = frame.child(crate::settings::render(self, &theme, window, cx));
+        }
+        if self.pdf_export.open {
+            frame = frame.child(crate::pdf_export::render(self, &theme, window, cx));
         }
         frame
     }

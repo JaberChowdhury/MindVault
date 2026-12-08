@@ -22,8 +22,8 @@ workspace = true
 # shows one never compiles the parser.
 [features]
 default = ["gpui"]
-# Declared so `#[cfg(feature = "mermaid")]` checks are known; no deps yet.
-mermaid = []
+# A ```mermaid fence painted as its diagram.
+mermaid = ["gpui", "dep:mermaid"]
 # Everything that paints. Without it the crate is the document model alone.
 gpui = [
     "dep:gpui",
@@ -42,6 +42,7 @@ theme = { workspace = true, optional = true }
 ui = { workspace = true, optional = true }
 gpui = { workspace = true, optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }
+mermaid = { workspace = true, optional = true }
 # The SVG a fence draws: parsed, laid out and shaped, and rasterized.
 usvg = { workspace = true, optional = true }
 resvg = { workspace = true, optional = true }

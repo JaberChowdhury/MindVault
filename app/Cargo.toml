@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 editor.workspace = true
-markdown.workspace = true
+markdown = { workspace = true, features = ["mermaid"] }
 motion.workspace = true
 theme.workspace = true
 ui.workspace = true
@@ -19,7 +19,9 @@ gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
-syntax = { workspace = true, features = ["rust", "python", "typescript", "json", "go", "bash", "toml", "sql"] }
+markdown2pdf = { version = "1.6.3", default-features = false }
+font-kit = "0.14"
+syntax = { workspace = true, features = ["rust", "python", "typescript", "json", "go", "bash", "toml", "sql", "c", "cpp", "asm", "mermaid"] }
 
 [dev-dependencies]
 # The shell renders offscreen for `examples/shot.rs`: a test platform, a real

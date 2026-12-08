@@ -94,10 +94,10 @@ pub fn build(def: &ThemeDef, glass_opacity: u8) -> Theme {
 fn apply_glass(t: &mut Theme, appearance: Appearance, opacity_pct: u8) {
     let is_dark = matches!(appearance, Appearance::Dark);
     let pct = (opacity_pct as f32 / 100.0).clamp(0.0, 1.0);
-    // 0 = more transparent, 100 = more opaque
+    // 0 = solid/opaque, 100 = most transparent/glassy.
     let base = if is_dark { 0.30 } else { 0.45 };
     let range = if is_dark { 0.60 } else { 0.45 };
-    let alpha = (base + range * pct).clamp(0.05, 0.98);
+    let alpha = (base + range * (1.0 - pct)).clamp(0.05, 0.98);
     t.vibrancy = true;
     t.glass = true;
     t.vibrancy_tone = t.surface;
