@@ -1,0 +1,25 @@
+[package]
+name = "bezel-motion"
+description = "A named animation catalog for gpui — exact CSS cubic-bezier curves and pure phase math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "motion"
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui.workspace = true
+web-time.workspace = true
+
+[dev-dependencies]
+theme.workspace = true

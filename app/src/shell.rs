@@ -1,0 +1,123 @@
+//! The app's own chrome: the panes, bars and rows the shell repeats, each one
+//! built on the library's wrappers so no place in the app restates a metric
+//! the theme already owns.
+//!
+//! A row is `stack::row`, a control is `theme.icon_button`, a list entry is
+//! `theme.ghost` or `tree::tree_row`. What is left as a number is Obsidian's,
+//! not the theme's: the pitch of a file-tree row was measured from its default
+//! dark theme at 100% (screenshot 2026-12-08 11-31-16) and is the host's
+//! deliberate override.
+
+use gpui::{Div, Hsla, SharedString, Stateful, prelude::*, px};
+use motion::{Fade, Painter};
+use theme::{TextStyle, Theme, Typeset};
+use ui::icons::Icon;
+use ui::stack;
+use ui::widgets::{ButtonStyle, Buttons};
+
+/// The pitch of a tree row, measured from Obsidian's explorer: a 29px row on a
+/// 31px step (screenshot 2026-12-08 11-31-16).
+pub const TREE_ROW: f32 = 29.0;
+
+/// A horizontal bar: full width, its children centred across the row.
+pub fn bar() -> Div {
+    stack::row().flex_none().w_full().px(px(6.0))
+}
+
+/// A vertical rail that hugs the width of its children — the ribbon, and the
+/// action row under the sidebar's title.
+pub fn rail() -> Div {
+    stack::column().flex_none().items_center()
+}
+
+/// A side pane: the vault's explorer and the note's inspector share one tone.
+/// The hairline that separates them from the page stays with the caller, which
+/// knows which edge meets the page.
+pub fn side_pane(theme: &Theme) -> Div {
+    stack::column().flex_none().h_full().bg(theme.sidebar_bg())
+}
+
+/// The note pane: the page tone, holding the document and its strip.
+pub fn page(theme: &Theme) -> Div {
+    stack::column().flex_1().min_w_0().h_full().bg(theme.content_bg())
+}
+
+/// A ghost icon control in the platform's hover fade. `active` paints the
+/// resting wash a lit toggle keeps.
+pub fn icon(
+    theme: &Theme,
+    painter: Painter,
+    key: impl Into<SharedString>,
+    icon: impl Into<Icon>,
+    active: bool,
+) -> Div {
+    let fade = Fade::new(painter, key);
+    theme
+        .icon_button(icon, ButtonStyle::Ghost, Some(fade))
+        .w(px(32.0))
+        .h(px(32.0))
+        .when(active, |button| button.bg(theme.element_hover))
+}
+
+/// A clickable row: the library's ghost, which already carries the pointer, the
+/// corner and the hover wash.
+pub fn item(theme: &Theme, id: impl Into<gpui::ElementId>) -> Stateful<Div> {
+    theme.ghost(id)
+}
+
+/// One of the window's caption buttons, drawn the way dbdelve draws them on a
+/// client-decorated window: a compact chip in the control radius, washed on
+/// hover, red for close. Close takes the window down; the other two are the
+/// window's own.
+pub fn caption_button(
+    theme: &Theme,
+    id: &'static str,
+    icon: impl Into<Icon>,
+    danger: bool,
+) -> Stateful<Div> {
+    let wash = match danger {
+        true => theme.danger,
+        false => theme.element_hover,
+    };
+    gpui::div()
+        .id(id)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(24.0))
+        .rounded(px(Theme::control_radius()))
+        .cursor_pointer()
+        .hover(move |chip| chip.bg(wash))
+        .child(ui::icons::icon(icon).size(px(14.0)).text_color(theme.text))
+}
+
+/// A line of shell text: the ladder owns the size, the caller the tone.
+pub fn text(role: TextStyle, tint: Hsla, value: impl Into<SharedString>) -> Div {
+    gpui::div()
+        .text_style(role)
+        .text_color(tint)
+        .child(value.into())
+}
+
+/// A line that takes the room left and truncates — a label in a row whose
+/// trailing content must keep its place.
+pub fn line(value: impl Into<SharedString>) -> Div {
+    gpui::div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .child(value.into())
+}
+
+/// What a panel says when it has nothing to paint.
+pub fn hint(theme: &Theme, copy: impl Into<SharedString>) -> Div {
+    stack::column()
+        .p(px(10.0))
+        .child(text(TextStyle::Callout, theme.text_faint, copy))
+}
+
+/// The stretch that pushes a bar's clusters to its ends.
+pub fn spacer() -> Div {
+    stack::row().flex_1()
+}

@@ -1,0 +1,57 @@
+//! Bezel Notes — an Obsidian-shaped vault around the bezel markdown editor.
+//!
+//! The shell is the library's `NotesApp`: ribbon, file explorer, tabs, editor and
+//! inspector. This file is only the window it lives in — fonts, the theme, the
+//! app's chords, and a client-decorated window the app paints the frame of.
+
+use gpui::{
+    App, AppContext as _, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowOptions, point, px, size,
+};
+use markdown_editor::app::NotesApp;
+use theme::{Theme, appearance};
+
+fn main() {
+    gpui_platform::application().run(|cx: &mut App| {
+        if let Err(err) = ui::init(appearance::AppearanceMode::System, cx) {
+            eprintln!("FONT REGISTRATION FAILED: {err:?}");
+        }
+        editor::init(cx);
+        NotesApp::init(cx);
+
+        let bounds = Bounds::centered(None, size(px(1180.0), px(780.0)), cx);
+        // Asking for the frame is the app's call. Linux is where it pays: a
+        // compositor with no `xdg-decoration` hands back `Client` whatever was
+        // asked for, so the app may as well own its own chrome on all of them.
+        // `ui::window::frame` reads back what was granted.
+        let client_frame = cfg!(any(target_os = "linux", target_os = "freebsd"));
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_decorations: client_frame.then_some(WindowDecorations::Client),
+                // No strip of its own: the app paints the titlebar and its own
+                // caption buttons, so the platform must not draw a second.
+                titlebar: Some(TitlebarOptions {
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(9.0), px(9.0))),
+                    ..Default::default()
+                }),
+                // Under a client frame the window surface has to be
+                // transparent: the shadow band and the rounded corners are
+                // inside it, and an opaque surface is filled corner to corner.
+                window_background: match client_frame {
+                    true => WindowBackgroundAppearance::Transparent,
+                    false => Theme::of(cx).window_background_appearance(),
+                },
+                ..Default::default()
+            },
+            |window, cx| {
+                appearance::observe_window(window, cx).detach();
+                window.request_a11y_tree(true);
+                cx.new(NotesApp::new)
+            },
+        )
+        .expect("opening the notes window");
+        cx.activate(true);
+    });
+}

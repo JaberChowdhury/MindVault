@@ -1,0 +1,92 @@
+# MindVault
+
+**MindVault** is a standalone, Obsidian-style markdown vault app written in Rust with a GPU-rendered UI (GPUI/Bezel).
+
+It is an experimental Rust-flavored notes workspace: file explorer, tabs, live markdown editing/preview, outline/backlinks panels, DBDelve-inspired theme support (including glass themes), and an in-app settings UI.
+
+> Status: early prototype. The vault is currently in-memory (no on-disk vault persistence yet).
+
+## Features
+
+- **Obsidian-like workspace shell**: ribbon, left sidebar (files/search/bookmarks), tabbed editor, right inspector (outline/backlinks), status bar.
+- **Markdown editor**: live preview/source mode with the Bezel editor/markdown stack.
+- **GPU-rendered desktop UI**: built on `bezel-gpui` / `gpui_platform`.
+- **Theme system**: bundled dark/light themes, including DBDelve-inspired glass variants.
+- **In-app settings**: Obsidian-style settings modal (Appearance/themes, editor/view options, hotkeys/about).
+- **Client-decorated window**: app-drawn titlebar and window controls (minimize/maximize/close).
+- **Keyboard-first workflow**: common note/navigation chords (`Cmd` on macOS, `Ctrl` on Linux/Windows).
+
+## Screenshot / Shot
+
+You can render a headless frame (no compositor required):
+
+```sh
+cargo run -p markdown-editor --example shot -- /tmp/mindvault.png
+SHOT_APPEARANCE=dark cargo run -p markdown-editor --example shot -- /tmp/mindvault-dark.png
+```
+
+## Run
+
+```sh
+cargo run -p markdown-editor
+```
+
+## Build
+
+```sh
+cargo build -p markdown-editor
+```
+
+## Keyboard Shortcuts
+
+| Chord | Action |
+| --- | --- |
+| `Ctrl+Shift+N` | New note |
+| `Ctrl+W` | Close current tab |
+| `Ctrl+O` | Quick switcher (focus search) |
+| `Ctrl+S` | Save editor content back to the in-memory vault |
+| `Ctrl+Shift+E` | Toggle Live preview / Source |
+| `Ctrl+Shift+B` | Toggle left sidebar |
+| `Ctrl+Shift+R` | Toggle right sidebar |
+| `Ctrl+,` | Open settings |
+| `Esc` | Close settings |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+E` | Bold / italic / inline code (editor) |
+
+`Cmd` replaces `Ctrl` on macOS.
+
+## Project Layout
+
+```text
+.
+├── app/                  # MindVault desktop app shell (window, app state, settings, themes)
+│   ├── src/app.rs        # Main app shell/state
+│   ├── src/main.rs       # Window/bootstrap
+│   ├── src/settings.rs   # Settings UI
+│   └── src/themes.rs     # Theme definitions (including glass variants)
+├── crates/
+│   ├── editor/           # Markdown editor component
+│   ├── markdown/         # Markdown parsing/rendering
+│   ├── ui/               # Shared UI widgets
+│   ├── theme/            # Theme primitives
+│   ├── motion/           # Animation helpers
+│   └── icons/            # Icon set
+└── Cargo.toml            # Workspace
+```
+
+## Notes
+
+- The current vault content is sample/in-memory data.
+- Glass/vibrancy appearance depends on platform/compositor support.
+- On Linux, this project enables both Wayland and X11 GPUI platform backends (`gpui_platform` features).
+
+## Linux backend note
+
+`app/Cargo.toml` enables both Linux backends so the app opens a window on Wayland/X11 setups:
+
+```toml
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+```
+
+## License
+
+MIT (see workspace/crate metadata). If you publish this repository publicly, add a top-level `LICENSE` file that matches your intended licensing.

@@ -1,0 +1,30 @@
+[package]
+name = "markdown-editor"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+editor.workspace = true
+markdown.workspace = true
+motion.workspace = true
+theme.workspace = true
+ui.workspace = true
+# The shell paints Lucide glyphs across several categories (files, navigation,
+# layout, weather-style appearance toggles); `full` keeps the names stable.
+icons = { workspace = true, features = ["full"] }
+gpui.workspace = true
+gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+
+[dev-dependencies]
+# The shell renders offscreen for `examples/shot.rs`: a test platform, a real
+# text shaper and the wgpu headless renderer, so the frame that lands in the
+# PNG is the frame the window would present.
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["wayland", "x11", "test-support"] }
+gpui_wgpu = { package = "bezel-gpui-wgpu", version = "0.3.34", features = ["test-support"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[lints]
+workspace = true
