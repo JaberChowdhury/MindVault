@@ -55,8 +55,8 @@ pub use source::*;
 use table::*;
 pub use text::*;
 
-const BLOCK_GAP: f32 = 12.0;
-const LIST_GAP: f32 = 4.0;
+const BLOCK_GAP: f32 = 16.0;
+const LIST_GAP: f32 = 6.0;
 /// One indent level. Wide enough to clear a marker and read as a level.
 const INDENT_WIDTH: f32 = 22.0;
 /// The marker column of a list row.

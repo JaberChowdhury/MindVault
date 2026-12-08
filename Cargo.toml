@@ -7,6 +7,7 @@ members = [
     "crates/icons",
     "crates/markdown",
     "crates/editor",
+    "crates/syntax",
     "app",
 ]
 
@@ -34,6 +35,7 @@ ui = { package = "bezel-ui", path = "crates/ui", version = "0.2.35" }
 icons = { package = "bezel-icons", path = "crates/icons", version = "0.2.35" }
 markdown = { package = "bezel-markdown", path = "crates/markdown", version = "0.2.35" }
 editor = { package = "bezel-editor", path = "crates/editor", version = "0.2.35" }
+syntax = { package = "bezel-syntax", path = "crates/syntax", version = "0.2.35" }
 
 # crates-io
 libc = "0.2"
@@ -49,6 +51,7 @@ tree-sitter-typescript = "0.23"
 tree-sitter-go = "0.25"
 tree-sitter-bash = "0.25"
 tree-sitter-toml-ng = "0.7"
+tree-sitter-sequel = "0.3"
 tree-sitter-html = "0.23"
 tree-sitter-css = "0.25"
 # Lucide. `bezel-icons` names 84 of its 1834 statics; the linker drops the rest.

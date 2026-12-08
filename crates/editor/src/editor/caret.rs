@@ -66,11 +66,20 @@ impl Editor {
         // `set_offset` clamps nothing, and past the ends the document would
         // scroll away from the caret it was asked to show.
         let y = y.clamp(-scroll.max_offset().y, gpui::px(0.0));
-        // Left set after a scroll: a caret far off was placed at a guess, and
-        // the frame that builds what lies between can move it again.
+        // Animate reveal scroll for a smoother jump (outline/heading navigation).
         if y != offset.y {
-            scroll.set_offset(gpui::point(offset.x, y));
-            window.request_animation_frame();
+            let diff = y - offset.y;
+            let step = if diff.abs() < gpui::px(1.0) { diff } else { diff * 0.22 };
+            let mut next = offset.y + step;
+            if (next - y).abs() < gpui::px(0.5) {
+                next = y;
+            }
+            scroll.set_offset(gpui::point(offset.x, next));
+            if next == y {
+                self.reveal = None;
+            } else {
+                window.request_animation_frame();
+            }
         } else {
             self.reveal = None;
         }

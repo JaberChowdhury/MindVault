@@ -63,6 +63,7 @@ pub struct SettingsState {
     pub open: bool,
     pub tab: SettingsTab,
     pub query: String,
+    pub glass_opacity: u8,
 }
 
 impl Default for SettingsState {
@@ -71,6 +72,7 @@ impl Default for SettingsState {
             open: false,
             tab: SettingsTab::Appearance,
             query: String::new(),
+            glass_opacity: 65,
         }
     }
 }
@@ -144,6 +146,9 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
         .bg(gpui::hsla(0.0, 0.0, 0.0, 0.35))
         .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
             this.close_settings(cx);
+        }))
+        .on_scroll(cx.listener(|_, _, _, cx| {
+            cx.stop_propagation();
         }))
         .child(
             gpui::div()
@@ -246,6 +251,8 @@ fn content_body(app: &NotesApp, theme: &Theme, tab: SettingsTab, cx: &mut Contex
 }
 
 fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    use ui::widgets::{Controls as _, SliderDrag, slider_fraction};
+
     let mut col = stack::column().gap(px(8.0));
 
     col = col
@@ -257,44 +264,126 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
             mode_control(theme, cx),
         ));
 
+    // Glass opacity slider
+    let selected_is_glass = app.theme_name().contains("Glass");
+    let opacity = app.settings().glass_opacity as f32 / 100.0;
+    let slider_id: gpui::ElementId = "glass-opacity-slider".into();
+    let mut slider = theme.slider(opacity)
+        .id(slider_id.clone())
+        .w(px(220.0));
+    if selected_is_glass {
+        slider = slider
+            .on_drag(SliderDrag(slider_id.clone()), |_, _, _, cx| cx.new(|_| gpui::Empty))
+            .on_drag_move(cx.listener(move |this, event: &gpui::DragMoveEvent<SliderDrag>, _, cx| {
+                let Some(f) = slider_fraction(event, "glass-opacity-slider", cx) else { return; };
+                let pct = (f * 100.0).round().clamp(0.0, 100.0) as u8;
+                this.set_glass_opacity(pct, cx);
+            }));
+    } else {
+        slider = slider.opacity(0.45).cursor_not_allowed();
+    }
+
+    let slider_row = stack::row()
+        .items_center()
+        .gap(px(12.0))
+        .child(slider)
+        .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child(format!("{}%", app.settings().glass_opacity)));
+
+    col = col
+        .child(group_title(theme, "Glass opacity"))
+        .child(setting_row(
+            theme,
+            "Window opacity",
+            if selected_is_glass { "Adjust glass transparency (0 = transparent, 100 = opaque)." } else { "Select a Glass theme to enable this slider." },
+            slider_row.into_any_element(),
+        ));
+
     col = col
         .child(group_title(theme, "Themes"))
-        .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child("DBDelve themes and bundled Bezel theme families."));
+        .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child("Bezel themes + DBDelve themes (normal / glass)."));
 
-    let mut list = stack::column().gap(px(4.0)).pt(px(6.0));
+    // 2-column grid: normal | glass
+    let mut grid = gpui::div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .pt(px(6.0));
+
+    // group by (family, appearance) preserving order
+    let mut seen: Vec<(String, Appearance)> = Vec::new();
     for def in themes::all() {
-        let name = def.name;
-        let active = app.theme_name() == name;
-        let hover = theme.element_hover;
-        let active_bg = if active { theme.element_active } else { theme.surface_raised };
-        let border = if active { theme.accent } else { theme.border_faint };
-        let text = if active { theme.text } else { theme.text_muted };
-        let kind = match def.appearance {
-            Appearance::Dark => "Dark",
-            Appearance::Light => "Light",
-        };
-        list = list.child(
-            gpui::div()
-                .id(SharedString::from(format!("settings-theme-{name}")))
-                .flex()
-                .items_center()
-                .justify_between()
-                .h(px(38.0))
-                .px(px(12.0))
-                .rounded(px(8.0))
-                .bg(active_bg)
-                .border_1()
-                .border_color(border)
-                .hover(move |s| s.bg(hover))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.apply_theme(name, cx);
-                }))
-                .child(gpui::div().text_size(px(13.0)).text_color(text).child(name))
-                .child(gpui::div().text_size(px(11.0)).text_color(theme.text_faint).child(kind)),
-        );
+        let key = (def.family.to_string(), def.appearance);
+        if !seen.contains(&key) { seen.push(key); }
     }
-    col.child(list).into_any_element()
+
+    for (family, appearance) in seen {
+        let normal = themes::all().iter().find(|d| d.family == family && d.appearance == appearance && !d.glass).copied();
+        let glass = themes::all().iter().find(|d| d.family == family && d.appearance == appearance && d.glass).copied();
+        let mut row = gpui::div().flex().gap(px(8.0)).w_full();
+        if let Some(def) = normal {
+            row = row.child(theme_card(app, theme, def, cx));
+        } else {
+            row = row.child(gpui::div().flex_1());
+        }
+        if let Some(def) = glass {
+            row = row.child(theme_card(app, theme, def, cx));
+        } else {
+            row = row.child(gpui::div().flex_1());
+        }
+        grid = grid.child(row);
+    }
+
+    col.child(grid).into_any_element()
+}
+
+fn theme_card(app: &NotesApp, theme: &Theme, def: themes::ThemeDef, cx: &mut Context<NotesApp>) -> AnyElement {
+    let name = def.name;
+    let active = app.theme_name() == name;
+    let preview = themes::build(&def, app.settings().glass_opacity);
+    let border = if active { theme.accent } else { theme.border_faint };
+    let hover = theme.element_hover;
+    let text = if active { theme.text } else { theme.text_muted };
+    let kind = match (def.appearance, def.glass) {
+        (Appearance::Dark, false) => "Dark",
+        (Appearance::Dark, true) => "Dark Glass",
+        (Appearance::Light, false) => "Light",
+        (Appearance::Light, true) => "Light Glass",
+    };
+
+    // color swatches
+    let swatches = gpui::div()
+        .flex()
+        .gap(px(4.0))
+        .child(gpui::div().w(px(18.0)).h(px(18.0)).rounded(px(4.0)).bg(preview.bg).border_1().border_color(theme.border_faint))
+        .child(gpui::div().w(px(18.0)).h(px(18.0)).rounded(px(4.0)).bg(preview.surface).border_1().border_color(theme.border_faint))
+        .child(gpui::div().w(px(18.0)).h(px(18.0)).rounded(px(4.0)).bg(preview.accent).border_1().border_color(theme.border_faint))
+        .child(gpui::div().w(px(18.0)).h(px(18.0)).rounded(px(4.0)).bg(preview.text).border_1().border_color(theme.border_faint));
+
+    gpui::div()
+        .id(SharedString::from(format!("settings-theme-{name}")))
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(52.0))
+        .px(px(12.0))
+        .rounded(px(10.0))
+        .bg(preview.surface)
+        .border_1()
+        .border_color(border)
+        .hover(move |s| s.bg(hover))
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.apply_theme(name, cx);
+        }))
+        .child(
+            gpui::div().flex().flex_col().gap(px(2.0))
+                .child(gpui::div().text_size(px(13.0)).text_color(text).child(name))
+                .child(gpui::div().text_size(px(10.0)).text_color(theme.text_faint).child(kind)),
+        )
+        .child(swatches)
+        .into_any_element()
 }
 
 fn mode_control(theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {

@@ -4,11 +4,12 @@
 
 It is an experimental Rust-flavored notes workspace: file explorer, tabs, live markdown editing/preview, outline/backlinks panels, DBDelve-inspired theme support (including glass themes), and an in-app settings UI.
 
-> Status: early prototype. The vault is currently in-memory (no on-disk vault persistence yet).
+> Status: early prototype. You can open an existing folder as a vault (reads `.md` files). Editing is in-memory; `Ctrl/Cmd+S` saves the active note to disk when it came from a file.
 
 ## Features
 
 - **Obsidian-like workspace shell**: ribbon, left sidebar (files/search/bookmarks), tabbed editor, right inspector (outline/backlinks), status bar.
+- **Vault explorer**: open an existing Markdown vault/folder from your system, browse folders/notes with icons, and use row context menus (open, reveal, copy path, close tab).
 - **Markdown editor**: live preview/source mode with the Bezel editor/markdown stack.
 - **GPU-rendered desktop UI**: built on `bezel-gpui` / `gpui_platform`.
 - **Theme system**: bundled dark/light themes, including DBDelve-inspired glass variants.

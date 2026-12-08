@@ -16,6 +16,10 @@ ui.workspace = true
 icons = { workspace = true, features = ["full"] }
 gpui.workspace = true
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+syntax = { workspace = true, features = ["rust", "python", "typescript", "json", "go", "bash", "toml", "sql"] }
 
 [dev-dependencies]
 # The shell renders offscreen for `examples/shot.rs`: a test platform, a real

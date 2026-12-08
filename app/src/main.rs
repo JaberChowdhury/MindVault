@@ -11,12 +11,18 @@ use gpui::{
 use markdown_editor::app::NotesApp;
 use theme::{Theme, appearance};
 
+fn md_highlight(language: &str, code: &str) -> Option<Vec<(std::ops::Range<usize>, theme::HighlightKind)>> {
+    syntax::highlight(code, language)
+}
+
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
         if let Err(err) = ui::init(appearance::AppearanceMode::System, cx) {
             eprintln!("FONT REGISTRATION FAILED: {err:?}");
         }
         editor::init(cx);
+        syntax::grammars::install();
+        markdown::AppExt::set_highlighter(cx, md_highlight, syntax::registry::names());
         NotesApp::init(cx);
 
         let bounds = Bounds::centered(None, size(px(1180.0), px(780.0)), cx);
