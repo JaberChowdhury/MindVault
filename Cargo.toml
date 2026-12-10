@@ -9,6 +9,7 @@ members = [
     "crates/mermaid",
     "crates/editor",
     "crates/syntax",
+    "crates/diff_view",
     "app",
 ]
 
@@ -92,6 +93,28 @@ gpui_platform = { package = "bezel-gpui-platform", version = "0.3.34", features 
 gpui_shared_string = { package = "bezel-gpui-shared-string", version = "0.3.34" }
 
 [workspace.lints.rust]
+# Baseline (Zed-style, staged): avoid workspace-wide warning noise on legacy code.
+unexpected_cfgs = { level = "allow" }
+
+[workspace.lints.clippy]
+# High-signal groups.
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+perf = { level = "warn", priority = -1 }
+# Avoid broad style/pedantic noise across the existing codebase.
+style = { level = "allow", priority = -1 }
+
+# Guardrails worth enforcing workspace-wide.
+dbg_macro = "deny"
+disallowed_methods = "deny"
+todo = "warn"
+unimplemented = "warn"
+
+# Keep noisy legacy/style lints from blocking the whole workspace.
+large_enum_variant = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
 
 # profiles
 [profile.dev]

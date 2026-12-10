@@ -1,0 +1,226 @@
+use gpui::{
+    AnyElement, Hsla, IntoElement, ParentElement, SharedString, Styled,
+    StyledText, TextRun, div, font, prelude::*, px,
+};
+use theme::Theme;
+use ui::stack;
+
+use crate::bezier::{Connector, connector_gutter};
+use crate::model::{DiffDisplayRow, DiffLineKind, DiffSide, DiffViewMode};
+
+#[derive(Clone, Debug)]
+pub struct DiffViewState {
+    pub title: String,
+    pub path: String,
+    pub rows: Vec<DiffDisplayRow>,
+    pub mode: DiffViewMode,
+    pub loading: bool,
+    pub scanned_commits: usize,
+    pub total_commits: Option<usize>,
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+impl DiffViewState {
+    pub fn progress_label(&self) -> String {
+        match (self.loading, self.total_commits) {
+            (true, Some(total)) => format!("Scanning git history… {}/{total} commits", self.scanned_commits),
+            (true, None) => "Scanning git history…".to_string(),
+            (false, Some(total)) => format!("Scanned {}/{total} commits", self.scanned_commits.min(total)),
+            (false, None) => format!("{} commits", self.scanned_commits),
+        }
+    }
+}
+
+fn row_bg(theme: &Theme, kind: DiffLineKind) -> Hsla {
+    match kind {
+        DiffLineKind::Add => theme.success.opacity(if theme.appearance.is_dark() { 0.16 } else { 0.12 }),
+        DiffLineKind::Del => theme.danger.opacity(if theme.appearance.is_dark() { 0.16 } else { 0.10 }),
+        DiffLineKind::Context => gpui::transparent_black(),
+    }
+}
+fn word_bg(theme: &Theme, kind: DiffLineKind) -> Hsla {
+    match kind {
+        DiffLineKind::Add => theme.success.opacity(if theme.appearance.is_dark() { 0.32 } else { 0.22 }),
+        DiffLineKind::Del => theme.danger.opacity(if theme.appearance.is_dark() { 0.32 } else { 0.22 }),
+        DiffLineKind::Context => gpui::transparent_black(),
+    }
+}
+fn marker(kind: DiffLineKind) -> &'static str {
+    match kind { DiffLineKind::Add => "+", DiffLineKind::Del => "-", DiffLineKind::Context => " " }
+}
+fn fg(theme: &Theme, kind: DiffLineKind) -> Hsla {
+    match kind { DiffLineKind::Add => theme.success, DiffLineKind::Del => theme.danger, DiffLineKind::Context => theme.text }
+}
+
+fn gutter(theme: &Theme, value: Option<u32>, width: f32) -> gpui::Div {
+    div()
+        .w(px(width))
+        .flex_shrink_0()
+        .px(px(8.0))
+        .text_size(px(11.0))
+        .font_family(theme.font_mono.clone())
+        .text_color(theme.text_faint)
+        .child(value.map(|n| n.to_string()).unwrap_or_default())
+}
+
+fn styled_code(theme: &Theme, text: &str, color: Hsla, highlights: &[std::ops::Range<usize>], highlight: Hsla) -> StyledText {
+    let mono = font(theme.font_mono.clone());
+    let run = |len: usize, color: Hsla, bg: Option<Hsla>| TextRun {
+        len, font: mono.clone(), color, background_color: bg, underline: None, strikethrough: None,
+    };
+    let mut runs = Vec::new();
+    let mut pos = 0usize;
+    for range in highlights {
+        let start = range.start.min(text.len());
+        let end = range.end.min(text.len());
+        if start > pos { runs.push(run(start - pos, color, None)); }
+        if end > start { runs.push(run(end - start, color, Some(highlight))); }
+        pos = end;
+    }
+    if pos < text.len() { runs.push(run(text.len() - pos, color, None)); }
+    if runs.is_empty() { runs.push(run(0, color, None)); }
+    StyledText::new(SharedString::from(text.to_string())).with_runs(runs)
+}
+
+fn code_cell(theme: &Theme, text: &str, kind: DiffLineKind, highlights: &[std::ops::Range<usize>]) -> AnyElement {
+    let color = fg(theme, kind);
+    if highlights.is_empty() {
+        div().flex_1().min_w_0().overflow_hidden().text_size(px(12.0)).font_family(theme.font_mono.clone()).text_color(color).whitespace_nowrap().text_ellipsis().child(text.to_string()).into_any_element()
+    } else {
+        div().flex_1().min_w_0().overflow_hidden().text_size(px(12.0)).font_family(theme.font_mono.clone()).whitespace_nowrap().text_ellipsis()
+            .child(styled_code(theme, text, color, highlights, word_bg(theme, kind)))
+            .into_any_element()
+    }
+}
+
+fn hunk_row(theme: &Theme, ix: usize, header: &str) -> AnyElement {
+    let label = header.split("@@").filter(|p| !p.trim().is_empty()).next().map(|p| format!("@@ {} @@", p.trim())).unwrap_or_else(|| header.to_string());
+    let ctx = header.split("@@").nth(2).map(str::trim).filter(|s| !s.is_empty()).unwrap_or("");
+    div().id(("diff-hunk", ix)).w_full().flex().items_center().gap(px(10.0)).px(px(12.0)).py(px(6.0))
+        .bg(theme.accent.opacity(if theme.appearance.is_dark() { 0.10 } else { 0.07 }))
+        .border_y_1().border_color(theme.border_faint)
+        .text_size(px(11.0)).font_family(theme.font_mono.clone())
+        .child(div().text_color(theme.accent).child(label))
+        .when(!ctx.is_empty(), |d| d.child(div().text_color(theme.text_muted).child(ctx.to_string())))
+        .into_any_element()
+}
+
+fn unified_row(theme: &Theme, ix: usize, old: Option<u32>, new: Option<u32>, kind: DiffLineKind, text: &str) -> AnyElement {
+    let bg = row_bg(theme, kind); let color = fg(theme, kind);
+    div().id(("diff-u", ix)).min_w_full().flex().items_start().bg(bg)
+        .border_b_1().border_color(theme.border_faint.opacity(0.35))
+        .child(gutter(theme, old, 52.0))
+        .child(gutter(theme, new, 52.0))
+        .child(div().w(px(20.0)).flex_shrink_0().px(px(4.0)).text_size(px(12.0)).font_family(theme.font_mono.clone()).text_color(color).child(marker(kind)))
+        .child(code_cell(theme, text, kind, &[]))
+        .into_any_element()
+}
+
+fn split_side(theme: &Theme, side: Option<&DiffSide>) -> AnyElement {
+    let (bg, no, kind, text, highlights) = match side {
+        Some(s) => (row_bg(theme, s.kind), s.no, s.kind, s.text.as_str(), s.highlights.as_slice()),
+        None => (gpui::transparent_black(), None, DiffLineKind::Context, "", &[][..]),
+    };
+    let mark = if side.is_some() { marker(kind) } else { " " };
+    let color = fg(theme, kind);
+    div().flex_1().min_w(px(220.0)).flex().items_start().overflow_hidden().bg(bg)
+        .border_b_1().border_color(theme.border_faint.opacity(0.35))
+        .child(gutter(theme, no, 52.0))
+        .child(div().w(px(18.0)).flex_shrink_0().px(px(2.0)).text_size(px(12.0)).font_family(theme.font_mono.clone()).text_color(color).child(mark))
+        .child(code_cell(theme, text, kind, highlights))
+        .into_any_element()
+}
+
+fn split_row(theme: &Theme, ix: usize, left: Option<&DiffSide>, right: Option<&DiffSide>) -> AnyElement {
+    div().id(("diff-s", ix)).min_w_full().flex().items_stretch()
+        .child(split_side(theme, left))
+        .child(div().w(px(1.0)).flex_shrink_0().bg(theme.border))
+        .child(split_side(theme, right))
+        .into_any_element()
+}
+
+fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) -> AnyElement {
+    let row_h = 24.0f32;
+    let rows = left.len().max(right.len()).max(1);
+    let total_h = rows as f32 * row_h;
+    let mut left_col = div().flex_1().min_w(px(220.0)).flex().flex_col().overflow_hidden();
+    let mut right_col = div().flex_1().min_w(px(220.0)).flex().flex_col().overflow_hidden();
+
+    for i in 0..rows {
+        let l = left.get(i);
+        let r = right.get(i);
+        // left
+        let (bg, no, kind, text, highlights) = match l {
+            Some(s) => (row_bg(theme, s.kind), s.no, s.kind, s.text.as_str(), s.highlights.as_slice()),
+            None => (gpui::transparent_black(), None, DiffLineKind::Context, "", &[][..]),
+        };
+        let mark = if l.is_some() { marker(kind) } else { " " };
+        let color = fg(theme, kind);
+        left_col = left_col.child(div().h(px(row_h)).w_full().min_w_0().flex().items_start().bg(bg)
+            .border_b_1().border_color(theme.border_faint.opacity(0.35))
+            .child(gutter(theme, no, 52.0))
+            .child(div().w(px(18.0)).flex_shrink_0().px(px(2.0)).text_size(px(12.0)).font_family(theme.font_mono.clone()).text_color(color).child(mark))
+            .child(code_cell(theme, text, kind, highlights)));
+        // right
+        let (bg, no, kind, text, highlights) = match r {
+            Some(s) => (row_bg(theme, s.kind), s.no, s.kind, s.text.as_str(), s.highlights.as_slice()),
+            None => (gpui::transparent_black(), None, DiffLineKind::Context, "", &[][..]),
+        };
+        let mark = if r.is_some() { marker(kind) } else { " " };
+        let color = fg(theme, kind);
+        right_col = right_col.child(div().h(px(row_h)).w_full().min_w_0().flex().items_start().bg(bg)
+            .border_b_1().border_color(theme.border_faint.opacity(0.35))
+            .child(gutter(theme, no, 52.0))
+            .child(div().w(px(18.0)).flex_shrink_0().px(px(2.0)).text_size(px(12.0)).font_family(theme.font_mono.clone()).text_color(color).child(mark))
+            .child(code_cell(theme, text, kind, highlights)));
+    }
+
+    let (fill_color, stroke_color) = if !left.is_empty() && !right.is_empty() {
+        (theme.accent.opacity(if theme.appearance.is_dark() { 0.16 } else { 0.10 }), theme.accent.opacity(if theme.appearance.is_dark() { 0.85 } else { 0.70 }))
+    } else if !right.is_empty() {
+        (theme.success.opacity(if theme.appearance.is_dark() { 0.16 } else { 0.10 }), theme.success.opacity(if theme.appearance.is_dark() { 0.85 } else { 0.70 }))
+    } else {
+        (theme.danger.opacity(if theme.appearance.is_dark() { 0.16 } else { 0.10 }), theme.danger.opacity(if theme.appearance.is_dark() { 0.85 } else { 0.70 }))
+    };
+    let connector = Connector {
+        left_top: 0.0,
+        left_bottom: total_h * (left.len().max(1) as f32 / rows as f32),
+        right_top: 0.0,
+        right_bottom: total_h * (right.len().max(1) as f32 / rows as f32),
+        fill_color,
+        stroke_color,
+    };
+    let border = theme.border.opacity(if theme.appearance.is_dark() { 0.75 } else { 0.65 });
+
+    let center = div().w(px(44.0)).h(px(total_h)).flex_shrink_0().relative().overflow_hidden()
+        .child(connector_gutter(vec![connector], theme.content_bg(), border));
+
+    div().id(("diff-sb", ix)).min_w_full().flex().items_stretch()
+        .border_b_1().border_color(theme.border_faint.opacity(0.25))
+        .child(left_col).child(center).child(right_col)
+        .into_any_element()
+}
+
+pub fn render_rows(theme: &Theme, rows: &[DiffDisplayRow]) -> AnyElement {
+    let mut col = stack::column().min_w_full();
+    let max_rows = 1500usize;
+    let truncated = rows.len() > max_rows;
+    let rows_slice = if truncated { &rows[..max_rows] } else { rows };
+
+    for (ix, row) in rows_slice.iter().enumerate() {
+        let el = match row {
+            DiffDisplayRow::Hunk { header } => hunk_row(theme, ix, header),
+            DiffDisplayRow::Notice { text, tone: _ } => div().id(("diff-notice", ix)).w_full().px(px(14.0)).py(px(12.0)).text_size(px(12.0)).text_color(theme.text_muted).child(text.clone()).into_any_element(),
+            DiffDisplayRow::Unified { old, new, kind, text } => unified_row(theme, ix, *old, *new, *kind, text),
+            DiffDisplayRow::Split { left, right } => split_row(theme, ix, left.as_ref(), right.as_ref()),
+            DiffDisplayRow::SplitBlock { left, right } => split_block(theme, ix, left, right),
+        };
+        col = col.child(el);
+    }
+    if truncated {
+        col = col.child(div().px(px(12.0)).py(px(10.0)).text_size(px(11.0)).text_color(theme.text_muted).bg(theme.surface_raised)
+            .child(format!("Diff truncated for performance (showing first {max_rows} rows).")));
+    }
+    col.into_any_element()
+}

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ ! " $* " == *" -p "* && ! " $* " == *" --package "* ]]; then
+    set -- "$@" --workspace
+fi
+
+set -x
+# Staged gate: deny warnings. Workspace lints are kept intentionally small (Zed-style)
+# so this stays actionable; tighten per-crate over time (app is stricter).
+"${CARGO:-cargo}" clippy "$@" --all-targets --all-features -- -D warnings

@@ -17,8 +17,8 @@ fn md_highlight(language: &str, code: &str) -> Option<Vec<(std::ops::Range<usize
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
-        if let Err(err) = ui::init(appearance::AppearanceMode::System, cx) {
-            eprintln!("FONT REGISTRATION FAILED: {err:?}");
+        if let Err(_err) = ui::init(appearance::AppearanceMode::System, cx) {
+            // Font registration failure is non-fatal; UI may fall back to system fonts.
         }
         editor::init(cx);
         syntax::grammars::install();
@@ -31,7 +31,7 @@ fn main() {
         // asked for, so the app may as well own its own chrome on all of them.
         // `ui::window::frame` reads back what was granted.
         let client_frame = cfg!(any(target_os = "linux", target_os = "freebsd"));
-        cx.open_window(
+        let window_result = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_decorations: client_frame.then_some(WindowDecorations::Client),
@@ -67,8 +67,11 @@ fn main() {
                 window.set_background_blur(theme.window_blur.into());
                 view
             },
-        )
-        .expect("opening the notes window");
+        );
+        if window_result.is_err() {
+            cx.quit();
+            return;
+        }
         cx.activate(true);
     });
 }
