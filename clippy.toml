@@ -1,0 +1,38 @@
+# clippy.toml - Project guardrails (Zed-style baseline, staged strictness)
+
+# Keep complexity/size signals visible without being overly noisy for GPUI UI code.
+cognitive-complexity-threshold = 25
+too-many-arguments-threshold = 8
+type-complexity-threshold = 300
+too-large-for-stack = 256
+
+# Allow common test ergonomics.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+
+# Avoid false positives on common UI/domain identifiers.
+doc-valid-idents = [
+    "GPUI",
+    "macOS",
+    "Wayland",
+    "X11",
+    "DirectX",
+    "OpenGL",
+    "Vulkan",
+    "WebGPU",
+    "RGB",
+    "RGBA",
+    "sRGB",
+    "HiDPI",
+    "UTF8",
+    "PDF",
+    "Mermaid",
+    "MindVault",
+]
+
+# Project-specific footguns (enforced when `clippy::disallowed_methods` is denied/warned).
+disallowed-methods = [
+    { path = "std::env::set_current_dir", reason = "Avoid global process state; pass explicit paths instead." },
+]

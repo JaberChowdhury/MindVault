@@ -79,7 +79,10 @@ impl Theme {
             vibrancy_tone: color::grey(8),
             window_blur: Self::WINDOW_BLUR,
             vibrancy: crate::behind_window_blending(),
-            glass: crate::LENSED,
+            // Enable the glass/material surface treatment for glass themes even
+            // on platforms without native lens materials (Linux falls back to
+            // the renderer's flat glass spec).
+            glass: true,
             selection_material: crate::SelectionMaterial::Glass,
             // SwiftUI's frost, measured 2026-08-31: `tint / (1 - gain)` implies
             // one tone across all five thicknesses (49.8 down to 45.3), and the
@@ -245,7 +248,10 @@ impl Theme {
             vibrancy_tone: color::grey(235),
             window_blur: Self::WINDOW_BLUR,
             vibrancy: crate::behind_window_blending(),
-            glass: crate::LENSED,
+            // Enable the glass/material surface treatment for glass themes even
+            // on platforms without native lens materials (Linux falls back to
+            // the renderer's flat glass spec).
+            glass: true,
             selection_material: crate::SelectionMaterial::Glass,
             // Measured 2026-08-30, macOS 26.3 LIGHT, same instruments. The
             // material is not a tone-flip of dark: `regular` keeps its opacity

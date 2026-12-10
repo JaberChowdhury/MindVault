@@ -5,6 +5,7 @@ use theme::{AppExt as _, Appearance, Theme};
 use ui::icons::glyph;
 use ui::scroll::{self, Axes};
 use ui::stack;
+use ui::widgets::Controls;
 
 use crate::app::NotesApp;
 use crate::shell;
@@ -64,6 +65,9 @@ pub struct SettingsState {
     pub tab: SettingsTab,
     pub query: String,
     pub glass_opacity: u8,
+    pub git_integration_enabled: bool,
+    pub diff_view_mode: String,
+    pub diff_show_commits: bool,
 }
 
 impl Default for SettingsState {
@@ -73,6 +77,9 @@ impl Default for SettingsState {
             tab: SettingsTab::Appearance,
             query: String::new(),
             glass_opacity: 65,
+            git_integration_enabled: true,
+            diff_view_mode: "split".to_string(),
+            diff_show_commits: true,
         }
     }
 }
@@ -242,7 +249,7 @@ fn content_header(theme: &Theme, tab: SettingsTab, painter: motion::Painter, cx:
 fn content_body(app: &NotesApp, theme: &Theme, tab: SettingsTab, cx: &mut Context<NotesApp>) -> AnyElement {
     let body = match tab {
         SettingsTab::Appearance => appearance_tab(app, theme, cx),
-        SettingsTab::General => general_tab(theme),
+        SettingsTab::General => general_tab(app, theme, cx),
         SettingsTab::Editor => editor_tab(theme),
         SettingsTab::Hotkeys => placeholder_tab(theme, "Keyboard shortcut customization will be added here."),
         SettingsTab::About => about_tab(theme),
@@ -420,12 +427,39 @@ fn mode_button(theme: &Theme, label: &str, active: bool, appearance: Appearance,
         .into_any_element()
 }
 
-fn general_tab(theme: &Theme) -> AnyElement {
+fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let git_enabled = app.settings().git_integration_enabled;
     stack::column()
         .gap(px(6.0))
         .child(group_title(theme, "Vault"))
         .child(info_row(theme, "Vault name", "The name of this vault.", "Bezel vault"))
+        .child(group_title(theme, "Git integration"))
+        .child(setting_row(
+            theme,
+            "Enable Git integration",
+            "Show git status colors in the explorer and enable version history.",
+            toggle_switch(
+                theme,
+                git_enabled,
+                "git-integration-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_git_integration(cx)),
+            ),
+        ))
         .child(info_row(theme, "Files & links", "Basic note behavior will appear here.", "Default"))
+        .into_any_element()
+}
+
+fn toggle_switch(
+    theme: &Theme,
+    enabled: bool,
+    id: impl Into<gpui::ElementId>,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    gpui::div()
+        .id(id.into())
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(theme.toggle(enabled))
         .into_any_element()
 }
 

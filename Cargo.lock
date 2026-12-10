@@ -2626,6 +2626,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "diff-view"
+version = "0.1.0"
+dependencies = [
+ "bezel-gpui",
+ "bezel-theme",
+ "bezel-ui",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4486,6 +4495,7 @@ dependencies = [
  "bezel-syntax",
  "bezel-theme",
  "bezel-ui",
+ "diff-view",
  "font-kit",
  "image",
  "markdown2pdf",

@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use editor::{Document, DocumentEvent, Editor, Mode};
 use gpui::{
     AnyElement, App, AppContext as _, Context, DragMoveEvent, Entity, FocusHandle, Focusable,
-    KeyBinding, PathPromptOptions, Point, Render, ScrollHandle, SharedString, Window, actions,
-    prelude::*, px,
+    KeyBinding, PathPromptOptions, Point, Render, ScrollHandle, SharedString,
+    Window, actions, prelude::*, px,
 };
 use markdown::{Cursor, Part, Selection};
 use motion::Painter;
@@ -169,6 +169,31 @@ pub struct NotesApp {
     tabs_menu: ContextMenu<Self, ()>,
     file_list_scroll: gpui::UniformListScrollHandle,
     readable_line_length: bool,
+    git_status: crate::git::GitStatusMap,
+    version_history: Option<VersionHistoryState>,
+    history_tab_active: bool,
+}
+
+use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
+
+#[derive(Clone, Debug)]
+struct VersionHistoryState {
+    _note: usize,
+    title: String,
+    path: std::path::PathBuf,
+    commits: Vec<crate::git::FileCommit>,
+    selected: Option<usize>,
+    diff: String,
+    rows: Vec<DiffRow>,
+    display: Vec<DiffDisplayRow>,
+    mode: DiffViewMode,
+    loading: bool,
+    show_commits: bool,
+    scanned_commits: usize,
+    total_commits: Option<usize>,
+    progress_label: String,
+    additions: usize,
+    deletions: usize,
 }
 
 impl NotesApp {
@@ -227,6 +252,9 @@ impl NotesApp {
             tabs_menu: ContextMenu::default(),
             file_list_scroll: gpui::UniformListScrollHandle::default(),
             readable_line_length: false,
+            git_status: crate::git::GitStatusMap::default(),
+            version_history: None,
+            history_tab_active: false,
         };
         let handle = cx.entity().downgrade();
         markdown::fence::mermaid::set_viewer(cx, move |code, _, cx| {
@@ -257,6 +285,8 @@ impl NotesApp {
             });
         if let Some(path) = vault_path {
             this.load_vault_from_path_with_restore(path, true, cx);
+        } else {
+            this.restore_persisted_state(&state, cx);
         }
         this
     }
@@ -363,6 +393,261 @@ impl NotesApp {
             self.mermaid_viewer_drag = None;
             cx.notify();
         }
+    }
+
+    fn render_commit_list(&self, theme: &Theme, state: &VersionHistoryState, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = stack::column().gap(px(2.0)).p(px(8.0));
+        list = list.child(
+            gpui::div()
+                .px(px(8.0))
+                .py(px(6.0))
+                .text_size(px(11.0))
+                .text_color(if state.loading { theme.accent } else { theme.text_muted })
+                .child(state.progress_label.clone()),
+        );
+
+        for (i, commit) in state.commits.iter().enumerate() {
+            let selected = state.selected == Some(i);
+            let row = gpui::div()
+                .id(("vh-commit", i))
+                .rounded(px(8.0))
+                .px(px(10.0))
+                .py(px(8.0))
+                .cursor_pointer()
+                .border_1()
+                .border_color(if selected { theme.border } else { gpui::transparent_black() })
+                .when(selected, |d| d.bg(theme.card_selected_bg()))
+                .when(!selected, |d| d.hover(|s| s.bg(theme.element_hover)))
+                .on_click(cx.listener(move |this, _, _, cx| this.select_version_history_commit(i, cx)))
+                .child(
+                    stack::column()
+                        .gap(px(3.0))
+                        .child(
+                            gpui::div()
+                                .text_color(theme.text)
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(commit.summary.clone()),
+                        )
+                        .child(
+                            gpui::div()
+                                .flex()
+                                .gap(px(8.0))
+                                .text_color(theme.text_muted)
+                                .text_size(px(11.0))
+                                .child(commit.short_hash.clone())
+                                .child("•")
+                                .child(commit.author.clone())
+                                .child("•")
+                                .child(commit.date.clone()),
+                        ),
+                );
+            list = list.child(row);
+        }
+
+        scroll::pane("vh-commits", Axes::Vertical)
+            .flex_1()
+            .min_h_0()
+            .child(list)
+            .into_any_element()
+    }
+
+    fn render_version_history(&self, theme: &Theme, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(state) = &self.version_history else {
+            return gpui::div().into_any_element();
+        };
+
+        let mode = state.mode;
+        let show_commits = state.show_commits;
+        let additions = state.additions;
+        let deletions = state.deletions;
+        let title = state.title.clone();
+        let path = state.path.display().to_string();
+        let selected_commit = state.selected.and_then(|i| state.commits.get(i));
+
+        let mode_btn = |label: &'static str, m: DiffViewMode, theme: &Theme| {
+            let active = mode == m;
+            gpui::div()
+                .id(SharedString::from(format!("vh-mode-{label}")))
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .text_size(px(11.0))
+                .cursor_pointer()
+                .bg(if active { theme.accent } else { theme.surface_raised })
+                .text_color(if active { theme.on_accent } else { theme.text_muted })
+                .hover(|s| s.bg(if active { theme.accent } else { theme.element_hover }))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_version_history_mode(m, cx)))
+                .child(label)
+        };
+
+        let commits_toggle = {
+            let active = show_commits;
+            gpui::div()
+                .id("vh-toggle-commits")
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .text_size(px(11.0))
+                .cursor_pointer()
+                .bg(if active { theme.surface_raised } else { theme.element_hover })
+                .text_color(theme.text_muted)
+                .hover(|s| s.bg(theme.element_hover))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_version_history_commits(cx)))
+                .child(if show_commits { "Hide commits" } else { "Show commits" })
+        };
+
+        let header = gpui::div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .px(px(14.0))
+            .py(px(10.0))
+            .border_b_1()
+            .border_color(theme.border_faint)
+            .bg(theme.content_bg())
+            .child(
+                shell::icon(theme, self.painter, "vh-back", glyph::ChevronLeft, false)
+                    .id("vh-back")
+                    .tooltip(|window, cx| Tooltip::text("Back to note", window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_version_history(cx))),
+            )
+            .child(
+                stack::column()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.0))
+                    .child(
+                        stack::row()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                gpui::div()
+                                    .text_color(theme.text)
+                                    .text_size(px(14.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .child(format!("Version history — {title}")),
+                            )
+                            .child(
+                                gpui::div()
+                                    .text_size(px(12.0))
+                                    .text_color(theme.success)
+                                    .child(format!("+{additions}")),
+                            )
+                            .child(
+                                gpui::div()
+                                    .text_size(px(12.0))
+                                    .text_color(theme.danger)
+                                    .child(format!("-{deletions}")),
+                            ),
+                    )
+                    .child(
+                        gpui::div()
+                            .text_size(px(11.0))
+                            .text_color(theme.text_muted)
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(if let Some(commit) = selected_commit {
+                                format!("{}  •  {}  •  {}", path, commit.short_hash, commit.summary)
+                            } else {
+                                path
+                            }),
+                    ),
+            )
+            .child(commits_toggle)
+            .child(
+                gpui::div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(mode_btn("Split", DiffViewMode::Split, theme))
+                    .child(mode_btn("Unified", DiffViewMode::Unified, theme)),
+            );
+
+        let diff_content = diff_view::render_rows(theme, &state.display);
+        let diff_pane = gpui::div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .child(
+                stack::column()
+                    .size_full()
+                    .child(
+                        gpui::div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(px(14.0))
+                            .py(px(8.0))
+                            .border_b_1()
+                            .border_color(theme.border_faint)
+                            .bg(theme.sidebar_bg())
+                            .child(
+                                gpui::div()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_muted)
+                                    .child(match mode {
+                                        DiffViewMode::Split => "Split diff",
+                                        DiffViewMode::Unified => "Unified diff",
+                                    }),
+                            )
+                            .child(
+                                gpui::div()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_faint)
+                                    .child(format!("{} rows", state.display.len())),
+                            ),
+                    )
+                    .child(
+                        scroll::pane("vh-diff-scroll", Axes::Both)
+                            .flex_1()
+                            .min_h_0()
+                            .child(gpui::div().min_w_full().child(diff_content)),
+                    ),
+            );
+
+        let mut body = gpui::div()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden();
+
+        if show_commits {
+            body = body
+                .child(
+                    gpui::div()
+                        .w(px(340.0))
+                        .min_w(px(240.0))
+                        .max_w(px(420.0))
+                        .h_full()
+                        .min_h_0()
+                        .border_r_1()
+                        .border_color(theme.border_faint)
+                        .overflow_hidden()
+                        .child(self.render_commit_list(theme, state, cx)),
+                );
+        }
+        body = body.child(diff_pane);
+
+        // Full-panel view (like a note/editor panel), not a modal overlay.
+        gpui::div()
+            .id("version-history-panel")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .min_h_0()
+            .overflow_hidden()
+            .bg(theme.content_bg())
+            .child(header)
+            .child(body)
+            .into_any_element()
     }
 
     fn render_mermaid_viewer(
@@ -664,19 +949,21 @@ impl NotesApp {
     }
 
     fn show(&mut self, note: usize, cx: &mut Context<Self>) {
+        self.history_tab_active = false;
         self.ensure_open(note, cx);
         self.tabs.open(note);
         self.visit(note);
         self.pending_focus = Some(note);
-        self.persist_state();
+        self.persist_state(cx);
         cx.notify();
     }
 
     fn activate(&mut self, note: usize, cx: &mut Context<Self>) {
+        self.history_tab_active = false;
         self.ensure_open(note, cx);
         self.tabs.open(note);
         self.pending_focus = Some(note);
-        self.persist_state();
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -738,7 +1025,7 @@ impl NotesApp {
         if !self.expanded.remove(&folder) {
             self.expanded.insert(folder);
         }
-        self.persist_state();
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -793,12 +1080,13 @@ impl NotesApp {
         }
         if restore {
             let state = load_state();
-            self.restore_persisted_state(&state);
+            self.restore_persisted_state(&state, cx);
             if let Some(active) = self.tabs.active().copied() {
                 self.ensure_open(active, cx);
             }
         }
-        self.persist_state();
+        self.refresh_git_status();
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -806,7 +1094,7 @@ impl NotesApp {
         cx.reveal_path(path);
     }
 
-    fn persist_state(&self) {
+    fn persist_state(&self, cx: &App) {
         let expanded = self
             .folders
             .iter()
@@ -827,13 +1115,55 @@ impl NotesApp {
             .copied()
             .and_then(|i| self.notes.get(i))
             .and_then(|n| n.path.as_ref().map(|p| p.to_string_lossy().to_string()));
+        let open_tabs = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|i| self.notes.get(*i))
+            .filter_map(|n| n.path.as_ref().map(|p| p.to_string_lossy().to_string()))
+            .collect::<Vec<_>>();
+        let pdf = PersistedPdfState {
+            theme: Some(self.pdf_export.theme.to_string()),
+            page_size: Some(self.pdf_export.page_size.label().to_string()),
+            orientation: Some(self.pdf_export.orientation.label().to_string()),
+            align: Some(self.pdf_export.align.label().to_string()),
+            toc: self.pdf_export.toc,
+            body_font: Some(self.pdf_export.body_font.clone()),
+            code_font: Some(self.pdf_export.code_font.clone()),
+            font_size: Some(self.pdf_export.font_size.read(cx).content().to_string()),
+            line_height: Some(self.pdf_export.line_height.read(cx).content().to_string()),
+            margin_top: Some(self.pdf_export.margin_top.read(cx).content().to_string()),
+            margin_right: Some(self.pdf_export.margin_right.read(cx).content().to_string()),
+            margin_bottom: Some(self.pdf_export.margin_bottom.read(cx).content().to_string()),
+            margin_left: Some(self.pdf_export.margin_left.read(cx).content().to_string()),
+        };
         save_state_file(&PersistedState {
             vault_path: self.vault_path.as_ref().map(|p| p.to_string_lossy().to_string()),
             expanded,
             bookmarked,
             active_note,
+            open_tabs,
             readable_line_length: self.readable_line_length,
             glass_opacity: self.settings.glass_opacity,
+            theme_name: Some(self.theme_name.to_string()),
+            left_open: self.left_open,
+            left_width: self.left_width,
+            left_view: Some(match self.left_view {
+                LeftView::Files => "files".into(),
+                LeftView::Search => "search".into(),
+                LeftView::Bookmarks => "bookmarks".into(),
+            }),
+            right_open: self.right_open,
+            right_width: self.right_width,
+            right_tab: Some(match self.right_tab {
+                RightTab::Outline => "outline".into(),
+                RightTab::Backlinks => "backlinks".into(),
+            }),
+            sort_alpha: self.sort_alpha,
+            git_integration_enabled: self.settings.git_integration_enabled,
+            diff_view_mode: self.settings.diff_view_mode.clone(),
+            diff_show_commits: self.settings.diff_show_commits,
+            pdf,
         });
     }
 
@@ -923,7 +1253,7 @@ impl NotesApp {
         match index {
             0 => {
                 self.readable_line_length = !self.readable_line_length;
-                self.persist_state();
+                self.persist_state(cx);
                 cx.notify();
             }
             2 => { self.right_open = true; self.right_tab = RightTab::Backlinks; cx.notify(); }
@@ -938,7 +1268,7 @@ impl NotesApp {
             16 => { self.open_pdf_export(cx); }
             18 => { self.focus_search(window, cx); }
             21 => { if let Some(note) = self.active_note() { self.copy_note_path(note, cx); } }
-            22 => { if let Some(note) = self.active_note() { self.open_note_version_history(note, cx); } }
+            22 => { if let Some(note) = self.active_note() { self.open_version_history_for_note(note, cx); } }
             24 => { if let Some(note) = self.active_note() { self.open_note_in_default_app(note, cx); } }
             25 => { if let Some(note) = self.active_note() { self.reveal_note_in_system_explorer(note, cx); } }
             26 => {
@@ -973,9 +1303,69 @@ impl NotesApp {
         }
     }
 
-    fn restore_persisted_state(&mut self, state: &PersistedState) {
+    fn restore_persisted_state(&mut self, state: &PersistedState, cx: &mut Context<Self>) {
         self.readable_line_length = state.readable_line_length;
         self.settings.glass_opacity = state.glass_opacity.clamp(0, 100);
+        self.settings.git_integration_enabled = state.git_integration_enabled;
+        self.settings.diff_view_mode = state.diff_view_mode.clone();
+        self.settings.diff_show_commits = state.diff_show_commits;
+        self.left_open = state.left_open;
+        self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.right_open = state.right_open;
+        self.right_width = state.right_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.sort_alpha = state.sort_alpha;
+        self.left_view = match state.left_view.as_deref() {
+            Some("search") => LeftView::Search,
+            Some("bookmarks") => LeftView::Bookmarks,
+            _ => LeftView::Files,
+        };
+        self.right_tab = match state.right_tab.as_deref() {
+            Some("backlinks") => RightTab::Backlinks,
+            _ => RightTab::Outline,
+        };
+
+        if let Some(name) = state.theme_name.as_deref() {
+            self.install_theme(name, cx);
+        }
+
+        // PDF export settings
+        if let Some(v) = state.pdf.theme.as_deref() {
+            self.pdf_export.theme = match v {
+                "default" => "default",
+                "github" => "github",
+                "academic" => "academic",
+                "minimal" => "minimal",
+                "compact" => "compact",
+                "modern" => "modern",
+                _ => self.pdf_export.theme,
+            };
+        }
+        if let Some(v) = state.pdf.page_size.as_deref() {
+            if let Some(ps) = crate::pdf_export::PageSize::ALL.into_iter().find(|p| p.label() == v) {
+                self.pdf_export.page_size = ps;
+            }
+        }
+        if let Some(v) = state.pdf.orientation.as_deref() {
+            if let Some(o) = crate::pdf_export::Orientation::ALL.into_iter().find(|p| p.label() == v) {
+                self.pdf_export.orientation = o;
+            }
+        }
+        if let Some(v) = state.pdf.align.as_deref() {
+            if let Some(a) = crate::pdf_export::Align::ALL.into_iter().find(|p| p.label() == v) {
+                self.pdf_export.align = a;
+            }
+        }
+        self.pdf_export.toc = state.pdf.toc;
+        if let Some(v) = &state.pdf.body_font { if !v.trim().is_empty() { self.pdf_export.body_font = v.clone(); } }
+        if let Some(v) = &state.pdf.code_font { if !v.trim().is_empty() { self.pdf_export.code_font = v.clone(); } }
+        let pdf = &mut self.pdf_export;
+        if let Some(v) = &state.pdf.font_size { pdf.font_size.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &state.pdf.line_height { pdf.line_height.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &state.pdf.margin_top { pdf.margin_top.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &state.pdf.margin_right { pdf.margin_right.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &state.pdf.margin_bottom { pdf.margin_bottom.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &state.pdf.margin_left { pdf.margin_left.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+
         let same_vault = state.vault_path.as_ref().map(|s| s.as_str())
             == self.vault_path.as_ref().and_then(|p| p.to_str());
 
@@ -1000,26 +1390,48 @@ impl NotesApp {
                 }
             }
 
+            // Restore open tabs in order.
+            if !state.open_tabs.is_empty() {
+                self.tabs = Strip::new();
+                self.open.clear();
+                self.dirty.clear();
+                self.history.clear();
+                self.history_at = 0;
+                for tab_path in &state.open_tabs {
+                    if let Some((i, _)) = self.notes.iter().enumerate().find(|(_, n)| {
+                        n.path.as_ref().map(|p| p.to_string_lossy() == tab_path.as_str()).unwrap_or(false)
+                    }) {
+                        self.ensure_open(i, cx);
+                        self.tabs.open(i);
+                    }
+                }
+            }
+
             if let Some(active) = state.active_note.as_ref() {
                 if let Some((i, _)) = self.notes.iter().enumerate().find(|(_, n)| {
                     n.path.as_ref().map(|p| p.to_string_lossy() == active.as_str()).unwrap_or(false)
                 }) {
-                    self.tabs = Strip::new();
                     self.tabs.open(i);
+                    self.ensure_open(i, cx);
                     self.history.clear();
                     self.history.push(i);
                     self.history_at = 0;
                     self.pending_focus = Some(i);
                 }
+            } else if let Some(active) = self.tabs.active().copied() {
+                self.ensure_open(active, cx);
+                self.pending_focus = Some(active);
             }
         }
+
+        self.refresh_git_status();
     }
 
     fn toggle_bookmark(&mut self, note: usize, cx: &mut Context<Self>) {
         if !self.bookmarked.remove(&note) {
             self.bookmarked.insert(note);
         }
-        self.persist_state();
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -1098,7 +1510,7 @@ impl NotesApp {
                     9 => self.merge_note_with_picker(note, window, cx),
                     10 => self.publish_note(note, cx),
                     12 => self.copy_note_path(note, cx),
-                    13 => self.open_note_version_history(note, cx),
+                    13 => self.open_version_history_for_note(note, cx),
                     15 => self.open_note_in_default_app(note, cx),
                     16 => self.reveal_note_in_system_explorer(note, cx),
                     18 => self.prompt_rename_note(note, window, cx),
@@ -1162,7 +1574,7 @@ impl NotesApp {
         }
         self.visit(note);
         self.pending_focus = Some(note);
-        self.persist_state();
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -1244,47 +1656,8 @@ impl NotesApp {
             self.dirty.remove(&note);
         }
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.notes[note].source.clone()));
-        self.persist_state();
+        self.persist_state(cx);
         cx.notify();
-    }
-
-    fn open_note_version_history(&mut self, note: usize, cx: &mut Context<Self>) {
-        let title = self.note_title(note);
-        let path = self.note_path(note);
-        let body = if let Some(path) = path.as_ref() {
-            let output = std::process::Command::new("git")
-                .args(["log", "--follow", "--date=short", "--pretty=format:%h %ad %an%n%s%n"])
-                .arg("--")
-                .arg(path)
-                .current_dir(path.parent().unwrap_or_else(|| Path::new(".")))
-                .output();
-            match output {
-                Ok(out) if out.status.success() => {
-                    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                    if text.is_empty() {
-                        format!("# Version history — {title}\n\nNo git history found for this file.\n")
-                    } else {
-                        format!("# Version history — {title}\n\n```text\n{text}\n```\n")
-                    }
-                }
-                Ok(out) => {
-                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    format!("# Version history — {title}\n\nCould not read git history.\n\n```text\n{err}\n```\n")
-                }
-                Err(err) => format!("# Version history — {title}\n\nCould not run git.\n\n```text\n{err}\n```\n"),
-            }
-        } else {
-            format!("# Version history — {title}\n\nThis note has no file path yet, so there is no file history.\n")
-        };
-
-        let id = self.notes.len();
-        self.notes.push(Note {
-            title: format!("History: {title}"),
-            source: body,
-            folder: None,
-            path: None,
-        });
-        self.show(id, cx);
     }
 
     fn unique_note_path(&self, dir: &Path, stem: &str) -> PathBuf {
@@ -1376,7 +1749,8 @@ impl NotesApp {
             .to_string();
         // Re-map folder if destination is inside a known vault folder.
         self.notes[note].folder = self.folder_for_path(&new_path);
-        self.persist_state();
+        self.refresh_git_status();
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -1434,7 +1808,7 @@ impl NotesApp {
                 }
                 // Keep source note; user asked for merge action, not delete.
                 let _ = title;
-                this.persist_state();
+                this.persist_state(cx);
                 cx.notify();
             })
             .ok();
@@ -1484,7 +1858,8 @@ impl NotesApp {
             .unwrap_or(&self.notes[note].title)
             .to_string();
         self.notes[note].folder = self.folder_for_path(&new_path);
-        self.persist_state();
+        self.refresh_git_status();
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -1579,7 +1954,256 @@ impl NotesApp {
         if let Some(active) = self.tabs.active().copied() {
             self.pending_focus = Some(active);
         }
-        self.persist_state();
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_git_integration(&mut self, cx: &mut Context<Self>) {
+        self.settings.git_integration_enabled = !self.settings.git_integration_enabled;
+        self.refresh_git_status();
+        cx.notify();
+    }
+
+    fn refresh_git_status(&mut self) {
+        if !self.settings.git_integration_enabled {
+            self.git_status = crate::git::GitStatusMap::default();
+            return;
+        }
+        let Some(vault) = self.vault_path.clone() else {
+            self.git_status = crate::git::GitStatusMap::default();
+            return;
+        };
+        self.git_status = crate::git::load_status(&vault);
+    }
+
+    fn git_status_for_note(&self, note: usize) -> Option<crate::git::GitFileStatus> {
+        if !self.settings.git_integration_enabled {
+            return None;
+        }
+        let path = self.notes.get(note)?.path.as_ref()?;
+        self.git_status.status_for_path(path)
+    }
+
+    fn git_status_for_folder(&self, folder: usize) -> Option<crate::git::GitFileStatus> {
+        if !self.settings.git_integration_enabled {
+            return None;
+        }
+        let path = self.folders.get(folder)?.path.as_ref()?;
+        self.git_status.status_for_folder(path)
+    }
+
+    fn git_status_color(&self, theme: &Theme, status: crate::git::GitFileStatus) -> gpui::Hsla {
+        match status {
+            crate::git::GitFileStatus::Modified => theme.warning,
+            crate::git::GitFileStatus::Added | crate::git::GitFileStatus::Untracked => theme.success,
+            crate::git::GitFileStatus::Deleted | crate::git::GitFileStatus::Conflict => theme.danger,
+            crate::git::GitFileStatus::Renamed => theme.accent,
+            crate::git::GitFileStatus::Ignored => theme.text_faint,
+        }
+    }
+
+    fn git_status_label(status: crate::git::GitFileStatus) -> &'static str {
+        status.label()
+    }
+
+    /// Parse `git show`'s unified diff into displayable rows, counting the
+    /// additions/deletions the header reports.
+    /// Rebuild the painted diff rows for the current mode.
+    fn refresh_diff_display(&mut self) {
+        let Some(state) = self.version_history.as_mut() else {
+            return;
+        };
+        state.display = diff_view::display_rows(&state.rows, state.mode);
+    }
+
+    fn open_version_history_for_note(&mut self, note: usize, cx: &mut Context<Self>) {
+        let Some(path) = self.note_path(note) else {
+            return;
+        };
+        let title = self.note_title(note);
+        self.version_history = Some(VersionHistoryState {
+            _note: note,
+            title,
+            path: path.clone(),
+            commits: Vec::new(),
+            selected: None,
+            diff: String::new(),
+            rows: Vec::new(),
+            display: vec![DiffDisplayRow::Notice {
+                text: "Scanning git history…".to_string(),
+                tone: DiffNoticeTone::Loading,
+            }],
+            mode: if self.settings.diff_view_mode == "unified" { DiffViewMode::Unified } else { DiffViewMode::Split },
+            loading: true,
+            show_commits: self.settings.diff_show_commits,
+            scanned_commits: 0,
+            total_commits: None,
+            progress_label: "Scanning git history…".to_string(),
+            additions: 0,
+            deletions: 0,
+        });
+        self.history_tab_active = true;
+        self.refresh_diff_display();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let path_bg = path.clone();
+            // Phase 1: count total commits for this file (quick indicator baseline).
+            let total = cx
+                .background_spawn({
+                    let path_bg = path_bg.clone();
+                    async move { crate::git::file_history_count(&path_bg) }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let Some(state) = this.version_history.as_mut() else { return; };
+                if state.path != path {
+                    return;
+                }
+                state.total_commits = total;
+                state.progress_label = match total {
+                    Some(t) => format!("Scanning git history… 0/{t} commits"),
+                    None => "Scanning git history…".to_string(),
+                };
+                if state.rows.is_empty() {
+                    state.display = vec![DiffDisplayRow::Notice {
+                        text: state.progress_label.clone(),
+                        tone: DiffNoticeTone::Loading,
+                    }];
+                    this.refresh_diff_display();
+                }
+                cx.notify();
+            })
+            .ok();
+
+            // Phase 2: load commits (bounded) + first diff.
+            let path_bg2 = path.clone();
+            let result = this
+                .update(cx, |_this, cx| {
+                    cx.background_spawn(async move {
+                        let commits = crate::git::file_history(&path_bg2, 200);
+                        let diff = commits
+                            .first()
+                            .and_then(|c| crate::git::show_commit_diff(&path_bg2, &c.hash))
+                            .unwrap_or_else(|| "No diff available for this file.".to_string());
+                        let parsed = diff_view::parse_unified_diff(&diff);
+                        (commits, diff, parsed)
+                    })
+                })
+                .unwrap();
+
+            let (commits, diff, (rows, additions, deletions)) = result.await;
+
+            this.update(cx, |this, cx| {
+                {
+                    let Some(state) = this.version_history.as_mut() else { return; };
+                    if state.path != path {
+                        return;
+                    }
+                    let scanned = commits.len();
+                    state.scanned_commits = scanned;
+                    state.total_commits = state.total_commits.or(Some(scanned));
+                    state.progress_label = match state.total_commits {
+                        Some(total) => format!("Scanned {scanned}/{total} commits"),
+                        None => format!("Scanned {scanned} commits"),
+                    };
+                    state.selected = if commits.is_empty() { None } else { Some(0) };
+                    state.commits = commits;
+                    state.diff = diff;
+                    state.rows = rows;
+                    state.additions = additions;
+                    state.deletions = deletions;
+                    state.loading = false;
+                }
+                this.refresh_diff_display();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn close_version_history(&mut self, cx: &mut Context<Self>) {
+        self.version_history = None;
+        self.history_tab_active = false;
+        self.pending_focus = self.tabs.active().copied();
+        cx.notify();
+    }
+
+    fn select_version_history_commit(&mut self, index: usize, cx: &mut Context<Self>) {
+        let (path, hash) = {
+            let Some(state) = self.version_history.as_mut() else { return; };
+            let Some(commit) = state.commits.get(index) else { return; };
+            state.selected = Some(index);
+            state.loading = true;
+            state.diff.clear();
+            state.rows.clear();
+            state.additions = 0;
+            state.deletions = 0;
+            state.display = vec![DiffDisplayRow::Notice {
+                text: "Loading diff…".to_string(),
+                tone: DiffNoticeTone::Loading,
+            }];
+            (state.path.clone(), commit.hash.clone())
+        };
+        self.refresh_diff_display();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let path_bg = path.clone();
+            let hash_bg = hash.clone();
+            let result = cx
+                .background_spawn(async move {
+                    let diff = crate::git::show_commit_diff(&path_bg, &hash_bg)
+                        .unwrap_or_else(|| "Could not load this diff from git.".to_string());
+                    let parsed = diff_view::parse_unified_diff(&diff);
+                    (diff, parsed)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                {
+                    let Some(state) = this.version_history.as_mut() else { return; };
+                    if state.path != path || state.selected != Some(index) {
+                        return;
+                    }
+                    state.diff = result.0;
+                    state.rows = result.1.0;
+                    state.additions = result.1.1;
+                    state.deletions = result.1.2;
+                    state.loading = false;
+                }
+                this.refresh_diff_display();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn toggle_version_history_mode(&mut self, mode: DiffViewMode, cx: &mut Context<Self>) {
+        let changed = {
+            let Some(state) = self.version_history.as_mut() else { return; };
+            if state.mode == mode {
+                false
+            } else {
+                state.mode = mode;
+                true
+            }
+        };
+        if changed {
+            self.settings.diff_view_mode = match mode { DiffViewMode::Unified => "unified".into(), DiffViewMode::Split => "split".into() };
+            self.persist_state(cx);
+            self.refresh_diff_display();
+            cx.notify();
+        }
+    }
+
+    fn toggle_version_history_commits(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.version_history.as_mut() {
+            state.show_commits = !state.show_commits;
+            self.settings.diff_show_commits = state.show_commits;
+        }
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -1821,6 +2445,7 @@ impl NotesApp {
                 let _ = std::fs::write(path, &self.notes[note].source);
             }
             self.dirty.remove(&note);
+            self.refresh_git_status();
             cx.notify();
         }
     }
@@ -1949,7 +2574,7 @@ impl NotesApp {
 
     // ---- paint -----------------------------------------------------------
 
-    fn install_theme(&mut self, name: &'static str, cx: &mut Context<Self>) -> bool {
+    fn install_theme(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
         let Some(def) = crate::themes::all().iter().find(|d| d.name == name).copied() else {
             return false;
         };
@@ -1963,12 +2588,12 @@ impl NotesApp {
             Appearance::Light => theme::appearance::AppearanceMode::Light,
         });
         self.theme_name = def.name;
-        self.persist_state();
+        self.persist_state(cx);
         cx.notify();
         true
     }
 
-    pub(crate) fn apply_theme(&mut self, name: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn apply_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.install_theme(name, cx) {
             let theme = Theme::of(cx);
             // Client-decorated windows must stay transparent so the frame's
@@ -2191,20 +2816,38 @@ impl NotesApp {
                 cx.notify();
             }));
 
+        let history_tab = self.version_history.as_ref().map(|state| {
+            let title = format!("History: {}", state.title);
+            let key = SharedString::from("version-history-tab");
+            let close = tabs::close(theme, key.clone(), Close::Always)
+                .on_click(cx.listener(|this, _, _, cx| this.close_version_history(cx)));
+            let label = Label::new(title).with_close(close);
+            let tab_state = if self.history_tab_active { tabs::State::Focused } else { tabs::State::Resting };
+            tabs::tab(theme, key, label, tab_state)
+                .h(px(39.0))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.history_tab_active = true;
+                    this.pending_focus = None;
+                    cx.notify();
+                }))
+        });
+
         let plus = shell::icon(theme, self.painter, "tab-new-note", glyph::Plus, false)
             .id("tab-new-note")
             .tooltip(|window, cx| Tooltip::text("New note", window, cx))
             .on_click(cx.listener(|this, _, _, cx| this.add_note(cx)));
 
-        stack::row()
+        let mut row = stack::row()
             .flex_none()
             .min_w_0()
             .h_full()
             .pt(px(7.0))
             .items_center()
-            .child(bar)
-            .child(plus)
-            .into_any_element()
+            .child(bar);
+        if let Some(tab) = history_tab {
+            row = row.child(tab);
+        }
+        row.child(plus).into_any_element()
     }
 
     fn ribbon(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -2497,6 +3140,25 @@ impl NotesApp {
                                     TreeKind::Folder(folder) => ExplorerMenu::Folder(folder),
                                     TreeKind::Note(note) => ExplorerMenu::Note(note),
                                 };
+                                let git_status = match entry.kind {
+                                    TreeKind::Note(note) => this.git_status_for_note(note),
+                                    TreeKind::Folder(folder) => this.git_status_for_folder(folder),
+                                };
+                                let git_color = git_status.map(|status| this.git_status_color(&theme, status));
+                                let label_color = if selected {
+                                    theme.text
+                                } else if let Some(color) = git_color {
+                                    color
+                                } else {
+                                    theme.text_muted
+                                };
+                                let icon_color = if selected {
+                                    theme.text
+                                } else if let Some(color) = git_color {
+                                    color
+                                } else {
+                                    theme.text_muted
+                                };
                                 let row = tree::tree_row(
                                     &theme,
                                     &entry.row,
@@ -2515,8 +3177,17 @@ impl NotesApp {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.tree_click(index, window, cx)
                                 }))
-                                .child(theme.icon(icon).size(px(14.0)).text_color(if selected { theme.text } else { theme.text_muted }))
-                                .child(shell::line(entry.label.clone()))
+                                .child(theme.icon(icon).size(px(14.0)).text_color(icon_color))
+                                .child(gpui::div().flex_1().min_w_0().overflow_hidden().text_ellipsis().text_color(label_color).child(entry.label.clone()))
+                                .when_some(git_status, |row, status| {
+                                    row.child(
+                                        gpui::div()
+                                            .text_size(px(10.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(git_color.unwrap_or(theme.text_faint))
+                                            .child(Self::git_status_label(status)),
+                                    )
+                                })
                                 .when(bookmarked, |row| {
                                     row.child(theme.icon(glyph::Bookmark).size(px(12.0)).text_color(theme.text_faint))
                                 })
@@ -2740,6 +3411,9 @@ impl NotesApp {
     }
 
     fn editor_area(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.history_tab_active && self.version_history.is_some() {
+            return self.render_version_history(theme, window, cx);
+        }
         shell::page(theme)
             .child(self.editor_nav(theme, window, cx))
             .child(match self.active_note().and_then(|note| self.open.get(&note)) {
@@ -3089,12 +3763,46 @@ fn read_vault(root: &Path) -> Option<(String, Vec<Folder>, Vec<Note>)> {
     Some((name, folders, notes))
 }
 
+fn should_skip_dir(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    matches!(
+        n.as_str(),
+        "node_modules"
+            | "target"
+            | "dist"
+            | "build"
+            | "out"
+            | ".git"
+            | ".next"
+            | ".nuxt"
+            | ".turbo"
+            | ".cache"
+            | ".cargo"
+            | ".gradle"
+            | ".idea"
+            | ".vscode"
+            | "vendor"
+            | "__pycache__"
+            | ".venv"
+            | "venv"
+            | "coverage"
+            | "tmp"
+            | ".pnpm-store"
+            | ".yarn"
+    )
+}
+
 fn load_dir(
     dir: &Path,
     parent: Option<usize>,
     folders: &mut Vec<Folder>,
     notes: &mut Vec<Note>,
 ) -> Option<()> {
+    const MAX_NOTES: usize = 20_000;
+    const MAX_FOLDERS: usize = 10_000;
+    if notes.len() >= MAX_NOTES || folders.len() >= MAX_FOLDERS {
+        return Some(());
+    }
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -3115,9 +3823,16 @@ fn load_dir(
         if file_name.starts_with('.') {
             continue;
         }
-        if entry.is_dir() {
+        let meta = std::fs::symlink_metadata(&entry).ok();
+        let is_symlink = meta.as_ref().map(|m| m.file_type().is_symlink()).unwrap_or(false);
+        let is_dir = meta.as_ref().map(|m| m.file_type().is_dir()).unwrap_or(false);
+        let is_file = meta.as_ref().map(|m| m.file_type().is_file()).unwrap_or(false);
+        if is_dir {
+            if is_symlink || should_skip_dir(file_name) {
+                continue;
+            }
             child_dirs.push(entry);
-        } else if entry.is_file() && entry.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("md")).unwrap_or(false) {
+        } else if is_file && entry.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("md")).unwrap_or(false) {
             md_files.push(entry);
         }
     }
@@ -3161,7 +3876,7 @@ fn read_note(path: &Path, folder: Option<usize>) -> Option<Note> {
     })
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
 struct PersistedState {
     vault_path: Option<String>,
     #[serde(default)]
@@ -3171,12 +3886,72 @@ struct PersistedState {
     #[serde(default)]
     active_note: Option<String>,
     #[serde(default)]
+    open_tabs: Vec<String>,
+    #[serde(default)]
     readable_line_length: bool,
     #[serde(default = "default_glass_opacity")]
     glass_opacity: u8,
+    #[serde(default)]
+    theme_name: Option<String>,
+    #[serde(default = "default_true")]
+    left_open: bool,
+    #[serde(default = "default_left_width")]
+    left_width: f32,
+    #[serde(default)]
+    left_view: Option<String>,
+    #[serde(default = "default_true")]
+    right_open: bool,
+    #[serde(default = "default_right_width")]
+    right_width: f32,
+    #[serde(default)]
+    right_tab: Option<String>,
+    #[serde(default)]
+    sort_alpha: bool,
+    #[serde(default = "default_true")]
+    git_integration_enabled: bool,
+    #[serde(default = "default_diff_view_mode")]
+    diff_view_mode: String,
+    #[serde(default = "default_true")]
+    diff_show_commits: bool,
+    #[serde(default)]
+    pdf: PersistedPdfState,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
+struct PersistedPdfState {
+    #[serde(default)]
+    theme: Option<String>,
+    #[serde(default)]
+    page_size: Option<String>,
+    #[serde(default)]
+    orientation: Option<String>,
+    #[serde(default)]
+    align: Option<String>,
+    #[serde(default)]
+    toc: bool,
+    #[serde(default)]
+    body_font: Option<String>,
+    #[serde(default)]
+    code_font: Option<String>,
+    #[serde(default)]
+    font_size: Option<String>,
+    #[serde(default)]
+    line_height: Option<String>,
+    #[serde(default)]
+    margin_top: Option<String>,
+    #[serde(default)]
+    margin_right: Option<String>,
+    #[serde(default)]
+    margin_bottom: Option<String>,
+    #[serde(default)]
+    margin_left: Option<String>,
 }
 
 fn default_glass_opacity() -> u8 { 65 }
+fn default_diff_view_mode() -> String { "split".to_string() }
+fn default_true() -> bool { true }
+fn default_left_width() -> f32 { 342.0 }
+fn default_right_width() -> f32 { 250.0 }
 
 fn state_file() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
