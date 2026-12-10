@@ -24,10 +24,6 @@ categories = ["gui"]
 rust-version = "1.90"
 
 [workspace.dependencies]
-futures = "0.3"
-windows-numerics = "0.3"
-anyhow = "1"
-url = "2"
 # The short names are taken on crates.io, so packages publish as `bezel-*`; the
 # key here and each crate's `[lib] name` are what the source imports.
 theme = { package = "bezel-theme", path = "crates/theme", version = "0.2.35" }
@@ -42,7 +38,6 @@ syntax = { package = "bezel-syntax", path = "crates/syntax", version = "0.2.35" 
 # crates-io
 libc = "0.2"
 web-time = "1"
-alacritty_terminal = "0.26"
 tree-sitter = "0.27"
 tree-sitter-highlight = "0.27"
 tree-sitter-language = "0.1"
@@ -58,6 +53,13 @@ tree-sitter-c = "0.24"
 tree-sitter-cpp = "0.23"
 tree-sitter-asm = "0.24.0"
 tree-sitter-mermaid = "0.3.6"
+tree-sitter-yaml = "0.7.2"
+tree-sitter-xml = "0.7.0"
+tree-sitter-java = "0.23.5"
+tree-sitter-c-sharp = "0.23.1"
+tree-sitter-lua = "0.2.0"
+tree-sitter-ruby = "0.23.1"
+tree-sitter-php = "0.24.2"
 tree-sitter-html = "0.23"
 tree-sitter-css = "0.25"
 # Lucide. `bezel-icons` names 84 of its 1834 statics; the linker drops the rest.
@@ -65,7 +67,10 @@ tree-sitter-css = "0.25"
 # document renders rather than merely looking like markup.
 usvg = "0.46"
 # gpui's rasterizer, at its version: a mermaid fence draws with it.
-resvg = { version = "0.46", default-features = false, features = ["text", "raster-images"] }
+resvg = { version = "0.46", default-features = false, features = [
+    "text",
+    "raster-images",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_repr = "0.1"
@@ -75,7 +80,6 @@ indexmap = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 memchr = "2"
 rustybuzz = "0.20"
-wasm-bindgen = "0.2"
 image = { version = "0.25", default-features = false }
 tracing = "0.1"
 
@@ -84,7 +88,6 @@ gpui = { package = "bezel-gpui", version = "0.3.34" }
 gpui_platform = { package = "bezel-gpui-platform", version = "0.3.34", features = [
     "font-kit",
 ] }
-gpui_web = { package = "bezel-gpui-web", version = "0.3.34" }
 # What `gpui::SharedString` re-exports, for a crate that builds without gpui.
 gpui_shared_string = { package = "bezel-gpui-shared-string", version = "0.3.34" }
 

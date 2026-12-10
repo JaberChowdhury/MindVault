@@ -614,9 +614,15 @@ impl<H: Host> FlowRenderer<'_, H> {
                 );
             }
 
+            // Author `fill`s can be light pastels meant for a light page; keep
+            // the label readable on them whatever the theme's text colour is.
+            let label_fill = match view.style.label_fill {
+                Some(ink) if !view.style.text.contains("fill:") => format!(" fill=\"{ink}\""),
+                _ => String::new(),
+            };
             let label_attrs = rewrite(
                 &mut label_attrs_buf,
-                format_args!(" class=\"{p}-label\"{}", view.style.text),
+                format_args!(" class=\"{p}-label\"{}{label_fill}", view.style.text),
             );
             let text = view.label.svg(Point::new(0.0, view.dy), label_attrs);
             let note = node

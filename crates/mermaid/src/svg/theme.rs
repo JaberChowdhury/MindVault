@@ -94,6 +94,9 @@ pub struct ResolvedStyle {
     pub line: String,
     pub text: String,
     pub stroke: Option<String>,
+    /// A dark ink that reads on the shape's own `fill`, when that fill is a
+    /// light colour set by the source. `None` keeps the theme's text colour.
+    pub label_fill: Option<&'static str>,
     pub bold: bool,
     pub italic: bool,
     pub font_size: Option<f64>,
@@ -186,6 +189,9 @@ pub fn resolve_style<S: AsRef<str>>(declarations: &[S]) -> ResolvedStyle {
         .as_deref()
         .filter(|size| RE_PX.test(size))
         .map(js::parse_float);
+    let label_fill = get(&shape, "fill")
+        .as_deref()
+        .and_then(text_on_fill);
     let attr = |css: &str| {
         if css.is_empty() {
             String::new()
@@ -198,6 +204,7 @@ pub fn resolve_style<S: AsRef<str>>(declarations: &[S]) -> ResolvedStyle {
         line: attr(&line_css),
         text: attr(&text_css),
         stroke: get(&shape, "stroke"),
+        label_fill,
         bold: matches!(weight.as_deref(), Some("bold" | "bolder"))
             || weight.as_deref().is_some_and(|w| js::number(w) >= 600.0),
         italic: get(&text, "font-style").as_deref() == Some("italic"),
@@ -292,6 +299,26 @@ fn read_color(text: &str) -> Option<Rgba> {
         8 => Some([channel(0)?, channel(2)?, channel(4)?, channel(6)?]),
         _ => None,
     }
+}
+
+/// The ink a label reads in over a shape filled `fill`, when `fill` is a
+/// light colour the source set: a theme's own text colour can be light too
+/// (a dark theme's white), which is illegible on a pastel fill. Hex colours
+/// are read; anything else keeps the theme's text colour.
+fn text_on_fill(fill: &str) -> Option<&'static str> {
+    let [r, g, b, _] = read_color(fill)?;
+    let linear = |channel: u8| {
+        let c = f64::from(channel) / 255.0;
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    // 0.5 is where white and black text have equal contrast; pastel author
+    // fills (the common case) sit far above it.
+    (luminance > 0.5).then_some("#101010")
 }
 
 /// CSS `color-mix(in srgb, a p%, b)`, alpha premultiplied.

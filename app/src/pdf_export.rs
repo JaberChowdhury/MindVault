@@ -1,12 +1,14 @@
 use std::path::PathBuf;
 
-use gpui::{AnyElement, Context, Entity, SharedString, Window, prelude::*, px};
+use gpui::{AnimationExt, AnyElement, Context, ElementId, Entity, SharedString, Window, prelude::*, px};
+use markdown::fence::mermaid::png as mermaid_png;
 use markdown2pdf::config::{load_config_strict_with_overrides, ConfigSource};
 use markdown2pdf::fonts::FontConfig;
-use theme::Theme;
+use theme::{Appearance, Theme};
 use ui::input::{FieldEvent, TextField};
 use ui::scroll;
 use ui::stack;
+use ui::widgets::{Controls as _, SliderDrag};
 
 use crate::app::NotesApp;
 
@@ -61,8 +63,33 @@ impl Align {
 
 const THEMES: &[&str] = &["default", "github", "academic", "minimal", "compact", "modern"];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfTab {
+    Style,
+    Document,
+    Layout,
+}
+
+impl PdfTab {
+    pub fn label(self) -> &'static str {
+        match self {
+            PdfTab::Style => "Style",
+            PdfTab::Document => "Document",
+            PdfTab::Layout => "Layout",
+        }
+    }
+    fn index(self) -> usize {
+        match self {
+            PdfTab::Style => 0,
+            PdfTab::Document => 1,
+            PdfTab::Layout => 2,
+        }
+    }
+}
+
 pub struct PdfExportState {
     pub open: bool,
+    pub tab: PdfTab,
     pub theme: &'static str,
     pub page_size: PageSize,
     pub orientation: Orientation,
@@ -73,6 +100,8 @@ pub struct PdfExportState {
     pub status: Option<String>,
     pub error: Option<String>,
     pub exporting: bool,
+    pub progress: u8,
+    pub progress_label: String,
     pub font_filter: String,
     pub picking_body_font: bool,
     pub picking_code_font: bool,
@@ -123,6 +152,7 @@ impl PdfExportState {
 
         Self {
             open: false,
+            tab: PdfTab::Style,
             theme: "default",
             page_size: PageSize::A4,
             orientation: Orientation::Portrait,
@@ -133,6 +163,8 @@ impl PdfExportState {
             status: None,
             error: None,
             exporting: false,
+            progress: 0,
+            progress_label: String::new(),
             font_filter: String::new(),
             picking_body_font: false,
             picking_code_font: false,
@@ -174,43 +206,587 @@ fn parse_f32(value: &str, default: f32) -> f32 {
     value.trim().parse::<f32>().unwrap_or(default)
 }
 
-fn render_mermaid_for_pdf(markdown: &str) -> String {
-    let mut out = String::new();
-    let mut rest = markdown;
-    let mut idx = 0usize;
-    while let Some(start) = rest.find("```mermaid") {
-        let (before, after_fence) = rest.split_at(start);
-        out.push_str(before);
-        let after = &after_fence["```mermaid".len()..];
-        let Some(end) = after.find("```") else {
-            out.push_str(after_fence);
-            return out;
-        };
-        let code = &after[..end];
-        let code = code.strip_prefix("\r\n").or_else(|| code.strip_prefix('\n')).unwrap_or(code);
-        let code = code.trim_end_matches(['\r', '\n']);
-        let rendered = mermaid::render(code, &mermaid::Options::default(), &mermaid::Metrics);
-        if let Ok(drawing) = rendered {
-            let tmp = std::env::temp_dir().join(format!("mindvault-mermaid-{}-{}.svg", std::process::id(), idx));
-            if std::fs::write(&tmp, drawing.svg.as_bytes()).is_ok() {
-                let path = tmp.to_string_lossy().replace('\\', "/");
-                out.push_str("![Mermaid diagram](");
-                out.push_str(&path);
-                out.push_str(")\n\n");
-                idx += 1;
-            } else {
-                out.push_str(&after_fence[..("```mermaid".len() + end + 3)]);
-            }
-        } else {
-            out.push_str(&after_fence[..("```mermaid".len() + end + 3)]);
+/// The PDF backend places every raster image at 300 DPI, so a code block is
+/// rendered at that resolution: one font-size point is `DPI / 72` pixels.
+const PDF_IMAGE_DPI: f32 = 300.0;
+/// Code-line leading, as a multiple of the font size.
+const PDF_CODE_LINE_HEIGHT: f32 = 1.45;
+
+/// Paint an `Hsla` onto an opaque backdrop. The app's code wash and borders
+/// are translucent (black at 6–8% in the light palette); drawing them as if
+/// they were opaque turned the PDF's paper code panel into a black box.
+fn hsla_bytes_over(color: gpui::Hsla, bg: [u8; 3]) -> [u8; 3] {
+    let rgba: gpui::Rgba = color.into();
+    let a = rgba.a.clamp(0.0, 1.0);
+    let mix = |c: f32, b: u8| -> u8 {
+        let v = (c.clamp(0.0, 1.0) * a + (b as f32 / 255.0) * (1.0 - a)) * 255.0;
+        v.round().clamp(0.0, 255.0) as u8
+    };
+    [mix(rgba.r, bg[0]), mix(rgba.g, bg[1]), mix(rgba.b, bg[2])]
+}
+
+fn rgb_hex(rgb: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
+}
+
+fn xml_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
         }
-        let mut tail = &after[end + 3..];
-        if let Some(s) = tail.strip_prefix("\r\n") { tail = s; }
-        else if let Some(s) = tail.strip_prefix('\n') { tail = s; }
-        rest = tail;
     }
-    out.push_str(rest);
     out
+}
+
+/// Map tree-sitter spans (byte ranges over `code`) onto individual lines.
+fn code_line_spans(
+    code: &str,
+    lines: &[&str],
+    spans: &[(std::ops::Range<usize>, theme::HighlightKind)],
+) -> Vec<Vec<(std::ops::Range<usize>, theme::HighlightKind)>> {
+    let mut line_starts = Vec::with_capacity(lines.len());
+    let mut offset = 0usize;
+    for line in lines {
+        line_starts.push(offset);
+        offset += line.len() + 1; // '\n'
+    }
+    let mut out = vec![Vec::new(); lines.len()];
+    // Walk each span across only the lines it touches: a big block has
+    // thousands of lines and tens of thousands of spans, and a nested scan of
+    // every line per span would be quadratic.
+    for (range, kind) in spans {
+        let mut li = line_starts
+            .partition_point(|&start| start <= range.start)
+            .saturating_sub(1);
+        while li < lines.len() {
+            let ls = line_starts[li];
+            let le = (ls + lines[li].len()).min(code.len());
+            let start = range.start.max(ls);
+            let end = range.end.min(le);
+            if start < end {
+                out[li].push((start - ls..end - ls, *kind));
+            }
+            if range.end <= le {
+                break;
+            }
+            li += 1;
+        }
+    }
+    out
+}
+
+type StyledRun = (String, Option<theme::HighlightKind>);
+type StyledRow = Vec<StyledRun>;
+
+/// `line` split into colored runs; `None` is the plain foreground color.
+fn styled_runs(
+    line: &str,
+    spans: &[(std::ops::Range<usize>, theme::HighlightKind)],
+) -> Vec<StyledRun> {
+    let mut runs = Vec::new();
+    let mut pos = 0usize;
+    for (range, kind) in spans {
+        let start = range.start.min(line.len());
+        let end = range.end.min(line.len());
+        if start > pos {
+            runs.push((line[pos..start].to_string(), None));
+        }
+        let start = start.max(pos);
+        if start < end {
+            runs.push((line[start..end].to_string(), Some(*kind)));
+            pos = end;
+        }
+    }
+    if pos < line.len() {
+        runs.push((line[pos..].to_string(), None));
+    }
+    if runs.is_empty() {
+        runs.push((String::new(), None));
+    }
+    runs
+}
+
+/// Append `chars` to `row`, merging neighbors that share a color.
+fn push_run_group(row: &mut StyledRow, chars: &[(char, Option<theme::HighlightKind>)]) {
+    for (ch, kind) in chars {
+        if let Some((text, held)) = row.last_mut()
+            && held == kind
+        {
+            text.push(*ch);
+            continue;
+        }
+        row.push((ch.to_string(), *kind));
+    }
+}
+
+/// Soft-wrap one line's colored runs into rows of at most `max_chars`,
+/// breaking on whitespace where possible. Continuation rows repeat the source
+/// line's leading indentation so wrapped code stays readable.
+fn wrap_runs(runs: Vec<StyledRun>, max_chars: usize, indent: usize) -> Vec<StyledRow> {
+    let chars: Vec<(char, Option<theme::HighlightKind>)> = runs
+        .iter()
+        .flat_map(|(text, kind)| text.chars().map(move |c| (c, *kind)))
+        .collect();
+
+    let mut rows: Vec<StyledRow> = Vec::new();
+    let mut start = 0usize;
+    while start < chars.len() {
+        let prefix = if rows.is_empty() {
+            0
+        } else {
+            indent.min(max_chars / 3)
+        };
+        let room = max_chars.saturating_sub(prefix).max(1);
+        let tentative = (start + room).min(chars.len());
+        let end = if tentative == chars.len() {
+            tentative
+        } else {
+            match chars[start..tentative].iter().rposition(|(c, _)| *c == ' ') {
+                Some(rel) if rel > 0 => start + rel + 1,
+                _ => tentative,
+            }
+        };
+
+        let mut row: StyledRow = Vec::new();
+        if prefix > 0 {
+            row.push((" ".repeat(prefix), None));
+        }
+        push_run_group(&mut row, &chars[start..end]);
+        rows.push(row);
+        start = end;
+    }
+
+    if rows.is_empty() {
+        rows.push(vec![(String::new(), None)]);
+    }
+    rows
+}
+
+/// Pick a family that the SVG rasterizer can actually resolve. `fontdb` does
+/// not apply fontconfig aliases, so a UI family like `Courier` silently falls
+/// back to a proportional face — which overflows the measured column and clips
+/// the right edge of every line.
+fn resolve_code_family(db: &usvg::fontdb::Database, requested: &str) -> String {
+    let has = |name: &str| {
+        db.faces()
+            .any(|face| face.families.iter().any(|(family, _)| family.eq_ignore_ascii_case(name)))
+    };
+    if has(requested) {
+        return requested.to_string();
+    }
+    for candidate in [
+        "DejaVu Sans Mono",
+        "Liberation Mono",
+        "Noto Sans Mono",
+        "Nimbus Mono PS",
+        "Courier New",
+        "Courier",
+        "Ubuntu Mono",
+        "JetBrains Mono",
+        "Fira Code",
+    ] {
+        if has(candidate) {
+            return candidate.to_string();
+        }
+    }
+    for face in db.faces() {
+        if face.monospaced
+            && let Some((family, _)) = face.families.first()
+        {
+            return family.clone();
+        }
+    }
+    requested.to_string()
+}
+
+/// Rasterize one page-sized slice of a highlighted code block.
+#[allow(clippy::too_many_arguments)]
+fn render_code_chunk(
+    rows: &[StyledRow],
+    width: f32,
+    font_size: f32,
+    line_h: f32,
+    pad_x: f32,
+    pad_y: f32,
+    theme: &Theme,
+    font_family: &str,
+) -> Option<Vec<u8>> {
+    let height = (pad_y * 2.0 + rows.len() as f32 * line_h).ceil();
+    if height > 4000.0 || width > 4000.0 {
+        return None;
+    }
+
+    let paper = [255u8, 255, 255];
+    let bg_rgb = hsla_bytes_over(theme.code_wash, paper);
+    let bg = rgb_hex(bg_rgb);
+    let fg = rgb_hex(hsla_bytes_over(theme.code_text, bg_rgb));
+    let border = rgb_hex(hsla_bytes_over(theme.border, bg_rgb));
+    let radius = (font_size * 0.32).round();
+
+    let mut svg = String::new();
+    svg.push_str(&format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}' viewBox='0 0 {width} {height}'>"
+    ));
+    svg.push_str(&format!(
+        "<rect x='0' y='0' width='{width}' height='{height}' rx='{radius}' fill='{bg}' stroke='{border}' stroke-width='1.5'/>",
+    ));
+    svg.push_str(&format!(
+        "<style>text{{font-family:'{}',monospace;font-size:{font_size}px;}}</style>",
+        xml_escape(font_family),
+    ));
+
+    for (li, row) in rows.iter().enumerate() {
+        let y = pad_y + li as f32 * line_h + font_size * 0.8;
+        svg.push_str(&format!("<text x='{pad_x}' y='{y}' xml:space='preserve'>"));
+        if row.is_empty() || row.iter().all(|(text, _)| text.is_empty()) {
+            svg.push_str(&format!("<tspan fill='{fg}'> </tspan>"));
+        }
+        for (text, kind) in row {
+            if text.is_empty() {
+                continue;
+            }
+            let color = match kind {
+                Some(kind) => rgb_hex(hsla_bytes_over(theme.syntax.color(*kind), bg_rgb)),
+                None => fg.clone(),
+            };
+            svg.push_str(&format!(
+                "<tspan fill='{color}'>{}</tspan>",
+                xml_escape(text)
+            ));
+        }
+        svg.push_str("</text>");
+    }
+    svg.push_str("</svg>");
+
+    let mut options = usvg::Options::default();
+    let fonts = ui::fonts::database();
+    options.fontdb = fonts.fonts.clone();
+    options.font_family = font_family.to_string();
+    let tree = usvg::Tree::from_data(svg.as_bytes(), &options).ok()?;
+    let size = tree.size().to_int_size();
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())?;
+    resvg::render(&tree, resvg::tiny_skia::Transform::default(), &mut pixmap.as_mut());
+    let mut pixels = pixmap.take();
+    // Flatten premultiplied alpha on white for the PDF page.
+    for pxp in pixels.as_chunks_mut::<4>().0 {
+        let a = u16::from(pxp[3]);
+        for c in &mut pxp[..3] {
+            *c = (u16::from(*c) + 255 - a).min(255) as u8;
+        }
+        pxp[3] = 255;
+    }
+    let buffer = image::RgbaImage::from_raw(size.width(), size.height(), pixels)?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(buffer)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .ok()?;
+    Some(out.into_inner())
+}
+
+/// Highlight a fenced code block and rasterize it into one or more PNGs.
+///
+/// `markdown2pdf` draws code as plain monospace text (no token colors), so the
+/// app's highlighted block is baked here instead. Long lines are soft-wrapped
+/// to the PDF column so the code keeps the document's font size, and a block
+/// taller than a page is split into page-height images: a single oversized
+/// image is capped at 4000 px by the PDF backend and then shrinks to nothing.
+fn highlighted_code_pngs(
+    code: &str,
+    language: &str,
+    theme: &Theme,
+    font_size_pt: f32,
+    max_chunk_height_pt: f32,
+    max_width_pt: f32,
+) -> Option<Vec<Vec<u8>>> {
+    let code = code
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\t', "    ");
+    let lines: Vec<&str> = code.lines().collect();
+    if lines.is_empty() {
+        return None;
+    }
+
+    // Unknown languages are left alone so the PDF keeps the plain fence
+    // rather than an uncolored image of it.
+    let spans = syntax::highlight(&code, language)?;
+    let line_spans = code_line_spans(&code, &lines, &spans);
+
+    let scale = PDF_IMAGE_DPI / 72.0;
+    let font_size = (font_size_pt.max(4.0) * scale).round();
+    let line_h = (font_size * PDF_CODE_LINE_HEIGHT).round().max(font_size);
+    let char_w = font_size * 0.62;
+    let pad_x = (font_size * 0.85).round();
+    let pad_y = (font_size * 0.45).round();
+
+    let font_family = resolve_code_family(&ui::fonts::database().fonts, &theme.font_mono);
+    let max_cols = (((max_width_pt.max(120.0) * scale - pad_x * 2.0) / char_w).floor() as usize)
+        .max(20);
+    let observed = lines.iter().map(|l| l.chars().count()).max().unwrap_or(1);
+    let cols = observed.min(max_cols).max(1);
+    let width = (pad_x * 2.0 + cols as f32 * char_w).ceil();
+
+    let mut rows: Vec<StyledRow> = Vec::new();
+    for (li, line) in lines.iter().enumerate() {
+        let indent = line.chars().take_while(|c| *c == ' ').count();
+        rows.extend(wrap_runs(styled_runs(line, &line_spans[li]), max_cols, indent));
+    }
+
+    let page_px = (max_chunk_height_pt.max(120.0) * scale) - pad_y * 2.0;
+    let cap_px = 3800.0 - pad_y * 2.0;
+    let max_lines = ((page_px.min(cap_px) / line_h).floor() as usize).max(1);
+
+    let mut out = Vec::new();
+    for chunk in rows.chunks(max_lines) {
+        if let Some(png) =
+            render_code_chunk(chunk, width, font_size, line_h, pad_x, pad_y, theme, &font_family)
+        {
+            out.push(png);
+        }
+    }
+    Some(out)
+}
+
+/// Usable content box of the exported page, in points.
+fn page_content_size_pt(
+    size: PageSize,
+    orientation: Orientation,
+    margin_top_mm: f32,
+    margin_bottom_mm: f32,
+    margin_left_mm: f32,
+    margin_right_mm: f32,
+) -> (f32, f32) {
+    const MM_TO_PT: f32 = 72.0 / 25.4;
+    let (w_mm, h_mm) = match size {
+        PageSize::A4 => (210.0, 297.0),
+        PageSize::Letter => (215.9, 279.4),
+        PageSize::A3 => (297.0, 420.0),
+        PageSize::Legal => (215.9, 355.6),
+    };
+    let (w_mm, h_mm) = match orientation {
+        Orientation::Portrait => (w_mm, h_mm),
+        Orientation::Landscape => (h_mm, w_mm),
+    };
+    let width = ((w_mm - margin_left_mm - margin_right_mm).max(40.0) * MM_TO_PT - 10.0).max(80.0);
+    let height = ((h_mm - margin_top_mm - margin_bottom_mm).max(40.0) * MM_TO_PT - 10.0).max(80.0);
+    (width, height)
+}
+
+/// Split a line into `('\n'-less text, next line offset)`.
+fn next_line(text: &str, at: usize) -> (usize, usize) {
+    match text[at..].find('\n') {
+        Some(rel) => (at + rel, at + rel + 1),
+        None => (text.len(), text.len()),
+    }
+}
+
+/// A fence opening indented by at most three spaces — top level, or nested in
+/// a list item. The indentation is kept when the block is replaced, so the
+/// image stays inside the list. Deeper indentation is an indented code block,
+/// where a backtick run is literal text and must not be treated as a fence.
+fn fence_open(line: &str) -> Option<(usize, char, usize, &str)> {
+    let line = line.trim_end_matches('\r');
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if indent > 3 {
+        return None;
+    }
+    let rest = &line[indent..];
+    let ch = rest.chars().next()?;
+    if ch != '`' && ch != '~' {
+        return None;
+    }
+    let run = rest.chars().take_while(|c| *c == ch).count();
+    if run < 3 {
+        return None;
+    }
+    Some((indent, ch, run, &rest[run..]))
+}
+
+fn fence_close(line: &str, ch: char, run: usize) -> bool {
+    let line = line.trim_end_matches('\r');
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return false;
+    }
+    let count = trimmed.chars().take_while(|c| *c == ch).count();
+    count >= run && trimmed[count..].trim().is_empty()
+}
+
+/// One piece of a document, after fences have been lifted out of the text.
+enum Block {
+    /// Literal markdown, kept as-is.
+    Text(String),
+    /// A fenced block, with its source kept for the fallback.
+    Fence {
+        indent: usize,
+        lang: String,
+        code: String,
+        raw: String,
+    },
+}
+
+impl Block {
+    /// A fence with no language is plain preformatted text: it is left to the
+    /// PDF engine rather than rasterized.
+    fn rasterized(&self) -> bool {
+        matches!(self, Self::Fence { lang, .. } if !lang.is_empty())
+    }
+
+    fn is_mermaid(&self) -> bool {
+        matches!(self, Self::Fence { lang, .. } if lang == "mermaid")
+    }
+}
+
+/// Split `markdown` into text runs and fenced blocks.
+///
+/// An unterminated fence is left in the text, so a broken document still
+/// exports.
+fn split_blocks(markdown: &str) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut text_start = 0usize;
+    let mut i = 0usize;
+    while i < markdown.len() {
+        let (line_end, next) = next_line(markdown, i);
+        let Some((indent, ch, run, info)) = fence_open(&markdown[i..line_end]) else {
+            i = next;
+            continue;
+        };
+
+        // Find the matching close: same character, at least as long.
+        let content_start = next;
+        let mut j = content_start;
+        let mut close = None;
+        while j < markdown.len() {
+            let (close_end, after_close) = next_line(markdown, j);
+            if fence_close(&markdown[j..close_end], ch, run) {
+                close = Some((j, after_close));
+                break;
+            }
+            j = after_close;
+        }
+        let Some((content_end, after_fence)) = close else {
+            break;
+        };
+
+        if text_start < i {
+            blocks.push(Block::Text(markdown[text_start..i].to_string()));
+        }
+        let lang = info.split_whitespace().next().unwrap_or("").to_lowercase();
+        blocks.push(Block::Fence {
+            indent,
+            lang,
+            code: markdown[content_start..content_end]
+                .trim_end_matches(['\r', '\n'])
+                .to_string(),
+            raw: markdown[i..after_fence].to_string(),
+        });
+        i = after_fence;
+        text_start = after_fence;
+    }
+    if text_start < markdown.len() {
+        blocks.push(Block::Text(markdown[text_start..].to_string()));
+    }
+    blocks
+}
+
+/// Rasterize one fenced block for the PDF page.
+///
+/// A PDF is paper: light in every appearance. Mermaid and highlighted code are
+/// baked to PNGs here because `markdown2pdf` rasterizes SVG text with an empty
+/// font database and draws code without token colors.
+fn render_fence(
+    indent: usize,
+    lang: &str,
+    code: &str,
+    theme: &Theme,
+    font_size: f32,
+    max_code_height_pt: f32,
+    max_code_width_pt: f32,
+) -> Option<Vec<Vec<u8>>> {
+    if lang.is_empty() {
+        return None;
+    }
+    if lang == "mermaid" {
+        let label_px = (font_size * 96.0 / 72.0).max(10.0);
+        return mermaid_png(code, label_px, theme, 300.0 / 96.0).map(|png| vec![png]);
+    }
+    let width = max_code_width_pt - indent as f32 * font_size * 0.6;
+    highlighted_code_pngs(
+        code,
+        lang,
+        theme,
+        font_size,
+        max_code_height_pt,
+        width.max(160.0),
+    )
+}
+
+/// Rasterize one fenced block and write its images to temp files, named from
+/// `first` on. `None` when the block cannot be drawn: the caller keeps the
+/// source fence then.
+fn render_fence_files(
+    indent: usize,
+    lang: &str,
+    code: &str,
+    theme: &Theme,
+    font_size: f32,
+    max_code_height_pt: f32,
+    max_code_width_pt: f32,
+    first: usize,
+) -> Option<Vec<PathBuf>> {
+    let images = render_fence(
+        indent,
+        lang,
+        code,
+        theme,
+        font_size,
+        max_code_height_pt,
+        max_code_width_pt,
+    )?;
+    let mut paths = Vec::with_capacity(images.len());
+    for (offset, image) in images.into_iter().enumerate() {
+        let tmp = std::env::temp_dir().join(format!(
+            "mindvault-pdf-{}-{}.png",
+            std::process::id(),
+            first + offset
+        ));
+        std::fs::write(&tmp, image).ok()?;
+        paths.push(tmp);
+    }
+    if paths.is_empty() {
+        return None;
+    }
+    Some(paths)
+}
+
+/// Append `paths` to `out` as markdown images at the fence's indentation.
+fn emit_images(
+    out: &mut String,
+    temps: &mut Vec<PathBuf>,
+    idx: &mut usize,
+    paths: Vec<PathBuf>,
+    indent: usize,
+    alt: &str,
+) {
+    for path in paths {
+        let target = path.to_string_lossy().replace('\\', "/");
+        for _ in 0..indent {
+            out.push(' ');
+        }
+        out.push_str("![");
+        out.push_str(alt);
+        out.push_str("](");
+        out.push_str(&target);
+        out.push_str(")\n\n");
+        temps.push(path);
+        *idx += 1;
+    }
 }
 
 pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Context<NotesApp>) {
@@ -221,11 +797,16 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
         return;
     };
 
-    let mut default_name = if note_title.trim().is_empty() { "note".to_string() } else { note_title.clone() };
+    let mut default_name = if note_title.trim().is_empty() {
+        "note".to_string()
+    } else {
+        note_title.clone()
+    };
     default_name = sanitize_filename(&default_name);
-    if default_name.to_lowercase().ends_with(".pdf") { default_name.truncate(default_name.len().saturating_sub(4)); }
+    if default_name.to_lowercase().ends_with(".pdf") {
+        default_name.truncate(default_name.len().saturating_sub(4));
+    }
     default_name.push_str(".pdf");
-    let suggested_name = default_name.clone();
 
     let state = app.pdf_export_state();
     let theme = state.theme;
@@ -245,22 +826,39 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
     let mb = parse_f32(&field_value(&state.margin_bottom, cx), 22.6);
     let ml = parse_f32(&field_value(&state.margin_left, cx), 22.6);
 
-    let (dir, suggested_name) = if let Some(p) = note_path.as_ref() {
-        if let Some(parent) = p.parent() {
-            (parent.to_path_buf(), suggested_name.clone())
-        } else {
-            (std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")), suggested_name.clone())
-        }
-    } else {
-        (std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")), suggested_name.clone())
-    };
-    let receiver = cx.prompt_for_new_path(&dir, Some(&suggested_name));
+    let dir = note_path
+        .as_ref()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let receiver = cx.prompt_for_new_path(&dir, Some(&default_name));
+
     cx.spawn(async move |this, cx| {
-        let Ok(Ok(Some(path))) = receiver.await else { return; };
+        let Ok(Ok(Some(path))) = receiver.await else {
+            this.update(cx, |this, cx| {
+                let st = this.pdf_export_state_mut();
+                st.exporting = false;
+                st.progress = 0;
+                st.progress_label.clear();
+                cx.notify();
+            })
+            .ok();
+            return;
+        };
         let mut path = path;
         if path.extension().is_none() {
             path.set_extension("pdf");
         }
+
+        this.update(cx, |this, cx| {
+            let st = this.pdf_export_state_mut();
+            st.exporting = true;
+            st.error = None;
+            st.progress = 5;
+            st.progress_label = "Preparing markdown…".to_string();
+            st.status = Some("Exporting PDF…".to_string());
+            cx.notify();
+        })
+        .ok();
 
         let toml = build_config_toml(
             theme,
@@ -273,29 +871,170 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
             &subject,
             font_size,
             line_height,
-            mt, mr, mb, ml,
+            mt,
+            mr,
+            mb,
+            ml,
         );
 
-        let result = (|| -> Result<(), String> {
-            let markdown = render_mermaid_for_pdf(&markdown);
-            let style = load_config_strict_with_overrides(ConfigSource::Default, Some(theme), Some(&toml))
-                .map_err(|e| e.to_string())?;
-            let fonts = FontConfig::new()
-                .with_default_font(&body_font)
-                .with_code_font(&code_font);
-            let bytes = markdown2pdf::parse_into_bytes_with_style(markdown, style, Some(&fonts))
-                .map_err(|e| e.to_string())?;
-            std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
-            Ok(())
-        })();
+        let blocks = split_blocks(&markdown);
+        let mermaid_total = blocks.iter().filter(|block| block.is_mermaid()).count();
+        let code_total = blocks
+            .iter()
+            .filter(|block| block.rasterized() && !block.is_mermaid())
+            .count();
+        this.update(cx, |this, cx| {
+            let st = this.pdf_export_state_mut();
+            st.progress = 10;
+            st.progress_label = match (mermaid_total, code_total) {
+                (0, 0) => "Preparing document…".to_string(),
+                (m, 0) => format!("Rendering {m} mermaid diagram{}…", if m == 1 { "" } else { "s" }),
+                (0, c) => format!("Highlighting {c} code block{}…", if c == 1 { "" } else { "s" }),
+                (m, c) => format!(
+                    "Rendering {m} diagram{} and {c} code block{}…",
+                    if m == 1 { "" } else { "s" },
+                    if c == 1 { "" } else { "s" }
+                ),
+            };
+            cx.notify();
+        })
+        .ok();
+
+        let (max_code_width_pt, max_code_height_pt) =
+            page_content_size_pt(page_size, orientation, mt, mb, ml, mr);
+        let render_font_size = font_size.clamp(6.0, 72.0);
+        let mut paper_theme = Theme::for_appearance(Appearance::Light);
+        paper_theme.font_sans = body_font.clone().into();
+        paper_theme.font_mono = code_font.clone().into();
+
+        // One background job per fenced block: the bar then tracks real work
+        // instead of sitting at one value through a single long job.
+        let total = (mermaid_total + code_total).max(1);
+        let mut done = 0usize;
+        let mut mermaid_done = 0usize;
+        let mut code_done = 0usize;
+        let mut out = String::with_capacity(markdown.len());
+        let mut temps: Vec<PathBuf> = Vec::new();
+        let mut idx = 0usize;
+
+        for block in blocks {
+            match block {
+                Block::Text(text) => out.push_str(&text),
+                Block::Fence { indent, lang, code, raw } => {
+                    let is_mermaid = lang == "mermaid";
+                    let rasterizable = !lang.is_empty();
+                    let theme = paper_theme.clone();
+                    let paths = cx
+                        .background_executor()
+                        .spawn(async move {
+                            render_fence_files(
+                                indent,
+                                &lang,
+                                &code,
+                                &theme,
+                                render_font_size,
+                                max_code_height_pt,
+                                max_code_width_pt,
+                                idx,
+                            )
+                        })
+                        .await;
+                    let alt = if is_mermaid { "Mermaid diagram" } else { "Code block" };
+                    match paths {
+                        Some(paths) => emit_images(&mut out, &mut temps, &mut idx, paths, indent, alt),
+                        None => out.push_str(&raw),
+                    }
+                    if !rasterizable {
+                        continue;
+                    }
+                    done += 1;
+                    let label = if is_mermaid {
+                        mermaid_done += 1;
+                        format!("Rendering diagram {mermaid_done} of {mermaid_total}…")
+                    } else {
+                        code_done += 1;
+                        format!("Highlighting code block {code_done} of {code_total}…")
+                    };
+                    let progress = 10 + (65 * done) / total;
+                    let progress = progress.min(75) as u8;
+                    this.update(cx, |this, cx| {
+                        let st = this.pdf_export_state_mut();
+                        st.progress = progress;
+                        st.progress_label = label;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }
+        }
+        let markdown = out;
+
+        this.update(cx, |this, cx| {
+            let st = this.pdf_export_state_mut();
+            st.progress = 75;
+            st.progress_label = "Generating PDF layout…".to_string();
+            cx.notify();
+        })
+        .ok();
+
+        let pdf_job = cx.background_executor().spawn({
+            let body_font = body_font.clone();
+            let code_font = code_font.clone();
+            let toml = toml.clone();
+            async move {
+                let result = (|| -> Result<Vec<u8>, String> {
+                    let style = load_config_strict_with_overrides(
+                        ConfigSource::Default,
+                        Some(theme),
+                        Some(&toml),
+                    )
+                    .map_err(|e| e.to_string())?;
+                    let fonts = FontConfig::new()
+                        .with_default_font(&body_font)
+                        .with_code_font(&code_font);
+                    markdown2pdf::parse_into_bytes_with_style(markdown, style, Some(&fonts))
+                        .map_err(|e| e.to_string())
+                })();
+                // Temp diagram files are no longer needed after parsing.
+                for temp in temps {
+                    let _ = std::fs::remove_file(temp);
+                }
+                result
+            }
+        });
+        let result = pdf_job.await;
+
+        this.update(cx, |this, cx| {
+            let st = this.pdf_export_state_mut();
+            st.progress = 95;
+            st.progress_label = "Saving file…".to_string();
+            cx.notify();
+        })
+        .ok();
+
+        let (path_for_save, save_result) = match result {
+            Ok(bytes) => {
+                let path_for_save = path.clone();
+                let save_job = cx
+                    .background_executor()
+                    .spawn(async move { std::fs::write(&path_for_save, bytes).map_err(|e| e.to_string()).map(|_| path_for_save) });
+                match save_job.await {
+                    Ok(saved) => (saved, Ok(())),
+                    Err(err) => (path.clone(), Err(err)),
+                }
+            }
+            Err(err) => (path.clone(), Err(err)),
+        };
 
         this.update(cx, |this, cx| {
             let st = this.pdf_export_state_mut();
             st.exporting = false;
-            match result {
+            st.progress = 0;
+            st.progress_label.clear();
+            match save_result {
                 Ok(()) => {
                     st.error = None;
-                    st.status = Some(format!("Exported PDF to {}", path.display()));
+                    st.status = Some(format!("Exported PDF to {}", path_for_save.display()));
                     st.open = false;
                 }
                 Err(err) => {
@@ -304,7 +1043,8 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                 }
             }
             cx.notify();
-        }).ok();
+        })
+        .ok();
     })
     .detach();
 }
@@ -403,47 +1143,217 @@ fn card_block(theme: &Theme, title: &str) -> gpui::Div {
         .child(gpui::div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.text).child(title.to_string()))
 }
 
+fn exporting_indicator(
+    theme: &Theme,
+    painter: motion::Painter,
+    progress: u8,
+    label: &str,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let track = theme.border.opacity(0.7);
+    let accent = theme.accent;
+    let pct = progress.min(100);
+    let label = if label.is_empty() {
+        "Preparing…".to_string()
+    } else {
+        label.to_string()
+    };
+
+    gpui::div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .w_full()
+        .min_w(px(0.0))
+        .p(px(10.0))
+        .rounded(px(10.0))
+        .bg(theme.surface)
+        .border_1()
+        .border_color(theme.border)
+        .overflow_hidden()
+        .child(
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .min_w(px(0.0))
+                .child(ui::loaders::gradient_spinner(
+                    "pdf-export-spinner",
+                    theme,
+                    4.0,
+                    painter,
+                    cx,
+                ))
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .text_size(px(12.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.text)
+                        .overflow_hidden()
+                        .child("Rendering PDF"),
+                )
+                .child(
+                    gpui::div()
+                        .flex_none()
+                        .text_size(px(13.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(format!("{pct}%")),
+                ),
+        )
+        .child(
+            gpui::div()
+                .w_full()
+                .min_w(px(0.0))
+                .text_size(px(11.0))
+                .text_color(theme.text_muted)
+                .overflow_hidden()
+                .child(label),
+        )
+        .child(
+            gpui::div()
+                .relative()
+                .h(px(6.0))
+                .w_full()
+                .rounded(px(999.0))
+                .bg(track)
+                .overflow_hidden()
+                .child(
+                    gpui::div()
+                        .h_full()
+                        .rounded(px(999.0))
+                        .bg(accent)
+                        .w(gpui::relative(f32::from(pct) / 100.0)),
+                ),
+        )
+        .into_any_element()
+}
+
+
+fn set_number_field(field: &Entity<TextField>, value: f32, decimals: usize, cx: &mut Context<NotesApp>) {
+    let v = if decimals == 0 {
+        format!("{:.0}", value.round())
+    } else {
+        let s = format!("{:.*}", decimals, value);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    field.update(cx, |f, cx| f.set_content(v, cx));
+}
+
+fn number_row(
+    label: &str,
+    field: &Entity<TextField>,
+    id: &'static str,
+    min: f32,
+    max: f32,
+    step: f32,
+    decimals: usize,
+    theme: &Theme,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let value = parse_f32(&field_value(field, cx), min).clamp(min, max);
+    let fraction = ((value - min) / (max - min)).clamp(0.0, 1.0);
+    let slider_id: gpui::ElementId = SharedString::from(format!("pdf-num-{id}")).into();
+    let slider = theme.slider(fraction)
+        .id(slider_id.clone())
+        .w(px(180.0))
+        .on_drag(SliderDrag(slider_id.clone()), |_, _, _, cx| cx.new(|_| gpui::Empty))
+        .on_drag_move(cx.listener({
+            let field = field.clone();
+            let slider_id = slider_id.clone();
+            move |_this, event: &gpui::DragMoveEvent<SliderDrag>, _window, cx| {
+                let Some(f) = ui::widgets::slider_fraction(event, slider_id.clone(), cx) else { return; };
+                let v = (min + f * (max - min)).clamp(min, max);
+                let stepped = (v / step).round() * step;
+                set_number_field(&field, stepped.clamp(min, max), decimals, cx);
+            }
+        }));
+
+    let stepper_btn = |btn_id: &'static str, label: &'static str, delta: f32, field: Entity<TextField>| {
+        let bg = theme.surface;
+        let hover = theme.element_hover;
+        gpui::div()
+            .id(SharedString::from(format!("pdf-{id}-{btn_id}")))
+            .w(px(28.0))
+            .h(px(28.0))
+            .rounded(px(7.0))
+            .bg(bg)
+            .border_1()
+            .border_color(theme.border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_size(px(13.0))
+            .text_color(theme.text)
+            .hover(move |s| s.bg(hover))
+            .child(label.to_string())
+            .on_click(cx.listener(move |_this, _, _, cx| {
+                let cur = parse_f32(&field_value(&field, cx), min);
+                let next = (cur + delta).clamp(min, max);
+                let stepped = (next / step).round() * step;
+                set_number_field(&field, stepped.clamp(min, max), decimals, cx);
+            }))
+    };
+
+    stack::row()
+        .gap(px(10.0))
+        .items_center()
+        .child(gpui::div().w(px(82.0)).text_size(px(12.0)).text_color(theme.text_muted).child(label.to_string()))
+        .child(stepper_btn("dec", "−", -step, field.clone()))
+        .child(gpui::div().w(px(72.0)).child(field.clone()))
+        .child(stepper_btn("inc", "+", step, field.clone()))
+        .child(slider)
+        .child(
+            gpui::div()
+                .w(px(44.0))
+                .text_size(px(11.0))
+                .text_color(theme.text_faint)
+                .child({
+                    if decimals == 0 { format!("{:.0}", value) } else { format!("{:.2}", value).trim_end_matches('0').trim_end_matches('.').to_string() }
+                }),
+        )
+        .into_any_element()
+}
+
+fn nav_item(
+    theme: &Theme,
+    tab: PdfTab,
+    active: bool,
+    icon: &'static [u8],
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let hover = theme.element_hover;
+    let bg = if active { theme.element_active } else { gpui::transparent_black() };
+    let text = if active { theme.text } else { theme.text_muted };
+    let icon_color = if active { theme.text } else { theme.text_muted };
+    gpui::div()
+        .id(SharedString::from(format!("pdf-tab-{}", tab.label().to_lowercase())))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .h(px(32.0))
+        .px(px(8.0))
+        .rounded(px(8.0))
+        .bg(bg)
+        .hover(move |s| s.bg(hover))
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.pdf_export_state_mut().tab = tab;
+            cx.notify();
+        }))
+        .child(ui::icons::icon(icon).size(px(14.0)).text_color(icon_color))
+        .child(gpui::div().text_size(px(13.0)).text_color(text).child(tab.label()))
+        .into_any_element()
+}
+
 pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Context<NotesApp>) -> AnyElement {
     let st = app.pdf_export_state();
+    let active_tab = st.tab;
 
-    let mut left = stack::column().flex_1().min_w(px(0.0)).gap(px(10.0));
-
-    let mut theme_block = card_block(theme, "Style");
-    theme_block = theme_block.child(section_title(theme, "Theme"));
-    let mut theme_row = gpui::div().flex().flex_wrap().gap(px(6.0));
-    for name in THEMES {
-        let name_static = *name;
-        let active = st.theme == name_static;
-        theme_row = theme_row.child(chip(theme, name, active).id(SharedString::from(format!("pdf-theme-{name}"))).on_click(cx.listener(move |this, _, _, cx| {
-            this.pdf_export_state_mut().theme = name_static; cx.notify();
-        })));
-    }
-    theme_block = theme_block.child(theme_row);
-    theme_block = theme_block.child(section_title(theme, "Page"));
-    let mut page_row = gpui::div().flex().flex_wrap().gap(px(6.0));
-    for size in PageSize::ALL {
-        let active = st.page_size == size;
-        page_row = page_row.child(chip(theme, size.label(), active).id(SharedString::from(format!("pdf-size-{}", size.label()))).on_click(cx.listener(move |this, _, _, cx| {
-            this.pdf_export_state_mut().page_size = size; cx.notify();
-        })));
-    }
-    for ori in Orientation::ALL {
-        let active = st.orientation == ori;
-        page_row = page_row.child(chip(theme, ori.label(), active).id(SharedString::from(format!("pdf-ori-{}", ori.label()))).on_click(cx.listener(move |this, _, _, cx| {
-            this.pdf_export_state_mut().orientation = ori; cx.notify();
-        })));
-    }
-    theme_block = theme_block.child(page_row);
-    theme_block = theme_block.child(section_title(theme, "Paragraph"));
-    let mut align_row = gpui::div().flex().flex_wrap().gap(px(6.0));
-    for a in Align::ALL {
-        let active = st.align == a;
-        align_row = align_row.child(chip(theme, a.label(), active).id(SharedString::from(format!("pdf-align-{}", a.label()))).on_click(cx.listener(move |this, _, _, cx| {
-            this.pdf_export_state_mut().align = a; cx.notify();
-        })));
-    }
-    theme_block = theme_block.child(align_row);
-    left = left.child(theme_block);
+    // --- Style tab ---
+    let mut style_tab = stack::column().gap(px(12.0));
 
     let mut font_block = card_block(theme, "Fonts");
     font_block = font_block.child(
@@ -521,28 +1431,62 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
                 .border_1().border_color(theme.border).bg(theme.surface_raised)
                 .child(gpui::div().text_size(px(11.0)).text_color(theme.text_muted).child(if st.picking_body_font { "Select body font" } else { "Select code font" }))
                 .child(st.font_filter_input.clone())
-                .child(gpui::div().id("pdf-font-list").max_h(px(220.0)).overflow_y_scroll().child(list))
+                .child(
+                    gpui::div()
+                        .id("pdf-font-list")
+                        .max_h(px(220.0))
+                        .overflow_y_scroll()
+                        .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                        .child(list),
+                )
         );
     }
-    left = left.child(font_block);
+    let mut theme_block = card_block(theme, "Style");
+    theme_block = theme_block.child(section_title(theme, "Theme"));
+    let mut theme_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    for name in THEMES {
+        let name_static = *name;
+        let active = st.theme == name_static;
+        theme_row = theme_row.child(chip(theme, name, active).id(SharedString::from(format!("pdf-theme-{name}"))).on_click(cx.listener(move |this, _, _, cx| {
+            this.pdf_export_state_mut().theme = name_static; cx.notify();
+        })));
+    }
+    theme_block = theme_block.child(theme_row);
+    theme_block = theme_block.child(section_title(theme, "Page"));
+    let mut page_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    for size in PageSize::ALL {
+        let active = st.page_size == size;
+        page_row = page_row.child(chip(theme, size.label(), active).id(SharedString::from(format!("pdf-size-{}", size.label()))).on_click(cx.listener(move |this, _, _, cx| {
+            this.pdf_export_state_mut().page_size = size; cx.notify();
+        })));
+    }
+    for ori in Orientation::ALL {
+        let active = st.orientation == ori;
+        page_row = page_row.child(chip(theme, ori.label(), active).id(SharedString::from(format!("pdf-ori-{}", ori.label()))).on_click(cx.listener(move |this, _, _, cx| {
+            this.pdf_export_state_mut().orientation = ori; cx.notify();
+        })));
+    }
+    theme_block = theme_block.child(page_row);
+    theme_block = theme_block.child(section_title(theme, "Paragraph"));
+    let mut align_row = gpui::div().flex().flex_wrap().gap(px(6.0));
+    for a in Align::ALL {
+        let active = st.align == a;
+        align_row = align_row.child(chip(theme, a.label(), active).id(SharedString::from(format!("pdf-align-{}", a.label()))).on_click(cx.listener(move |this, _, _, cx| {
+            this.pdf_export_state_mut().align = a; cx.notify();
+        })));
+    }
+    theme_block = theme_block.child(align_row);
 
-    let mut right = stack::column().flex_1().min_w(px(0.0)).gap(px(10.0));
+    style_tab = style_tab.child(font_block).child(theme_block);
+
+    // --- Document tab ---
+    let mut doc_tab = stack::column().gap(px(12.0));
     let mut meta = card_block(theme, "Metadata");
     meta = meta.child(labeled_row("Title", theme, st.title.clone()));
     meta = meta.child(labeled_row("Author", theme, st.author.clone()));
     meta = meta.child(labeled_row("Subject", theme, st.subject.clone()));
-    right = right.child(meta);
-
-    let mut layout = card_block(theme, "Layout");
-    layout = layout.child(labeled_row("Font size", theme, st.font_size.clone()));
-    layout = layout.child(labeled_row("Line height", theme, st.line_height.clone()));
-    layout = layout.child(section_title(theme, "Margins (mm)"));
-    layout = layout.child(labeled_row("Top", theme, st.margin_top.clone()));
-    layout = layout.child(labeled_row("Right", theme, st.margin_right.clone()));
-    layout = layout.child(labeled_row("Bottom", theme, st.margin_bottom.clone()));
-    layout = layout.child(labeled_row("Left", theme, st.margin_left.clone()));
     let toc = st.toc;
-    layout = layout.child(
+    meta = meta.child(
         gpui::div().id("pdf-toc-toggle")
             .mt(px(4.0))
             .px(px(10.0)).py(px(7.0)).rounded(px(8.0))
@@ -552,48 +1496,134 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
             .child(if toc { "Table of contents: On" } else { "Table of contents: Off" })
             .on_click(cx.listener(|this, _, _, cx| { let st = this.pdf_export_state_mut(); st.toc = !st.toc; cx.notify(); }))
     );
-    right = right.child(layout);
+    doc_tab = doc_tab.child(meta);
 
-    let mut footer = stack::row().gap(px(10.0)).items_center();
+    // --- Layout tab ---
+    let mut layout_tab = stack::column().gap(px(12.0));
+    let mut layout = card_block(theme, "Typography");
+    layout = layout.child(number_row("Font size", &st.font_size, "font-size", 6.0, 72.0, 0.5, 1, theme, cx));
+    layout = layout.child(number_row("Line height", &st.line_height, "line-height", 0.8, 4.0, 0.1, 2, theme, cx));
+    layout_tab = layout_tab.child(layout);
+    let mut margins = card_block(theme, "Margins (mm)");
+    margins = margins.child(number_row("Top", &st.margin_top, "mt", 0.0, 80.0, 1.0, 1, theme, cx));
+    margins = margins.child(number_row("Right", &st.margin_right, "mr", 0.0, 80.0, 1.0, 1, theme, cx));
+    margins = margins.child(number_row("Bottom", &st.margin_bottom, "mb", 0.0, 80.0, 1.0, 1, theme, cx));
+    margins = margins.child(number_row("Left", &st.margin_left, "ml", 0.0, 80.0, 1.0, 1, theme, cx));
+    layout_tab = layout_tab.child(margins);
+
+    let (tab_title, tab_desc) = match active_tab {
+        PdfTab::Style => ("Style", "Choose theme, page size, and fonts for the exported PDF."),
+        PdfTab::Document => ("Document", "Set document metadata and table of contents."),
+        PdfTab::Layout => ("Layout", "Adjust typography and page margins."),
+    };
+
+    let mut status_block = stack::column().gap(px(8.0)).w_full();
     if let Some(err) = &st.error {
-        footer = footer.child(gpui::div().flex_1().min_w(px(0.0)).text_size(px(11.0)).text_color(theme.danger).child(err.clone()));
+        status_block = status_block.child(gpui::div().w_full().text_size(px(11.0)).text_color(theme.danger).child(err.clone()));
     } else if let Some(status) = &st.status {
-        footer = footer.child(gpui::div().flex_1().min_w(px(0.0)).text_size(px(11.0)).text_color(theme.success).child(status.clone()));
+        let color = if st.exporting { theme.text_muted } else { theme.success };
+        status_block = status_block.child(gpui::div().w_full().text_size(px(11.0)).text_color(color).child(status.clone()));
     } else {
-        footer = footer.child(gpui::div().flex_1().min_w(px(0.0)).text_size(px(11.0)).text_color(theme.text_muted).child("Choose options, then export the active note to PDF."));
+        status_block = status_block.child(gpui::div().w_full().text_size(px(11.0)).text_color(theme.text_muted).child("Export the active note to PDF."));
     }
-    footer = footer.child(
-        gpui::div().id("pdf-export-cancel")
-            .px(px(14.0)).py(px(8.0)).rounded(px(8.0))
-            .bg(theme.surface).border_1().border_color(theme.border)
-            .text_color(theme.text).cursor_pointer()
-            .child("Cancel")
-            .on_click(cx.listener(|this, _, _, cx| this.close_pdf_export(cx)))
-    );
-    footer = footer.child(
-        gpui::div().id("pdf-export-run")
-            .px(px(14.0)).py(px(8.0)).rounded(px(8.0))
-            .bg(theme.accent).text_color(gpui::white()).cursor_pointer()
-            .child(if st.exporting { "Exporting..." } else { "Export PDF" })
-            .on_click(cx.listener(|this, _, window, cx| {
-                if this.pdf_export_state().exporting { return; }
-                this.pdf_export_state_mut().exporting = true;
-                this.pdf_export_state_mut().error = None;
-                this.pdf_export_state_mut().status = None;
-                cx.notify();
-                open_export_dialog(this, window, cx);
-            }))
-    );
-    right = right.child(footer);
+    if st.exporting {
+        status_block = status_block.child(exporting_indicator(
+            theme, app.painter(), st.progress, &st.progress_label, cx,
+        ));
+    }
+    let actions = stack::column().gap(px(8.0)).w_full()
+        .child(
+            gpui::div().id("pdf-export-run")
+                .w_full().px(px(14.0)).py(px(9.0)).rounded(px(8.0))
+                .bg(if st.exporting { theme.accent.opacity(0.65) } else { theme.accent })
+                .text_color(gpui::white()).cursor_pointer().text_center()
+                .child(if st.exporting { "Exporting…" } else { "Export PDF" })
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.pdf_export_state().exporting { return; }
+                    let st = this.pdf_export_state_mut();
+                    st.exporting = true;
+                    st.progress = 0;
+                    st.progress_label = "Choosing file…".to_string();
+                    st.error = None;
+                    st.status = None;
+                    cx.notify();
+                    open_export_dialog(this, window, cx);
+                })),
+        )
+        .child(
+            gpui::div().id("pdf-export-cancel")
+                .w_full().px(px(14.0)).py(px(9.0)).rounded(px(8.0))
+                .bg(theme.surface).border_1().border_color(theme.border)
+                .text_color(theme.text).cursor_pointer().text_center()
+                .child("Cancel")
+                .on_click(cx.listener(|this, _, _, cx| this.close_pdf_export(cx))),
+        );
 
-    let body = stack::row().gap(px(12.0)).items_start().child(left).child(right);
+    let nav = stack::column()
+        .flex_none()
+        .w(px(260.0))
+        .h_full()
+        .bg(theme.sidebar_bg())
+        .border_r_1()
+        .border_color(theme.border_faint)
+        .p(px(12.0))
+        .gap(px(4.0))
+        .child(
+            gpui::div()
+                .px(px(8.0)).py(px(10.0))
+                .text_color(theme.text)
+                .text_size(px(18.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("Export PDF"),
+        )
+        .child(
+            gpui::div()
+                .px(px(8.0)).pb(px(10.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child("Export the active note."),
+        )
+        .child(gpui::div().px(px(8.0)).pt(px(6.0)).pb(px(4.0)).text_size(px(11.0)).text_color(theme.text_faint).child("OPTIONS"))
+        .child(nav_item(theme, PdfTab::Style, active_tab == PdfTab::Style, ui::icons::glyph::Palette, cx))
+        .child(nav_item(theme, PdfTab::Document, active_tab == PdfTab::Document, ui::icons::glyph::FileText, cx))
+        .child(nav_item(theme, PdfTab::Layout, active_tab == PdfTab::Layout, ui::icons::glyph::Settings2, cx))
+        .child(gpui::div().flex_1())
+        .child(
+            gpui::div()
+                .w_full()
+                .pt(px(12.0))
+                .border_t_1()
+                .border_color(theme.border_faint)
+                .child(status_block)
+        )
+        .child(actions);
 
-    let mut modal = stack::column().w_full().p(px(18.0)).gap(px(12.0));
-    modal = modal.child(
-        stack::row().items_center()
-            .child(gpui::div().flex().flex_col().gap(px(2.0))
-                .child(gpui::div().text_size(px(20.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.text).child("Export to PDF"))
-                .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child("Style and export the active note using markdown2pdf.")))
+    let tab_content = gpui::div()
+        .id(SharedString::from(format!("pdf-tab-content-{}", active_tab.index())))
+        .child(match active_tab {
+            PdfTab::Style => style_tab.into_any_element(),
+            PdfTab::Document => doc_tab.into_any_element(),
+            PdfTab::Layout => layout_tab.into_any_element(),
+        })
+        .with_animation(
+            ElementId::Name(SharedString::from(format!("pdf-tab-anim-{}", active_tab.index()))),
+            gpui::Animation::new(std::time::Duration::from_millis(160)),
+            |el, delta| {
+                let eased = 1.0 - (1.0 - delta) * (1.0 - delta);
+                el.opacity(eased)
+            },
+        );
+
+    let mut content = stack::column().flex_1().min_w_0().h_full();
+    content = content.child(
+        stack::row()
+            .flex_none().w_full().px(px(28.0)).pt(px(22.0)).pb(px(16.0))
+            .border_b_1().border_color(theme.border_faint)
+            .child(
+                stack::column().gap(px(4.0))
+                    .child(gpui::div().text_size(px(24.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.text).child(tab_title))
+                    .child(gpui::div().text_size(px(13.0)).text_color(theme.text_muted).child(tab_desc)),
+            )
             .child(gpui::div().flex_1())
             .child(
                 gpui::div().id("pdf-export-close")
@@ -601,17 +1631,26 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
                     .hover(|s| s.bg(theme.element_hover))
                     .cursor_pointer().text_color(theme.text_muted)
                     .child("Close")
-                    .on_click(cx.listener(|this, _, _, cx| this.close_pdf_export(cx)))
-            )
+                    .on_click(cx.listener(|this, _, _, cx| this.close_pdf_export(cx))),
+            ),
     );
-    modal = modal.child(body);
 
-    let card = gpui::div()
-        .w(px(980.0)).max_w(px(980.0)).h(px(760.0)).max_h(px(760.0))
-        .rounded(px(14.0)).border_1().border_color(theme.border)
+    let body_col = stack::column().p(px(28.0)).gap(px(8.0)).child(tab_content);
+    content = content.child(
+        scroll::pane("pdf-export-content", scroll::Axes::Vertical)
+            .flex_1()
+            .min_h_0()
+            .child(body_col),
+    );
+
+
+
+    let card = stack::row()
+        .w(px(980.0)).max_w(px(980.0)).h(px(700.0)).max_h(px(700.0))
+        .rounded(px(12.0)).border_1().border_color(theme.border)
         .overflow_hidden().bg(theme.surface_overlay)
-        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(scroll::pane("pdf-export-modal-scroll", scroll::Axes::Vertical).size_full().child(modal));
+        .child(nav)
+        .child(content);
 
     gpui::div()
         .id("pdf-export-backdrop")
@@ -619,14 +1658,74 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
         .bg(theme.scrim())
         .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| this.close_pdf_export(cx)))
         .on_scroll(cx.listener(|_, _, _, cx| { cx.stop_propagation(); }))
-        .child(card)
+        .child(
+            gpui::div()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(card),
+        )
         .into_any_element()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
 
+    #[test]
+    fn fence_open_accepts_nested_fences_only() {
+        assert_eq!(fence_open("```rust"), Some((0, '`', 3, "rust")));
+        assert_eq!(fence_open("   ```python"), Some((3, '`', 3, "python")));
+        // Four spaces is an indented code block: the run is literal text.
+        assert_eq!(fence_open("    ```python"), None);
+        assert_eq!(fence_open("```"), Some((0, '`', 3, "")));
+        assert_eq!(fence_open("``"), None);
+        assert_eq!(fence_open("text ```"), None);
+    }
 
+    #[test]
+    fn fence_close_requires_same_char_and_length() {
+        assert!(fence_close("```", '`', 3));
+        assert!(fence_close("````", '`', 3));
+        assert!(fence_close("   ```", '`', 3));
+        assert!(!fence_close("``", '`', 3));
+        assert!(!fence_close("~~~", '`', 3));
+        assert!(!fence_close("``` trailing", '`', 3));
+    }
 
+    #[test]
+    fn wrapping_breaks_on_spaces_and_keeps_indentation() {
+        let line = "    let value = compute(alpha, beta, gamma);";
+        let rows = wrap_runs(vec![(line.to_string(), None)], 24, 4);
+        assert!(rows.len() > 1);
+        assert!(rows[0][0].0.starts_with("    let value"));
+        for row in rows.iter().skip(1) {
+            let text: String = row.iter().map(|(t, _)| t.as_str()).collect();
+            assert!(text.starts_with("    "), "continuation should keep indent: {text:?}");
+            assert!(!text.starts_with("     "), "indent must not grow: {text:?}");
+        }
+    }
 
+    #[test]
+    fn split_blocks_separates_fences_from_text() {
+        let md = "# Title\n\n```rust\nfn main() {}\n```\n\ntail\n";
+        let blocks = split_blocks(md);
+        assert_eq!(blocks.len(), 3);
+        assert!(matches!(&blocks[0], Block::Text(text) if text == "# Title\n\n"));
+        match &blocks[1] {
+            Block::Fence { indent, lang, code, raw } => {
+                assert_eq!(*indent, 0);
+                assert_eq!(lang, "rust");
+                assert_eq!(code, "fn main() {}");
+                assert_eq!(raw, "```rust\nfn main() {}\n```\n");
+            }
+            Block::Text(_) => panic!("expected a fence"),
+        }
+        assert!(matches!(&blocks[2], Block::Text(text) if text == "\ntail\n"));
+    }
 
-
-
+    #[test]
+    fn unknown_language_is_left_as_text() {
+        let theme = Theme::for_appearance(Appearance::Light);
+        syntax::grammars::install();
+        assert!(highlighted_code_pngs("x", "not-a-language", &theme, 11.0, 700.0, 500.0).is_none());
+    }
+}

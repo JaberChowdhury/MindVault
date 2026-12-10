@@ -28,7 +28,8 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
 };
-use theme::{TextStyle, Theme};
+use std::rc::Rc;
+use theme::{TextStyle, Theme, Typeset};
 use ui::{
     icons::glyph,
     tooltip::Tooltip,
@@ -42,6 +43,23 @@ pub const LANGUAGE: &str = "mermaid";
 /// The debug selector on the drawn diagram, inside the box [`LANGUAGE`]
 /// selects.
 pub const DIAGRAM_SELECTOR: &str = "mermaid-diagram";
+
+/// Opens a mermaid source in the host's fullscreen diagram viewer.
+pub type Viewer = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+struct ViewerInstalled(Viewer);
+
+impl Global for ViewerInstalled {}
+
+/// `cx.set_mermaid_viewer(my_viewer)` — call once at boot. The callback
+/// receives the fence's mermaid source and should open it in a larger view.
+pub fn set_viewer(cx: &mut App, open: impl Fn(String, &mut Window, &mut App) + 'static) {
+    cx.set_global(ViewerInstalled(Rc::new(open)));
+}
+
+fn viewer(cx: &App) -> Option<Viewer> {
+    cx.try_global::<ViewerInstalled>().map(|installed| installed.0.clone())
+}
 
 /// Completed drawings retained beyond the fences displaying them.
 const CACHED: usize = 64;
@@ -225,20 +243,127 @@ fn rgba(color: Hsla) -> Rgba {
     [r, g, b, a].map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
+fn blend_over(bottom: Rgba, top: Hsla) -> Rgba {
+    let [r, g, b, a] = bottom;
+    let bottom = GpuiRgba {
+        r: f32::from(r) / 255.0,
+        g: f32::from(g) / 255.0,
+        b: f32::from(b) / 255.0,
+        a: f32::from(a) / 255.0,
+    };
+    let top: GpuiRgba = top.into();
+    let top_a = top.a.clamp(0.0, 1.0);
+    let bottom_a = bottom.a.clamp(0.0, 1.0);
+    let out_a = top_a + bottom_a * (1.0 - top_a);
+    let channel = |t: f32, b: f32| {
+        if out_a <= 0.0 {
+            0.0
+        } else {
+            (t * top_a + b * bottom_a * (1.0 - top_a)) / out_a
+        }
+    };
+    [
+        channel(top.r, bottom.r),
+        channel(top.g, bottom.g),
+        channel(top.b, bottom.b),
+        out_a,
+    ]
+    .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
 /// The theme's colours for the `--bezel-*` tokens.
-fn colors(theme: &Theme) -> Colors {
+///
+/// For a renderer without CSS custom properties: the fence bakes them into
+/// its SVG, and a document with no stylesheet of its own (a PDF export) does
+/// the same rather than leaving `var(…)` for the rasterizer to drop.
+pub fn colors(theme: &Theme) -> Colors {
+    // Match the fence panel (`bg(theme.ink(0.035))`) so edge-label backplates
+    // and color-mixed fills blend into the same surface the diagram sits on.
+    let base = rgba(theme.bg);
+    let panel_bg = blend_over(base, theme.ink(0.035));
+    // Derive solid fills/strokes from the panel background. This keeps contrast
+    // stable in both appearances (dark theme.surface can be nearly the same as
+    // the panel, and translucent border tokens can be too faint there).
+    let surface = blend_over(base, theme.ink(0.07));
+    let surface_alt = blend_over(base, theme.ink(0.13));
+    let line = blend_over(base, theme.ink(0.42));
+    let border = blend_over(base, theme.ink(0.24));
     Colors {
-        bg: rgba(theme.bg),
-        fg: rgba(theme.text),
-        muted: rgba(theme.text_muted),
-        line: rgba(theme.text),
-        surface: rgba(theme.surface),
-        surface_alt: rgba(theme.element_active),
-        border: rgba(theme.border_strong),
+        bg: panel_bg,
+        // The theme's text tokens are translucent; baked into an SVG they would
+        // blend with whatever is behind the diagram (fainter still over a fill),
+        // so flatten them onto the panel first.
+        fg: blend_over(panel_bg, theme.text),
+        muted: blend_over(panel_bg, theme.text_muted),
+        line,
+        surface,
+        surface_alt,
+        border,
         accent: rgba(theme.accent),
         critical: rgba(theme.danger),
         series: std::array::from_fn(|index| rgba(theme.categorical(index))),
     }
+}
+
+/// The diagram `code` describes, drawn with the app's fonts and rasterized to
+/// PNG bytes.
+///
+/// For a consumer that rasterizes the SVG itself but has no font database of
+/// its own — a PDF export — the SVG cannot be used as it is: usvg lays text
+/// out from the database it is given, and its default one is empty, so every
+/// label would be dropped. `size` is the label size in SVG pixels, and
+/// `scale` the raster pixels per SVG unit. The result is flattened onto
+/// white: it is meant for a page, not for compositing over app chrome.
+pub fn png(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<Vec<u8>> {
+    let fonts = ui::fonts::database();
+    let families = Families::resolve(&theme.font_sans, &theme.font_mono, &fonts);
+    let parsing = usvg::Options {
+        font_family: families.sans.clone(),
+        fontdb: fonts.fonts.clone(),
+        ..usvg::Options::default()
+    };
+    let options = Options {
+        font_family: Some(families.sans.clone()),
+        font_family_mono: Some(families.mono.clone()),
+        font_size: f64::from(size),
+        colors: Some(colors(theme)),
+        ..Options::default()
+    };
+    let shaper = Shaper { families, fonts };
+    let drawing = ::mermaid::render(code, &options, &shaper).ok()?;
+    let svg = usvg::Tree::from_data(drawing.svg.as_bytes(), &parsing).ok()?;
+    // A bitmap this size is a few hundred megabytes at worst; keep the
+    // longest side under the same ceiling the PDF renderer enforces.
+    let longest = svg.size().width().max(svg.size().height());
+    let scale = if longest > 4000.0 {
+        (4000.0 / longest).min(scale)
+    } else {
+        scale
+    };
+    let size = svg.size().to_int_size().scale_by(scale)?;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())?;
+    resvg::render(
+        &svg,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    // tiny-skia's pixmap is premultiplied, and a PDF page is white: flattening
+    // onto white both un-premultiplies and keeps printpdf from having to
+    // composite alpha (C·a + 255·(1−a) is `channel + 255 − alpha` here).
+    let mut pixels = pixmap.take();
+    for pixel in pixels.chunks_exact_mut(4) {
+        let alpha = pixel[3];
+        for channel in &mut pixel[..3] {
+            *channel = (u16::from(*channel) + 255 - u16::from(alpha)).min(255) as u8;
+        }
+        pixel[3] = 255;
+    }
+    let buffer = image::RgbaImage::from_raw(size.width(), size.height(), pixels)?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(buffer)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .ok()?;
+    Some(out.into_inner())
 }
 
 fn drawn(
@@ -484,6 +609,7 @@ pub(crate) fn render(
         )
         .child(controls(&id, &state, view, scale, floor, zoom, &theme));
 
+    let expand = expand_button(code, key as usize, &theme, window, cx);
     Ok(fence_panel(&theme)
         .when_some(height, |el, height| {
             el.h(px(height as f32)).flex().flex_col()
@@ -495,8 +621,43 @@ pub(crate) fn render(
                 .child(LANGUAGE),
         )
         .child(viewport)
+        .children(expand)
         .child(copy_button(code, key as usize, &theme, window, cx))
         .into_any_element())
+}
+
+fn expand_button(
+    code: &str,
+    ix: usize,
+    theme: &Theme,
+    _window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let open = viewer(cx)?;
+    let text: SharedString = code.to_string().into();
+    Some(
+        div()
+            .id(ElementId::named_usize("md-expand-mermaid", ix))
+            .absolute()
+            .top(px(3.0))
+            .right(px(56.0))
+            .h(px(20.0))
+            .px(px(6.0))
+            .rounded(px(5.0))
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .text_style(TextStyle::Caption)
+            .text_color(theme.text_muted)
+            .hover(|el| el.bg(theme.element_hover))
+            .child("Expand")
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                open(text.to_string(), window, cx);
+            })
+            .into_any_element(),
+    )
 }
 
 fn end_pan(state: &Entity<View>, cx: &mut App) {

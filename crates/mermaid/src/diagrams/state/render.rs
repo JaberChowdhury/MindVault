@@ -1142,7 +1142,13 @@ impl View<'_> {
                         ),
                     )
                 )?;
-                let label_attrs = styled(crate::class!("label"), &style.text);
+                let label_attrs = match style.label_fill {
+                    Some(ink) if !style.text.contains("fill:") => format!(
+                        "{} fill=\"{ink}\"",
+                        styled(crate::class!("label"), &style.text)
+                    ),
+                    _ => styled(crate::class!("label"), &style.text).into_owned(),
+                };
                 if self.kind == K::State {
                     return write!(f, "{}", self.label.svg(Point::new(0.0, 0.0), &label_attrs));
                 }

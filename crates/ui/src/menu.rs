@@ -207,6 +207,7 @@ pub enum Item {
         /// The choice the menu is currently on, marked with a trailing check.
         checked: bool,
         enabled: bool,
+        danger: bool,
     },
     /// A row that drops a menu of its own, the way a SwiftUI `Menu` nests
     /// inside a `Menu`. It carries no accelerator and nothing to check: the
@@ -267,6 +268,7 @@ impl Item {
             keystroke: None,
             checked: false,
             enabled: true,
+            danger: false,
         }
     }
 
@@ -428,6 +430,14 @@ impl Item {
             | Item::Submenu { enabled, .. }
             | Item::Segmented { enabled, .. } => *enabled = !disabled,
             Item::Heading(_) | Item::Note(_) | Item::Separator => {}
+        }
+        self
+    }
+
+    /// Red/destructive styling for dangerous actions (e.g. delete).
+    pub fn danger(mut self) -> Self {
+        if let Item::Action { danger, .. } = &mut self {
+            *danger = true;
         }
         self
     }
@@ -957,21 +967,22 @@ impl<V: 'static> Tree<V> {
                         .into_any_element();
                 }
                 let id = row_id(&self.id, &path);
-                let (label, icon, indent, enabled) = match item {
+                let (label, icon, indent, enabled, danger) = match item {
                     Item::Action {
                         label,
                         icon,
                         indent,
                         enabled,
+                        danger,
                         ..
-                    }
-                    | Item::Submenu {
+                    } => (label.clone(), icon.clone(), *indent, *enabled, *danger),
+                    Item::Submenu {
                         label,
                         icon,
                         indent,
                         enabled,
                         ..
-                    } => (label.clone(), icon.clone(), *indent, *enabled),
+                    } => (label.clone(), icon.clone(), *indent, *enabled, false),
                     Item::Segmented { .. } | Item::Heading(_) | Item::Note(_) | Item::Separator => {
                         unreachable!("returned above")
                     }
@@ -1012,7 +1023,7 @@ impl<V: 'static> Tree<V> {
                 row.when(indent > 0, |row| {
                     row.pl(px(popover::MENU_ROW_INSET) + step * indent as f32)
                 })
-                .when(gutter, |row| row.child(glyph_slot(theme, icon, enabled)))
+                .when(gutter, |row| row.child(glyph_slot(theme, icon, enabled, danger)))
                 .child(
                     div()
                         .flex_1()
@@ -1024,6 +1035,7 @@ impl<V: 'static> Tree<V> {
                             div()
                                 .truncate()
                                 .when(inline, |label| label.flex_none().max_w_full())
+                                .when(danger && enabled, |d| d.text_color(theme.danger))
                                 .child(label),
                         )
                         .children(description.map(|description| {
@@ -1342,7 +1354,7 @@ fn row_id(id: &SharedString, path: &[usize]) -> SharedString {
 
 /// The leading column: the row's glyph, or the room one would have taken, so a
 /// menu of mixed rows keeps its labels on one edge.
-pub fn glyph_slot(theme: &Theme, icon: Option<Icon>, enabled: bool) -> gpui::Div {
+pub fn glyph_slot(theme: &Theme, icon: Option<Icon>, enabled: bool, danger: bool) -> gpui::Div {
     div()
         .flex_none()
         .size(px(GLYPH))
@@ -1350,11 +1362,14 @@ pub fn glyph_slot(theme: &Theme, icon: Option<Icon>, enabled: bool) -> gpui::Div
         .items_center()
         .justify_center()
         .children(icon.map(|glyph| {
-            icons::icon(glyph).size(px(GLYPH)).text_color(if enabled {
-                theme.text_faint
-            } else {
+            let color = if !enabled {
                 theme.text_faint.opacity(0.5)
-            })
+            } else if danger {
+                theme.danger
+            } else {
+                theme.text_faint
+            };
+            icons::icon(glyph).size(px(GLYPH)).text_color(color)
         }))
 }
 

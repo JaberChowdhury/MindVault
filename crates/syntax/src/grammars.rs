@@ -38,15 +38,24 @@ const FILES: &[(&str, &[&str])] = &[
     ("bash", &[".bash_profile", ".bashrc", ".profile", ".zshrc", "bash", "sh", "zsh"]),
     ("c", &["c", "h"]),
     ("cpp", &["cc", "cpp", "cxx", "hpp", "hh", "hxx"]),
+    ("csharp", &["cs", "csx"]),
+    ("css", &["css", "scss"]),
     ("go", &["go"]),
+    ("html", &["htm", "html"]),
+    ("java", &["java"]),
     ("json", &["json", "jsonc"]),
+    ("lua", &["lua"]),
     ("mermaid", &["mermaid", "mmd"]),
+    ("php", &["php"]),
     ("python", &["py", "pyi"]),
+    ("ruby", &["Gemfile", "Rakefile", "erb", "rb"]),
     ("rust", &["rs"]),
     ("sql", &["sql"]),
     ("toml", &["toml"]),
     ("tsx", &["cjs", "jsx", "mjs", "tsx"]),
     ("typescript", &["cts", "mts", "ts"]),
+    ("xml", &["xml", "svg", "xsl", "plist"]),
+    ("yaml", &["yaml", "yml"]),
 ];
 
 #[cfg(feature = "rust")]
@@ -149,6 +158,78 @@ static MERMAID: Lang = Lang::new(
     include_str!("../queries/mermaid.scm"),
 );
 
+#[cfg(feature = "yaml")]
+static YAML: Lang = Lang::new(
+    "yaml",
+    &["yaml", "yml"],
+    crate::lang::Grammar::Native(tree_sitter_yaml::LANGUAGE),
+    include_str!("../queries/yaml.scm"),
+);
+
+#[cfg(feature = "html")]
+static HTML: Lang = Lang::new(
+    "html",
+    &["html"],
+    crate::lang::Grammar::Native(tree_sitter_html::LANGUAGE),
+    include_str!("../queries/html.scm"),
+);
+
+#[cfg(feature = "css")]
+static CSS: Lang = Lang::new(
+    "css",
+    &["css", "scss"],
+    crate::lang::Grammar::Native(tree_sitter_css::LANGUAGE),
+    include_str!("../queries/css.scm"),
+);
+
+#[cfg(feature = "xml")]
+static XML: Lang = Lang::new(
+    "xml",
+    &["xml", "svg", "plist"],
+    crate::lang::Grammar::Native(tree_sitter_xml::LANGUAGE_XML),
+    include_str!("../queries/xml.scm"),
+);
+
+#[cfg(feature = "java")]
+static JAVA: Lang = Lang::new(
+    "java",
+    &["java"],
+    crate::lang::Grammar::Native(tree_sitter_java::LANGUAGE),
+    include_str!("../queries/java.scm"),
+);
+
+#[cfg(feature = "csharp")]
+static CSHARP: Lang = Lang::new(
+    "csharp",
+    &["csharp", "cs", "c#"],
+    crate::lang::Grammar::Native(tree_sitter_c_sharp::LANGUAGE),
+    include_str!("../queries/csharp.scm"),
+);
+
+#[cfg(feature = "lua")]
+static LUA: Lang = Lang::new(
+    "lua",
+    &["lua"],
+    crate::lang::Grammar::Native(tree_sitter_lua::LANGUAGE),
+    include_str!("../queries/lua.scm"),
+);
+
+#[cfg(feature = "ruby")]
+static RUBY: Lang = Lang::new(
+    "ruby",
+    &["ruby", "rb"],
+    crate::lang::Grammar::Native(tree_sitter_ruby::LANGUAGE),
+    include_str!("../queries/ruby.scm"),
+);
+
+#[cfg(feature = "php")]
+static PHP: Lang = Lang::new(
+    "php",
+    &["php"],
+    crate::lang::Grammar::Native(tree_sitter_php::LANGUAGE_PHP),
+    include_str!("../queries/php.scm"),
+);
+
 /// A slice rather than an array: its length is whatever the enabled features
 /// add up to, and an app that highlights one language compiles one grammar.
 pub static LANGS: &[&Lang] = &[
@@ -178,4 +259,22 @@ pub static LANGS: &[&Lang] = &[
     &ASM,
     #[cfg(feature = "mermaid")]
     &MERMAID,
+    #[cfg(feature = "yaml")]
+    &YAML,
+    #[cfg(feature = "html")]
+    &HTML,
+    #[cfg(feature = "css")]
+    &CSS,
+    #[cfg(feature = "xml")]
+    &XML,
+    #[cfg(feature = "java")]
+    &JAVA,
+    #[cfg(feature = "csharp")]
+    &CSHARP,
+    #[cfg(feature = "lua")]
+    &LUA,
+    #[cfg(feature = "ruby")]
+    &RUBY,
+    #[cfg(feature = "php")]
+    &PHP,
 ];

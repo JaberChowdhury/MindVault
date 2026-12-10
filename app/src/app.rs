@@ -160,6 +160,10 @@ pub struct NotesApp {
     theme_name: &'static str,
     settings: crate::settings::SettingsState,
     pdf_export: crate::pdf_export::PdfExportState,
+    mermaid_viewer: Option<String>,
+    mermaid_viewer_zoom: f32,
+    mermaid_viewer_pan: gpui::Point<gpui::Pixels>,
+    mermaid_viewer_drag: Option<(gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>)>,
     explorer_menu: ContextMenu<Self, ExplorerMenu>,
     editor_menu: ContextMenu<Self, ()>,
     tabs_menu: ContextMenu<Self, ()>,
@@ -214,18 +218,45 @@ impl NotesApp {
             theme_name: "DBDelve Dark",
             settings: crate::settings::SettingsState::default(),
             pdf_export: crate::pdf_export::PdfExportState::new(cx),
+            mermaid_viewer: None,
+            mermaid_viewer_zoom: 1.0,
+            mermaid_viewer_pan: gpui::Point::default(),
+            mermaid_viewer_drag: None,
             explorer_menu: ContextMenu::default(),
             editor_menu: ContextMenu::default(),
             tabs_menu: ContextMenu::default(),
             file_list_scroll: gpui::UniformListScrollHandle::default(),
             readable_line_length: false,
         };
+        let handle = cx.entity().downgrade();
+        markdown::fence::mermaid::set_viewer(cx, move |code, _, cx| {
+            if let Some(app) = handle.upgrade() {
+                app.update(cx, |this, cx| {
+                    this.mermaid_viewer = Some(code);
+                    this.mermaid_viewer_zoom = 1.0;
+                    this.mermaid_viewer_pan = gpui::Point::default();
+                    this.mermaid_viewer_drag = None;
+                    cx.notify();
+                });
+            }
+        });
         this.install_theme("DBDelve Dark", cx);
         let state = load_state();
-        if let Some(path) = state.vault_path.as_ref().map(PathBuf::from) {
-            if path.is_dir() {
-                this.load_vault_from_path_with_restore(path, true, cx);
-            }
+        // Testing default: the repository's `tenp_vault` when it is checked
+        // out beside this crate, otherwise the vault last opened.
+        let default_vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tenp_vault");
+        let vault_path = default_vault
+            .is_dir()
+            .then_some(default_vault)
+            .or_else(|| {
+                state
+                    .vault_path
+                    .as_ref()
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_dir())
+            });
+        if let Some(path) = vault_path {
+            this.load_vault_from_path_with_restore(path, true, cx);
         }
         this
     }
@@ -317,12 +348,255 @@ impl NotesApp {
     }
 
     pub(crate) fn close_pdf_export(&mut self, cx: &mut Context<Self>) {
-        if self.pdf_export.open {
+        if self.pdf_export.open && !self.pdf_export.exporting {
             self.pdf_export.open = false;
             self.pdf_export.picking_body_font = false;
             self.pdf_export.picking_code_font = false;
             cx.notify();
         }
+    }
+
+    fn close_mermaid_viewer(&mut self, cx: &mut Context<Self>) {
+        if self.mermaid_viewer.take().is_some() {
+            self.mermaid_viewer_zoom = 1.0;
+            self.mermaid_viewer_pan = gpui::Point::default();
+            self.mermaid_viewer_drag = None;
+            cx.notify();
+        }
+    }
+
+    fn render_mermaid_viewer(
+        &mut self,
+        theme: &Theme,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(code) = self.mermaid_viewer.clone() else {
+            return gpui::div().into_any_element();
+        };
+
+        let zoom = self.mermaid_viewer_zoom.clamp(0.25, 6.0);
+        let png = markdown::fence::mermaid::png(&code, 14.0, theme, 2.5);
+        let content: AnyElement = if let Some(bytes) = png {
+            if let Ok(decoded) = image::load_from_memory(&bytes) {
+                let rgba = decoded.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                // png() rendered at 2.5x SVG pixels; display at a readable base size.
+                let base_w = w as f32 / 2.5;
+                let base_h = h as f32 / 2.5;
+                let frame = image::Frame::new(rgba);
+                let render = std::sync::Arc::new(gpui::RenderImage::new(vec![frame]));
+                gpui::img(gpui::ImageSource::Render(render))
+                    .w(gpui::px(base_w * zoom))
+                    .h(gpui::px(base_h * zoom))
+                    .max_w(gpui::px(base_w * zoom))
+                    .max_h(gpui::px(base_h * zoom))
+                    .into_any_element()
+            } else {
+                gpui::div()
+                    .text_color(theme.text_muted)
+                    .child("Could not render diagram.")
+                    .into_any_element()
+            }
+        } else {
+            gpui::div()
+                .text_color(theme.danger)
+                .child("Could not render diagram.")
+                .into_any_element()
+        };
+
+        let zoom_label = format!("{}%", (zoom * 100.0).round() as i32);
+        let make_zoom_btn = |id: &'static str, label: &'static str, next: f32| {
+            let theme = theme.clone();
+            gpui::div()
+                .id(id)
+                .px(gpui::px(10.0))
+                .py(gpui::px(5.0))
+                .rounded(gpui::px(8.0))
+                .hover(|s| s.bg(theme.element_hover))
+                .cursor_pointer()
+                .text_color(theme.text_muted)
+                .text_size(gpui::px(12.0))
+                .child(label)
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.mermaid_viewer_zoom = next.clamp(0.25, 6.0);
+                    cx.notify();
+                }))
+        };
+
+        let backdrop = gpui::div()
+            .id("mermaid-viewer-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(gpui::px(24.0))
+            .bg(theme.scrim())
+            // Block page scroll/interaction behind the modal.
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_mermaid_viewer(cx)),
+            );
+
+        let card = gpui::div()
+            .id("mermaid-viewer-card")
+            .max_w(gpui::px(1500.0))
+            .max_h(gpui::px(940.0))
+            .w_full()
+            .h_full()
+            .rounded(gpui::px(14.0))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface_overlay)
+            .overflow_hidden()
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                gpui::div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .child(
+                        stack::row()
+                            .items_center()
+                            .justify_between()
+                            .px(gpui::px(16.0))
+                            .py(gpui::px(10.0))
+                            .border_b_1()
+                            .border_color(theme.border)
+                            .child(
+                                gpui::div()
+                                    .text_size(gpui::px(13.0))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme.text)
+                                    .child("Mermaid diagram"),
+                            )
+                            .child(
+                                stack::row()
+                                    .items_center()
+                                    .gap(gpui::px(4.0))
+                                    .child(make_zoom_btn("mermaid-viewer-zoom-out", "−", (zoom / 1.2).max(0.25)))
+                                    .child(
+                                        gpui::div()
+                                            .min_w(gpui::px(52.0))
+                                            .text_center()
+                                            .text_size(gpui::px(12.0))
+                                            .text_color(theme.text_muted)
+                                            .child(zoom_label),
+                                    )
+                                    .child(make_zoom_btn("mermaid-viewer-zoom-in", "+", (zoom * 1.2).min(6.0)))
+                                    .child({
+                                        let theme = theme.clone();
+                                        gpui::div()
+                                            .id("mermaid-viewer-zoom-reset")
+                                            .px(gpui::px(10.0))
+                                            .py(gpui::px(5.0))
+                                            .rounded(gpui::px(8.0))
+                                            .hover(|s| s.bg(theme.element_hover))
+                                            .cursor_pointer()
+                                            .text_color(theme.text_muted)
+                                            .text_size(gpui::px(12.0))
+                                            .child("Reset")
+                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.mermaid_viewer_zoom = 1.0;
+                                                this.mermaid_viewer_pan = gpui::Point::default();
+                                                cx.notify();
+                                            }))
+                                    })
+                                    .child(
+                                        gpui::div()
+                                            .id("mermaid-viewer-close")
+                                            .ml(gpui::px(8.0))
+                                            .px(gpui::px(10.0))
+                                            .py(gpui::px(5.0))
+                                            .rounded(gpui::px(8.0))
+                                            .hover(|s| s.bg(theme.element_hover))
+                                            .cursor_pointer()
+                                            .text_color(theme.text_muted)
+                                            .child("Close")
+                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_click(cx.listener(|this, _, _, cx| this.close_mermaid_viewer(cx))),
+                                    ),
+                            ),
+                    )
+                    .child({
+                        let pan = self.mermaid_viewer_pan;
+                        let dragging = self.mermaid_viewer_drag.is_some();
+                        gpui::div()
+                            .id("mermaid-viewer-body")
+                            .flex_1()
+                            .min_h_0()
+                            .relative()
+                            .overflow_hidden()
+                            .cursor(if dragging { gpui::CursorStyle::ClosedHand } else { gpui::CursorStyle::OpenHand })
+                            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
+                                cx.stop_propagation();
+                                let delta = event.delta.pixel_delta(gpui::px(16.0));
+                                let y: f32 = delta.y.into();
+                                if y.abs() > 0.0 {
+                                    let factor = if y > 0.0 { 1.08 } else { 1.0 / 1.08 };
+                                    this.mermaid_viewer_zoom = (this.mermaid_viewer_zoom * factor).clamp(0.25, 6.0);
+                                    cx.notify();
+                                }
+                            }))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    this.mermaid_viewer_drag = Some((event.position, this.mermaid_viewer_pan));
+                                    cx.notify();
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                                let Some((from, pan)) = this.mermaid_viewer_drag else {
+                                    return;
+                                };
+                                if !event.dragging() {
+                                    return;
+                                }
+                                this.mermaid_viewer_pan = pan + (event.position - from);
+                                cx.notify();
+                            }))
+                            .on_mouse_up(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    if this.mermaid_viewer_drag.take().is_some() {
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .on_mouse_up_out(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    if this.mermaid_viewer_drag.take().is_some() {
+                                        cx.notify();
+                                    }
+                                }),
+                            )
+                            .child(
+                                gpui::div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .overflow_hidden()
+                                    .child(
+                                        gpui::div()
+                                            .relative()
+                                            .left(pan.x)
+                                            .top(pan.y)
+                                            .child(content),
+                                    ),
+                            )
+                    }),
+            );
+
+        backdrop.child(card).into_any_element()
     }
 
     pub(crate) fn set_settings_tab(&mut self, tab: crate::settings::SettingsTab, cx: &mut Context<Self>) {
@@ -655,24 +929,18 @@ impl NotesApp {
             2 => { self.right_open = true; self.right_tab = RightTab::Backlinks; cx.notify(); }
             3 => { self.set_editor_mode(Mode::Blocks, cx); }
             4 => { self.set_editor_mode(Mode::Source, cx); }
+            8 => { if let Some(note) = self.active_note() { self.open_note_in_new_window(note, window, cx); } }
+            10 => { if let Some(note) = self.active_note() { self.prompt_rename_note(note, window, cx); } }
+            11 => { if let Some(note) = self.active_note() { self.move_note_to_folder_picker(note, window, cx); } }
             12 => { if let Some(note) = self.active_note() { self.toggle_bookmark(note, cx); } }
+            13 => { if let Some(note) = self.active_note() { self.merge_note_with_picker(note, window, cx); } }
+            14 => { if let Some(note) = self.active_note() { self.publish_note(note, cx); } }
             16 => { self.open_pdf_export(cx); }
             18 => { self.focus_search(window, cx); }
-            21 => {
-                if let Some(path) = self.active_note().and_then(|n| self.notes.get(n)).and_then(|n| n.path.clone()) {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.display().to_string()));
-                }
-            }
-            24 => {
-                if let Some(path) = self.active_note().and_then(|n| self.notes.get(n)).and_then(|n| n.path.clone()) {
-                    cx.open_with_system(&path);
-                }
-            }
-            25 => {
-                if let Some(path) = self.active_note().and_then(|n| self.notes.get(n)).and_then(|n| n.path.clone()) {
-                    cx.reveal_path(&path);
-                }
-            }
+            21 => { if let Some(note) = self.active_note() { self.copy_note_path(note, cx); } }
+            22 => { if let Some(note) = self.active_note() { self.open_note_version_history(note, cx); } }
+            24 => { if let Some(note) = self.active_note() { self.open_note_in_default_app(note, cx); } }
+            25 => { if let Some(note) = self.active_note() { self.reveal_note_in_system_explorer(note, cx); } }
             26 => {
                 self.left_open = true;
                 self.left_view = LeftView::Files;
@@ -681,6 +949,7 @@ impl NotesApp {
                 }
                 cx.notify();
             }
+            28 => { if let Some(note) = self.active_note() { self.delete_note(note, cx); } }
             _ => {}
         }
     }
@@ -758,40 +1027,43 @@ impl NotesApp {
         match key {
             ExplorerMenu::Note(_note) => {
                 vec![
-                    menu::Item::action("Open in new tab"),
-                    menu::Item::action("Open to the right"),
-                    menu::Item::action("Open in new window"),
+                    menu::Item::action("Open in new tab").with_icon(glyph::Plus),
+                    menu::Item::action("Open to the right").with_icon(glyph::PanelRight),
+                    menu::Item::action("Open in new window").with_icon(glyph::ExternalLink),
                     menu::Item::Separator,
-                    menu::Item::action("New drawing"),
+                    menu::Item::action("New drawing").with_icon(glyph::PenTool),
                     menu::Item::Separator,
-                    menu::Item::action("Make a copy"),
-                    menu::Item::action("Move file to..."),
-                    menu::Item::action("Bookmark"),
-                    menu::Item::action("Merge entire file with..."),
-                    menu::Item::action("Publish current file"),
+                    menu::Item::action("Make a copy").with_icon(glyph::CopyPlus),
+                    menu::Item::action("Move file to...").with_icon(glyph::FolderInput),
+                    menu::Item::action("Bookmark").with_icon(glyph::Bookmark),
+                    menu::Item::action("Merge entire file with...").with_icon(glyph::Merge),
+                    menu::Item::action("Publish current file").with_icon(glyph::Upload),
                     menu::Item::Separator,
-                    menu::Item::action("Copy path"),
-                    menu::Item::action("Open version history"),
+                    menu::Item::action("Copy path").with_icon(glyph::Copy),
+                    menu::Item::action("Open version history").with_icon(glyph::Clock),
                     menu::Item::Separator,
-                    menu::Item::action("Open in default app"),
-                    menu::Item::action("Show in system explorer"),
+                    menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
+                    menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
                     menu::Item::Separator,
-                    menu::Item::action("Rename..."),
-                    menu::Item::action("Delete"),
+                    menu::Item::action("Rename...").with_icon(glyph::Pencil),
+                    menu::Item::action("Delete").with_icon(glyph::Trash).danger(),
                 ]
             }
             ExplorerMenu::Folder(folder) => {
                 let expanded = self.expanded.contains(&folder);
-                let mut items = vec![menu::Item::action(if expanded { "Collapse" } else { "Expand" })];
+                let mut items = vec![
+                    menu::Item::action(if expanded { "Collapse" } else { "Expand" })
+                        .with_icon(if expanded { glyph::ChevronDown } else { glyph::ChevronRight }),
+                ];
                 if self.folders.get(folder).and_then(|f| f.path.as_ref()).is_some() {
                     items.push(menu::Item::Separator);
-                    items.push(menu::Item::action("Reveal in file manager"));
-                    items.push(menu::Item::action("Copy path"));
+                    items.push(menu::Item::action("Reveal in file manager").with_icon(glyph::FolderOpen));
+                    items.push(menu::Item::action("Copy path").with_icon(glyph::Copy));
                 }
                 items.push(menu::Item::Separator);
-                items.push(menu::Item::action("New note"));
+                items.push(menu::Item::action("New note").with_icon(glyph::FilePlus));
                 items.push(menu::Item::Separator);
-                items.push(menu::Item::action("Open vault..."));
+                items.push(menu::Item::action("Open vault...").with_icon(glyph::Folder));
                 items
             }
 
@@ -807,9 +1079,32 @@ impl NotesApp {
     ) {
         let Some(&index) = path.first() else { return; };
         match key {
-            ExplorerMenu::Note(_note) => {
-                // UI-only for now (no functionality), per request.
-                let _ = (index, window, cx);
+            ExplorerMenu::Note(note) => {
+                // Menu order (see explorer_menu_items):
+                // 0 Open in new tab, 1 Open to the right, 2 Open in new window,
+                // 3 sep, 4 New drawing (no-op), 5 sep,
+                // 6 Make a copy, 7 Move file to..., 8 Bookmark, 9 Merge entire file with..., 10 Publish current file,
+                // 11 sep, 12 Copy path, 13 Open version history,
+                // 14 sep, 15 Open in default app, 16 Show in system explorer,
+                // 17 sep, 18 Rename..., 19 Delete
+                match index {
+                    0 => self.show(note, cx),
+                    1 => self.open_note_to_right(note, cx),
+                    2 => self.open_note_in_new_window(note, window, cx),
+                    4 => {} // New drawing - intentionally not implemented.
+                    6 => self.duplicate_note(note, cx),
+                    7 => self.move_note_to_folder_picker(note, window, cx),
+                    8 => self.toggle_bookmark(note, cx),
+                    9 => self.merge_note_with_picker(note, window, cx),
+                    10 => self.publish_note(note, cx),
+                    12 => self.copy_note_path(note, cx),
+                    13 => self.open_note_version_history(note, cx),
+                    15 => self.open_note_in_default_app(note, cx),
+                    16 => self.reveal_note_in_system_explorer(note, cx),
+                    18 => self.prompt_rename_note(note, window, cx),
+                    19 => self.delete_note(note, cx),
+                    _ => {}
+                }
             }
             ExplorerMenu::Folder(folder) => {
                 let has_path = self.folders.get(folder).and_then(|f| f.path.as_ref()).is_some();
@@ -834,6 +1129,458 @@ impl NotesApp {
             }
 
         }
+    }
+
+    fn note_path(&self, note: usize) -> Option<PathBuf> {
+        self.notes.get(note).and_then(|n| n.path.clone())
+    }
+
+    fn note_title(&self, note: usize) -> String {
+        self.notes.get(note).map(|n| n.title.clone()).unwrap_or_else(|| "Untitled".into())
+    }
+
+    fn open_note_to_right(&mut self, note: usize, cx: &mut Context<Self>) {
+        let active = self.tabs.active().copied();
+        self.ensure_open(note, cx);
+        self.tabs.open(note);
+        if let Some(active) = active {
+            if active != note {
+                let mut order: Vec<usize> = self.tabs.tabs().to_vec();
+                if let Some(pos) = order.iter().position(|n| *n == note) {
+                    order.remove(pos);
+                    let insert_at = order
+                        .iter()
+                        .position(|n| *n == active)
+                        .map(|i| i + 1)
+                        .unwrap_or(order.len());
+                    order.insert(insert_at.min(order.len()), note);
+                    let mut strip = Strip::from_iter(order);
+                    strip.open(note);
+                    self.tabs = strip;
+                }
+            }
+        }
+        self.visit(note);
+        self.pending_focus = Some(note);
+        self.persist_state();
+        cx.notify();
+    }
+
+    fn open_note_in_new_window(&mut self, note: usize, _window: &mut Window, cx: &mut Context<Self>) {
+        let vault = self.vault_path.clone();
+        let note_path = self.note_path(note);
+        let bounds = gpui::Bounds::centered(None, gpui::size(px(1200.0), px(800.0)), cx);
+        let client_frame = cfg!(any(target_os = "linux", target_os = "freebsd"));
+        let window_background = match client_frame {
+            true => gpui::WindowBackgroundAppearance::Transparent,
+            false => Theme::of(cx).window_background_appearance(),
+        };
+        cx.open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                window_decorations: client_frame.then_some(gpui::WindowDecorations::Client),
+                titlebar: Some(gpui::TitlebarOptions {
+                    appears_transparent: true,
+                    traffic_light_position: Some(gpui::point(px(9.0), px(9.0))),
+                    ..Default::default()
+                }),
+                window_background,
+                ..Default::default()
+            },
+            move |window, cx| {
+                theme::appearance::observe_window(window, cx).detach();
+                window.request_a11y_tree(true);
+                let view = cx.new(|cx| {
+                    let mut app = NotesApp::new(cx);
+                    if let Some(vault) = vault.clone() {
+                        app.load_vault_from_path(vault, cx);
+                    }
+                    if let Some(path) = note_path.clone() {
+                        if let Some((i, _)) = app.notes.iter().enumerate().find(|(_, n)| n.path.as_ref() == Some(&path)) {
+                            app.show(i, cx);
+                        }
+                    }
+                    app
+                });
+                let theme = Theme::of(cx);
+                let appearance = match (theme.window_background_appearance(), client_frame) {
+                    (gpui::WindowBackgroundAppearance::Opaque, true) => gpui::WindowBackgroundAppearance::Transparent,
+                    (appearance, _) => appearance,
+                };
+                window.set_background_appearance(appearance);
+                window.set_background_blur(theme.window_blur.into());
+                view
+            },
+        )
+        .ok();
+    }
+
+    fn copy_note_path(&mut self, note: usize, cx: &mut Context<Self>) {
+        let text = self
+            .note_path(note)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| self.note_title(note));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+    }
+
+    fn open_note_in_default_app(&mut self, note: usize, cx: &mut Context<Self>) {
+        if let Some(path) = self.note_path(note) {
+            let _ = cx.open_with_system(&path);
+        }
+    }
+
+    fn reveal_note_in_system_explorer(&mut self, note: usize, cx: &mut Context<Self>) {
+        if let Some(path) = self.note_path(note) {
+            self.reveal_in_file_manager(&path, cx);
+        }
+    }
+
+    fn publish_note(&mut self, note: usize, cx: &mut Context<Self>) {
+        // "Publish" has no remote service configured. Perform a useful local publish action:
+        // ensure latest content is committed/saved to disk when possible, then copy markdown to clipboard.
+        self.commit(note, cx);
+        if let Some(path) = self.note_path(note) {
+            let _ = std::fs::write(&path, &self.notes[note].source);
+            self.dirty.remove(&note);
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.notes[note].source.clone()));
+        self.persist_state();
+        cx.notify();
+    }
+
+    fn open_note_version_history(&mut self, note: usize, cx: &mut Context<Self>) {
+        let title = self.note_title(note);
+        let path = self.note_path(note);
+        let body = if let Some(path) = path.as_ref() {
+            let output = std::process::Command::new("git")
+                .args(["log", "--follow", "--date=short", "--pretty=format:%h %ad %an%n%s%n"])
+                .arg("--")
+                .arg(path)
+                .current_dir(path.parent().unwrap_or_else(|| Path::new(".")))
+                .output();
+            match output {
+                Ok(out) if out.status.success() => {
+                    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if text.is_empty() {
+                        format!("# Version history — {title}\n\nNo git history found for this file.\n")
+                    } else {
+                        format!("# Version history — {title}\n\n```text\n{text}\n```\n")
+                    }
+                }
+                Ok(out) => {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    format!("# Version history — {title}\n\nCould not read git history.\n\n```text\n{err}\n```\n")
+                }
+                Err(err) => format!("# Version history — {title}\n\nCould not run git.\n\n```text\n{err}\n```\n"),
+            }
+        } else {
+            format!("# Version history — {title}\n\nThis note has no file path yet, so there is no file history.\n")
+        };
+
+        let id = self.notes.len();
+        self.notes.push(Note {
+            title: format!("History: {title}"),
+            source: body,
+            folder: None,
+            path: None,
+        });
+        self.show(id, cx);
+    }
+
+    fn unique_note_path(&self, dir: &Path, stem: &str) -> PathBuf {
+        let mut candidate = dir.join(format!("{stem}.md"));
+        let mut n = 2usize;
+        while candidate.exists() || self.notes.iter().any(|n| n.path.as_ref() == Some(&candidate)) {
+            candidate = dir.join(format!("{stem} {n}.md"));
+            n += 1;
+        }
+        candidate
+    }
+
+    fn duplicate_note(&mut self, note: usize, cx: &mut Context<Self>) {
+        self.commit(note, cx);
+        let source = self.notes[note].source.clone();
+        let title = self.note_title(note);
+        let folder = self.notes[note].folder;
+        let (new_title, new_path) = if let Some(path) = self.note_path(note) {
+            let dir = path.parent().unwrap_or_else(|| Path::new("."));
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&title);
+            let copy_stem = format!("{stem} copy");
+            let new_path = self.unique_note_path(dir, &copy_stem);
+            let new_title = new_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&copy_stem)
+                .to_string();
+            if std::fs::write(&new_path, &source).is_ok() {
+                (new_title, Some(new_path))
+            } else {
+                (format!("{title} copy"), None)
+            }
+        } else {
+            (format!("{title} copy"), None)
+        };
+
+        let id = self.notes.len();
+        self.notes.push(Note {
+            title: new_title,
+            source,
+            folder,
+            path: new_path,
+        });
+        self.show(id, cx);
+    }
+
+    fn move_note_to_folder_picker(&mut self, note: usize, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.note_path(note) else { return; };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Move file to folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else { return; };
+            let Some(dest_dir) = paths.into_iter().next() else { return; };
+            this.update(cx, |this, cx| {
+                this.move_note_to_dir(note, path, dest_dir, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn move_note_to_dir(&mut self, note: usize, old_path: PathBuf, dest_dir: PathBuf, cx: &mut Context<Self>) {
+        let Some(file_name) = old_path.file_name() else { return; };
+        let new_path = dest_dir.join(file_name);
+        if new_path == old_path {
+            return;
+        }
+        self.commit(note, cx);
+        if std::fs::rename(&old_path, &new_path).is_err() {
+            // Cross-device fallback.
+            if std::fs::copy(&old_path, &new_path).is_ok() {
+                let _ = std::fs::remove_file(&old_path);
+            } else {
+                return;
+            }
+        }
+        self.notes[note].path = Some(new_path.clone());
+        self.notes[note].title = new_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&self.notes[note].title)
+            .to_string();
+        // Re-map folder if destination is inside a known vault folder.
+        self.notes[note].folder = self.folder_for_path(&new_path);
+        self.persist_state();
+        cx.notify();
+    }
+
+    fn folder_for_path(&self, path: &Path) -> Option<usize> {
+        let parent = path.parent()?;
+        self.folders
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                let fp = f.path.as_ref()?;
+                if parent == fp { Some(i) } else { None }
+            })
+            .next_back()
+    }
+
+    fn merge_note_with_picker(&mut self, note: usize, _window: &mut Window, cx: &mut Context<Self>) {
+        self.commit(note, cx);
+        let source = self.notes[note].source.clone();
+        let title = self.note_title(note);
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Merge entire file with...".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else { return; };
+            let Some(target) = paths.into_iter().next() else { return; };
+            this.update(cx, |this, cx| {
+                let mut merged = std::fs::read_to_string(&target).unwrap_or_default();
+                if !merged.ends_with('\n') && !merged.is_empty() {
+                    merged.push('\n');
+                }
+                merged.push_str("\n\n");
+                merged.push_str(&source);
+                if std::fs::write(&target, &merged).is_ok() {
+                    // If target is an open/known note, refresh it.
+                    if let Some((i, _)) = this.notes.iter().enumerate().find(|(_, n)| n.path.as_ref() == Some(&target)) {
+                        this.notes[i].source = merged.clone();
+                        if this.open.contains_key(&i) {
+                            // Recreate the open document/editor to reflect merged content.
+                            this.open.remove(&i);
+                            this.dirty.remove(&i);
+                            this.ensure_open(i, cx);
+                            this.pending_focus = Some(i);
+                        }
+                    } else {
+                        // Add merged target as note if it's markdown.
+                        let name = target.file_stem().and_then(|s| s.to_str()).unwrap_or("Merged note").to_string();
+                        let folder = this.folder_for_path(&target);
+                        let id = this.notes.len();
+                        this.notes.push(Note { title: name, source: merged, folder, path: Some(target) });
+                        this.show(id, cx);
+                    }
+                }
+                // Keep source note; user asked for merge action, not delete.
+                let _ = title;
+                this.persist_state();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn prompt_rename_note(&mut self, note: usize, _window: &mut Window, cx: &mut Context<Self>) {
+        // No built-in text prompt API; use a path save prompt to choose new filename/location.
+        // This gives the user a native rename-like picker.
+        let Some(old_path) = self.note_path(note) else {
+            return;
+        };
+        let dir = old_path.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+        let suggested = old_path.file_name().and_then(|s| s.to_str()).unwrap_or("note.md").to_string();
+        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(new_path))) = receiver.await else { return; };
+            this.update(cx, |this, cx| {
+                this.rename_note_to_path(note, old_path, new_path, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn rename_note_to_path(&mut self, note: usize, old_path: PathBuf, mut new_path: PathBuf, cx: &mut Context<Self>) {
+        if new_path.extension().is_none() {
+            new_path.set_extension("md");
+        }
+        if new_path == old_path {
+            return;
+        }
+        self.commit(note, cx);
+        let source = self.notes[note].source.clone();
+        // Ensure content exists at destination.
+        if std::fs::rename(&old_path, &new_path).is_err() {
+            if std::fs::write(&new_path, &source).is_err() {
+                return;
+            }
+            let _ = std::fs::remove_file(&old_path);
+        }
+        self.notes[note].path = Some(new_path.clone());
+        self.notes[note].title = new_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&self.notes[note].title)
+            .to_string();
+        self.notes[note].folder = self.folder_for_path(&new_path);
+        self.persist_state();
+        cx.notify();
+    }
+
+    fn delete_note(&mut self, note: usize, cx: &mut Context<Self>) {
+        if note >= self.notes.len() {
+            return;
+        }
+        let path = self.note_path(note);
+        self.commit(note, cx);
+        if let Some(path) = path.as_ref() {
+            let _ = std::fs::remove_file(path);
+        }
+        // Remove from tabs/open/history/bookmarks/dirty.
+        self.tabs.close(&note);
+        self.open.remove(&note);
+        self.dirty.remove(&note);
+        self.bookmarked.remove(&note);
+        self.history.retain(|n| *n != note);
+        if self.history.is_empty() {
+            self.history_at = 0;
+        } else {
+            self.history_at = self.history_at.min(self.history.len() - 1);
+        }
+
+        // Remove note and fix indices.
+        self.notes.remove(note);
+        // Fix tabs
+        let order: Vec<usize> = self
+            .tabs
+            .tabs()
+            .iter()
+            .copied()
+            .filter(|n| *n != note)
+            .map(|n| if n > note { n - 1 } else { n })
+            .collect();
+        let active = self.tabs.active().copied().and_then(|n| {
+            if n == note {
+                None
+            } else if n > note {
+                Some(n - 1)
+            } else {
+                Some(n)
+            }
+        });
+        self.tabs = Strip::from_iter(order.clone());
+        if let Some(active) = active {
+            self.tabs.open(active);
+        } else if let Some(last) = order.last().copied() {
+            self.tabs.open(last);
+        }
+
+        // Fix open map keys
+        let old_open = std::mem::take(&mut self.open);
+        for (k, v) in old_open {
+            if k == note {
+                continue;
+            }
+            let k = if k > note { k - 1 } else { k };
+            self.open.insert(k, v);
+        }
+        // Fix dirty/bookmarked/history
+        self.dirty = self
+            .dirty
+            .iter()
+            .copied()
+            .filter(|n| *n != note)
+            .map(|n| if n > note { n - 1 } else { n })
+            .collect();
+        self.bookmarked = self
+            .bookmarked
+            .iter()
+            .copied()
+            .filter(|n| *n != note)
+            .map(|n| if n > note { n - 1 } else { n })
+            .collect();
+        for n in &mut self.history {
+            if *n > note {
+                *n -= 1;
+            }
+        }
+        // pending focus / cursor
+        if let Some(p) = self.pending_focus {
+            if p == note {
+                self.pending_focus = self.tabs.active().copied();
+            } else if p > note {
+                self.pending_focus = Some(p - 1);
+            }
+        }
+        if self.tree_cursor >= self.notes.len() && !self.notes.is_empty() {
+            self.tree_cursor = self.notes.len() - 1;
+        }
+        if let Some(active) = self.tabs.active().copied() {
+            self.pending_focus = Some(active);
+        }
+        self.persist_state();
+        cx.notify();
     }
 
     /// The explorer's visible rows, in the order it paints them. Folders and
@@ -2316,6 +3063,9 @@ impl Render for NotesApp {
         }
         if self.pdf_export.open {
             frame = frame.child(crate::pdf_export::render(self, &theme, window, cx));
+        }
+        if self.mermaid_viewer.is_some() {
+            frame = frame.child(self.render_mermaid_viewer(&theme, window, cx));
         }
         frame
     }

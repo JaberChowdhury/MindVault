@@ -33,6 +33,15 @@ c = ["dep:tree-sitter-c"]
 cpp = ["dep:tree-sitter-cpp"]
 asm = ["dep:tree-sitter-asm"]
 mermaid = ["dep:tree-sitter-mermaid"]
+yaml = ["dep:tree-sitter-yaml"]
+html = ["dep:tree-sitter-html"]
+css = ["dep:tree-sitter-css"]
+xml = ["dep:tree-sitter-xml"]
+java = ["dep:tree-sitter-java"]
+csharp = ["dep:tree-sitter-c-sharp"]
+lua = ["dep:tree-sitter-lua"]
+ruby = ["dep:tree-sitter-ruby"]
+php = ["dep:tree-sitter-php"]
 
 [dependencies]
 theme.workspace = true
@@ -51,6 +60,15 @@ tree-sitter-c = { workspace = true, optional = true }
 tree-sitter-cpp = { workspace = true, optional = true }
 tree-sitter-asm = { workspace = true, optional = true }
 tree-sitter-mermaid = { workspace = true, optional = true }
+tree-sitter-yaml = { workspace = true, optional = true }
+tree-sitter-html = { workspace = true, optional = true }
+tree-sitter-css = { workspace = true, optional = true }
+tree-sitter-xml = { workspace = true, optional = true }
+tree-sitter-java = { workspace = true, optional = true }
+tree-sitter-c-sharp = { workspace = true, optional = true }
+tree-sitter-lua = { workspace = true, optional = true }
+tree-sitter-ruby = { workspace = true, optional = true }
+tree-sitter-php = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Fixtures only: a host/injected pair for the injection and registry tests,
