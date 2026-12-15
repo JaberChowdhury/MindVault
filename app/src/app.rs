@@ -2803,12 +2803,12 @@ impl NotesApp {
                 label = label.mark(Icon::glyph(glyph::Circle).solid());
             }
             let tab = tabs::tab(theme, key, label.with_close(close), state)
-                .h(px(39.0))
+                .h(px(32.0))
                 .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)));
             items.push((note, tab));
         }
 
-        let bar = self
+        let mut bar = self
             .reorder
             .bar("bezel-note-tabs", &self.tabs, items)
             .on_reorder(cx.listener(|this, step: &tabs::Move, _, cx| {
@@ -2816,38 +2816,41 @@ impl NotesApp {
                 cx.notify();
             }));
 
-        let history_tab = self.version_history.as_ref().map(|state| {
+        if let Some(state) = &self.version_history {
             let title = format!("History: {}", state.title);
             let key = SharedString::from("version-history-tab");
             let close = tabs::close(theme, key.clone(), Close::Always)
                 .on_click(cx.listener(|this, _, _, cx| this.close_version_history(cx)));
             let label = Label::new(title).with_close(close);
-            let tab_state = if self.history_tab_active { tabs::State::Focused } else { tabs::State::Resting };
-            tabs::tab(theme, key, label, tab_state)
-                .h(px(39.0))
+            let tab_state = if self.history_tab_active {
+                tabs::State::Focused
+            } else {
+                tabs::State::Resting
+            };
+            let tab = tabs::tab(theme, key, label, tab_state)
+                .h(px(32.0))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.history_tab_active = true;
                     this.pending_focus = None;
                     cx.notify();
-                }))
-        });
+                }));
+            bar = bar.trailing(tab);
+        }
 
         let plus = shell::icon(theme, self.painter, "tab-new-note", glyph::Plus, false)
             .id("tab-new-note")
             .tooltip(|window, cx| Tooltip::text("New note", window, cx))
             .on_click(cx.listener(|this, _, _, cx| this.add_note(cx)));
 
-        let mut row = stack::row()
-            .flex_none()
+        stack::row()
+            .flex_1()
             .min_w_0()
             .h_full()
-            .pt(px(7.0))
             .items_center()
-            .child(bar);
-        if let Some(tab) = history_tab {
-            row = row.child(tab);
-        }
-        row.child(plus).into_any_element()
+            .gap(px(2.0))
+            .child(bar)
+            .child(plus)
+            .into_any_element()
     }
 
     fn ribbon(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
