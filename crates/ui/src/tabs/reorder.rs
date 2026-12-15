@@ -153,6 +153,7 @@ impl<Id: Clone + PartialEq + 'static> Reorder<Id> {
             track: None,
             moved: None,
             outside: None,
+            trailing: Vec::new(),
         }
     }
 }
@@ -183,6 +184,7 @@ pub struct Bar<Id: Clone + PartialEq + 'static> {
     track: Option<Track>,
     moved: Option<Rc<OnMove>>,
     outside: Option<Rc<OnOutside<Id>>>,
+    trailing: Vec<gpui::AnyElement>,
 }
 
 impl<Id: Clone + PartialEq + 'static> Bar<Id> {
@@ -205,6 +207,13 @@ impl<Id: Clone + PartialEq + 'static> Bar<Id> {
         self.outside = Some(Rc::new(outside));
         self
     }
+
+    /// Append non-reorderable children after the tabs, inside the same row so
+    /// they share the strip's gap and scroll together with it.
+    pub fn trailing(mut self, child: impl IntoElement) -> Self {
+        self.trailing.push(child.into_any_element());
+        self
+    }
 }
 
 impl<Id: Clone + PartialEq + 'static> RenderOnce for Bar<Id> {
@@ -218,6 +227,7 @@ impl<Id: Clone + PartialEq + 'static> RenderOnce for Bar<Id> {
         } = self.reorder;
         let order: Vec<Id> = self.tabs.iter().map(|(id, _)| id.clone()).collect();
         let (track, active) = (self.track, self.active);
+        let trailing = self.trailing;
         pill.borrow_mut()
             .places
             .retain(|(id, _)| order.contains(id));
@@ -322,7 +332,8 @@ impl<Id: Clone + PartialEq + 'static> RenderOnce for Bar<Id> {
                     false => tab,
                 };
                 domain.handle(id, tab)
-            }));
+            }))
+            .children(trailing);
         let mut region = domain
             .region("tab-region", (), Axis::Horizontal, row)
             .axis_locked()
