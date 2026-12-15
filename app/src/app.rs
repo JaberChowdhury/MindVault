@@ -240,7 +240,17 @@ impl NotesApp {
             pending_focus: None,
             focus_search_next: false,
             window_title: "MindVault".into(),
-            theme_name: "DBDelve Dark",
+            // Respect an appearance mode that has already been set (e.g. by ui::init
+            // in the shot example via SHOT_APPEARANCE). Do not force-install a theme
+            // so the host-controlled mode is preserved.
+            theme_name: {
+                let shot = std::env::var("SHOT_APPEARANCE").ok();
+                shot.as_deref()
+                    .and_then(|v| {
+                        if v == "light" { Some("DBDelve Light") } else if v == "dark" { Some("DBDelve Dark") } else { None }
+                    })
+                    .unwrap_or_else(|| "DBDelve Dark".into())
+            },
             settings: crate::settings::SettingsState::default(),
             pdf_export: crate::pdf_export::PdfExportState::new(cx),
             mermaid_viewer: None,
@@ -268,7 +278,13 @@ impl NotesApp {
                 });
             }
         });
-        this.install_theme("DBDelve Dark", cx);
+        // Only install a theme if we didn't just set one from SHOT_APPEARANCE.
+        // If SHOT_APPEARANCE was set, the host (shot example) already handled
+        // appearance mode via ui::init, and we should not override it.
+        let shot_app = std::env::var("SHOT_APPEARANCE").ok();
+        if shot_app.is_none() {
+            this.install_theme("DBDelve Dark", cx);
+        }
         let state = load_state();
         // Testing default: the repository's `tenp_vault` when it is checked
         // out beside this crate, otherwise the vault last opened.
@@ -899,6 +915,37 @@ impl NotesApp {
 
     // ---- the vault -------------------------------------------------------
 
+    /// Strip GitHub Flavens Markdown frontmatter (`---` delimited YAML at the top
+    /// of the file) so it does not get parsed as markdown blocks.
+    fn strip_frontmatter(source: &str) -> String {
+        let mut lines = source.lines().peekable();
+        // Look for the opening `---` delimiter.
+        let first = lines.next();
+        if first != Some("---") {
+            return source.to_string();
+        }
+        // Skip the opening `---` and read until the closing `---`.
+        let mut found_closing = false;
+        let mut result = String::new();
+        for line in lines {
+            if line == "---" {
+                found_closing = true;
+                break;
+            }
+            // Only skip lines before the closing delimiter if we haven't found content yet.
+            // Once we hit content after the closing delimiter, keep everything.
+            if found_closing {
+                result.push_str(line);
+                result.push('\n');
+            }
+        }
+        // If we never found a closing `---`, return the original source (no frontmatter).
+        if !found_closing {
+            return source.to_string();
+        }
+        result
+    }
+
     fn ensure_open(&mut self, note: usize, cx: &mut Context<Self>) {
         if self.open.contains_key(&note) {
             return;
@@ -906,7 +953,8 @@ impl NotesApp {
         if self.notes[note].source.is_empty() {
             if let Some(path) = self.notes[note].path.clone() {
                 if let Ok(source) = std::fs::read_to_string(&path) {
-                    self.notes[note].source = source;
+                    // Strip frontmatter so YAML blocks don't appear as markdown blocks.
+                    self.notes[note].source = Self::strip_frontmatter(&source);
                 }
             }
         }
@@ -3556,6 +3604,7 @@ impl NotesApp {
         stack::column()
             .gap(px(1.0))
             .children(headings.into_iter().map(|(block, level, text)| {
+                let is_first = level == 1;
                 theme
                     .nav_row(
                         None,
@@ -3570,6 +3619,18 @@ impl NotesApp {
                     .text_style(match level {
                         1 => TextStyle::Subheadline,
                         _ => TextStyle::Callout,
+                    })
+                    .text_color(theme.text)
+                    .when_some(Some(is_first), |row, _| {
+                        row.child(
+                            gpui::div()
+                                .w_full()
+                                .h(px(20.0))
+                                .rounded(px(4.0))
+                                .bg(theme.surface_raised)
+                                .border_1()
+                                .border_color(theme.border_faint)
+                        )
                     })
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.jump_to(block, window, cx)),
@@ -3586,15 +3647,26 @@ impl NotesApp {
         stack::column()
             .gap(px(1.0))
             .children(links.into_iter().map(|link| {
+                let link_title = self.notes[link].title.clone();
+                let preview = self
+                    .notes[link]
+                    .source
+                    .lines()
+                    .next()
+                    .map(|l| l.trim())
+                    .unwrap_or_default()
+                    .chars()
+                    .take(40)
+                    .collect::<String>();
                 theme
                     .nav_row(
-                        Some(Icon::glyph(glyph::FileText)),
-                        self.notes[link].title.clone(),
+                        Some(Icon::glyph(glyph::Link2)),
+                        format!("{} (in {})", link_title, preview),
                         RowSelection::None,
                         motion::Fade::new(self.painter, format!("backlink-{link}")),
                     )
                     .id(("backlink", link))
-                    .h(px(28.0))
+                    .h(px(30.0))
                     .on_click(cx.listener(move |this, _, _, cx| this.show(link, cx)))
             }))
             .into_any_element()

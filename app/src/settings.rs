@@ -167,7 +167,7 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
 
 fn search_box(theme: &Theme, query: &str) -> AnyElement {
     gpui::div()
-        .id("settings-search")
+        .id(SharedString::from("search-hotkeys"))
         .h(px(34.0))
         .px(px(10.0))
         .rounded(px(8.0))
@@ -251,7 +251,7 @@ fn content_body(app: &NotesApp, theme: &Theme, tab: SettingsTab, cx: &mut Contex
         SettingsTab::Appearance => appearance_tab(app, theme, cx),
         SettingsTab::General => general_tab(app, theme, cx),
         SettingsTab::Editor => editor_tab(theme),
-        SettingsTab::Hotkeys => placeholder_tab(theme, "Keyboard shortcut customization will be added here."),
+        SettingsTab::Hotkeys => hotkeys_tab(app, theme, cx),
         SettingsTab::About => about_tab(theme),
     };
     stack::column().p(px(28.0)).gap(px(8.0)).child(body).into_any_element()
@@ -482,11 +482,151 @@ fn about_tab(theme: &Theme) -> AnyElement {
         .into_any_element()
 }
 
-fn placeholder_tab(theme: &Theme, msg: &str) -> AnyElement {
-    stack::column()
-        .gap(px(8.0))
-        .child(group_title(theme, "Coming soon"))
-        .child(gpui::div().text_size(px(13.0)).text_color(theme.text_muted).child(msg.to_string()))
+fn hotkeys_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    // Build the list of built-in keyboard shortcuts once as static data.
+    // Each entry is (display name, description, key chord string).
+    static SHORTCUTS: &[(&'static str, &'static str, &'static str)] = &[
+        ("New Note", "create a new note", "Ctrl+Shift+N"),
+        ("Close Note", "close the current note", "Ctrl+W"),
+        ("Quick Switcher", "open the quick switcher/search", "Ctrl+O"),
+        ("Save", "save the active note", "Ctrl+S"),
+        ("Toggle Source", "toggle between live preview and source mode", "Ctrl+Shift+E"),
+        ("Toggle Left Sidebar", "show/hide the left sidebar", "Ctrl+Shift+B"),
+        ("Toggle Right Sidebar", "show/hide the right sidebar", "Ctrl+Shift+R"),
+        ("Open Settings", "open the settings modal", "Ctrl+,"),
+        ("Close Settings", "close the settings modal", "Esc"),
+    ];
+
+    let query = app.settings().query.to_lowercase();
+
+    // Filter shortcuts by search query.
+    let filtered: Vec<(&'static str, &'static str, &'static str)> = SHORTCUTS
+        .iter()
+        .filter(|(name, _, _)| name.to_lowercase().contains(&query) || query.is_empty())
+        .copied()
+        .collect();
+
+    let nav = stack::column()
+        .flex_none()
+        .w(px(240.0))
+        .h_full()
+        .bg(theme.sidebar_bg())
+        .border_r_1()
+        .border_color(theme.border_faint)
+        .p(px(12.0))
+        .gap(px(4.0))
+        .child(
+            gpui::div()
+                .px(px(8.0))
+                .py(px(10.0))
+                .text_color(theme.text)
+                .text_size(px(18.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child("Hotkeys"),
+        )
+        .child(
+            gpui::div()
+                .id(SharedString::from("search-hotkeys"))
+                .h(px(34.0))
+                .px(px(10.0))
+                .rounded(px(8.0))
+                .bg(theme.input_bg)
+                .border_1()
+                .border_color(theme.border_faint)
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_color(if query.is_empty() { theme.text_faint } else { theme.text })
+                .child(ui::icons::icon(glyph::Search).size(px(13.0)).text_color(theme.text_faint))
+                .child(if query.is_empty() {
+                    "Search shortcuts...".to_string()
+                } else {
+                    query.to_string()
+                }),
+        )
+        .child(section_label(theme, "Options"));
+
+    // Build the shortcut rows directly to avoid a nested function and lifetime issues.
+    let rows: Vec<AnyElement> = filtered
+        .into_iter()
+        .map(|(name, desc, chord)| {
+            stack::row()
+                .w_full()
+                .items_start()
+                .gap(px(16.0))
+                .py(px(12.0))
+                .border_b_1()
+                .border_color(theme.border_faint)
+                .child(
+                    stack::column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(3.0))
+                        .child(gpui::div().text_size(px(14.0)).text_color(theme.text).child(name))
+                        .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child(desc)),
+                )
+                .child(
+                    gpui::div()
+                        .h(px(32.0))
+                        .px(px(8.0))
+                        .rounded(px(8.0))
+                        .bg(theme.surface_raised)
+                        .border_1()
+                        .border_color(theme.border_faint)
+                        .text_size(px(12.0))
+                        .text_color(theme.text_muted)
+                        .child(chord),
+                )
+                .into_any_element()
+        })
+        .collect();
+
+    let content = stack::column()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .bg(theme.content_bg())
+        .child(content_header(theme, SettingsTab::Hotkeys, app.painter(), cx))
+        .child(
+            scroll::pane("hotkeys-content", Axes::Vertical)
+                .flex_1()
+                .min_h_0()
+                .child(
+                    stack::column().gap(px(8.0)).children(rows),
+                ),
+        );
+
+    let card = stack::row()
+        .w(px(980.0))
+        .max_w(px(980.0))
+        .h(px(700.0))
+        .max_h(px(700.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(theme.border)
+        .overflow_hidden()
+        .bg(theme.surface_overlay)
+        .child(nav)
+        .child(content);
+
+    gpui::div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme.scrim())
+        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
+            this.close_settings(cx);
+        }))
+        .on_scroll(cx.listener(|_, _, _, cx| {
+            cx.stop_propagation();
+        }))
+        .child(
+            gpui::div()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(card),
+        )
         .into_any_element()
 }
 
