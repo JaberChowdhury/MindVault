@@ -472,11 +472,18 @@ fn write_table(
                 .collect()
         })
         .collect();
+    // Caret sentinels (serialize_at) ride inside cells but are stripped
+    // from the returned source, so they must not widen a column.
+    let visible = |cell: &str| {
+        cell.chars()
+            .filter(|c| sentinel_index(*c).is_none())
+            .count()
+    };
     let widths: Vec<usize> = (0..columns)
         .map(|ix| {
             rendered
                 .iter()
-                .map(|cells| cells[ix].chars().count())
+                .map(|cells| visible(&cells[ix]))
                 .max()
                 .unwrap_or(0)
                 .max(3)
@@ -486,7 +493,7 @@ fn write_table(
     let row_of = |cells: &[String]| {
         let mut line = String::from("|");
         for (ix, cell) in cells.iter().enumerate() {
-            let slack = widths[ix] - cell.chars().count();
+            let slack = widths[ix] - visible(cell);
             let (before, after) = match alignment(ix) {
                 Align::Left => (0, slack),
                 Align::Right => (slack, 0),
