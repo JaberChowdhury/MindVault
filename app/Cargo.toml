@@ -19,6 +19,7 @@ gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+trash.workspace = true
 diff-view = { path = "../crates/diff_view" }
 markdown2pdf = { version = "1.6.3", default-features = false, features = ["svg"] }
 font-kit = "0.14"
