@@ -6,7 +6,7 @@ fn rows_move_to_their_final_index_and_leave_the_header_fixed() {
     assert!(doc.move_row(0, 1, 3));
     assert_eq!(
         serialize(&doc),
-        "| H |\n| --- |\n| two |\n| three |\n| one |"
+        "| H     |\n| ----- |\n| two   |\n| three |\n| one   |"
     );
     assert!(doc.move_row(0, 3, 1));
     let original = doc.clone();
