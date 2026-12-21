@@ -78,6 +78,7 @@ impl Editor {
     /// step back is not an edit: there is no delta between here and a document
     /// two hundred keystrokes ago.
     pub(super) fn restore(&mut self, step: crate::history::Step, cx: &mut Context<Self>) {
+        self.clear_extra();
         self.doc.share(step.doc);
         self.selection = step.selection.clamp(&self.doc);
         self.run.interrupt();

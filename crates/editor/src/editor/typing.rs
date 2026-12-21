@@ -10,6 +10,9 @@ impl Editor {
     /// Typing, backspace, delete and IME all land here, so none of them has to
     /// ask whether a selection was empty.
     pub(super) fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.insert_multi(text, cx) {
+            return;
+        }
         let items = crate::slash::installed(cx);
         let trigger = crate::mention::Installed::source(cx, text);
         let wikilinks = crate::wikilink::Installed::source(cx);
@@ -607,6 +610,9 @@ impl Editor {
     /// The kill chords land here too when they have nothing left to take within
     /// the block, so reaching out of one is decided in a single place.
     pub(super) fn delete_back(&mut self, cx: &mut Context<Self>) {
+        if self.delete_multi(false, cx) {
+            return;
+        }
         let at = self.cursor();
         // Reaching out of a block is structural; taking a character is not.
         let kind = if self.selection.is_collapsed() && at.offset == 0 {
@@ -657,6 +663,9 @@ impl Editor {
     /// Delete forwards, joining the next block when the caret is at the end of
     /// this one — which is what a kill to the end of a line does there too.
     pub(super) fn delete_forward(&mut self, cx: &mut Context<Self>) {
+        if self.delete_multi(true, cx) {
+            return;
+        }
         self.edit(EditKind::Delete, cx, |this| {
             let at = this.cursor();
             let range = if this.selection.is_collapsed() {
@@ -901,7 +910,9 @@ impl Editor {
             cx.notify();
             return;
         }
-        if self.pasted.take().is_none()
+        if !self.extra.is_empty() {
+            self.clear_extra();
+        } else if self.pasted.take().is_none()
             && self.slash.take().is_none()
             && self.mention.take().is_none()
             && self.wikilink.take().is_none()

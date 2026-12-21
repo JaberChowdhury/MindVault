@@ -2216,3 +2216,124 @@ fn disabling_block_handles_removes_the_text_gutter(cx: &mut TestAppContext) {
         assert_eq!(origin.y, px(0.));
     }
 }
+
+/// Alt+click adds a caret; typing lands at both, as one undo step.
+#[gpui::test]
+fn alt_click_adds_a_caret_and_typing_hits_both(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) = open_with("cat\n\ndog\n\ncat", cx);
+    // Primary caret starts at the first block; Alt+click the third.
+    let at = cx.update(|_, cx| {
+        let editor = editor.read(cx);
+        let (at, line) = editor
+            .layouts()
+            .position(
+                markdown::Cursor::new(2, markdown::Part::Body, 0),
+                markdown::Affinity::Downstream,
+            )
+            .expect("the third block painted");
+        at + point(px(1.0), line / 2.0)
+    });
+    cx.simulate_click(
+        at,
+        gpui::Modifiers {
+            alt: true,
+            ..Default::default()
+        },
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| editor.read(cx).extra_selections().len()),
+        1,
+        "one secondary caret"
+    );
+    cx.simulate_input("big ");
+    assert_eq!(source(&editor, &mut cx), "big cat\n\ndog\n\nbig cat");
+    cx.simulate_keystrokes(&format!("{PRIMARY}-z"));
+    assert_eq!(
+        source(&editor, &mut cx),
+        "cat\n\ndog\n\ncat",
+        "the multi-edit is one undo step"
+    );
+}
+
+/// Backspace at several carets takes a character at each; Escape and a
+/// plain click collapse back to one caret.
+#[gpui::test]
+fn multi_caret_backspace_and_escape(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) = open_with("ab\n\ncd", cx);
+    cx.simulate_keystrokes("end");
+    cx.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.add_caret(markdown::Cursor::new(1, markdown::Part::Body, 2), cx)
+        })
+    });
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(source(&editor, &mut cx), "a\n\nc");
+    assert_eq!(
+        cx.update(|_, cx| editor.read(cx).extra_selections().len()),
+        1,
+        "carets survive the edit they made"
+    );
+    cx.simulate_keystrokes("escape");
+    assert!(
+        cx.update(|_, cx| editor.read(cx).extra_selections().is_empty()),
+        "escape collapses to the primary caret"
+    );
+}
+
+/// Ctrl+Alt+Down (Cmd+Alt on macOS) adds the caret a block below, at
+/// the same column; a column drag lays one down every block crossed.
+#[gpui::test]
+fn add_caret_below_and_column_carets(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) = open_with("one\n\ntwo\n\nthree", cx);
+    cx.simulate_keystrokes("right");
+    let chord = if PRIMARY == "cmd" {
+        "cmd-alt-down"
+    } else {
+        "ctrl-alt-down"
+    };
+    cx.simulate_keystrokes(chord);
+    let extra = cx.update(|_, cx| editor.read(cx).extra_selections().to_vec());
+    assert_eq!(extra.len(), 1);
+    assert_eq!(extra[0].head.block, 1);
+    assert_eq!(extra[0].head.offset, 1, "same column as the primary");
+    cx.simulate_input("X");
+    assert_eq!(source(&editor, &mut cx), "oXne\n\ntXwo\n\nthree");
+}
+
+/// Dragging a block by its gutter handle reorders it, one undo step.
+#[gpui::test]
+fn dragging_the_handle_reorders_blocks(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) = open_with("one\n\ntwo\n\nthree", cx);
+    cx.run_until_parked();
+    let handle = cx
+        .debug_bounds(editor::BLOCK_HANDLE)
+        .expect("the caret's block paints a handle");
+    let third = cx.update(|_, cx| {
+        let editor = editor.read(cx);
+        let (at, line) = editor
+            .layouts()
+            .position(
+                markdown::Cursor::new(2, markdown::Part::Body, 0),
+                markdown::Affinity::Downstream,
+            )
+            .expect("the third block painted");
+        at + point(px(1.0), line / 2.0)
+    });
+    cx.simulate_mouse_down(
+        handle.center(),
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    cx.simulate_mouse_move(third, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_mouse_up(third, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(source(&editor, &mut cx), "two\n\nthree\n\none");
+    cx.simulate_keystrokes(&format!("{PRIMARY}-z"));
+    assert_eq!(
+        source(&editor, &mut cx),
+        "one\n\ntwo\n\nthree",
+        "the reorder is one undo step"
+    );
+}

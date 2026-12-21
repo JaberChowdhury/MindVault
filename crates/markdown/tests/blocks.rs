@@ -106,3 +106,73 @@ fn setting_a_kind_to_code_drops_the_marks_it_cannot_hold() {
     assert_eq!(code.text, "some bold text");
     assert!(code.marks.is_empty(), "code is literal");
 }
+
+#[test]
+fn dragging_a_block_several_siblings_lands_it_there() {
+    let mut doc = parse("one\n\ntwo\n\nthree\n\nfour");
+    let (at, steps) = doc.move_block_to(0, 2);
+    assert_eq!(at, 2);
+    assert_eq!(steps.len(), 2, "one hop per sibling crossed");
+    assert_eq!(written(doc), "two\n\nthree\n\none\n\nfour");
+
+    let mut doc = parse("one\n\ntwo\n\nthree\n\nfour");
+    let (at, _) = doc.move_block_to(3, 1);
+    assert_eq!(at, 1);
+    assert_eq!(written(doc), "one\n\nfour\n\ntwo\n\nthree");
+}
+
+#[test]
+fn dragging_a_list_item_carries_its_children() {
+    let mut doc = parse("- a\n    - a1\n- b\n- c");
+    let (at, _) = doc.move_block_to(0, 3);
+    assert_eq!(at, 2, "the subtree lands after c, not inside it");
+    assert_eq!(written(doc), "- b\n- c\n- a\n    - a1");
+}
+
+#[test]
+fn dragging_nowhere_moves_nothing() {
+    let mut doc = parse("one\n\ntwo");
+    let (at, steps) = doc.move_block_to(1, 1);
+    assert_eq!((at, steps.len()), (1, 0));
+    assert_eq!(written(doc), "one\n\ntwo");
+}
+
+#[test]
+fn replacing_at_several_carets_applies_everywhere() {
+    let mut doc = parse("cat\n\ndog\n\ncat");
+    let carets = vec![
+        Selection::at(Cursor::new(0, Part::Body, 0)),
+        Selection::at(Cursor::new(2, Part::Body, 0)),
+    ];
+    let (landed, splices) = doc.replace_all(carets, &Text::plain("big "));
+    assert_eq!(splices.len(), 2);
+    assert_eq!(landed.len(), 2);
+    assert_eq!(written(doc), "big cat\n\ndog\n\nbig cat");
+}
+
+#[test]
+fn overlapping_selections_merge_before_replacing() {
+    let mut doc = parse("hello world");
+    let selections = vec![
+        Selection::new(Cursor::new(0, Part::Body, 0), Cursor::new(0, Part::Body, 5)),
+        Selection::new(Cursor::new(0, Part::Body, 3), Cursor::new(0, Part::Body, 8)),
+        // A duplicate caret inside the merged range adds nothing.
+        Selection::at(Cursor::new(0, Part::Body, 2)),
+    ];
+    let (landed, splices) = doc.replace_all(selections, &Text::plain("X"));
+    assert_eq!(splices.len(), 1, "one merged replacement");
+    assert_eq!(landed.len(), 1);
+    assert_eq!(written(doc), "Xrld");
+}
+
+#[test]
+fn selections_merge_in_document_order() {
+    let merged = Selection::merged(vec![
+        Selection::at(Cursor::new(2, Part::Body, 1)),
+        Selection::at(Cursor::new(0, Part::Body, 1)),
+        Selection::at(Cursor::new(0, Part::Body, 1)),
+    ]);
+    assert_eq!(merged.len(), 2, "the duplicate caret folds away");
+    assert_eq!(merged[0].head.block, 0);
+    assert_eq!(merged[1].head.block, 2);
+}
