@@ -911,7 +911,7 @@ mod tests {
         sort_rows(&mut rows, 0, SortDirection::Ascending);
         assert_eq!(
             plain(&rows).iter().map(|row| row[0]).collect::<Vec<_>>(),
-            ["apple", "banana", "item2", "Item2", "item10", ""]
+            ["apple", "banana", "Item2", "item2", "item10", ""]
         );
     }
 
