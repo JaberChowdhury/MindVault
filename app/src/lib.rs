@@ -26,6 +26,7 @@ mod recovery;
 mod calendar_view;
 mod bases;
 mod canvas_pane;
+mod excalidraw;
 mod kanban;
 mod periodic;
 mod tags;

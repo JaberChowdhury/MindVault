@@ -129,6 +129,14 @@ enum Gathered {
     Attachment {
         path: PathBuf,
     },
+    /// An Excalidraw drawing: paints its rendered preview, click
+    /// opens it in the drawing pane.
+    Drawing {
+        path: PathBuf,
+        title: String,
+        /// The whole file text (the preview renderer parses it).
+        source: String,
+    },
     /// A note no candidate answers to; clicking the placeholder creates it.
     MissingNote,
     /// An attachment name no file in the vault answers to.
@@ -139,6 +147,38 @@ enum Gathered {
 /// folder of the note the embed is written in.
 fn gather(app: &NotesApp, target: &markdown::Wikilink, base: Option<&Path>) -> Gathered {
     let name = target.note();
+    // A drawing embed (`![[Sketch.excalidraw]]`, or `![[Sketch]]`
+    // where Sketch is a drawing note) paints the rendered scene,
+    // Obsidian-Excalidraw style, not the markdown face.
+    if crate::excalidraw::is_drawing_name(name)
+        || crate::wikilinks::resolve(name, &app.wikilink_candidates()).is_some_and(|found| {
+            app.notes
+                .get(found)
+                .and_then(|note| note.path.as_deref())
+                .is_some_and(crate::excalidraw::is_drawing_path)
+        })
+    {
+        let found = crate::wikilinks::resolve(name, &app.wikilink_candidates())
+            .and_then(|found| app.notes.get(found))
+            .filter(|note| {
+                note.path
+                    .as_deref()
+                    .is_some_and(crate::excalidraw::is_drawing_path)
+            });
+        if let Some(note) = found
+            && let Some(path) = &note.path
+        {
+            let source = std::fs::read_to_string(path).unwrap_or_default();
+            return Gathered::Drawing {
+                path: path.clone(),
+                title: note.title.clone(),
+                source,
+            };
+        }
+        if crate::excalidraw::is_drawing_name(name) {
+            return Gathered::MissingAttachment;
+        }
+    }
     if crate::wikilinks::is_attachment(name) {
         return match find_attachment(app, name, base) {
             Some(path) => Gathered::Attachment { path },
@@ -335,6 +375,11 @@ pub(crate) fn element(
         Gathered::Attachment { path } => {
             attachment_element(&host, &target, display, block, &path, &theme)
         }
+        Gathered::Drawing {
+            path,
+            title,
+            source,
+        } => drawing_element(&host, &target, display, block, &path, &title, &source, &theme),
         Gathered::MissingAttachment => placeholder(
             &host,
             &target,
@@ -571,6 +616,66 @@ fn attachment_element(
         .into_any_element()
 }
 
+/// A drawing embed: the scene rendered to an image (cached in
+/// `excalidraw::preview`), click opens the drawing pane. An empty or
+/// unreadable drawing paints an honest placeholder instead.
+#[allow(clippy::too_many_arguments)]
+fn drawing_element(
+    host: &WeakEntity<NotesApp>,
+    target: &markdown::Wikilink,
+    display: &str,
+    block: usize,
+    path: &Path,
+    title: &str,
+    source: &str,
+    theme: &Theme,
+) -> AnyElement {
+    let Some((image, (natural_w, natural_h))) = crate::excalidraw::preview(source) else {
+        return placeholder(
+            host,
+            target,
+            block,
+            theme,
+            format!("Drawing \u{00b7} {title}"),
+            "Click to open it",
+        );
+    };
+    let width = image_width(display)
+        .map(|width| width as f32)
+        .unwrap_or_else(|| natural_w.min(720.0));
+    let height = if natural_w > 0.0 {
+        width * natural_h / natural_w
+    } else {
+        width
+    };
+    let host = host.clone();
+    let target = target.clone();
+    let path = path.to_path_buf();
+    div()
+        .id(gpui::ElementId::Name(
+            format!("embed-drawing-{block}-{}", target.destination).into(),
+        ))
+        .self_start()
+        .max_w_full()
+        .cursor(CursorStyle::PointingHand)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            let path = path.clone();
+            host.update(cx, |app, cx| app.open_drawing_path(path, cx))
+                .ok();
+        })
+        .child(
+            img(gpui::ImageSource::Render(image))
+                .w(px(width))
+                .h(px(height))
+                .max_w_full()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme.border),
+        )
+        .into_any_element()
+}
+
 /// An embed that cannot paint its target: what is missing, and what a
 /// click does about it. The click is the wikilink's own — create the note,
 /// open the file, jump to the fragment — so the placeholder is a promise
@@ -643,6 +748,7 @@ pub(crate) fn hover(
                 });
             (title, body)
         }
+        Gathered::Drawing { title, .. } => (title, "Excalidraw drawing".to_string()),
         Gathered::Attachment { path } => {
             let kind = crate::attachments::classify(&path);
             let name = path

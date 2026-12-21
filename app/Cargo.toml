@@ -22,6 +22,8 @@ gpui.workspace = true
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 serde.workspace = true
 regex = "1"
+# Inflating Obsidian Excalidraw compressed-json drawings (already in the lockfile).
+flate2 = "1"
 # CLI HTML export renders pulldown-cmark events directly (already in the
 # lockfile via crates/markdown; no html feature / extra deps needed).
 pulldown-cmark = { version = "0.13", default-features = false }
@@ -36,6 +38,9 @@ font-kit = "0.14"
 usvg.workspace = true
 resvg.workspace = true
 image = { workspace = true, features = ["png"] }
+# Excalidraw scene -> SVG/PNG export + embed previews (MIT OR Apache-2.0,
+# pure Rust, bundled fonts; pdf/cjk features left off to keep the binary lean).
+excalidraw-render = { version = "0.1", default-features = false, features = ["png"] }
 syntax = { workspace = true, features = [
     "rust", "python", "typescript", "json", "go", "bash", "toml", "sql",
     "c", "cpp", "asm", "mermaid",
