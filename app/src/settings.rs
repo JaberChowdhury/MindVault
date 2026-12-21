@@ -407,11 +407,42 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "No vault opened".to_string());
     let autosave_enabled = app.settings().autosave_enabled;
-    stack::column()
+    let mut col = stack::column()
         .gap(px(6.0))
         .child(group_title(theme, "Vault"))
         .child(info_row(theme, "Vault name", "The name of this vault.", app.vault_name()))
         .child(info_row(theme, "Vault path", "The folder this vault is loaded from.", &vault_path))
+        .child(info_row(
+            theme,
+            "Attachments folder",
+            "Where attachments for this vault are stored. Configured per vault in .mindvault/state.json.",
+            &app.attachments_folder_label(),
+        ))
+        .child(group_title(theme, "Recent vaults"))
+        .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child(
+            "Switch between vaults. Each vault keeps its own tabs, bookmarks and panel layout in its .mindvault folder; switching saves unsaved notes first.",
+        ));
+    if app.recent_vaults().is_empty() {
+        col = col.child(
+            gpui::div()
+                .py(px(8.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child("No recent vaults yet."),
+        );
+    }
+    for path in app.recent_vaults() {
+        col = col.child(vault_row(app, theme, path, cx));
+    }
+    col = col.child(setting_row(
+        theme,
+        "Open another vault",
+        "Pick a folder to open as a vault. It is added to the recent list.",
+        action_button(theme, "open-another-vault", "Open vault…", cx.listener(|this, _, window, cx| {
+            this.open_another_vault(window, cx);
+        })),
+    ));
+    col
         .child(group_title(theme, "Saving"))
         .child(setting_row(
             theme,
@@ -436,6 +467,123 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_git_integration(cx)),
             ),
         ))
+        .into_any_element()
+}
+
+/// One recent-vault row in the switcher: name + path, click to switch,
+/// ✕ to forget it. The current vault and missing folders are marked and
+/// do not switch.
+fn vault_row(
+    app: &NotesApp,
+    theme: &Theme,
+    path: &std::path::Path,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let is_current = app.vault_path() == Some(path);
+    let exists = path.is_dir();
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("Vault")
+        .to_string();
+    let status = if is_current {
+        "Current"
+    } else if exists {
+        "Switch"
+    } else {
+        "Missing"
+    };
+    let name_color = if exists || is_current { theme.text } else { theme.text_faint };
+    let hover = theme.element_hover;
+    let switch_path = path.to_path_buf();
+    let remove_path = path.to_path_buf();
+    let mut row = stack::row()
+        .id(SharedString::from(format!("recent-vault-{}", path.display())))
+        .w_full()
+        .items_center()
+        .gap(px(12.0))
+        .py(px(10.0))
+        .px(px(10.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(if is_current { theme.accent } else { theme.border_faint })
+        .child(ui::icons::icon(glyph::Vault).size(px(16.0)).text_color(theme.text_muted))
+        .child(
+            stack::column()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.0))
+                .child(gpui::div().text_size(px(13.0)).text_color(name_color).child(name))
+                .child(
+                    gpui::div()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_faint)
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(path.display().to_string()),
+                ),
+        )
+        .child(
+            gpui::div()
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(8.0))
+                .bg(theme.surface_raised)
+                .border_1()
+                .border_color(theme.border_faint)
+                .text_size(px(12.0))
+                .text_color(if is_current { theme.accent } else { theme.text_muted })
+                .child(status),
+        );
+    if !is_current {
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("recent-vault-remove-{}", path.display())))
+                .px(px(6.0))
+                .py(px(5.0))
+                .rounded(px(8.0))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.remove_recent_vault(&remove_path, cx);
+                }))
+                .child(ui::icons::icon(glyph::X).size(px(12.0)).text_color(theme.text_muted)),
+        );
+    }
+    if exists && !is_current {
+        row = row
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.switch_to_vault(switch_path.clone(), cx);
+            }));
+    }
+    row.into_any_element()
+}
+
+fn action_button(
+    theme: &Theme,
+    id: &'static str,
+    label: &'static str,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let hover = theme.element_hover;
+    gpui::div()
+        .id(id)
+        .px(px(12.0))
+        .py(px(6.0))
+        .rounded(px(8.0))
+        .bg(theme.surface_raised)
+        .border_1()
+        .border_color(theme.border_faint)
+        .text_size(px(13.0))
+        .text_color(theme.text)
+        .hover(move |s| s.bg(hover))
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(label)
         .into_any_element()
 }
 

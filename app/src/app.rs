@@ -160,6 +160,12 @@ pub struct NotesApp {
     folders: Vec<Folder>,
     vault_path: Option<PathBuf>,
     vault_name: String,
+    /// Recently opened vaults, most recent first (global state; see
+    /// `vault_config`). Drives the vault switcher.
+    recent_vaults: Vec<PathBuf>,
+    /// This vault's configured attachments folder, vault-relative;
+    /// `None` means the default `attachments/` (per-vault state).
+    attachments_folder: Option<String>,
     expanded: HashSet<usize>,
     open: HashMap<usize, OpenNote>,
     tabs: Strip<usize>,
@@ -319,6 +325,8 @@ impl NotesApp {
             folders: Vec::new(),
             vault_path: None,
             vault_name: "No vault opened".into(),
+            recent_vaults: Vec::new(),
+            attachments_folder: None,
             expanded: HashSet::new(),
             open: HashMap::new(),
             tabs: Strip::new(),
@@ -411,7 +419,8 @@ impl NotesApp {
         if shot_app.is_none() {
             this.install_theme("DBDelve Dark", cx);
         }
-        let state = load_state();
+        let global = crate::vault_config::load_global();
+        this.recent_vaults = crate::vault_config::recent_vault_paths(&global);
         // Testing default: the repository's `tenp_vault` when it is checked
         // out beside this crate, otherwise the vault last opened.
         let default_vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tenp_vault");
@@ -419,7 +428,7 @@ impl NotesApp {
             .is_dir()
             .then_some(default_vault)
             .or_else(|| {
-                state
+                global
                     .vault_path
                     .as_ref()
                     .map(PathBuf::from)
@@ -428,7 +437,7 @@ impl NotesApp {
         if let Some(path) = vault_path {
             this.load_vault_from_path_with_restore(path, true, cx);
         } else {
-            this.restore_persisted_state(&state, cx);
+            this.restore_persisted_state(&global, None, cx);
         }
         this
     }
@@ -498,6 +507,70 @@ impl NotesApp {
 
     pub(crate) fn vault_path(&self) -> Option<&Path> {
         self.vault_path.as_deref()
+    }
+
+    pub(crate) fn recent_vaults(&self) -> &[PathBuf] {
+        &self.recent_vaults
+    }
+
+    /// The current vault's attachments folder as shown in Settings.
+    pub(crate) fn attachments_folder_label(&self) -> String {
+        let Some(vault) = self.vault_path.as_deref() else {
+            return "No vault opened".to_string();
+        };
+        let state = crate::vault_config::VaultState {
+            attachments_folder: self.attachments_folder.clone(),
+            ..crate::vault_config::VaultState::default()
+        };
+        crate::vault_config::attachments_dir(vault, &state)
+            .display()
+            .to_string()
+    }
+
+    /// Open the vault switcher (Settings → General, vault list).
+    pub(crate) fn open_vault_switcher(&mut self, cx: &mut Context<Self>) {
+        self.settings.open = true;
+        self.settings.tab = crate::settings::SettingsTab::General;
+        cx.notify();
+    }
+
+    /// Switch to another vault from the switcher. Reuses the normal
+    /// vault-load path, which flushes dirty notes first and aborts the
+    /// switch (with a status-bar reason) if any cannot be saved.
+    pub(crate) fn switch_to_vault(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.vault_path.as_deref() == Some(path.as_path()) {
+            self.settings.open = false;
+            cx.notify();
+            return;
+        }
+        if !path.is_dir() {
+            self.show_notice(
+                format!("Vault folder no longer exists: {}", path.display()),
+                cx,
+            );
+            return;
+        }
+        self.settings.open = false;
+        self.load_vault_from_path(path, cx);
+    }
+
+    /// Open the folder picker to add/switch to another vault.
+    pub(crate) fn open_another_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.open = false;
+        self.open_vault_picker(window, cx);
+    }
+
+    /// Forget a recent vault (the folder itself is untouched).
+    pub(crate) fn remove_recent_vault(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let mut recents: Vec<String> = self
+            .recent_vaults
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        crate::vault_config::remove_recent(&mut recents, path);
+        self.recent_vaults = recents.iter().map(PathBuf::from).collect();
+        self.persist_state(cx);
+        cx.notify();
     }
 
     pub(crate) fn readable_line_length(&self) -> bool {
@@ -1631,6 +1704,12 @@ impl NotesApp {
                 return;
             }
         }
+        // Save the outgoing vault's workspace (tabs, bookmarks, panels)
+        // into its own `.mindvault/` before replacing it, so switching
+        // back restores exactly where it was left.
+        if self.vault_path.is_some() {
+            self.persist_state(cx);
+        }
         let Some((name, folders, notes)) = read_vault(&path) else {
             return;
         };
@@ -1669,14 +1748,29 @@ impl NotesApp {
             self.pending_focus = Some(0);
         }
         if restore {
-            let state = load_state();
-            self.restore_persisted_state(&state, cx);
+            let global = crate::vault_config::load_global();
+            // Per-vault state from `<vault>/.mindvault/state.json`,
+            // migrating (copying) from the legacy global file on first
+            // open; the global file stays as fallback/backup.
+            let (vault_state, _source) = crate::vault_config::load_vault_state(
+                &path,
+                crate::vault_config::global_state_file().as_deref(),
+            );
+            self.restore_persisted_state(&global, Some(&vault_state), cx);
             if let Some(active) = self.tabs.active().copied() {
                 self.ensure_open(active, cx);
             }
         }
         // Replace any watcher for the previous vault; the generation bump
         // stops its drain loop.
+        // Remember this vault in the global recent-vaults list.
+        let mut recents: Vec<String> = self
+            .recent_vaults
+            .iter()
+            .map(|p| p.to_string_lossy().to_string())
+            .collect();
+        crate::vault_config::record_recent(&mut recents, &path);
+        self.recent_vaults = recents.iter().map(PathBuf::from).collect();
         self.start_watcher(path.clone(), cx);
         self.start_index_build(path, cx);
         self.refresh_git_status();
@@ -2067,34 +2161,40 @@ impl NotesApp {
     }
 
     fn persist_state(&self, cx: &App) {
+        // Vault-scoped paths are stored vault-relative so the config in
+        // `<vault>/.mindvault/` travels with the vault folder.
+        let relativize = |path: &Path| match self.vault_path.as_deref() {
+            Some(vault) => crate::vault_config::relativize(vault, path),
+            None => path.to_string_lossy().to_string(),
+        };
         let expanded = self
             .folders
             .iter()
             .enumerate()
             .filter(|(i, _)| self.expanded.contains(i))
-            .filter_map(|(_, f)| f.path.as_ref().map(|p| p.to_string_lossy().to_string()))
+            .filter_map(|(_, f)| f.path.as_deref().map(&relativize))
             .collect();
         let bookmarked = self
             .notes
             .iter()
             .enumerate()
             .filter(|(i, _)| self.bookmarked.contains(i))
-            .filter_map(|(_, n)| n.path.as_ref().map(|p| p.to_string_lossy().to_string()))
+            .filter_map(|(_, n)| n.path.as_deref().map(&relativize))
             .collect();
         let active_note = self
             .tabs
             .active()
             .copied()
             .and_then(|i| self.notes.get(i))
-            .and_then(|n| n.path.as_ref().map(|p| p.to_string_lossy().to_string()));
+            .and_then(|n| n.path.as_deref().map(&relativize));
         let open_tabs = self
             .tabs
             .tabs()
             .iter()
             .filter_map(|i| self.notes.get(*i))
-            .filter_map(|n| n.path.as_ref().map(|p| p.to_string_lossy().to_string()))
+            .filter_map(|n| n.path.as_deref().map(&relativize))
             .collect::<Vec<_>>();
-        let pdf = PersistedPdfState {
+        let pdf = crate::vault_config::PersistedPdfState {
             theme: Some(self.pdf_export.theme.to_string()),
             page_size: Some(self.pdf_export.page_size.label().to_string()),
             orientation: Some(self.pdf_export.orientation.label().to_string()),
@@ -2109,35 +2209,51 @@ impl NotesApp {
             margin_bottom: Some(self.pdf_export.margin_bottom.read(cx).content().to_string()),
             margin_left: Some(self.pdf_export.margin_left.read(cx).content().to_string()),
         };
-        save_state_file(&PersistedState {
+        // Global: app-level prefs + last vault + recent vaults.
+        crate::vault_config::save_global(&crate::vault_config::GlobalState {
             vault_path: self.vault_path.as_ref().map(|p| p.to_string_lossy().to_string()),
-            expanded,
-            bookmarked,
-            active_note,
-            open_tabs,
+            recent_vaults: self
+                .recent_vaults
+                .iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect(),
             readable_line_length: self.readable_line_length,
             glass_opacity: self.settings.glass_opacity,
             theme_name: Some(self.theme_name.to_string()),
-            left_open: self.left_open,
-            left_width: self.left_width,
-            left_view: Some(match self.left_view {
-                LeftView::Files => "files".into(),
-                LeftView::Search => "search".into(),
-                LeftView::Bookmarks => "bookmarks".into(),
-            }),
-            right_open: self.right_open,
-            right_width: self.right_width,
-            right_tab: Some(match self.right_tab {
-                RightTab::Outline => "outline".into(),
-                RightTab::Backlinks => "backlinks".into(),
-            }),
-            sort_alpha: self.sort_alpha,
             autosave_enabled: self.settings.autosave_enabled,
             git_integration_enabled: self.settings.git_integration_enabled,
             diff_view_mode: self.settings.diff_view_mode.clone(),
             diff_show_commits: self.settings.diff_show_commits,
             pdf,
         });
+        // Vault-scoped: workspace + panel state into `<vault>/.mindvault/`.
+        if let Some(vault) = self.vault_path.as_deref() {
+            crate::vault_config::save_vault_state(
+                vault,
+                &crate::vault_config::VaultState {
+                    vault_path: None,
+                    expanded,
+                    bookmarked,
+                    active_note,
+                    open_tabs,
+                    left_open: self.left_open,
+                    left_width: self.left_width,
+                    left_view: Some(match self.left_view {
+                        LeftView::Files => "files".into(),
+                        LeftView::Search => "search".into(),
+                        LeftView::Bookmarks => "bookmarks".into(),
+                    }),
+                    right_open: self.right_open,
+                    right_width: self.right_width,
+                    right_tab: Some(match self.right_tab {
+                        RightTab::Outline => "outline".into(),
+                        RightTab::Backlinks => "backlinks".into(),
+                    }),
+                    sort_alpha: self.sort_alpha,
+                    attachments_folder: self.attachments_folder.clone(),
+                },
+            );
+        }
     }
 
     fn tabs_menu_items(&self) -> Vec<menu::Item> {
@@ -2266,35 +2382,26 @@ impl NotesApp {
         }
     }
 
-    fn restore_persisted_state(&mut self, state: &PersistedState, cx: &mut Context<Self>) {
-        self.readable_line_length = state.readable_line_length;
-        self.settings.glass_opacity = state.glass_opacity.clamp(0, 100);
-        self.settings.autosave_enabled = state.autosave_enabled;
-        self.autosave.set_enabled(state.autosave_enabled);
-        self.settings.git_integration_enabled = state.git_integration_enabled;
-        self.settings.diff_view_mode = state.diff_view_mode.clone();
-        self.settings.diff_show_commits = state.diff_show_commits;
-        self.left_open = state.left_open;
-        self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
-        self.right_open = state.right_open;
-        self.right_width = state.right_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
-        self.sort_alpha = state.sort_alpha;
-        self.left_view = match state.left_view.as_deref() {
-            Some("search") => LeftView::Search,
-            Some("bookmarks") => LeftView::Bookmarks,
-            _ => LeftView::Files,
-        };
-        self.right_tab = match state.right_tab.as_deref() {
-            Some("backlinks") => RightTab::Backlinks,
-            _ => RightTab::Outline,
-        };
-
-        if let Some(name) = state.theme_name.as_deref() {
+    fn restore_persisted_state(
+        &mut self,
+        global: &crate::vault_config::GlobalState,
+        vault_state: Option<&crate::vault_config::VaultState>,
+        cx: &mut Context<Self>,
+    ) {
+        // App-level preferences come from the global state file.
+        self.readable_line_length = global.readable_line_length;
+        self.settings.glass_opacity = global.glass_opacity.clamp(0, 100);
+        self.settings.autosave_enabled = global.autosave_enabled;
+        self.autosave.set_enabled(global.autosave_enabled);
+        self.settings.git_integration_enabled = global.git_integration_enabled;
+        self.settings.diff_view_mode = global.diff_view_mode.clone();
+        self.settings.diff_show_commits = global.diff_show_commits;
+        if let Some(name) = global.theme_name.as_deref() {
             self.install_theme(name, cx);
         }
 
         // PDF export settings
-        if let Some(v) = state.pdf.theme.as_deref() {
+        if let Some(v) = global.pdf.theme.as_deref() {
             self.pdf_export.theme = match v {
                 "default" => "default",
                 "github" => "github",
@@ -2305,53 +2412,71 @@ impl NotesApp {
                 _ => self.pdf_export.theme,
             };
         }
-        if let Some(v) = state.pdf.page_size.as_deref() {
+        if let Some(v) = global.pdf.page_size.as_deref() {
             if let Some(ps) = crate::pdf_export::PageSize::ALL.into_iter().find(|p| p.label() == v) {
                 self.pdf_export.page_size = ps;
             }
         }
-        if let Some(v) = state.pdf.orientation.as_deref() {
+        if let Some(v) = global.pdf.orientation.as_deref() {
             if let Some(o) = crate::pdf_export::Orientation::ALL.into_iter().find(|p| p.label() == v) {
                 self.pdf_export.orientation = o;
             }
         }
-        if let Some(v) = state.pdf.align.as_deref() {
+        if let Some(v) = global.pdf.align.as_deref() {
             if let Some(a) = crate::pdf_export::Align::ALL.into_iter().find(|p| p.label() == v) {
                 self.pdf_export.align = a;
             }
         }
-        self.pdf_export.toc = state.pdf.toc;
-        if let Some(v) = &state.pdf.body_font { if !v.trim().is_empty() { self.pdf_export.body_font = v.clone(); } }
-        if let Some(v) = &state.pdf.code_font { if !v.trim().is_empty() { self.pdf_export.code_font = v.clone(); } }
+        self.pdf_export.toc = global.pdf.toc;
+        if let Some(v) = &global.pdf.body_font { if !v.trim().is_empty() { self.pdf_export.body_font = v.clone(); } }
+        if let Some(v) = &global.pdf.code_font { if !v.trim().is_empty() { self.pdf_export.code_font = v.clone(); } }
         let pdf = &mut self.pdf_export;
-        if let Some(v) = &state.pdf.font_size { pdf.font_size.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
-        if let Some(v) = &state.pdf.line_height { pdf.line_height.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
-        if let Some(v) = &state.pdf.margin_top { pdf.margin_top.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
-        if let Some(v) = &state.pdf.margin_right { pdf.margin_right.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
-        if let Some(v) = &state.pdf.margin_bottom { pdf.margin_bottom.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
-        if let Some(v) = &state.pdf.margin_left { pdf.margin_left.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &global.pdf.font_size { pdf.font_size.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &global.pdf.line_height { pdf.line_height.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &global.pdf.margin_top { pdf.margin_top.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &global.pdf.margin_right { pdf.margin_right.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &global.pdf.margin_bottom { pdf.margin_bottom.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &global.pdf.margin_left { pdf.margin_left.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
 
-        let same_vault = state.vault_path.as_deref()
-            == self.vault_path.as_ref().and_then(|p| p.to_str());
+        // Workspace + panel state come from this vault's own
+        // `.mindvault/state.json` (already migrated from the legacy
+        // global file on first open, same-vault only). Stored paths
+        // are vault-relative; legacy absolute paths still resolve.
+        let Some(state) = vault_state else {
+            self.refresh_git_status();
+            return;
+        };
+        self.left_open = state.left_open;
+        self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.right_open = state.right_open;
+        self.right_width = state.right_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.sort_alpha = state.sort_alpha;
+        self.attachments_folder = state.attachments_folder.clone();
+        self.left_view = match state.left_view.as_deref() {
+            Some("search") => LeftView::Search,
+            Some("bookmarks") => LeftView::Bookmarks,
+            _ => LeftView::Files,
+        };
+        self.right_tab = match state.right_tab.as_deref() {
+            Some("backlinks") => RightTab::Backlinks,
+            _ => RightTab::Outline,
+        };
 
-        if same_vault {
+        if let Some(vault) = self.vault_path.clone() {
+            let resolve = |stored: &str| crate::vault_config::resolve_stored_path(&vault, stored);
+            let expanded: Vec<PathBuf> = state.expanded.iter().map(|p| resolve(p)).collect();
             self.expanded.clear();
             for (i, folder) in self.folders.iter().enumerate() {
-                if let Some(path) = folder.path.as_ref() {
-                    let p = path.to_string_lossy();
-                    if state.expanded.iter().any(|s| s == p.as_ref()) {
-                        self.expanded.insert(i);
-                    }
+                if folder.path.as_ref().is_some_and(|path| expanded.contains(path)) {
+                    self.expanded.insert(i);
                 }
             }
 
+            let bookmarked: Vec<PathBuf> = state.bookmarked.iter().map(|p| resolve(p)).collect();
             self.bookmarked.clear();
             for (i, note) in self.notes.iter().enumerate() {
-                if let Some(path) = note.path.as_ref() {
-                    let p = path.to_string_lossy();
-                    if state.bookmarked.iter().any(|s| s == p.as_ref()) {
-                        self.bookmarked.insert(i);
-                    }
+                if note.path.as_ref().is_some_and(|path| bookmarked.contains(path)) {
+                    self.bookmarked.insert(i);
                 }
             }
 
@@ -2364,19 +2489,26 @@ impl NotesApp {
                 self.history.clear();
                 self.history_at = 0;
                 for tab_path in &state.open_tabs {
-                    if let Some((i, _)) = self.notes.iter().enumerate().find(|(_, n)| {
-                        n.path.as_ref().map(|p| p.to_string_lossy() == tab_path.as_str()).unwrap_or(false)
-                    }) {
+                    let resolved = resolve(tab_path);
+                    if let Some((i, _)) = self
+                        .notes
+                        .iter()
+                        .enumerate()
+                        .find(|(_, n)| n.path.as_deref() == Some(resolved.as_path()))
+                    {
                         self.ensure_open(i, cx);
                         self.tabs.open(i);
                     }
                 }
             }
 
-            if let Some(active) = state.active_note.as_ref() {
-                if let Some((i, _)) = self.notes.iter().enumerate().find(|(_, n)| {
-                    n.path.as_ref().map(|p| p.to_string_lossy() == active.as_str()).unwrap_or(false)
-                }) {
+            if let Some(active) = state.active_note.as_deref().map(resolve) {
+                if let Some((i, _)) = self
+                    .notes
+                    .iter()
+                    .enumerate()
+                    .find(|(_, n)| n.path.as_deref() == Some(active.as_path()))
+                {
                     self.tabs.open(i);
                     self.ensure_open(i, cx);
                     self.history.clear();
@@ -4554,6 +4686,10 @@ impl NotesApp {
             )
             .child(shell::spacer())
             .child(
+                item("ribbon-vaults", glyph::Vault, false, "Switch vault")
+                    .on_click(cx.listener(|this, _, _, cx| this.open_vault_switcher(cx))),
+            )
+            .child(
                 item("ribbon-settings", glyph::Settings, false, "Settings")
                     .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
             )
@@ -5583,6 +5719,9 @@ fn read_vault(root: &Path) -> Option<(String, Vec<Folder>, Vec<Note>)> {
 }
 
 fn should_skip_dir(name: &str) -> bool {
+    if crate::vault_config::is_config_dir_name(name) {
+        return true;
+    }
     let n = name.to_ascii_lowercase();
     matches!(
         n.as_str(),
@@ -5592,6 +5731,7 @@ fn should_skip_dir(name: &str) -> bool {
             | "build"
             | "out"
             | ".git"
+            | ".mindvault"
             | ".next"
             | ".nuxt"
             | ".turbo"
@@ -5694,109 +5834,6 @@ fn read_note(path: &Path, folder: Option<usize>) -> Option<Note> {
         folder,
         path: Some(path.to_path_buf()),
     })
-}
-
-#[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
-struct PersistedState {
-    vault_path: Option<String>,
-    #[serde(default)]
-    expanded: Vec<String>,
-    #[serde(default)]
-    bookmarked: Vec<String>,
-    #[serde(default)]
-    active_note: Option<String>,
-    #[serde(default)]
-    open_tabs: Vec<String>,
-    #[serde(default)]
-    readable_line_length: bool,
-    #[serde(default = "default_glass_opacity")]
-    glass_opacity: u8,
-    #[serde(default)]
-    theme_name: Option<String>,
-    #[serde(default = "default_true")]
-    left_open: bool,
-    #[serde(default = "default_left_width")]
-    left_width: f32,
-    #[serde(default)]
-    left_view: Option<String>,
-    #[serde(default = "default_true")]
-    right_open: bool,
-    #[serde(default = "default_right_width")]
-    right_width: f32,
-    #[serde(default)]
-    right_tab: Option<String>,
-    #[serde(default)]
-    sort_alpha: bool,
-    #[serde(default = "default_true")]
-    autosave_enabled: bool,
-    #[serde(default = "default_true")]
-    git_integration_enabled: bool,
-    #[serde(default = "default_diff_view_mode")]
-    diff_view_mode: String,
-    #[serde(default = "default_true")]
-    diff_show_commits: bool,
-    #[serde(default)]
-    pdf: PersistedPdfState,
-}
-
-#[derive(Default, serde::Serialize, serde::Deserialize, Clone)]
-struct PersistedPdfState {
-    #[serde(default)]
-    theme: Option<String>,
-    #[serde(default)]
-    page_size: Option<String>,
-    #[serde(default)]
-    orientation: Option<String>,
-    #[serde(default)]
-    align: Option<String>,
-    #[serde(default)]
-    toc: bool,
-    #[serde(default)]
-    body_font: Option<String>,
-    #[serde(default)]
-    code_font: Option<String>,
-    #[serde(default)]
-    font_size: Option<String>,
-    #[serde(default)]
-    line_height: Option<String>,
-    #[serde(default)]
-    margin_top: Option<String>,
-    #[serde(default)]
-    margin_right: Option<String>,
-    #[serde(default)]
-    margin_bottom: Option<String>,
-    #[serde(default)]
-    margin_left: Option<String>,
-}
-
-fn default_glass_opacity() -> u8 { 65 }
-fn default_diff_view_mode() -> String { "split".to_string() }
-fn default_true() -> bool { true }
-fn default_left_width() -> f32 { 342.0 }
-fn default_right_width() -> f32 { 250.0 }
-
-fn state_file() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join(".config").join("mindvault").join("state.json"))
-}
-
-fn load_state() -> PersistedState {
-    let Some(path) = state_file() else { return PersistedState::default(); };
-    let Ok(bytes) = std::fs::read(path) else { return PersistedState::default(); };
-    serde_json::from_slice(&bytes).unwrap_or_default()
-}
-
-fn save_state_file(state: &PersistedState) {
-    let Some(path) = state_file() else { return; };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(json) = serde_json::to_vec_pretty(state) {
-        // Atomic so a crash cannot leave a truncated state file. The
-        // error is not surfaced: this runs from `&self` persist paths
-        // all over the app, and losing UI state is not losing a note.
-        let _ = crate::save::atomic_write_bytes(&path, &json);
-    }
 }
 
 /// The daily note's title (and file stem) for a date: `YYYY-MM-DD`.
