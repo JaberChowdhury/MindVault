@@ -23,6 +23,7 @@ mod properties;
 mod quick_capture;
 mod recovery;
 mod calendar_view;
+mod bases;
 mod canvas_pane;
 mod kanban;
 mod periodic;
