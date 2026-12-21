@@ -648,7 +648,14 @@ fn list_notes(vault: &Path) -> Vec<(String, String)> {
             if name.starts_with('.') {
                 continue;
             }
-            if path.is_dir() {
+            // symlink_metadata, not path.is_dir(): the latter follows
+            // symlinks, so a symlink loop in the vault would push
+            // directories forever (until the note cap, or unboundedly
+            // in a vault with no notes under the loop).
+            let is_dir = std::fs::symlink_metadata(&path)
+                .map(|meta| meta.file_type().is_dir())
+                .unwrap_or(false);
+            if is_dir {
                 stack.push(path);
             } else if name.to_ascii_lowercase().ends_with(".md") {
                 if let Ok(relative) = path.strip_prefix(vault) {
@@ -2794,6 +2801,20 @@ mod tests {
         assert!(effects.secret_keys.is_some());
         let effects = host.delete_secret("alpha", "api-key").unwrap();
         assert_eq!(effects.secret_keys.unwrap().1, Vec::<String>::new());
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_notes_survives_a_symlink_loop() {
+        // Regression: list_notes used path.is_dir(), which follows
+        // symlinks — a loop pushed directories forever.
+        let vault = temp_vault("loop");
+        std::fs::write(vault.join("Real.md"), "real\n").unwrap();
+        std::fs::create_dir_all(vault.join("sub")).unwrap();
+        std::os::unix::fs::symlink(&vault, vault.join("sub/loop")).unwrap();
+        let notes = list_notes(&vault);
+        assert_eq!(notes, vec![("Real.md".to_string(), "Real".to_string())]);
         let _ = std::fs::remove_dir_all(&vault);
     }
 

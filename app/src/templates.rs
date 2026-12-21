@@ -79,6 +79,13 @@ pub(crate) fn list_templates(vault: &Path, setting: &str) -> Vec<Template> {
     let mut templates = Vec::new();
     let mut stack = vec![folder.clone()];
     while let Some(dir) = stack.pop() {
+        // Bounded like every other vault walk: a templates folder
+        // with a pathological number of files must not make listing
+        // unbounded work. (Symlinked dirs are already skipped via
+        // file_type, so loops cannot recurse.)
+        if templates.len() >= 10_000 {
+            break;
+        }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };

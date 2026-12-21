@@ -33,6 +33,9 @@ pub(crate) const MAX_INDEXED_NOTES: usize = 20_000;
 /// listed and title-searchable; only body search/links past the cap are
 /// missed.
 pub(crate) const MAX_INDEXED_BODY_BYTES: usize = 1024 * 1024;
+/// Per-note cap on indexed frontmatter text (search only; the block
+/// on disk is preserved verbatim by `frontmatter.rs` regardless).
+pub(crate) const MAX_INDEXED_FRONTMATTER_BYTES: usize = 64 * 1024;
 
 /// One outgoing link from a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +99,20 @@ impl IndexedNote {
         body: &str,
     ) -> Self {
         let (body, truncated) = truncate_body(body);
+        // The stored frontmatter is search text only; cap it too, so a
+        // note that is nearly all frontmatter cannot pin unbounded RAM
+        // in the index. (The note file itself is untouched.)
+        let frontmatter = frontmatter.map(|raw| {
+            if raw.len() <= MAX_INDEXED_FRONTMATTER_BYTES {
+                raw
+            } else {
+                let mut end = MAX_INDEXED_FRONTMATTER_BYTES;
+                while end > 0 && !raw.is_char_boundary(end) {
+                    end -= 1;
+                }
+                raw[..end].to_string()
+            }
+        });
         let prose = prose_lines(&body);
         let (mut tags, aliases) = frontmatter
             .as_deref()
@@ -252,15 +269,16 @@ impl VaultIndex {
     /// read, so a vanished note never lingers in search results.
     pub(crate) fn index_file(&mut self, path: &Path) -> bool {
         self.revision += 1;
-        match std::fs::read(path) {
-            Ok(bytes) => {
+        match read_index_prefix(path) {
+            Some((bytes, file_truncated)) => {
                 let contents = String::from_utf8_lossy(&bytes);
                 let title = title_for_path(path);
-                let entry = IndexedNote::parse(path.to_path_buf(), title, &contents);
+                let mut entry = IndexedNote::parse(path.to_path_buf(), title, &contents);
+                entry.truncated = entry.truncated || file_truncated;
                 self.entries.insert(path.to_path_buf(), entry);
                 true
             }
-            Err(_) => {
+            None => {
                 self.entries.remove(path);
                 false
             }
@@ -407,6 +425,29 @@ impl VaultIndex {
         out.sort();
         out
     }
+}
+
+/// How much of a note file the indexer will read: the body cap plus
+/// slack for a frontmatter block. Reading the whole file first and
+/// truncating after (the old behaviour) meant a multi-GB `.md` — a
+/// binary renamed, a log file dropped in the vault — was slurped
+/// into RAM on every index build and watcher update.
+const MAX_INDEXED_FILE_BYTES: u64 = (MAX_INDEXED_BODY_BYTES + 256 * 1024) as u64;
+
+/// Read at most [`MAX_INDEXED_FILE_BYTES`] of `path`; the flag says
+/// the file continues past what was read. `None` when unreadable.
+fn read_index_prefix(path: &Path) -> Option<(Vec<u8>, bool)> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    // One byte past the cap tells us whether the file was truncated.
+    file.by_ref()
+        .take(MAX_INDEXED_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let truncated = bytes.len() as u64 > MAX_INDEXED_FILE_BYTES;
+    bytes.truncate(MAX_INDEXED_FILE_BYTES as usize);
+    Some((bytes, truncated))
 }
 
 fn title_for_path(path: &Path) -> String {
@@ -1145,6 +1186,42 @@ mod tests {
         index.remove(&renamed);
         assert_eq!(index.len(), 0);
         assert!(!index.index_file(&vault.join("Missing.md")));
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn huge_note_file_is_indexed_from_a_capped_prefix() {
+        // A sparse 64 MiB `.md` (binary renamed, log dropped in the
+        // vault): indexing must read only the capped prefix, flag the
+        // entry truncated, and keep the note title-searchable.
+        let vault = temp_vault("huge");
+        let path = vault.join("Huge.md");
+        let file = std::fs::File::create(&path).expect("create huge note");
+        file.set_len(64 * 1024 * 1024).expect("sparse huge note");
+        drop(file);
+        let mut index = VaultIndex::default();
+        assert!(index.index_file(&path));
+        let entry = index.get(&path).expect("huge note indexed");
+        assert!(entry.truncated);
+        assert!(entry.body.len() <= MAX_INDEXED_BODY_BYTES);
+        assert_eq!(index.search("huge"), std::slice::from_ref(&path));
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn index_build_survives_a_symlink_loop() {
+        let vault = temp_vault("loop");
+        write(&vault.join("Real.md"), "real\n");
+        std::fs::create_dir_all(vault.join("sub")).expect("sub dir");
+        std::os::unix::fs::symlink(&vault, vault.join("sub/loop")).expect("loop link");
+        std::os::unix::fs::symlink(vault.join("Real.md"), vault.join("Link.md"))
+            .expect("note link");
+        // Returns (does not hang/recurse) and indexes the real note
+        // exactly once; symlinked dirs/notes are not descended into.
+        let index = VaultIndex::build(&vault);
+        assert_eq!(index.len(), 1);
+        assert!(index.get(&vault.join("Real.md")).is_some());
         let _ = std::fs::remove_dir_all(&vault);
     }
 
