@@ -102,6 +102,14 @@ impl Note {
     }
 }
 
+/// What one in-memory lint pass did (see `NotesApp::lint_note_in_memory`).
+#[derive(Default)]
+struct LintNoteResult {
+    changed: bool,
+    skipped_kanban: bool,
+    rename_to_stem: Option<String>,
+}
+
 struct Folder {
     name: String,
     path: Option<PathBuf>,
@@ -439,6 +447,14 @@ pub struct NotesApp {
     theme_open_slot: Option<crate::themes::ColorSlot>,
     theme_message: Option<String>,
     settings: crate::settings::SettingsState,
+    /// Linter rules for this vault (see `linter.rs`), persisted in
+    /// `.mindvault/state.json`; every Settings → Linter control
+    /// writes through immediately.
+    linter: crate::linter::LinterConfig,
+    /// Notes whose next document edit is the linter formatting on
+    /// save (or a vault lint about to save): the edit syncs the
+    /// buffer but must not re-mark the note dirty.
+    lint_suppressed: HashSet<usize>,
     pdf_export: crate::pdf_export::PdfExportState,
     mermaid_viewer: Option<String>,
     mermaid_viewer_zoom: f32,
@@ -953,6 +969,8 @@ impl NotesApp {
             focus_prop_next: false,
             graph: None,
             graph_settings: crate::graph::GraphSettings::default(),
+            linter: crate::linter::LinterConfig::default(),
+            lint_suppressed: HashSet::new(),
             base_pane: None,
             canvas_pane: None,
             canvas_autosave_task: None,
@@ -1108,6 +1126,19 @@ impl NotesApp {
             this.settings.tab = crate::settings::SettingsTab::General;
             this.settings.mcp_enabled = true;
             this.settings.mcp_allow_write = true;
+        }
+        // SHOT_LINTER=1: Settings → Linter with a seeded rule set
+        // (format-on-save + YAML on) so the toggles photograph
+        // without a compositor. In-memory only: nothing persists.
+        if std::env::var_os("SHOT_LINTER").is_some() {
+            this.settings.open = true;
+            this.settings.tab = crate::settings::SettingsTab::Linter;
+            this.linter.format_on_save = true;
+            this.linter.yaml_title = true;
+            this.linter.yaml_date = true;
+            this.linter.yaml_tags = true;
+            this.linter.heading_capitalization = true;
+            this.linter.emphasis_style_enabled = true;
         }
         // SHOT_THEMES=1: Settings → Appearance with a seeded custom
         // theme (violet accent, slate tint, rounder corners) so the
@@ -1799,6 +1830,8 @@ impl NotesApp {
             "yearly-note" => {
                 self.open_period_note_current(crate::periodic::Period::Yearly, cx)
             }
+            "lint-current-file" => self.lint_current_file(cx),
+            "lint-vault" => self.lint_vault(cx),
             "toggle-git-integration" => {
                 self.toggle_git_integration(cx);
                 let state = if self.settings.git_integration_enabled {
@@ -4653,6 +4686,13 @@ impl NotesApp {
             if let Some(open) = this.open.get(&note) {
                 this.notes[note].source = open.document.read(cx).source();
             }
+            if this.lint_suppressed.remove(&note) {
+                // The linter's own format-on-save edit: the buffer
+                // is synced above, but the save that follows (or
+                // just landed) owns the dirty flag.
+                this.find_note_edited(note, cx);
+                return;
+            }
             this.on_note_edited(note, cx);
             this.find_note_edited(note, cx);
             // A checkbox flip stamps (or un-stamps) the Tasks done
@@ -5056,7 +5096,7 @@ impl NotesApp {
     /// anything, which is exactly the data loss this guard exists to stop.
     ///
     /// atomic write-temp-then-rename is a separate roadmap item.
-    fn save_note(&mut self, note: usize, cx: &App) -> Result<(), String> {
+    fn save_note(&mut self, note: usize, cx: &mut App) -> Result<(), String> {
         if self.notes.get(note).is_none() {
             self.dirty.remove(&note);
             self.autosave.cancel(note);
@@ -5079,6 +5119,14 @@ impl NotesApp {
             ));
         }
         self.ensure_loaded(note);
+        // Format-on-save (opt-in, Settings → Linter): lint the
+        // buffer before writing, so disk and editor agree. Runs
+        // after the conflict check — a refused save must not
+        // rewrite the buffer either — and never renames the file:
+        // renaming is for the explicit lint commands only.
+        if self.linter.format_on_save {
+            self.lint_note_in_memory(note, cx, true);
+        }
         let full_source = self.notes[note].full_source();
         // The version this save is about to destroy, for the snapshot
         // store. Read before the write; `None` for a brand-new file.
@@ -5110,7 +5158,7 @@ impl NotesApp {
     /// Used where there is no later chance to save: quit, window close
     /// (autosave on) and vault switch. Returns one message per note that
     /// could not be saved; those notes stay dirty.
-    fn save_all_dirty(&mut self, cx: &App) -> Vec<String> {
+    fn save_all_dirty(&mut self, cx: &mut App) -> Vec<String> {
         // The canvas flushes with the notes: quit, window close and
         // vault switch are all "no later chance to save".
         let canvas_failure = if self.canvas_dirty() {
@@ -5817,6 +5865,285 @@ impl NotesApp {
         if self.guard_window_close(cx) {
             window.remove_window();
         }
+    }
+
+    // ---- linter (see `linter.rs`) --------------------------------------
+
+    pub(crate) fn linter_config(&self) -> &crate::linter::LinterConfig {
+        &self.linter
+    }
+
+    /// One Settings → Linter change: apply, sanitize, write through
+    /// to the vault state immediately, repaint.
+    pub(crate) fn update_linter(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut crate::linter::LinterConfig),
+    ) {
+        change(&mut self.linter);
+        self.linter.sanitize();
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Lint one note's in-memory text with the vault's rules.
+    ///
+    /// The body is applied through the editor document when the note
+    /// is open (one undo step, caret carried through), otherwise to
+    /// the stored source; frontmatter is replaced on the note.
+    /// `suppress_dirty` is for callers about to save the note
+    /// themselves (format-on-save, vault lint): the resulting
+    /// document edit then syncs the buffer without re-marking the
+    /// note dirty. Kanban boards are never linted — their layout is
+    /// machine-managed.
+    fn lint_note_in_memory(
+        &mut self,
+        note: usize,
+        cx: &mut App,
+        suppress_dirty: bool,
+    ) -> LintNoteResult {
+        let mut result = LintNoteResult::default();
+        if self.notes.get(note).is_none() {
+            return result;
+        }
+        self.commit(note, cx);
+        self.ensure_loaded(note);
+        if crate::kanban::is_kanban_frontmatter(self.notes[note].frontmatter.as_deref()) {
+            result.skipped_kanban = true;
+            return result;
+        }
+        let stem = self
+            .notes[note]
+            .path
+            .as_deref()
+            .and_then(|path| path.file_stem())
+            .and_then(|stem| stem.to_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| self.notes[note].title.clone());
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let original = self.notes[note].full_source();
+        let outcome = crate::linter::lint(
+            &original,
+            &self.linter,
+            &crate::linter::LintContext {
+                file_stem: Some(&stem),
+                today: &today,
+            },
+        );
+        result.rename_to_stem = outcome.rename_to_stem;
+        if outcome.text == original {
+            return result;
+        }
+        let (frontmatter, body) = frontmatter::split(&outcome.text);
+        self.notes[note].frontmatter = frontmatter;
+        if let Some(open) = self.open.get(&note) {
+            let document = open.document.clone();
+            let (revision, current) = {
+                let document = document.read(cx);
+                (document.revision(), document.source())
+            };
+            if let Some(edit) = editor::SourceEdit::between(&current, &body) {
+                if suppress_dirty {
+                    self.lint_suppressed.insert(note);
+                }
+                let applied =
+                    document.update(cx, |document, cx| document.apply(revision, &[edit], cx));
+                if applied.is_err() {
+                    self.lint_suppressed.remove(&note);
+                    return result;
+                }
+            }
+            self.notes[note].source = body;
+        } else {
+            self.notes[note].source = body;
+        }
+        result.changed = true;
+        result
+    }
+
+    /// Rename `note` to `stem` (file-name = heading mode), rewriting
+    /// links like a manual rename. `false` when the target name is
+    /// taken — the note keeps its name rather than overwriting.
+    fn lint_rename(&mut self, note: usize, stem: &str, cx: &mut Context<Self>) -> bool {
+        let Some(old_path) = self.notes.get(note).and_then(|entry| entry.path.clone()) else {
+            // Untitled note: the title is its name.
+            if let Some(entry) = self.notes.get_mut(note) {
+                entry.title = stem.to_string();
+            }
+            return true;
+        };
+        let Some(parent) = old_path.parent() else {
+            return false;
+        };
+        let new_path = parent.join(format!("{stem}.md"));
+        if new_path == old_path {
+            return true;
+        }
+        if new_path.exists() {
+            return false;
+        }
+        self.rename_note_to_path(note, old_path, new_path, cx);
+        true
+    }
+
+    /// Lint current file command: apply the enabled rules to the
+    /// active note (undoable), renaming it first when the file-name
+    /// rule asks. The note is left dirty for autosave/manual save,
+    /// like a typed edit.
+    pub(crate) fn lint_current_file(&mut self, cx: &mut Context<Self>) {
+        let Some(note) = self.active_note() else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let title = self.note_title(note);
+        let result = self.lint_note_in_memory(note, cx, false);
+        if result.skipped_kanban {
+            self.show_notice(
+                format!("'{title}' is a kanban board — the linter leaves boards alone"),
+                cx,
+            );
+            return;
+        }
+        let mut renamed = false;
+        let mut rename_blocked = false;
+        if let Some(stem) = &result.rename_to_stem {
+            renamed = self.lint_rename(note, stem, cx);
+            rename_blocked = !renamed;
+        }
+        let message = if rename_blocked {
+            format!("Linted '{title}' — rename skipped, that name is taken")
+        } else if renamed {
+            format!("Linted and renamed to '{}'", self.note_title(note))
+        } else if result.changed {
+            format!("Linted '{title}'")
+        } else {
+            format!("'{title}' is already clean")
+        };
+        self.show_notice(message, cx);
+        cx.notify();
+    }
+
+    /// Lint whole vault command: every note in the vault, open or
+    /// not. Open/dirty notes are linted in their buffer and saved
+    /// (conflict-checked like any save); closed notes are read,
+    /// linted and written back atomically with a snapshot of the
+    /// previous version. Kanban boards are skipped. One summary
+    /// notice reports scanned/changed/renamed/skipped/failed.
+    pub(crate) fn lint_vault(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.show_notice("Open a vault first", cx);
+            return;
+        }
+        let notes: Vec<usize> = (0..self.notes.len())
+            .filter(|note| self.notes[*note].path.is_some())
+            .collect();
+        let mut changed = 0usize;
+        let mut renamed = 0usize;
+        let mut skipped = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+
+        for note in &notes {
+            let note = *note;
+            let Some(path) = self.notes[note].path.clone() else {
+                continue;
+            };
+            if self.open.contains_key(&note) || self.dirty.contains(&note) {
+                let was_dirty = self.dirty.contains(&note);
+                let result = self.lint_note_in_memory(note, cx, true);
+                if result.skipped_kanban {
+                    skipped += 1;
+                    continue;
+                }
+                if result.changed {
+                    changed += 1;
+                }
+                if result.changed || was_dirty {
+                    if let Err(error) = self.save_note(note, cx) {
+                        failures.push(error);
+                        continue;
+                    }
+                }
+                if let Some(stem) = &result.rename_to_stem {
+                    if self.lint_rename(note, stem, cx) {
+                        renamed += 1;
+                    } else {
+                        failures.push(format!(
+                            "'{}' not renamed — that name is taken",
+                            self.note_title(note)
+                        ));
+                    }
+                }
+                continue;
+            }
+
+            // Closed note: disk is the truth.
+            let Ok(original) = std::fs::read_to_string(&path) else {
+                failures.push(format!("Could not read '{}'", self.note_title(note)));
+                continue;
+            };
+            let (block, _) = frontmatter::split(&original);
+            if crate::kanban::is_kanban_frontmatter(block.as_deref()) {
+                skipped += 1;
+                continue;
+            }
+            let stem = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default()
+                .to_string();
+            let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+            let outcome = crate::linter::lint(
+                &original,
+                &self.linter,
+                &crate::linter::LintContext {
+                    file_stem: Some(&stem),
+                    today: &today,
+                },
+            );
+            if outcome.text != original {
+                let hash = crate::watcher::content_hash(outcome.text.as_bytes());
+                self.own_writes.record_write(&path, hash);
+                match crate::save::atomic_write(&path, &outcome.text) {
+                    Ok(()) => {
+                        self.snapshot_previous_version(&path, &original);
+                        self.disk_hashes.insert(path.clone(), hash);
+                        self.index_path_from_disk(&path);
+                        changed += 1;
+                    }
+                    Err(error) => {
+                        failures.push(format!(
+                            "Could not save '{}': {error}",
+                            self.note_title(note)
+                        ));
+                        continue;
+                    }
+                }
+            }
+            if let Some(stem) = &outcome.rename_to_stem {
+                if self.lint_rename(note, stem, cx) {
+                    renamed += 1;
+                } else {
+                    failures.push(format!(
+                        "'{}' not renamed — that name is taken",
+                        self.note_title(note)
+                    ));
+                }
+                // The rename loaded the note to move it; release the
+                // body again so vault lint does not pin every note.
+                self.evict_closed_source(note);
+            }
+        }
+
+        self.refresh_git_status();
+        let mut message = format!(
+            "Linted {} notes: {changed} changed, {renamed} renamed, {skipped} boards skipped",
+            notes.len()
+        );
+        if !failures.is_empty() {
+            message.push_str(&format!("; {} failed: {}", failures.len(), failures.join("; ")));
+        }
+        self.show_notice(message, cx);
+        cx.notify();
     }
 
     pub(crate) fn toggle_autosave(&mut self, cx: &mut Context<Self>) {
@@ -6907,6 +7234,7 @@ impl NotesApp {
                     file_icons: self.file_icons.clone(),
                     terminal_open: self.terminal.open,
                     terminal_height: self.terminal.height,
+                    linter: self.linter.clone(),
                 },
             );
         }
@@ -7173,6 +7501,7 @@ impl NotesApp {
             // never carried over from a previously open vault.
             self.settings.mcp_enabled = false;
             self.settings.mcp_allow_write = false;
+            self.linter = crate::linter::LinterConfig::default();
             self.graph_settings = crate::graph::GraphSettings::default();
             self.restoring_state = false;
             self.persist_ready = true;
@@ -7202,6 +7531,8 @@ impl NotesApp {
         self.active_workspace = state.active_workspace.clone();
         self.settings.mcp_enabled = state.mcp.enabled;
         self.settings.mcp_allow_write = state.mcp.allow_write;
+        self.linter = state.linter.clone();
+        self.linter.sanitize();
         self.left_open = state.left_open;
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.right_open = state.right_open;

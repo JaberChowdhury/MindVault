@@ -203,6 +203,11 @@ pub(crate) struct VaultState {
     pub(crate) terminal_open: bool,
     #[serde(default = "default_terminal_height")]
     pub(crate) terminal_height: f32,
+    /// Linter rules for this vault (see `linter.rs`); format-on-save
+    /// is opt-in and off by default. Written through on every
+    /// Settings → Linter change.
+    #[serde(default)]
+    pub(crate) linter: crate::linter::LinterConfig,
 }
 
 impl Default for VaultState {
@@ -231,6 +236,7 @@ impl Default for VaultState {
             file_icons: crate::iconize::IconMap::new(),
             terminal_open: false,
             terminal_height: default_terminal_height(),
+            linter: crate::linter::LinterConfig::default(),
         }
     }
 }
