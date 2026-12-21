@@ -193,6 +193,16 @@ pub(crate) struct VaultState {
     /// this vault; written through on every graph control change.
     #[serde(default)]
     pub(crate) graph: crate::graph::GraphSettings,
+    /// Iconize assignments: vault-relative path -> icon/colour
+    /// (see `iconize.rs`).
+    #[serde(default)]
+    pub(crate) file_icons: crate::iconize::IconMap,
+    /// Integrated terminal panel: open + height (the shells are
+    /// session state, never restored).
+    #[serde(default)]
+    pub(crate) terminal_open: bool,
+    #[serde(default = "default_terminal_height")]
+    pub(crate) terminal_height: f32,
 }
 
 impl Default for VaultState {
@@ -218,6 +228,9 @@ impl Default for VaultState {
             active_workspace: None,
             mcp: McpSettings::default(),
             graph: crate::graph::GraphSettings::default(),
+            file_icons: crate::iconize::IconMap::new(),
+            terminal_open: false,
+            terminal_height: default_terminal_height(),
         }
     }
 }
@@ -316,6 +329,9 @@ fn default_left_width() -> f32 {
 }
 fn default_right_width() -> f32 {
     250.0
+}
+fn default_terminal_height() -> f32 {
+    crate::terminal_panel::DEFAULT_HEIGHT
 }
 
 // ---- paths ----------------------------------------------------------------
