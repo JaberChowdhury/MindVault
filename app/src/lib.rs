@@ -41,3 +41,5 @@ mod embeds;
 mod wikilinks;
 mod iconize;
 mod terminal_panel;
+mod plugins;
+mod secrets;

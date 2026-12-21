@@ -36,6 +36,14 @@ font-kit = "0.14"
 usvg.workspace = true
 resvg.workspace = true
 image = { workspace = true, features = ["png"] }
+# Plugin host v1: QuickJS via rquickjs (see context/plugin-api.md).
+# Default features only (std); no loader/modules feature, so plugins
+# cannot import anything the host did not inject.
+rquickjs = "0.15"
+# OS keychain for plugin secrets (macOS Keychain / Windows Credential
+# Manager / Linux Secret Service). Default `v1` feature only; no
+# file-based fallback store (see app/src/secrets.rs).
+keyring = "4"
 syntax = { workspace = true, features = [
     "rust", "python", "typescript", "json", "go", "bash", "toml", "sql",
     "c", "cpp", "asm", "mermaid",

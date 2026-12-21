@@ -1483,7 +1483,9 @@ impl Global for Host {}
 /// Wire the fence renderer. Called from `NotesApp::new` beside the
 /// wikilink install. This claims markdown's one block-renderer slot
 /// and dispatches it: tasks render here, dataview/dataviewjs chain
-/// to crate::dataview, other languages return None and paint as code.
+/// to crate::dataview, a language a loaded plugin claimed renders
+/// through the plugin host (fence body as data, text back; see
+/// `plugins.rs`), and everything else returns None and paints as code.
 pub(crate) fn install(app: WeakEntity<NotesApp>, cx: &mut App) {
     cx.set_global(Host(app));
     markdown::AppExt::set_block_renderer(cx, render_fence);
@@ -1494,6 +1496,91 @@ thread_local! {
     /// Painting is per-frame; scanning the vault is not.
     static CACHE: RefCell<HashMap<(u64, u64, NaiveDate), (Vec<Task>, Vec<String>, Option<GroupBy>)>> =
         RefCell::new(HashMap::new());
+    /// Plugin fence results by (language, code hash, plugin host
+    /// generation): painting never re-runs plugin JS per frame, and
+    /// a plugin reload (generation bump) invalidates every entry.
+    static PLUGIN_FENCE_CACHE: RefCell<HashMap<(String, u64, u64), Result<String, String>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// A plugin-claimed fence, painted as a text card. `None` when no
+/// loaded plugin claims the language (ordinary code block then).
+fn render_plugin_fence(
+    fence: &markdown::Fence<'_>,
+    host: &WeakEntity<NotesApp>,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let mut code_hasher = DefaultHasher::new();
+    fence.code.hash(&mut code_hasher);
+    let code_key = code_hasher.finish();
+    let language = fence.language.to_ascii_lowercase();
+    // On a hit the cached generation must still be the host's
+    // current one (a plugin reload invalidates); checked below.
+    let cached = PLUGIN_FENCE_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .iter()
+            .find(|((lang, code, _), _)| *lang == language && *code == code_key)
+            .map(|((_, _, generation), result)| (*generation, result.clone()))
+    });
+    let (generation, result) = match cached {
+        Some((generation, result)) => {
+            // Verify the generation is still current; a reload since
+            // the entry was cached re-renders below.
+            let current = host
+                .read_with(cx, |app, _| app.plugin_generation())
+                .ok()?;
+            if current == generation {
+                (generation, result)
+            } else {
+                host.read_with(cx, |app, _| {
+                    app.render_plugin_fence(&language, fence.code)
+                })
+                .ok()??
+            }
+        }
+        None => host
+            .read_with(cx, |app, _| app.render_plugin_fence(&language, fence.code))
+            .ok()??,
+    };
+    PLUGIN_FENCE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 32 {
+            cache.clear();
+        }
+        cache.insert((language.clone(), code_key, generation), result.clone());
+    });
+    let theme = Theme::of(cx).clone();
+    let (text, color) = match &result {
+        Ok(text) => (text.clone(), theme.text),
+        Err(error) => (format!("Plugin fence error: {error}"), theme.danger),
+    };
+    let mut card = div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface_card)
+        .px(px(12.0))
+        .py(px(10.0))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_faint)
+                .child(language),
+        );
+    for line in text.lines() {
+        card = card.child(
+            div()
+                .text_size(px(13.0))
+                .text_color(color)
+                .child(line.to_string()),
+        );
+    }
+    Some(card.into_any_element())
 }
 
 fn render_fence(
@@ -1501,10 +1588,10 @@ fn render_fence(
     _window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    if !matches!(fence.language, "tasks" | "dataview" | "dataviewjs") {
-        return None;
-    }
     let host = cx.try_global::<Host>().map(|host| host.0.clone())?;
+    if !matches!(fence.language, "tasks" | "dataview" | "dataviewjs") {
+        return render_plugin_fence(fence, &host, cx);
+    }
     if fence.language != "tasks" {
         return crate::dataview::render_fence(fence, &host, _window, cx);
     }

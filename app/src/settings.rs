@@ -17,16 +17,18 @@ pub enum SettingsTab {
     Editor,
     Appearance,
     Templates,
+    Plugins,
     Hotkeys,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Editor,
         Self::Appearance,
         Self::Templates,
+        Self::Plugins,
         Self::Hotkeys,
         Self::About,
     ];
@@ -37,6 +39,7 @@ impl SettingsTab {
             Self::Editor => "Editor",
             Self::Appearance => "Appearance",
             Self::Templates => "Templates",
+            Self::Plugins => "Plugins",
             Self::Hotkeys => "Hotkeys",
             Self::About => "About",
         }
@@ -48,6 +51,7 @@ impl SettingsTab {
             Self::Editor => glyph::SquarePen,
             Self::Appearance => glyph::Palette,
             Self::Templates => glyph::CopyPlus,
+            Self::Plugins => glyph::Sparkles,
             Self::Hotkeys => glyph::Command,
             Self::About => glyph::Info,
         }
@@ -59,6 +63,7 @@ impl SettingsTab {
             Self::Editor => "Configure how notes are edited and displayed.",
             Self::Appearance => "Choose themes and visual preferences.",
             Self::Templates => "Templates folder and periodic (daily/weekly/…) notes.",
+            Self::Plugins => "Sandboxed JavaScript plugins for this vault, capability-gated.",
             Self::Hotkeys => "Keyboard shortcuts.",
             Self::About => "Version and app information.",
         }
@@ -247,6 +252,7 @@ fn content_body(app: &NotesApp, theme: &Theme, tab: SettingsTab, window: &Window
         SettingsTab::General => general_tab(app, theme, cx),
         SettingsTab::Editor => editor_tab(app, theme, cx),
         SettingsTab::Templates => templates_tab(app, theme, cx),
+        SettingsTab::Plugins => plugins_tab(app, theme, cx),
         SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
         SettingsTab::About => about_tab(theme),
     };
@@ -1072,13 +1078,13 @@ fn vault_row(
 
 fn action_button(
     theme: &Theme,
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     label: &'static str,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
     let hover = theme.element_hover;
     gpui::div()
-        .id(id)
+        .id(id.into())
         .px(px(12.0))
         .py(px(6.0))
         .rounded(px(8.0))
@@ -1292,4 +1298,397 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
             ));
     }
     col.into_any_element()
+}
+
+// ---- plugins tab --------------------------------------------------------------
+//
+// Plugin host v1 (see `plugins.rs` / `context/plugin-api.md`):
+// plugins are disabled by default, enabling grants the declared
+// permissions except network, every grant is individually
+// toggleable, and safe mode stops all plugin code. Every control
+// writes through to `<vault>/.mindvault/state.json` immediately and
+// reloads the host, so what is shown is what is running.
+
+fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+
+    let settings = app.plugin_settings();
+    let entries = app.plugin_entries();
+    let mut col = stack::column().gap(px(6.0));
+
+    col = col
+        .child(group_title(theme, "Plugin safety"))
+        .child(setting_row(
+            theme,
+            "Safe mode",
+            "Run no plugin code at all in this vault, whatever is enabled below. \
+             The escape hatch for a misbehaving plugin: turn it on, then re-enable \
+             plugins one at a time.",
+            toggle_switch(
+                theme,
+                settings.safe_mode,
+                "plugins-safe-mode-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_plugin_safe_mode(cx)),
+            ),
+        ))
+        .child(
+            gpui::div()
+                .py(px(4.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(
+                    "Plugins live in this vault's .mindvault/plugins folder and run \
+                     sandboxed (QuickJS): no filesystem or network access except \
+                     through the permissions you grant. Plugins are disabled by \
+                     default; enabling one grants its declared permissions except \
+                     network and secrets, which always need their own toggles. JavaScript inside \
+                     notes is never executed.",
+                ),
+        )
+        .child(
+            stack::row()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .child(action_button(
+                    theme,
+                    "plugins-rescan",
+                    "Rescan plugins",
+                    cx.listener(|this, _, _, cx| this.rescan_plugins(cx)),
+                ))
+                .child(action_button(
+                    theme,
+                    "plugins-install-example",
+                    "Install example plugin",
+                    cx.listener(|this, _, _, cx| this.install_example_plugin(cx)),
+                )),
+        );
+
+    if app.vault_path().is_none() {
+        return col
+            .child(
+                gpui::div()
+                    .py(px(8.0))
+                    .text_size(px(12.0))
+                    .text_color(theme.text_faint)
+                    .child("Open a vault to manage its plugins."),
+            )
+            .into_any_element();
+    }
+
+    col = col.child(group_title(theme, "Installed plugins"));
+    if entries.is_empty() {
+        col = col.child(
+            gpui::div()
+                .py(px(8.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child(
+                    "No plugins in this vault yet. Install the example plugin above, \
+                     or copy a plugin folder into .mindvault/plugins/ and rescan.",
+                ),
+        );
+    }
+
+    for entry in &entries {
+        col = col.child(plugin_card(app, theme, entry, cx));
+    }
+
+    // Secrets: OS-keychain backend status + stored key names.
+    // Values never enter the vault and are never shown; the index
+    // holds names only so they can be listed and deleted here.
+    col = col.child(group_title(theme, "Secrets (OS keychain)"));
+    let (status_text, status_color) = match app.plugin_secrets_status() {
+        Ok(()) => (
+            "OS keychain available. Plugin secrets (API keys, tokens) are stored              there, namespaced per plugin and vault \u{2014} never in the vault.              A plugin needs the secrets permission, which is never granted              automatically."
+                .to_string(),
+            theme.text_muted,
+        ),
+        Err(error) => (
+            format!(
+                "OS keychain unavailable ({error}). Plugins cannot store secrets                  until a credential store is available; MindVault does not fall                  back to storing secrets in the vault or in a plain file."
+            ),
+            theme.warning,
+        ),
+    };
+    col = col.child(
+        gpui::div()
+            .py(px(4.0))
+            .text_size(px(12.0))
+            .text_color(status_color)
+            .child(status_text),
+    );
+    let mut any_secrets = false;
+    for (plugin_id, keys) in &settings.secret_keys {
+        for key in keys {
+            any_secrets = true;
+            let (pid, key_name) = (plugin_id.clone(), key.clone());
+            col = col.child(setting_row(
+                theme,
+                &format!("{plugin_id}: {key}"),
+                "Stored in the OS keychain. Deleting removes the value; the plugin will need it entered again.",
+                action_button(
+                    theme,
+                    SharedString::from(format!("plugin-secret-delete-{plugin_id}-{key}")),
+                    "Delete secret",
+                    cx.listener(move |this, _, _, cx| {
+                        this.delete_plugin_secret(&pid, &key_name, cx)
+                    }),
+                ),
+            ));
+        }
+    }
+    if !any_secrets {
+        col = col.child(
+            gpui::div()
+                .py(px(4.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child("No plugin secrets stored for this vault."),
+        );
+    }
+    col.into_any_element()
+}
+
+fn plugin_card(
+    app: &NotesApp,
+    theme: &Theme,
+    entry: &crate::plugins::EntryInfo,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    use crate::plugins::{PluginStatus, SettingKind};
+
+    let settings = app.plugin_settings();
+    let plugin_id = entry.id().to_string();
+    let enabled = settings.is_enabled(&plugin_id);
+    let (name, version, description, author) = match &entry.manifest {
+        Some(manifest) => (
+            manifest.name.clone(),
+            manifest.version.clone(),
+            manifest.description.clone(),
+            manifest.author.clone().unwrap_or_default(),
+        ),
+        None => (
+            entry.dir_name.clone(),
+            String::new(),
+            String::new(),
+            String::new(),
+        ),
+    };
+    let status_color = match &entry.status {
+        PluginStatus::Loaded => theme.success,
+        PluginStatus::Failed(_) | PluginStatus::Invalid(_) => theme.danger,
+        PluginStatus::SafeMode => theme.warning,
+        PluginStatus::Disabled => theme.text_faint,
+    };
+
+    let mut card = stack::column()
+        .w_full()
+        .gap(px(2.0))
+        .py(px(10.0))
+        .px(px(12.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme.border_faint)
+        .bg(theme.surface_card);
+
+    // Header: name + version, status chip, enable toggle.
+    let mut header = stack::row()
+        .w_full()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            stack::column()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.0))
+                .child(
+                    gpui::div()
+                        .text_size(px(14.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(if version.is_empty() {
+                            name.clone()
+                        } else {
+                            format!("{name} {version}")
+                        }),
+                )
+                .child(
+                    gpui::div()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_faint)
+                        .child(if author.is_empty() {
+                            plugin_id.clone()
+                        } else {
+                            format!("{plugin_id} · by {author}")
+                        }),
+                ),
+        )
+        .child(
+            gpui::div()
+                .px(px(8.0))
+                .py(px(4.0))
+                .rounded(px(8.0))
+                .bg(theme.surface_raised)
+                .border_1()
+                .border_color(theme.border_faint)
+                .text_size(px(11.0))
+                .text_color(status_color)
+                .child(entry.status.label()),
+        );
+    if entry.manifest.is_some() {
+        let toggle_id = plugin_id.clone();
+        header = header.child(toggle_switch(
+            theme,
+            enabled,
+            SharedString::from(format!("plugin-enabled-{plugin_id}")),
+            cx.listener(move |this, _, _, cx| this.toggle_plugin_enabled(&toggle_id, cx)),
+        ));
+    }
+    card = card.child(header);
+
+    if !description.is_empty() {
+        card = card.child(
+            gpui::div()
+                .py(px(2.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(description),
+        );
+    }
+
+    // The plugin's own settings, host-rendered (loaded plugins only).
+    if entry.status == PluginStatus::Loaded {
+        for def in &entry.setting_defs {
+            let control = match def.kind {
+                SettingKind::Toggle => {
+                    let value = entry.setting_value(def).as_bool().unwrap_or(false);
+                    let (pid, key) = (def.plugin_id.clone(), def.key.clone());
+                    toggle_switch(
+                        theme,
+                        value,
+                        SharedString::from(format!("plugin-setting-{}-{}", def.plugin_id, def.key)),
+                        cx.listener(move |this, _, _, cx| {
+                            this.set_plugin_setting_toggle(&pid, &key, !value, cx)
+                        }),
+                    )
+                }
+                SettingKind::Text => match app.plugin_setting_field(&def.plugin_id, &def.key) {
+                    Some(field) => gpui::div().w(px(220.0)).child(field).into_any_element(),
+                    None => gpui::div()
+                        .text_size(px(12.0))
+                        .text_color(theme.text_faint)
+                        .child(
+                            entry
+                                .setting_value(def)
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_string(),
+                        )
+                        .into_any_element(),
+                },
+            };
+            card = card.child(setting_row(theme, &def.title, &def.description, control));
+        }
+    }
+
+    // Declared permissions: grant toggles once enabled, a plain list
+    // before that (enabling grants all but network).
+    if let Some(manifest) = &entry.manifest {
+        if manifest.permissions.is_empty() {
+            card = card.child(
+                gpui::div()
+                    .py(px(2.0))
+                    .text_size(px(12.0))
+                    .text_color(theme.text_faint)
+                    .child("Declares no permissions."),
+            );
+        } else if enabled {
+            for permission in &manifest.permissions {
+                let granted = settings.grants(&plugin_id).contains(permission);
+                let (pid, permission) = (plugin_id.clone(), *permission);
+                card = card.child(setting_row(
+                    theme,
+                    permission.label(),
+                    permission.description(),
+                    toggle_switch(
+                        theme,
+                        granted,
+                        SharedString::from(format!(
+                            "plugin-grant-{}-{}",
+                            plugin_id,
+                            permission.as_str()
+                        )),
+                        cx.listener(move |this, _, _, cx| {
+                            this.toggle_plugin_grant(&pid, permission, cx)
+                        }),
+                    ),
+                ));
+            }
+        } else {
+            let declared = manifest
+                .permissions
+                .iter()
+                .map(|permission| permission.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            card = card.child(
+                gpui::div()
+                    .py(px(2.0))
+                    .text_size(px(12.0))
+                    .text_color(theme.text_muted)
+                    .child(format!(
+                        "Declares: {declared}. Enabling grants these except network/secrets."
+                    )),
+            );
+        }
+    }
+
+    // What the loaded plugin registered, in plain words.
+    if entry.status == PluginStatus::Loaded {
+        let mut registered: Vec<String> = Vec::new();
+        for command in &entry.commands {
+            registered.push(format!("Command: {}", command.title));
+        }
+        for item in &entry.ribbon {
+            registered.push(format!("Ribbon: {}", item.title));
+        }
+        for language in &entry.fence_languages {
+            registered.push(format!("Fence: ```{language}"));
+        }
+        if entry.post_processor_count > 0 {
+            registered.push(format!(
+                "Markdown post-processors: {}",
+                entry.post_processor_count
+            ));
+        }
+        if !registered.is_empty() {
+            card = card.child(
+                gpui::div()
+                    .py(px(2.0))
+                    .text_size(px(12.0))
+                    .text_color(theme.text_faint)
+                    .child(registered.join("  ·  ")),
+            );
+        }
+    }
+
+    // Recent log lines (console.* and host errors).
+    if !entry.log.is_empty() {
+        let mut log = stack::column()
+            .gap(px(1.0))
+            .py(px(4.0))
+            .px(px(8.0))
+            .rounded(px(8.0))
+            .bg(theme.surface_raised);
+        for line in entry.log.iter().rev().take(6).rev() {
+            log = log.child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .child(line.clone()),
+            );
+        }
+        card = card.child(log);
+    }
+
+    card.into_any_element()
 }

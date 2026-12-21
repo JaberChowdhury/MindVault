@@ -203,6 +203,12 @@ pub(crate) struct VaultState {
     pub(crate) terminal_open: bool,
     #[serde(default = "default_terminal_height")]
     pub(crate) terminal_height: f32,
+    /// Plugin host decisions for this vault: safe mode, per-plugin
+    /// enable + permission grants, and plugin settings data (see
+    /// `plugins.rs` / `context/plugin-api.md`). All off by default;
+    /// written through immediately on every Settings → Plugins change.
+    #[serde(default)]
+    pub(crate) plugins: crate::plugins::PluginVaultSettings,
 }
 
 impl Default for VaultState {
@@ -231,6 +237,7 @@ impl Default for VaultState {
             file_icons: crate::iconize::IconMap::new(),
             terminal_open: false,
             terminal_height: default_terminal_height(),
+            plugins: crate::plugins::PluginVaultSettings::default(),
         }
     }
 }

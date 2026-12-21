@@ -77,6 +77,27 @@ fn inspector_icon_only(right_width: f32) -> bool {
 }
 const RIBBON_WIDTH: f32 = 46.0;
 
+/// Host icon names a plugin may ask for in `ribbon.add`; unknown
+/// names fall back to sparkles rather than failing the registration.
+fn plugin_icon(name: &str) -> &'static [u8] {
+    match name {
+        "zap" => glyph::Zap,
+        "check" => glyph::Check,
+        "calendar" => glyph::CalendarDays,
+        "book" => glyph::BookOpen,
+        "bookmark" => glyph::Bookmark,
+        "clock" => glyph::Clock,
+        "code" => glyph::Code,
+        "file" => glyph::FileText,
+        "graph" => glyph::GitGraph,
+        "search" => glyph::Search,
+        "settings" => glyph::Settings,
+        "tag" => glyph::Tag,
+        "command" => glyph::Command,
+        _ => glyph::Sparkles,
+    }
+}
+
 /// One markdown file. `folder` indexes [`NotesApp::folders`]; `None` is a note
 /// at the vault root.
 pub(crate) struct Note {
@@ -609,6 +630,15 @@ pub struct NotesApp {
     icon_cache: std::cell::RefCell<std::collections::HashMap<String, Option<Icon>>>,
     /// Integrated terminal panel (see `terminal_panel.rs`).
     pub(crate) terminal: crate::terminal_panel::TerminalPanel,
+    /// Plugin host v1 (see `plugins.rs` / `context/plugin-api.md`):
+    /// QuickJS plugins from `<vault>/.mindvault/plugins/`, disabled
+    /// by default, capability-gated. `plugin_settings` is this
+    /// vault's persisted decisions (safe mode, enable, grants, data).
+    plugins: crate::plugins::PluginHost,
+    plugin_settings: crate::plugins::PluginVaultSettings,
+    /// Host-rendered text fields for plugin settings, keyed
+    /// `"<plugin-id>:<key>"`; rebuilt on every plugin (re)load.
+    plugin_setting_fields: HashMap<String, Entity<TextField>>,
     /// Recently closed tabs, most recent last: (path, title) so a
     /// reopen survives index shifts from deletes. Session state.
     closed_tabs: Vec<(Option<PathBuf>, String)>,
@@ -991,6 +1021,9 @@ impl NotesApp {
             icon_target: None,
             icon_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
             terminal,
+            plugins: crate::plugins::PluginHost::default(),
+            plugin_settings: crate::plugins::PluginVaultSettings::default(),
+            plugin_setting_fields: HashMap::new(),
             closed_tabs: Vec::new(),
         };
         // PDF export numeric fields write through on every change,
@@ -1108,6 +1141,12 @@ impl NotesApp {
             this.settings.tab = crate::settings::SettingsTab::General;
             this.settings.mcp_enabled = true;
             this.settings.mcp_allow_write = true;
+        }
+        // SHOT_PLUGINS=1: Settings -> Plugins, for the plugin-host
+        // screenshot (seeded vault with the example plugin enabled).
+        if std::env::var_os("SHOT_PLUGINS").is_some() {
+            this.settings.open = true;
+            this.settings.tab = crate::settings::SettingsTab::Plugins;
         }
         // SHOT_THEMES=1: Settings → Appearance with a seeded custom
         // theme (violet accent, slate tint, rounder corners) so the
@@ -1625,6 +1664,18 @@ impl NotesApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Plugin commands: `plugin:<plugin-id>:<command-id>` (see
+        // `plugins.rs`). The palette and ribbon dispatch through here
+        // exactly like built-in commands.
+        if let Some(rest) = id.strip_prefix("plugin:") {
+            if let Some((plugin_id, command_id)) = rest.split_once(':') {
+                let (plugin_id, command_id) = (plugin_id.to_string(), command_id.to_string());
+                self.run_plugin_command(&plugin_id, &command_id, cx);
+            } else {
+                self.show_notice(format!("Unknown command: {id}"), cx);
+            }
+            return;
+        }
         match id {
             "open-command-palette" => self.toggle_palette(window, cx),
             "new-note" => self.add_note(cx),
@@ -6907,6 +6958,7 @@ impl NotesApp {
                     file_icons: self.file_icons.clone(),
                     terminal_open: self.terminal.open,
                     terminal_height: self.terminal.height,
+                    plugins: self.plugin_settings.clone(),
                 },
             );
         }
@@ -7183,6 +7235,10 @@ impl NotesApp {
             self.file_icons.clear();
             self.icon_target = None;
             self.terminal.open = false;
+            // No vault state: plugin decisions never carry over from
+            // a previously open vault.
+            self.plugin_settings = crate::plugins::PluginVaultSettings::default();
+            self.reload_plugins(cx);
             self.refresh_git_status();
             return;
         };
@@ -7202,6 +7258,7 @@ impl NotesApp {
         self.active_workspace = state.active_workspace.clone();
         self.settings.mcp_enabled = state.mcp.enabled;
         self.settings.mcp_allow_write = state.mcp.allow_write;
+        self.plugin_settings = state.plugins.clone();
         self.left_open = state.left_open;
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.right_open = state.right_open;
@@ -7319,6 +7376,9 @@ impl NotesApp {
 
         self.restoring_state = false;
         self.persist_ready = true;
+        // Plugins load last: onload sees the restored vault, and any
+        // settings data it writes persists through the normal path.
+        self.reload_plugins(cx);
         self.refresh_git_status();
     }
 
@@ -8610,6 +8670,343 @@ impl NotesApp {
         self.settings.mcp_allow_write = !self.settings.mcp_allow_write;
         self.persist_state(cx);
         cx.notify();
+    }
+
+    // ---- plugins (host v1; see `plugins.rs`) ------------------------------
+
+    pub(crate) fn plugin_entries(&self) -> Vec<crate::plugins::EntryInfo> {
+        self.plugins.entries()
+    }
+
+    pub(crate) fn plugin_settings(&self) -> &crate::plugins::PluginVaultSettings {
+        &self.plugin_settings
+    }
+
+    pub(crate) fn plugin_commands(&self) -> Vec<crate::plugins::PluginCommand> {
+        self.plugins.commands()
+    }
+
+    pub(crate) fn plugin_generation(&self) -> u64 {
+        self.plugins.generation()
+    }
+
+    pub(crate) fn plugin_setting_field(
+        &self,
+        plugin_id: &str,
+        key: &str,
+    ) -> Option<Entity<TextField>> {
+        self.plugin_setting_fields
+            .get(&format!("{plugin_id}:{key}"))
+            .cloned()
+    }
+
+    /// (Re)discover and load this vault's plugins under the current
+    /// decisions, rebuild the host-rendered setting fields, and
+    /// surface/persist whatever `onload` produced.
+    fn reload_plugins(&mut self, cx: &mut Context<Self>) {
+        let effects = self
+            .plugins
+            .load(self.vault_path.as_deref(), &self.plugin_settings);
+        self.apply_plugin_effects(effects, cx, false);
+        self.rebuild_plugin_setting_fields(cx);
+        cx.notify();
+    }
+
+    fn rebuild_plugin_setting_fields(&mut self, cx: &mut Context<Self>) {
+        self.plugin_setting_fields.clear();
+        for entry in self.plugins.entries() {
+            if entry.status != crate::plugins::PluginStatus::Loaded {
+                continue;
+            }
+            for def in &entry.setting_defs {
+                if def.kind != crate::plugins::SettingKind::Text {
+                    continue;
+                }
+                let value = entry
+                    .setting_value(def)
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                let field = cx.new(|cx| {
+                    let mut field = TextField::new(cx);
+                    field.set_content(value, cx);
+                    field
+                });
+                let plugin_id = def.plugin_id.clone();
+                let key = def.key.clone();
+                cx.subscribe(&field, move |this, field, event, cx| {
+                    if let FieldEvent::Changed(_) = event {
+                        let value = field.read(cx).content().to_string();
+                        this.set_plugin_setting_text(&plugin_id, &key, value, cx);
+                    }
+                })
+                .detach();
+                self.plugin_setting_fields
+                    .insert(format!("{}:{}", def.plugin_id, def.key), field);
+            }
+        }
+    }
+
+    /// Surface plugin side effects: last notice wins the status bar,
+    /// written notes refresh explorer/index (a dirty open buffer is
+    /// never overwritten — it becomes a conflict, exactly like an
+    /// external edit), settings data persists through immediately.
+    fn apply_plugin_effects(
+        &mut self,
+        effects: crate::plugins::Effects,
+        cx: &mut Context<Self>,
+        show_notices: bool,
+    ) {
+        if let Some((plugin_id, data)) = effects.data {
+            self.plugin_settings.data.insert(plugin_id, data);
+            self.persist_state(cx);
+        }
+        if let Some((plugin_id, secret_keys)) = effects.secret_keys {
+            self.plugin_settings
+                .secret_keys
+                .insert(plugin_id, secret_keys);
+            self.persist_state(cx);
+        }
+        for path in &effects.written {
+            match self.note_index_for_path(path) {
+                Some(note) if self.dirty.contains(&note) => {
+                    self.index_path_from_disk(path);
+                    self.conflicts.insert(note);
+                    self.watcher_status = Some(format!(
+                        "\u{201c}{}\u{201d} was changed by a plugin; your unsaved edits are kept.",
+                        self.notes[note].title
+                    ));
+                }
+                Some(note) => {
+                    self.reload_note_from_disk(note, cx, false);
+                }
+                None => {
+                    self.handle_external_change(
+                        crate::watcher::VaultChange {
+                            path: path.clone(),
+                            kind: crate::watcher::ChangeKind::Created,
+                        },
+                        cx,
+                    );
+                }
+            }
+        }
+        if show_notices {
+            if let Some(notice) = effects.notices.last() {
+                self.show_notice(notice.clone(), cx);
+            }
+        }
+        if !effects.written.is_empty() {
+            self.refresh_git_status();
+            cx.notify();
+        }
+    }
+
+    /// Snapshot the active note (live buffer, frontmatter included)
+    /// for `workspace.activeNote()`.
+    fn sync_plugin_active_note(&mut self, cx: &App) {
+        let active = self.active_note().and_then(|note| {
+            self.commit(note, cx);
+            let note = self.notes.get(note)?;
+            let path = note.path.as_ref().and_then(|path| {
+                self.vault_path
+                    .as_ref()
+                    .and_then(|vault| path.strip_prefix(vault).ok())
+                    .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+            });
+            Some(crate::plugins::ActiveNote {
+                path,
+                title: note.title.clone(),
+                content: note.full_source(),
+            })
+        });
+        self.plugins.set_active_note(active);
+    }
+
+    pub(crate) fn run_plugin_command(
+        &mut self,
+        plugin_id: &str,
+        command_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_plugin_active_note(cx);
+        let (effects, result) = self.plugins.run_command(plugin_id, command_id);
+        self.apply_plugin_effects(effects, cx, true);
+        if let Err(error) = result {
+            self.show_notice(format!("Plugin {plugin_id} error: {error}"), cx);
+        }
+        cx.notify();
+    }
+
+    /// Markdown post-processors for host-driven renders (PDF export).
+    /// Returns the transformed markdown; processor errors are
+    /// notices, never export failures. The stored note is untouched.
+    pub(crate) fn apply_plugin_post_processors(
+        &mut self,
+        markdown: &str,
+        path: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let (transformed, effects, errors) =
+            self.plugins.apply_post_processors(markdown, path);
+        self.apply_plugin_effects(effects, cx, true);
+        if let Some(error) = errors.first() {
+            self.show_notice(format!("Plugin post-processor error: {error}"), cx);
+        }
+        transformed
+    }
+
+    /// Plugin fence rendering for the markdown block-renderer
+    /// dispatch in `tasks.rs`: `(generation, result)` when a loaded
+    /// plugin claims `language`.
+    pub(crate) fn render_plugin_fence(
+        &self,
+        language: &str,
+        code: &str,
+    ) -> Option<(u64, Result<String, String>)> {
+        self.plugins
+            .render_fence(language, code)
+            .map(|result| (self.plugins.generation(), result))
+    }
+
+    /// OS-keychain availability for Settings -> Plugins.
+    pub(crate) fn plugin_secrets_status(&self) -> Result<(), String> {
+        self.plugins.secrets_status()
+    }
+
+    /// Delete one stored plugin secret from the OS keychain and
+    /// the key-name index (Settings -> Plugins). Values never
+    /// enter the vault; only the name was indexed there.
+    pub(crate) fn delete_plugin_secret(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match self.plugins.delete_secret(plugin_id, key) {
+            Ok(effects) => {
+                if let Some(keys) = self.plugin_settings.secret_keys.get_mut(plugin_id) {
+                    keys.retain(|stored| stored != key);
+                }
+                self.persist_state(cx);
+                self.apply_plugin_effects(effects, cx, false);
+                self.show_notice(
+                    format!("Deleted secret \u{201c}{key}\u{201d} for {plugin_id}"),
+                    cx,
+                );
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_plugin_enabled(&mut self, plugin_id: &str, cx: &mut Context<Self>) {
+        if self.plugin_settings.is_enabled(plugin_id) {
+            self.plugin_settings.disable(plugin_id);
+        } else {
+            let declared = self
+                .plugins
+                .entries()
+                .into_iter()
+                .find(|entry| entry.id() == plugin_id)
+                .and_then(|entry| entry.manifest)
+                .map(|manifest| manifest.permissions)
+                .unwrap_or_default();
+            self.plugin_settings.enable(plugin_id, &declared);
+        }
+        self.persist_state(cx);
+        self.reload_plugins(cx);
+    }
+
+    pub(crate) fn toggle_plugin_grant(
+        &mut self,
+        plugin_id: &str,
+        permission: crate::plugins::Permission,
+        cx: &mut Context<Self>,
+    ) {
+        self.plugin_settings.toggle_grant(plugin_id, permission);
+        self.persist_state(cx);
+        self.reload_plugins(cx);
+    }
+
+    pub(crate) fn toggle_plugin_safe_mode(&mut self, cx: &mut Context<Self>) {
+        self.plugin_settings.safe_mode = !self.plugin_settings.safe_mode;
+        self.persist_state(cx);
+        self.reload_plugins(cx);
+    }
+
+    pub(crate) fn rescan_plugins(&mut self, cx: &mut Context<Self>) {
+        self.reload_plugins(cx);
+        let count = self.plugins.entries().len();
+        self.show_notice(
+            format!("Plugins rescanned: {count} found in this vault"),
+            cx,
+        );
+    }
+
+    pub(crate) fn install_example_plugin(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault to install the example plugin", cx);
+            return;
+        };
+        match crate::plugins::install_example(&vault) {
+            Ok(()) => {
+                self.reload_plugins(cx);
+                self.show_notice(
+                    "Example plugin installed (Word Count). Enable it below to run it.",
+                    cx,
+                );
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    pub(crate) fn set_plugin_setting_toggle(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        value: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match self
+            .plugins
+            .set_setting_value(plugin_id, key, serde_json::Value::Bool(value))
+        {
+            Ok(effects) => {
+                self.apply_plugin_effects(effects, cx, false);
+                cx.notify();
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    fn set_plugin_setting_text(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        // The field-change echo of a rebuild/restore carries the
+        // value already stored; only real edits write through.
+        let current = self
+            .plugin_settings
+            .data
+            .get(plugin_id)
+            .and_then(|data| data.get(key))
+            .and_then(|value| value.as_str())
+            .map(str::to_string);
+        if current.as_deref() == Some(value.as_str()) {
+            return;
+        }
+        match self.plugins.set_setting_value(
+            plugin_id,
+            key,
+            serde_json::Value::String(value),
+        ) {
+            Ok(effects) => self.apply_plugin_effects(effects, cx, false),
+            Err(error) => self.show_notice(error, cx),
+        }
     }
 
     pub(crate) fn toggle_git_integration(&mut self, cx: &mut Context<Self>) {
@@ -11786,6 +12183,35 @@ impl NotesApp {
                     })),
                 );
             }
+        }
+        // Plugin ribbon items (host-rendered; click runs the
+        // plugin's command through the same dispatch as the palette).
+        for ribbon_item in self.plugins.ribbon_items() {
+            let full_id = format!(
+                "plugin:{}:{}",
+                ribbon_item.plugin_id, ribbon_item.command
+            );
+            let element_id = SharedString::from(format!(
+                "ribbon-plugin-{}-{}",
+                ribbon_item.plugin_id, ribbon_item.id
+            ));
+            let title = SharedString::from(ribbon_item.title.clone());
+            rail = rail.child(
+                shell::icon(
+                    theme,
+                    painter,
+                    element_id.clone(),
+                    plugin_icon(&ribbon_item.icon),
+                    false,
+                )
+                .id(element_id)
+                .w(px(34.0))
+                .h(px(32.0))
+                .tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_command(&full_id, window, cx)
+                })),
+            );
         }
         rail = rail.child(item("ribbon-calendar", glyph::CalendarDays, calendar, "Calendar").on_click(
                     cx.listener(|this, _, _, cx| {
