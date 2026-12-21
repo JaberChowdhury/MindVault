@@ -271,7 +271,10 @@ impl NotesApp {
         };
         let mut added = false;
         for path in crate::attachments::take_created(cx, &vault) {
-            if self.attachments.iter().any(|a| a.path == path) || !path.is_file() {
+            if self.attachments.iter().any(|a| a.path == path)
+                || !path.is_file()
+                || self.path_excluded(Some(&path))
+            {
                 continue;
             }
             let folder = self.ensure_folder_for_path(&path);
@@ -392,6 +395,9 @@ impl NotesApp {
         }
         self.ensure_split_editor(cx);
         self.kanban_sync(cx);
+        if self.auto_reveal_active_file {
+            self.reveal_note_in_tree(note);
+        }
         self.visit(note);
         self.persist_state(cx);
         cx.notify();
@@ -421,6 +427,9 @@ impl NotesApp {
         }
         self.ensure_split_editor(cx);
         self.kanban_sync(cx);
+        if self.auto_reveal_active_file {
+            self.reveal_note_in_tree(note);
+        }
         self.persist_state(cx);
         cx.notify();
     }
@@ -1822,10 +1831,13 @@ impl NotesApp {
         self.index = crate::vault_index::VaultIndex::default();
         self.index_pending.clear();
         self.index_building = true;
+        let excluded = self.excluded_files.clone();
         cx.spawn(async move |this, cx| {
             let build_root = root.clone();
             let built = cx
-                .background_spawn(async move { crate::vault_index::VaultIndex::build(&build_root) })
+                .background_spawn(async move {
+                    crate::vault_index::VaultIndex::build_with_excluded(&build_root, &excluded)
+                })
                 .await;
             this.update(cx, |this, cx| {
                 if this.index_generation != generation
@@ -1834,6 +1846,9 @@ impl NotesApp {
                     return;
                 }
                 this.index = built;
+                // Patterns may have changed while the build ran.
+                let current = this.excluded_files.clone();
+                this.index.set_excluded(current);
                 this.index_building = false;
                 if let Some(notice) = this.index.truncation_notice() {
                     this.vault_truncation = Some(match this.vault_truncation.take() {
@@ -1965,6 +1980,25 @@ impl NotesApp {
         new_path: &Path,
         cx: &mut Context<Self>,
     ) {
+        self.rewrite_links_for_moves(
+            candidates,
+            &[(old_path.to_path_buf(), new_path.to_path_buf())],
+            &[(old_path.to_path_buf(), new_path.to_path_buf())],
+            cx,
+        );
+    }
+
+    /// [`Self::rewrite_links_for_rename`] for a bulk/folder move:
+    /// `roots` are the moved entries (files or folders, for remapping
+    /// candidate paths that lived inside them) and `file_renames`
+    /// every file that moved. Candidates are pre-move paths.
+    pub(super) fn rewrite_links_for_moves(
+        &mut self,
+        candidates: Vec<PathBuf>,
+        roots: &[(PathBuf, PathBuf)],
+        file_renames: &[(PathBuf, PathBuf)],
+        cx: &mut Context<Self>,
+    ) {
         use crate::link_rewrite::LinkRename;
 
         // A bare `[[Old]]` may only be rewritten when no other note shares
@@ -1981,29 +2015,43 @@ impl NotesApp {
             .filter_map(|note| note.path.clone())
             .collect();
         known_paths.extend(self.index.paths());
-        let stem_is_unique = |stem: &str| {
-            !known_paths
-                .iter()
-                .any(|path| path != new_path && stem_of(path) == stem)
-        };
-        let renames = [LinkRename {
-            old_path: old_path.to_path_buf(),
-            new_path: new_path.to_path_buf(),
-            old_stem_unique: stem_is_unique(&stem_of(old_path)),
-            new_stem_unique: stem_is_unique(&stem_of(new_path)),
-        }];
+        let renames: Vec<LinkRename> = file_renames
+            .iter()
+            .map(|(old_path, new_path)| {
+                let stem_is_unique = |stem: &str| {
+                    !known_paths
+                        .iter()
+                        .any(|path| path != new_path && stem_of(path) == stem)
+                };
+                LinkRename {
+                    old_path: old_path.clone(),
+                    new_path: new_path.clone(),
+                    old_stem_unique: stem_is_unique(&stem_of(old_path)),
+                    new_stem_unique: stem_is_unique(&stem_of(new_path)),
+                }
+            })
+            .collect();
+        if renames.is_empty() {
+            return;
+        }
 
         let mut changed_files = 0usize;
         let mut changed_links = 0usize;
         let mut problems: Vec<String> = Vec::new();
         for candidate in candidates {
-            let path = if candidate == old_path {
-                new_path.to_path_buf()
-            } else {
-                candidate
+            // A candidate inside a moved folder now lives under the
+            // folder's new path; its outgoing relative links rebase
+            // from where it was.
+            let remapped = roots
+                .iter()
+                .filter(|(old, _)| candidate.starts_with(old))
+                .max_by_key(|(old, _)| old.components().count())
+                .and_then(|(old, new)| candidate.strip_prefix(old).ok().map(|rest| new.join(rest)));
+            let (path, moved_from) = match remapped {
+                Some(path) if path != candidate => (path, Some(candidate)),
+                _ => (candidate, None),
             };
-            let moved_from = (path == new_path).then_some(old_path);
-            match self.rewrite_links_in_file(&path, moved_from, &renames, cx) {
+            match self.rewrite_links_in_file(&path, moved_from.as_deref(), &renames, cx) {
                 Ok(0) => {}
                 Ok(count) => {
                     changed_files += 1;
@@ -2015,7 +2063,7 @@ impl NotesApp {
         if !problems.is_empty() {
             self.set_status(
                 format!(
-                    "Renamed, but some links could not be updated: {}",
+                    "Moved, but some links could not be updated: {}",
                     problems.join("; ")
                 ),
                 true,
@@ -2190,7 +2238,22 @@ impl NotesApp {
         if self.vault_path.is_some() {
             self.persist_state(cx);
         }
-        let Some((name, folders, notes, attachments, scan_notice)) = read_vault(&path) else {
+        // Per-vault state is read before the scan: the excluded-file
+        // patterns decide what the scan loads at all. (Restore below
+        // reuses this copy instead of reading the file twice.)
+        let preloaded_state = restore.then(|| {
+            crate::vault_config::load_vault_state(
+                &path,
+                crate::vault_config::global_state_file().as_deref(),
+            )
+            .0
+        });
+        let excluded = preloaded_state
+            .as_ref()
+            .map(|state| state.excluded_files.clone())
+            .unwrap_or_default();
+        let Some((name, folders, notes, attachments, scan_notice)) = read_vault(&path, &excluded)
+        else {
             return;
         };
         // Commit any in-memory edits before switching.
@@ -2241,22 +2304,17 @@ impl NotesApp {
         self.graph_filter
             .update(cx, |field, cx| field.set_content("", cx));
         self.tree_cursor = 0;
+        self.explorer_selected.clear();
+        self.explorer_anchor = None;
         if let Some(id) = self.note_id(0) {
             self.tabs.open(id);
             self.ensure_open(0, cx);
             self.history.push(id);
             self.pending_focus = Some(id);
         }
-        if restore {
+        if let Some(vault_state) = &preloaded_state {
             let global = crate::vault_config::load_global();
-            // Per-vault state from `<vault>/.mindvault/state.json`,
-            // migrating (copying) from the legacy global file on first
-            // open; the global file stays as fallback/backup.
-            let (vault_state, _source) = crate::vault_config::load_vault_state(
-                &path,
-                crate::vault_config::global_state_file().as_deref(),
-            );
-            self.restore_persisted_state(&global, Some(&vault_state), cx);
+            self.restore_persisted_state(&global, Some(vault_state), cx);
             if let Some(active) = self.active_note() {
                 self.ensure_open(active, cx);
             }

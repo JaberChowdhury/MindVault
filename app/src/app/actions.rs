@@ -243,14 +243,19 @@ impl NotesApp {
                 Some(path) => crate::search::rel_path(root, path),
                 None => note.title.clone(),
             };
-            targets.insert(rel.clone(), SearchTarget::Note(index));
+            // Excluded files are left out of search, index or not.
+            if !self.path_excluded(note.path.as_deref()) {
+                targets.insert(rel.clone(), SearchTarget::Note(index));
+            }
             rels.push(rel);
         }
         let pdf_attachments: Vec<usize> = self
             .attachments
             .iter()
             .enumerate()
-            .filter(|(_, a)| a.kind == crate::attachments::Kind::Pdf)
+            .filter(|(_, a)| {
+                a.kind == crate::attachments::Kind::Pdf && !self.path_excluded(Some(&a.path))
+            })
             .map(|(index, _)| index)
             .collect();
         for &index in &pdf_attachments {
@@ -269,6 +274,9 @@ impl NotesApp {
         }
         let mut docs: Vec<crate::search::DocRef<'_>> = Vec::new();
         for (index, note) in self.notes.iter().enumerate() {
+            if self.path_excluded(note.path.as_deref()) {
+                continue;
+            }
             let indexed = note.path.as_deref().and_then(|path| self.index.get(path));
             let loaded = self.open.contains_key(&index)
                 || !note.source.is_empty()

@@ -271,7 +271,10 @@ struct LinksCache {
 /// per-frame path; the plain explorer is).
 #[derive(Clone, PartialEq)]
 struct TreeCacheKey {
-    sort_alpha: bool,
+    sort_mode: crate::explorer_ops::SortMode,
+    /// Manual order + excluded patterns + unsupported visibility,
+    /// hashed: everything else the rows depend on besides structure.
+    explorer_settings: u64,
     /// Order-independent expanded-set summary: (len, sum, xor) of
     /// per-folder hashes, so no sorted Vec is built per frame.
     expanded: (usize, u64, u64),
@@ -344,6 +347,23 @@ struct TreeEntry {
     label: String,
 }
 
+/// Actions appended after the classic explorer menu rows (Wave 9):
+/// bulk multi-selection, folder notes, manual-order steps and
+/// attachment move/delete. Appended, never inserted, so the classic
+/// rows keep their indices; the handler maps `index - base` through
+/// the same list the menu was built from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExplorerExtra {
+    FolderNote,
+    MoveEntryTo,
+    DeleteEntry,
+    BookmarkSelected,
+    MoveSelectedTo,
+    DeleteSelected,
+    ManualUp,
+    ManualDown,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExplorerMenu {
     Note(usize),
@@ -358,6 +378,10 @@ enum ExplorerMenu {
 enum PendingDeleteKind {
     Note(usize),
     Folder(usize),
+    /// Multi-selection delete: the paths are in
+    /// [`PendingDelete::bulk_paths`], resolved again at confirm time
+    /// so index shifts cannot redirect the delete.
+    Bulk,
 }
 
 #[derive(Clone, Debug)]
@@ -365,6 +389,7 @@ struct PendingDelete {
     kind: PendingDeleteKind,
     name: String,
     path: Option<PathBuf>,
+    bulk_paths: Vec<PathBuf>,
 }
 
 /// The file-recovery dialog's state: snapshots of one note, listed
@@ -506,7 +531,27 @@ pub struct NotesApp {
     search_engine: std::cell::RefCell<crate::search::SearchEngine>,
     /// Keyboard cursor into the current search results (↑/↓ + Enter).
     search_cursor: usize,
-    sort_alpha: bool,
+    /// Explorer sort mode + manual order (per vault, write-through;
+    /// see `explorer_ops`).
+    explorer_sort: crate::explorer_ops::SortMode,
+    explorer_manual_order: Vec<String>,
+    /// Show unsupported files (archives/unknown) in the explorer.
+    show_unsupported_files: bool,
+    /// Reveal the active file in the explorer on navigation.
+    auto_reveal_active_file: bool,
+    /// Excluded-file patterns for this vault (explorer + index +
+    /// search honour them; see `explorer_ops::is_excluded`).
+    excluded_files: Vec<String>,
+    /// Settings text field mirroring `excluded_files` (comma list).
+    excluded_field: Entity<TextField>,
+    /// Debounced rescan after excluded patterns change, so files
+    /// that stop being excluded reappear without reopening the vault.
+    excluded_rescan_task: Option<gpui::Task<()>>,
+    /// Multi-selection in the explorer, by vault-relative key
+    /// (`explorer_ops::rel_key`); pathless notes use `untitled:<id>`.
+    /// Session state, like Obsidian's.
+    explorer_selected: std::collections::BTreeSet<String>,
+    explorer_anchor: Option<String>,
     drag: DragState,
     reorder: Reorder<NoteId>,
     /// Tab-drag reorder state for the second visual pane's strip.
@@ -947,6 +992,21 @@ impl NotesApp {
         })
         .detach();
 
+        // Excluded-files settings field, same write-through pattern:
+        // restore sets the patterns before the field, so an equal
+        // parsed value is the restore echo, not a user edit.
+        let excluded_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder("archive, *.tmp, drafts/**"));
+        cx.subscribe(&excluded_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let patterns = crate::explorer_ops::parse_patterns(field.read(cx).content());
+                if patterns != this.excluded_files {
+                    this.set_excluded_files(patterns, cx);
+                }
+            }
+        })
+        .detach();
+
         // Writing-aids settings fields, same write-through pattern:
         // restore sets the setting before the field, so an equal
         // value is the restore echoing back, not a user edit.
@@ -1153,7 +1213,15 @@ impl NotesApp {
             filter: String::new(),
             search_engine: std::cell::RefCell::new(crate::search::SearchEngine::default()),
             search_cursor: 0,
-            sort_alpha: false,
+            explorer_sort: crate::explorer_ops::SortMode::default(),
+            explorer_manual_order: Vec::new(),
+            show_unsupported_files: true,
+            auto_reveal_active_file: false,
+            excluded_files: Vec::new(),
+            excluded_field,
+            excluded_rescan_task: None,
+            explorer_selected: std::collections::BTreeSet::new(),
+            explorer_anchor: None,
             drag: DragState::default(),
             reorder: Reorder::new(),
             reorder_other: Reorder::new(),
@@ -1885,6 +1953,105 @@ impl NotesApp {
         if let Some(path) = std::env::var_os("MINDVAULT_OPEN_BASE") {
             this.open_base_path(PathBuf::from(path), cx);
         }
+        // SHOT_EXPLORER=1 seeds an in-memory explorer (Wave 9):
+        // folders with a folder note, a multi-selection, manual sort
+        // and an unsupported file, for the explorer screenshot.
+        // In-memory only: nothing persists.
+        if std::env::var_os("SHOT_EXPLORER").is_some() {
+            this.left_open = true;
+            this.left_view = LeftView::Files;
+            this.right_open = false;
+            this.explorer_sort = crate::explorer_ops::SortMode::Manual;
+            this.show_unsupported_files = true;
+            let base = this
+                .vault_path
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("/vault"));
+            if this.vault_path.is_none() {
+                this.vault_path = Some(base.clone());
+                this.vault_name = "Explorer Demo".into();
+            }
+            let projects = this.folders.len();
+            this.folders.push(Folder {
+                name: "Projects".into(),
+                path: Some(base.join("Projects")),
+                parent: None,
+            });
+            let archive = this.folders.len();
+            this.folders.push(Folder {
+                name: "Archive".into(),
+                path: Some(base.join("Archive")),
+                parent: None,
+            });
+            this.expanded.insert(projects);
+            this.expanded.insert(archive);
+            let seed_note = |this: &mut Self, title: &str, folder: Option<usize>, body: &str| {
+                let index = this.notes.len();
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    title: title.into(),
+                    source: body.into(),
+                    frontmatter: None,
+                    folder,
+                    path: Some(
+                        base.join(match folder {
+                            Some(f) if f == projects => "Projects",
+                            Some(_) => "Archive",
+                            None => "",
+                        })
+                        .join(format!("{title}.md")),
+                    ),
+                });
+                index
+            };
+            let folder_note = seed_note(
+                &mut this,
+                "Projects",
+                Some(projects),
+                "# Projects\n\nThe folder note for Projects \u{2014} clicking the folder opens this.\n",
+            );
+            seed_note(&mut this, "Roadmap", Some(projects), "# Roadmap\n");
+            seed_note(
+                &mut this,
+                "Launch checklist",
+                Some(projects),
+                "# Launch checklist\n",
+            );
+            seed_note(&mut this, "Old plan", Some(archive), "# Old plan\n");
+            seed_note(
+                &mut this,
+                "Welcome",
+                None,
+                "# Welcome\n\nDrag files onto a folder to move them. Ctrl/Cmd+click and Shift+click select several at once.\n",
+            );
+            this.attachments.push(AttachmentFile {
+                name: "backup.zip".into(),
+                path: base.join("backup.zip"),
+                folder: None,
+                kind: crate::attachments::Kind::Archive,
+            });
+            this.attachments.push(AttachmentFile {
+                name: "diagram.png".into(),
+                path: base.join("diagram.png"),
+                folder: None,
+                kind: crate::attachments::Kind::Image,
+            });
+            // Multi-select the three Projects notes.
+            this.explorer_selected = [
+                "Projects/Projects.md",
+                "Projects/Roadmap.md",
+                "Projects/Launch checklist.md",
+            ]
+            .iter()
+            .map(|key| key.to_string())
+            .collect();
+            this.explorer_anchor = Some("Projects/Projects.md".into());
+            if let Some(id) = this.note_id(folder_note) {
+                this.tabs.open(id);
+            }
+            this.ensure_open(folder_note, cx);
+            this.pending_focus = this.note_id(folder_note);
+        }
         // SHOT_ICONIZE=1 seeds explorer icons in memory only (never
         // persisted) so the shot example can photograph them.
         if std::env::var_os("SHOT_ICONIZE").is_some() {
@@ -2356,7 +2523,7 @@ impl Render for NotesApp {
 /// Scan counts + truncation notice, for the scale harness.
 #[allow(dead_code)] // scale harness only
 pub(crate) fn scan_vault_counts(root: &Path) -> Option<(usize, usize, usize, Option<String>)> {
-    let (_, folders, notes, attachments, notice) = read_vault(root)?;
+    let (_, folders, notes, attachments, notice) = read_vault(root, &[])?;
     Some((notes.len(), folders.len(), attachments.len(), notice))
 }
 
@@ -2393,6 +2560,7 @@ impl ScanSkipped {
 
 fn read_vault(
     root: &Path,
+    excluded: &[String],
 ) -> Option<(
     String,
     Vec<Folder>,
@@ -2413,6 +2581,8 @@ fn read_vault(
     let mut skipped = ScanSkipped::default();
     load_dir(
         root,
+        root,
+        excluded,
         None,
         0,
         &mut folders,
@@ -2461,7 +2631,9 @@ fn should_skip_dir(name: &str) -> bool {
 }
 
 fn load_dir(
+    root: &Path,
     dir: &Path,
+    excluded: &[String],
     parent: Option<usize>,
     depth: usize,
     folders: &mut Vec<Folder>,
@@ -2501,6 +2673,13 @@ fn load_dir(
             .and_then(|n| n.to_str())
             .unwrap_or_default();
         if file_name.starts_with('.') {
+            continue;
+        }
+        // Excluded files/folders never enter the explorer (or the
+        // caps): the pattern list is this vault's, read before scan.
+        if let Some(rel) = crate::explorer_ops::rel_key(root, &entry)
+            && crate::explorer_ops::is_excluded(excluded, &rel)
+        {
             continue;
         }
         let Some(file_type) = file_type else {
@@ -2574,7 +2753,9 @@ fn load_dir(
         // Recurse; keep folder even if empty of md (may contain nested
         // notes or attachments).
         load_dir(
+            root,
             &dir,
+            excluded,
             Some(folder_index),
             depth + 1,
             folders,

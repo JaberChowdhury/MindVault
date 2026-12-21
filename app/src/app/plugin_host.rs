@@ -894,6 +894,72 @@ impl NotesApp {
         Ok(())
     }
 
+    /// Whether a vault-relative key is excluded in this vault.
+    pub(super) fn rel_excluded(&self, rel: &str) -> bool {
+        crate::explorer_ops::is_excluded(&self.excluded_files, rel)
+    }
+
+    /// Whether a path is excluded in this vault (outside-vault paths
+    /// and pathless entries are never excluded).
+    pub(super) fn path_excluded(&self, path: Option<&Path>) -> bool {
+        let (Some(vault), Some(path)) = (self.vault_path.as_deref(), path) else {
+            return false;
+        };
+        crate::explorer_ops::rel_key(vault, path).is_some_and(|rel| self.rel_excluded(&rel))
+    }
+
+    /// The explorer identity of a row: vault-relative key, or a
+    /// synthetic key for entries with no file yet. Selection and
+    /// manual order speak in these keys.
+    pub(super) fn entry_key(&self, kind: TreeKind) -> String {
+        let path = match kind {
+            TreeKind::Folder(folder) => self.folders.get(folder).and_then(|f| f.path.clone()),
+            TreeKind::Note(note) => self.notes.get(note).and_then(|n| n.path.clone()),
+            TreeKind::Attachment(index) => self.attachments.get(index).map(|a| a.path.clone()),
+        };
+        if let (Some(vault), Some(path)) = (self.vault_path.as_deref(), path.as_deref())
+            && let Some(rel) = crate::explorer_ops::rel_key(vault, path)
+        {
+            return rel;
+        }
+        match kind {
+            TreeKind::Folder(folder) => format!(
+                "folder:{}",
+                self.folders
+                    .get(folder)
+                    .map(|f| f.name.as_str())
+                    .unwrap_or_default()
+            ),
+            TreeKind::Note(note) => format!(
+                "untitled:{}",
+                self.notes
+                    .get(note)
+                    .map(|n| n.title.as_str())
+                    .unwrap_or_default()
+            ),
+            TreeKind::Attachment(index) => format!(
+                "attachment:{}",
+                self.attachments
+                    .get(index)
+                    .map(|a| a.name.as_str())
+                    .unwrap_or_default()
+            ),
+        }
+    }
+
+    fn note_visible(&self, note: &Note) -> bool {
+        !self.path_excluded(note.path.as_deref())
+    }
+
+    fn attachment_visible(&self, attachment: &AttachmentFile) -> bool {
+        (self.show_unsupported_files || attachment.kind.is_supported())
+            && !self.path_excluded(Some(&attachment.path))
+    }
+
+    fn folder_visible(&self, folder: usize) -> bool {
+        !self.path_excluded(self.folders.get(folder).and_then(|f| f.path.as_deref()))
+    }
+
     /// The explorer's visible rows, in the order it paints them. Folders and
     /// notes are rendered recursively so nested vaults are fully visible.
     /// The explorer's flattened rows. Unfiltered rows are memoized:
@@ -902,16 +968,32 @@ impl NotesApp {
     /// String per comparison) and painting asked twice per frame
     /// (once for the count, once inside the virtual-list closure).
     /// The fingerprint is linear in name bytes with no allocation.
+    /// Painting itself is virtualized (`ui::list::virtual_list`), so
+    /// a 5k-file vault only ever builds the rows on screen; the
+    /// memoized flatten is the only vault-sized work and it is
+    /// cached across frames.
     pub(super) fn tree_rows(&self) -> std::rc::Rc<Vec<TreeEntry>> {
         let needle = self.filter.to_lowercase();
         let filtered = !needle.is_empty();
+        let rank = crate::explorer_ops::manual_rank(&self.explorer_manual_order);
         if filtered {
             let mut rows = Vec::new();
-            self.push_folder_rows(None, 0, &needle, true, &mut rows);
+            self.push_folder_rows(None, 0, &needle, true, &rank, &mut rows);
             return std::rc::Rc::new(rows);
         }
         let key = TreeCacheKey {
-            sort_alpha: self.sort_alpha,
+            sort_mode: self.explorer_sort,
+            explorer_settings: {
+                let mut hash = 0xcbf2_9ce4_8422_2325u64;
+                hash = fingerprint_usize(hash, usize::from(self.show_unsupported_files));
+                for pattern in &self.excluded_files {
+                    hash = fingerprint_bytes(hash, pattern.as_bytes());
+                }
+                for entry in &self.explorer_manual_order {
+                    hash = fingerprint_bytes(hash, entry.as_bytes());
+                }
+                hash
+            },
             expanded: {
                 let (mut sum, mut xor) = (0u64, 0u64);
                 for folder in &self.expanded {
@@ -929,7 +1011,7 @@ impl NotesApp {
             return rows.clone();
         }
         let mut rows = Vec::new();
-        self.push_folder_rows(None, 0, &needle, false, &mut rows);
+        self.push_folder_rows(None, 0, &needle, false, &rank, &mut rows);
         let rows = std::rc::Rc::new(rows);
         *self.tree_cache.borrow_mut() = Some((key, rows.clone()));
         rows
@@ -962,45 +1044,38 @@ impl NotesApp {
         depth: usize,
         needle: &str,
         filtered: bool,
+        rank: &HashMap<&str, usize>,
         rows: &mut Vec<TreeEntry>,
     ) {
+        let mode = self.explorer_sort;
         let mut folder_ids: Vec<usize> = self
             .folders
             .iter()
             .enumerate()
-            .filter(|(_, f)| f.parent == parent)
+            .filter(|(i, f)| f.parent == parent && self.folder_visible(*i))
             .map(|(i, _)| i)
             .collect();
         folder_ids.sort_by(|a, b| {
-            if self.sort_alpha {
-                self.folders[*a]
-                    .name
-                    .to_lowercase()
-                    .cmp(&self.folders[*b].name.to_lowercase())
-            } else {
-                self.folders[*a].name.cmp(&self.folders[*b].name)
-            }
+            crate::explorer_ops::compare_entries(
+                mode,
+                rank,
+                (mode == crate::explorer_ops::SortMode::Manual)
+                    .then(|| self.entry_key(TreeKind::Folder(*a)))
+                    .as_deref(),
+                &self.folders[*a].name,
+                (mode == crate::explorer_ops::SortMode::Manual)
+                    .then(|| self.entry_key(TreeKind::Folder(*b)))
+                    .as_deref(),
+                &self.folders[*b].name,
+            )
         });
 
         for folder in folder_ids {
-            let has_visible_notes = self.notes.iter().any(|note| {
-                note.folder == Some(folder) && (!filtered || self.matches(note, needle))
-            }) || self.attachments.iter().any(|attachment| {
-                attachment.folder == Some(folder)
-                    && (!filtered || attachment.name.to_lowercase().contains(needle))
-            });
-            let has_child_folders = self.folders.iter().any(|f| f.parent == Some(folder));
-            let has_any_descendant = has_child_folders || self.folder_has_descendants(folder);
-            if filtered
-                && !has_visible_notes
-                && !self.folder_has_matching_descendant(folder, needle)
-            {
+            if filtered && !self.folder_has_matching_descendant(folder, needle) {
                 continue;
             }
-            if !filtered && !has_any_descendant && !has_visible_notes {
-                continue;
-            }
-
+            // Empty folders paint too (Obsidian does): they are drop
+            // targets and folder-note hosts, not noise.
             let open = filtered || self.expanded.contains(&folder);
             rows.push(TreeEntry {
                 row: Row::branch(depth, open),
@@ -1008,7 +1083,7 @@ impl NotesApp {
                 label: self.folders[folder].name.clone(),
             });
             if open {
-                self.push_folder_rows(Some(folder), depth + 1, needle, filtered, rows);
+                self.push_folder_rows(Some(folder), depth + 1, needle, filtered, rank, rows);
             }
         }
 
@@ -1016,18 +1091,26 @@ impl NotesApp {
             .notes
             .iter()
             .enumerate()
-            .filter(|(_, note)| note.folder == parent && (!filtered || self.matches(note, needle)))
+            .filter(|(_, note)| {
+                note.folder == parent
+                    && self.note_visible(note)
+                    && (!filtered || self.matches(note, needle))
+            })
             .map(|(i, _)| i)
             .collect();
         root_notes.sort_by(|a, b| {
-            if self.sort_alpha {
-                self.notes[*a]
-                    .title
-                    .to_lowercase()
-                    .cmp(&self.notes[*b].title.to_lowercase())
-            } else {
-                self.notes[*a].title.cmp(&self.notes[*b].title)
-            }
+            crate::explorer_ops::compare_entries(
+                mode,
+                rank,
+                (mode == crate::explorer_ops::SortMode::Manual)
+                    .then(|| self.entry_key(TreeKind::Note(*a)))
+                    .as_deref(),
+                &self.notes[*a].title,
+                (mode == crate::explorer_ops::SortMode::Manual)
+                    .then(|| self.entry_key(TreeKind::Note(*b)))
+                    .as_deref(),
+                &self.notes[*b].title,
+            )
         });
         rows.extend(root_notes.into_iter().map(|note| TreeEntry {
             row: Row::leaf(depth),
@@ -1035,28 +1118,34 @@ impl NotesApp {
             label: self.notes[note].title.clone(),
         }));
 
-        // Attachments after the notes in the same folder, by name. The
-        // explorer filter matches their file names; search/index stay
-        // notes-only.
+        // Attachments after the notes in the same folder, by the same
+        // sort mode. The explorer filter matches their file names;
+        // search/index stay notes-only. Unsupported files hide when
+        // the setting says so.
         let mut folder_attachments: Vec<usize> = self
             .attachments
             .iter()
             .enumerate()
             .filter(|(_, attachment)| {
                 attachment.folder == parent
+                    && self.attachment_visible(attachment)
                     && (!filtered || attachment.name.to_lowercase().contains(needle))
             })
             .map(|(i, _)| i)
             .collect();
         folder_attachments.sort_by(|a, b| {
-            if self.sort_alpha {
-                self.attachments[*a]
-                    .name
-                    .to_lowercase()
-                    .cmp(&self.attachments[*b].name.to_lowercase())
-            } else {
-                self.attachments[*a].name.cmp(&self.attachments[*b].name)
-            }
+            crate::explorer_ops::compare_entries(
+                mode,
+                rank,
+                (mode == crate::explorer_ops::SortMode::Manual)
+                    .then(|| self.entry_key(TreeKind::Attachment(*a)))
+                    .as_deref(),
+                &self.attachments[*a].name,
+                (mode == crate::explorer_ops::SortMode::Manual)
+                    .then(|| self.entry_key(TreeKind::Attachment(*b)))
+                    .as_deref(),
+                &self.attachments[*b].name,
+            )
         });
         rows.extend(folder_attachments.into_iter().map(|index| TreeEntry {
             row: Row::leaf(depth),
@@ -1065,32 +1154,23 @@ impl NotesApp {
         }));
     }
 
-    pub(super) fn folder_has_descendants(&self, folder: usize) -> bool {
-        if self.notes.iter().any(|n| n.folder == Some(folder))
-            || self.attachments.iter().any(|a| a.folder == Some(folder))
-        {
-            return true;
-        }
-        self.folders
-            .iter()
-            .enumerate()
-            .any(|(i, f)| f.parent == Some(folder) && self.folder_has_descendants(i))
-    }
-
     pub(super) fn folder_has_matching_descendant(&self, folder: usize, needle: &str) -> bool {
         if self
             .notes
             .iter()
-            .any(|n| n.folder == Some(folder) && self.matches(n, needle))
-            || self
-                .attachments
-                .iter()
-                .any(|a| a.folder == Some(folder) && a.name.to_lowercase().contains(needle))
+            .any(|n| n.folder == Some(folder) && self.note_visible(n) && self.matches(n, needle))
+            || self.attachments.iter().any(|a| {
+                a.folder == Some(folder)
+                    && self.attachment_visible(a)
+                    && a.name.to_lowercase().contains(needle)
+            })
         {
             return true;
         }
         self.folders.iter().enumerate().any(|(i, f)| {
-            f.parent == Some(folder) && self.folder_has_matching_descendant(i, needle)
+            f.parent == Some(folder)
+                && self.folder_visible(i)
+                && self.folder_has_matching_descendant(i, needle)
         })
     }
 
@@ -1122,18 +1202,48 @@ impl NotesApp {
         cx.notify();
     }
 
-    /// A click on a row: a folder opens or closes, a note is shown. Both move
-    /// the keyboard cursor so the two ways of getting around agree.
-    pub(super) fn tree_click(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// A click on a row. Plain: a folder expands/collapses (and opens
+    /// its folder note when it has one), a note is shown, an
+    /// attachment opens; the selection becomes just that row.
+    /// Ctrl/Cmd+click toggles the row in the multi-selection and
+    /// Shift+click selects the anchor range — neither opens anything,
+    /// matching Obsidian. Both move the keyboard cursor so the two
+    /// ways of getting around agree.
+    pub(super) fn tree_click(
+        &mut self,
+        index: usize,
+        modifiers: gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let rows = self.tree_rows();
-        let Some(entry) = rows.get(index) else {
+        let Some(entry) = rows.get(index).cloned() else {
             return;
         };
         self.tree_cursor = index;
-        match entry.kind {
-            TreeKind::Folder(folder) => self.toggle_folder(folder, cx),
-            TreeKind::Note(note) => self.show(note, cx),
-            TreeKind::Attachment(index) => self.open_attachment(index, cx),
+        let row_keys: Vec<String> = rows.iter().map(|row| self.entry_key(row.kind)).collect();
+        let clicked = self.entry_key(entry.kind);
+        let toggle = modifiers.control || modifiers.platform;
+        let (kind, anchor) = crate::explorer_ops::apply_click(
+            &mut self.explorer_selected,
+            self.explorer_anchor.as_deref(),
+            &row_keys,
+            &clicked,
+            toggle,
+            modifiers.shift,
+        );
+        self.explorer_anchor = anchor;
+        if kind == crate::explorer_ops::ClickKind::Replace {
+            match entry.kind {
+                TreeKind::Folder(folder) => {
+                    self.toggle_folder(folder, cx);
+                    if let Some(note) = self.folder_note(folder) {
+                        self.show(note, cx);
+                    }
+                }
+                TreeKind::Note(note) => self.show(note, cx),
+                TreeKind::Attachment(index) => self.open_attachment(index, cx),
+            }
         }
         window.focus(&self.tree_focus, cx);
         cx.notify();
