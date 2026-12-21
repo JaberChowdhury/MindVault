@@ -63,6 +63,12 @@ actions!(
         CmdRenameNote,
         CmdDeleteNote,
         CmdToggleBookmark,
+        CmdBookmarkHeading,
+        CmdBookmarkBlock,
+        CmdBookmarkSearch,
+        CmdBookmarkFolder,
+        CmdBookmarkAllTabs,
+        CmdNewBookmarkGroup,
         CmdCopyNotePath,
         CmdRevealNote,
         CmdOpenNoteDefaultApp,
@@ -353,6 +359,66 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Bookmark,
         CmdToggleBookmark
+    ),
+    command!(
+        "bookmark-heading",
+        "Bookmark current heading",
+        "Bookmarks",
+        "Bookmark the heading at or above the caret",
+        "star section anchor",
+        None,
+        glyph::ListTree,
+        CmdBookmarkHeading
+    ),
+    command!(
+        "bookmark-block",
+        "Bookmark current block",
+        "Bookmarks",
+        "Bookmark the block at the caret, adding a ^block-id if it has none",
+        "star anchor paragraph",
+        None,
+        glyph::Link2,
+        CmdBookmarkBlock
+    ),
+    command!(
+        "bookmark-search",
+        "Bookmark current search",
+        "Bookmarks",
+        "Save the current search query as a bookmark",
+        "star query saved",
+        None,
+        glyph::Search,
+        CmdBookmarkSearch
+    ),
+    command!(
+        "bookmark-folder",
+        "Bookmark current folder",
+        "Bookmarks",
+        "Bookmark the folder holding the active note",
+        "star directory",
+        None,
+        glyph::Folder,
+        CmdBookmarkFolder
+    ),
+    command!(
+        "bookmark-all-tabs",
+        "Bookmark all tabs",
+        "Bookmarks",
+        "Bookmark every open tab in this pane",
+        "star tabs group",
+        None,
+        glyph::Bookmark,
+        CmdBookmarkAllTabs
+    ),
+    command!(
+        "new-bookmark-group",
+        "New bookmark group",
+        "Bookmarks",
+        "Create a group in the bookmarks panel",
+        "folder organize",
+        None,
+        glyph::FolderPlus,
+        CmdNewBookmarkGroup
     ),
     command!(
         "copy-note-path",
@@ -1966,6 +2032,12 @@ where
     let root = on!(root, CmdRenameNote, "rename-note");
     let root = on!(root, CmdDeleteNote, "delete-note");
     let root = on!(root, CmdToggleBookmark, "toggle-bookmark");
+    let root = on!(root, CmdBookmarkHeading, "bookmark-heading");
+    let root = on!(root, CmdBookmarkBlock, "bookmark-block");
+    let root = on!(root, CmdBookmarkSearch, "bookmark-search");
+    let root = on!(root, CmdBookmarkFolder, "bookmark-folder");
+    let root = on!(root, CmdBookmarkAllTabs, "bookmark-all-tabs");
+    let root = on!(root, CmdNewBookmarkGroup, "new-bookmark-group");
     let root = on!(root, CmdCopyNotePath, "copy-note-path");
     let root = on!(root, CmdRevealNote, "reveal-note");
     let root = on!(root, CmdOpenNoteDefaultApp, "open-note-default-app");

@@ -135,7 +135,7 @@
 - [ ] **Quick switcher upgrades** — fuzzy ranking, headings (`#`), aliases, recent files, create-on-Enter for missing note. _(M)_
 - [x] **Search operators** — Obsidian query syntax: `path:`, `file:`, `content:`, `tag:`, `line:`, `section:`, `task:`, `task-todo:`, `task-done:`, regex `/.../flags`, negation, OR, grouping, exact phrase, property search `[key:value]`/`[key]`/`[key:]`. Ranked results with highlighted snippets, ↑/↓+Enter, context/sort toggles persisted. See `docs/search.md`. (Wave 6)
 - [ ] **Search & replace across vault** — with preview + per-file confirm. _(M)_
-- [ ] **Bookmarks++** — bookmark headings, blocks, searches, folders, not just notes; bookmark groups. "Bookmark N tabs" menu item works. _(M)_
+- [x] **Bookmarks++** — bookmark headings, blocks, searches, folders, not just notes; bookmark groups. "Bookmark N tabs" menu item works. _(M)_ (Wave 9: per-vault store in `.mindvault/state.json`, legacy `bookmarked` migrated losslessly + mirrored, groups/rename/reorder/move-to, broken targets shown; see `docs/bookmarks.md`)
 - [ ] **File explorer upgrades** — drag-and-drop move (verify current drag is reorder-only), multi-select, folder note/index, manual sort order, show unsupported files toggle, excluded-files setting, auto-reveal active file setting. _(M)_
 
 ### Canvas & visual

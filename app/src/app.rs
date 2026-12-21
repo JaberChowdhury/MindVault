@@ -56,6 +56,8 @@ actions!(
         CancelProperty,
         SubmitCapture,
         SubmitTemplatePrompt,
+        CommitBookmarkRename,
+        CancelBookmarkRename,
     ]
 );
 
@@ -481,6 +483,13 @@ pub struct NotesApp {
     /// (`new` has no window).
     window_close_hook_installed: bool,
     bookmarked: HashSet<NoteId>,
+    /// Bookmarks++ store (files/headings/blocks/searches/folders in
+    /// groups; see `crate::bookmarks`). `bookmarked` above is its
+    /// derived note-id cache for explorer/editor marks.
+    bookmarks: crate::bookmarks::BookmarkStore,
+    bookmarks_menu: ContextMenu<Self, bookmarks_pane::BookmarkMenuKey>,
+    bookmark_rename: Option<bookmarks_pane::BookmarkRename>,
+    bookmark_focus_next: bool,
     /// The notes visited, and where in them back/forward stands.
     history: Vec<NoteId>,
     history_at: usize,
@@ -1140,6 +1149,10 @@ impl NotesApp {
             discard_on_quit: false,
             window_close_hook_installed: false,
             bookmarked: HashSet::new(),
+            bookmarks: crate::bookmarks::BookmarkStore::default(),
+            bookmarks_menu: ContextMenu::default(),
+            bookmark_rename: None,
+            bookmark_focus_next: false,
             history: Vec::new(),
             history_at: 0,
             note_id_index: std::cell::RefCell::new(HashMap::new()),
@@ -1925,6 +1938,64 @@ impl NotesApp {
             this.left_open = true;
             this.left_view = LeftView::Tags;
         }
+        // SHOT_BOOKMARKS=1 seeds the Bookmarks++ panel in memory only
+        // (group, heading/block/search/folder rows, one broken target)
+        // against whatever vault is loaded, for its screenshot.
+        if std::env::var_os("SHOT_BOOKMARKS").is_some() {
+            use crate::bookmarks::BookmarkTarget;
+            let mut store = crate::bookmarks::BookmarkStore::default();
+            if let Some(path) = this.notes.first().and_then(|n| n.path.clone()) {
+                let rel = this.bookmark_rel_path(&path);
+                store.add(BookmarkTarget::File { path: rel.clone() });
+                store.add(BookmarkTarget::Heading {
+                    path: rel.clone(),
+                    heading: "Getting started".to_string(),
+                });
+                store.add(BookmarkTarget::Block {
+                    path: rel,
+                    block_id: "welcome".to_string(),
+                });
+            }
+            if let Some(path) = this.notes.get(1).and_then(|n| n.path.clone()) {
+                let rel = this.bookmark_rel_path(&path);
+                store.add(BookmarkTarget::File { path: rel });
+            }
+            store.add(BookmarkTarget::Search {
+                query: "tag:#todo path:notes".to_string(),
+            });
+            if let Some(path) = this.folders.first().and_then(|f| f.path.clone()) {
+                let rel = this.bookmark_rel_path(&path);
+                store.add(BookmarkTarget::Folder { path: rel });
+            }
+            store.add(BookmarkTarget::File {
+                path: "Archive/Removed note.md".to_string(),
+            });
+            let group = store.create_group(Some("Reading list"));
+            let grouped: Vec<String> = store
+                .iter()
+                .filter(|b| {
+                    matches!(
+                        b.target,
+                        BookmarkTarget::Search { .. } | BookmarkTarget::Folder { .. }
+                    )
+                })
+                .map(|b| b.id)
+                .collect();
+            for id in grouped {
+                store.move_to_group(&id, Some(&group));
+            }
+            // Group first, like a curated list.
+            store.move_step(&group, true);
+            store.move_step(&group, true);
+            store.move_step(&group, true);
+            store.move_step(&group, true);
+            store.move_step(&group, true);
+            store.move_step(&group, true);
+            this.bookmarks = store;
+            this.sync_bookmarked_set();
+            this.left_open = true;
+            this.left_view = LeftView::Bookmarks;
+        }
         if std::env::var_os("SHOT_SETTINGS").is_some() {
             this.settings.open = true;
         }
@@ -2094,6 +2165,16 @@ impl NotesApp {
             KeyBinding::new("escape", CancelProperty, Some(PROPERTY_CONTEXT)),
             KeyBinding::new(
                 "enter",
+                CommitBookmarkRename,
+                Some(bookmarks_pane::BOOKMARK_RENAME_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                CancelBookmarkRename,
+                Some(bookmarks_pane::BOOKMARK_RENAME_CONTEXT),
+            ),
+            KeyBinding::new(
+                "enter",
                 crate::kanban::CommitKanbanEdit,
                 Some(crate::kanban::KANBAN_CONTEXT),
             ),
@@ -2149,6 +2230,7 @@ impl NotesApp {
 // construction stay here; behaviour is unchanged.
 mod actions;
 mod bases_pane;
+mod bookmarks_pane;
 mod canvas_drawings;
 mod commands_pane;
 mod graph_kanban;
@@ -2200,6 +2282,16 @@ impl Render for NotesApp {
             window.focus(&handle, cx);
         }
         self.open_pending_canvas_menu(window, cx);
+        if std::mem::take(&mut self.bookmark_focus_next)
+            && let Some(rename) = &self.bookmark_rename
+        {
+            let handle = rename.field.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            let end = rename.field.read(cx).content().len();
+            rename
+                .field
+                .update(cx, |field, cx| field.select(0..end, cx));
+        }
         if std::mem::take(&mut self.focus_prop_next) {
             if let Some(add) = &self.prop_add {
                 let handle = add.key_field.read(cx).focus_handle(cx);
@@ -2280,6 +2372,8 @@ impl Render for NotesApp {
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_close_settings))
             .on_action(cx.listener(Self::commit_property_action))
+            .on_action(cx.listener(Self::commit_bookmark_rename_action))
+            .on_action(cx.listener(Self::cancel_bookmark_rename_action))
             .on_action(cx.listener(Self::cancel_property_action))
             .on_action(cx.listener(Self::on_submit_capture))
             .on_action(cx.listener(Self::on_submit_template_prompt))
