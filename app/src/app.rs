@@ -87,6 +87,16 @@ struct Folder {
     parent: Option<usize>,
 }
 
+/// One non-markdown file in the vault (image, PDF, audio, …). Attachments
+/// are listed in the explorer but are not notes: they never enter search,
+/// the vault index, or tabs. `folder` indexes [`NotesApp::folders`].
+struct AttachmentFile {
+    name: String,
+    path: PathBuf,
+    folder: Option<usize>,
+    kind: crate::attachments::Kind,
+}
+
 /// One open tab's editing state. The document is shared with the editor and
 /// keeps its own undo history, so switching tabs does not lose a stroke.
 #[derive(Clone)]
@@ -122,6 +132,7 @@ struct RightDrag;
 enum TreeKind {
     Folder(usize),
     Note(usize),
+    Attachment(usize),
 }
 
 /// One visible row, flattened: the library's depth-annotated row plus the
@@ -137,6 +148,7 @@ struct TreeEntry {
 enum ExplorerMenu {
     Note(usize),
     Folder(usize),
+    Attachment(usize),
 }
 
 /// What the delete-confirmation dialog is asking about. The name and path
@@ -158,6 +170,12 @@ struct PendingDelete {
 pub struct NotesApp {
     notes: Vec<Note>,
     folders: Vec<Folder>,
+    /// Non-markdown vault files, for the explorer (see `attachments.rs`).
+    attachments: Vec<AttachmentFile>,
+    /// The image attachment being previewed in the editor area, if any.
+    attachment_preview: Option<PathBuf>,
+    /// Settings text field for the attachments folder.
+    attachments_field: Entity<TextField>,
     vault_path: Option<PathBuf>,
     vault_name: String,
     expanded: HashSet<usize>,
@@ -314,9 +332,35 @@ impl NotesApp {
         })
         .detach();
 
+        // Pasted/dropped pictures are stored in the vault (see
+        // `attachments.rs`); without this the editor has nowhere to put
+        // screenshot bytes and drops them.
+        crate::attachments::install(cx);
+        let attachments_field = cx.new(|cx| {
+            TextField::new(cx).with_placeholder(crate::attachments::DEFAULT_FOLDER)
+        });
+        cx.subscribe(&attachments_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                // Restore sets the setting before the field, so an equal
+                // value is the restore echoing back, not a user edit —
+                // persisting then would clobber state mid-restore.
+                if value != this.settings.attachments_folder {
+                    this.settings.attachments_folder = value;
+                    this.refresh_attachment_targets(cx);
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+
         let mut this = Self {
             notes: Vec::new(),
             folders: Vec::new(),
+            attachments: Vec::new(),
+            attachment_preview: None,
+            attachments_field,
             vault_path: None,
             vault_name: "No vault opened".into(),
             expanded: HashSet::new(),
@@ -1126,11 +1170,23 @@ impl NotesApp {
         let source = self.notes[note].source.clone();
         let scroll = ScrollHandle::new();
         let document = cx.new(|cx| Document::new(&source, cx));
+        // Relative image links resolve against the note's own folder, so
+        // `../attachments/pic.png` paints. A note with no file yet
+        // resolves against the vault root, which is where its pasted
+        // images are linked from.
+        let base = self.note_dir(note);
         let editor = cx.new({
             let document = document.clone();
             let scroll = scroll.clone();
-            |cx| Editor::for_document(document, cx).with_scroll(scroll)
+            move |cx| {
+                let editor = Editor::for_document(document, cx).with_scroll(scroll);
+                match base {
+                    Some(base) => editor.with_base(base),
+                    None => editor,
+                }
+            }
         });
+        self.register_editor_target(note, editor.entity_id(), cx);
         cx.subscribe(&document, move |this, _document, event: &DocumentEvent, cx| {
             if !event.edited() {
                 return;
@@ -1151,6 +1207,132 @@ impl NotesApp {
         );
     }
 
+    /// The folder relative links in `note` resolve against: the note's
+    /// own folder, or the vault root for a note with no file yet.
+    fn note_dir(&self, note: usize) -> Option<PathBuf> {
+        self.notes
+            .get(note)
+            .and_then(|note| note.path.as_ref())
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .or_else(|| self.vault_path.clone())
+    }
+
+    /// Tell the attachment store where `editor`'s pasted/dropped pictures
+    /// belong, from the current vault and attachments-folder setting.
+    fn register_editor_target(&self, note: usize, editor: gpui::EntityId, cx: &mut App) {
+        let (Some(vault), Some(note_dir)) = (self.vault_path.clone(), self.note_dir(note))
+        else {
+            return;
+        };
+        crate::attachments::register(
+            cx,
+            editor,
+            crate::attachments::Target {
+                vault,
+                folder: crate::attachments::effective_folder(
+                    &self.settings.attachments_folder,
+                ),
+                note_dir,
+            },
+        );
+    }
+
+    /// Re-point every open editor at the current vault/setting and base
+    /// directory (vault switch, setting edit, note moved).
+    fn refresh_attachment_targets(&mut self, cx: &mut Context<Self>) {
+        let open: Vec<(usize, Entity<Editor>)> = self
+            .open
+            .iter()
+            .map(|(note, open)| (*note, open.editor.clone()))
+            .collect();
+        for (note, editor) in open {
+            self.register_editor_target(note, editor.entity_id(), cx);
+            let base = self.note_dir(note);
+            editor.update(cx, |editor, cx| editor.set_base(base, cx));
+        }
+    }
+
+    /// One note moved/renamed: its editor's base and store target follow.
+    fn refresh_editor_base(&mut self, note: usize, cx: &mut Context<Self>) {
+        if let Some(open) = self.open.get(&note) {
+            let editor = open.editor.clone();
+            self.register_editor_target(note, editor.entity_id(), cx);
+            let base = self.note_dir(note);
+            editor.update(cx, |editor, cx| editor.set_base(base, cx));
+        }
+    }
+
+    /// List files the image store just created (paste/drop) in the
+    /// explorer, and surface store failures. The store runs inside the
+    /// editor's update, so it queues these; the edit it causes lands here.
+    fn drain_created_attachments(&mut self, cx: &mut Context<Self>) {
+        for failure in crate::attachments::take_failures(cx) {
+            self.set_status(failure, true);
+        }
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        let mut added = false;
+        for path in crate::attachments::take_created(cx, &vault) {
+            if self.attachments.iter().any(|a| a.path == path) || !path.is_file() {
+                continue;
+            }
+            let folder = self.ensure_folder_for_path(&path);
+            self.attachments.push(AttachmentFile {
+                name: path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("attachment")
+                    .to_string(),
+                kind: crate::attachments::classify(&path),
+                path,
+                folder,
+            });
+            added = true;
+        }
+        if added {
+            self.refresh_git_status();
+            cx.notify();
+        }
+    }
+
+    /// A click on an attachment: images preview in the editor area,
+    /// everything else opens in the system's default application.
+    fn open_attachment(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(attachment) = self.attachments.get(index) else {
+            return;
+        };
+        let path = attachment.path.clone();
+        if attachment.kind == crate::attachments::Kind::Image {
+            self.history_tab_active = false;
+            self.attachment_preview = Some(path);
+            cx.notify();
+        } else {
+            self.open_path_in_default_app(&path, cx);
+        }
+    }
+
+    fn open_path_in_default_app(&mut self, path: &Path, cx: &mut Context<Self>) {
+        // `open_with_system` reports nothing back, so say what was asked
+        // for rather than claiming it opened.
+        cx.open_with_system(path);
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("file");
+        self.show_notice(format!("Opening {name} in the default app"), cx);
+    }
+
+    fn close_attachment_preview(&mut self, cx: &mut Context<Self>) {
+        if self.attachment_preview.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn attachments_field(&self) -> Entity<TextField> {
+        self.attachments_field.clone()
+    }
+
     fn visit(&mut self, note: usize) {
         if self.history.get(self.history_at) == Some(&note) {
             return;
@@ -1162,6 +1344,8 @@ impl NotesApp {
 
     fn show(&mut self, note: usize, cx: &mut Context<Self>) {
         self.history_tab_active = false;
+        self.attachment_preview = None;
+        self.drain_created_attachments(cx);
         self.ensure_open(note, cx);
         self.tabs.open(note);
         self.visit(note);
@@ -1172,6 +1356,7 @@ impl NotesApp {
 
     fn activate(&mut self, note: usize, cx: &mut Context<Self>) {
         self.history_tab_active = false;
+        self.attachment_preview = None;
         self.ensure_open(note, cx);
         self.tabs.open(note);
         self.pending_focus = Some(note);
@@ -1234,6 +1419,8 @@ impl NotesApp {
     /// An edit landed in `note` (its live source is already updated):
     /// mark it dirty and (re)arm the debounced autosave timer.
     fn on_note_edited(&mut self, note: usize, cx: &mut Context<Self>) {
+        // A paste/drop edit is how a stored attachment announces itself.
+        self.drain_created_attachments(cx);
         self.dirty.insert(note);
         // Editing after a blocked close means the discard confirmation no
         // longer refers to the content the user was warned about.
@@ -1631,7 +1818,7 @@ impl NotesApp {
                 return;
             }
         }
-        let Some((name, folders, notes)) = read_vault(&path) else {
+        let Some((name, folders, notes, attachments)) = read_vault(&path) else {
             return;
         };
         // Commit any in-memory edits before switching.
@@ -1644,6 +1831,8 @@ impl NotesApp {
         self.window_title = self.vault_name.clone();
         self.notes = notes;
         self.folders = folders;
+        self.attachments = attachments;
+        self.attachment_preview = None;
         self.expanded = (0..self.folders.len()).collect();
         self.open.clear();
         self.tabs = Strip::new();
@@ -1675,6 +1864,9 @@ impl NotesApp {
                 self.ensure_open(active, cx);
             }
         }
+        // Editors opened above (before settings restore) get the final
+        // vault/setting as their attachment target and base.
+        self.refresh_attachment_targets(cx);
         // Replace any watcher for the previous vault; the generation bump
         // stops its drain loop.
         self.start_watcher(path.clone(), cx);
@@ -1806,6 +1998,7 @@ impl NotesApp {
                     .to_string();
                 self.notes[note].path = Some(change.path.clone());
                 self.notes[note].folder = self.ensure_folder_for_path(&change.path);
+                self.refresh_editor_base(note, cx);
                 self.missing.remove(&note);
                 self.index_rename_path(from, &change.path);
                 return true;
@@ -2136,6 +2329,7 @@ impl NotesApp {
             git_integration_enabled: self.settings.git_integration_enabled,
             diff_view_mode: self.settings.diff_view_mode.clone(),
             diff_show_commits: self.settings.diff_show_commits,
+            attachments_folder: Some(self.settings.attachments_folder.clone()),
             pdf,
         });
     }
@@ -2274,6 +2468,13 @@ impl NotesApp {
         self.settings.git_integration_enabled = state.git_integration_enabled;
         self.settings.diff_view_mode = state.diff_view_mode.clone();
         self.settings.diff_show_commits = state.diff_show_commits;
+        let attachments_folder = state
+            .attachments_folder
+            .clone()
+            .unwrap_or_else(|| crate::attachments::DEFAULT_FOLDER.to_string());
+        self.settings.attachments_folder = attachments_folder.clone();
+        self.attachments_field
+            .update(cx, |field, cx| field.set_content(attachments_folder, cx));
         self.left_open = state.left_open;
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.right_open = state.right_open;
@@ -2425,6 +2626,27 @@ impl NotesApp {
                     menu::Item::action("Delete").with_icon(glyph::Trash).danger(),
                 ]
             }
+            ExplorerMenu::Attachment(index) => {
+                let is_image = self
+                    .attachments
+                    .get(index)
+                    .is_some_and(|a| a.kind == crate::attachments::Kind::Image);
+                let mut items = Vec::new();
+                if is_image {
+                    items.push(menu::Item::action("Preview").with_icon(glyph::Image));
+                }
+                items.push(
+                    menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
+                );
+                items.push(menu::Item::Separator);
+                items.push(menu::Item::action("Copy markdown link").with_icon(glyph::Link2));
+                items.push(menu::Item::action("Copy path").with_icon(glyph::Copy));
+                items.push(
+                    menu::Item::action("Show in system explorer")
+                        .with_icon(glyph::FolderOpen),
+                );
+                items
+            }
             ExplorerMenu::Folder(folder) => {
                 let expanded = self.expanded.contains(&folder);
                 let mut items = vec![
@@ -2480,6 +2702,51 @@ impl NotesApp {
                     14 => self.reveal_note_in_system_explorer(note, cx),
                     16 => self.prompt_rename_note(note, window, cx),
                     17 => self.request_delete_note(note, cx),
+                    _ => {}
+                }
+            }
+            ExplorerMenu::Attachment(attachment_index) => {
+                // Menu order (see explorer_menu_items): images get a
+                // leading Preview row, shifting the rest by one. `index`
+                // is the menu row, `attachment_index` the file.
+                let Some(attachment) = self.attachments.get(attachment_index) else {
+                    return;
+                };
+                let path = attachment.path.clone();
+                let is_image = attachment.kind == crate::attachments::Kind::Image;
+                let shift = usize::from(is_image);
+                match index {
+                    0 if is_image => self.open_attachment(attachment_index, cx),
+                    i if i == shift => self.open_path_in_default_app(&path, cx),
+                    i if i == shift + 2 => {
+                        // Link relative to the active note (or vault root),
+                        // so it can be pasted straight into that note.
+                        let from = self
+                            .active_note()
+                            .and_then(|note| self.note_dir(note))
+                            .or_else(|| self.vault_path.clone());
+                        let link = from
+                            .as_deref()
+                            .and_then(|from| crate::attachments::relative_link(from, &path))
+                            .unwrap_or_else(|| path.display().to_string());
+                        let name = path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("attachment");
+                        let markdown = if is_image {
+                            format!("![{name}]({link})")
+                        } else {
+                            format!("[{name}]({link})")
+                        };
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
+                        self.show_notice("Markdown link copied to clipboard", cx);
+                    }
+                    i if i == shift + 3 => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                            path.display().to_string(),
+                        ));
+                    }
+                    i if i == shift + 4 => self.reveal_in_file_manager(&path, cx),
                     _ => {}
                 }
             }
@@ -2734,6 +3001,7 @@ impl NotesApp {
             .to_string();
         // Re-map folder if destination is inside a known vault folder.
         self.notes[note].folder = self.folder_for_path(&new_path);
+        self.refresh_editor_base(note, cx);
         self.index_rename_path(&old_path, &new_path);
         self.refresh_git_status();
         self.persist_state(cx);
@@ -2876,6 +3144,7 @@ impl NotesApp {
             .unwrap_or(&self.notes[note].title)
             .to_string();
         self.notes[note].folder = self.folder_for_path(&new_path);
+        self.refresh_editor_base(note, cx);
         self.index_rename_path(&old_path, &new_path);
         self.refresh_git_status();
         self.persist_state(cx);
@@ -3212,6 +3481,11 @@ impl NotesApp {
                     note.folder = parent;
                 }
             }
+            for attachment in &mut self.attachments {
+                if attachment.folder == Some(folder) {
+                    attachment.folder = parent;
+                }
+            }
         }
         self.remove_notes_and_folders(&removed_notes, &removed_folders);
         self.set_status(
@@ -3264,6 +3538,21 @@ impl NotesApp {
             folders.push(folder);
         }
         self.folders = folders;
+
+        self.attachments.retain(|attachment| {
+            attachment
+                .folder
+                .is_none_or(|folder| !removed_folders.contains(&folder))
+        });
+        for attachment in &mut self.attachments {
+            attachment.folder =
+                attachment.folder.and_then(|f| folder_map.get(&f).copied());
+        }
+        if let Some(preview) = &self.attachment_preview {
+            if !self.attachments.iter().any(|a| &a.path == preview) {
+                self.attachment_preview = None;
+            }
+        }
 
         let order: Vec<usize> = self
             .tabs
@@ -3503,6 +3792,17 @@ impl NotesApp {
         }
         let path = self.folders.get(folder)?.path.as_ref()?;
         self.git_status.status_for_folder(path)
+    }
+
+    fn git_status_for_attachment(
+        &self,
+        index: usize,
+    ) -> Option<crate::git::GitFileStatus> {
+        if !self.settings.git_integration_enabled {
+            return None;
+        }
+        let path = &self.attachments.get(index)?.path;
+        self.git_status.status_for_path(path)
     }
 
     fn git_status_color(&self, theme: &Theme, status: crate::git::GitFileStatus) -> gpui::Hsla {
@@ -3759,9 +4059,14 @@ impl NotesApp {
             let has_visible_notes = self
                 .notes
                 .iter()
-                .any(|note| note.folder == Some(folder) && (!filtered || self.matches(note, needle)));
+                .any(|note| note.folder == Some(folder) && (!filtered || self.matches(note, needle)))
+                || self.attachments.iter().any(|attachment| {
+                    attachment.folder == Some(folder)
+                        && (!filtered || attachment.name.to_lowercase().contains(needle))
+                });
             let has_child_folders = self.folders.iter().any(|f| f.parent == Some(folder));
-            let has_any_descendant = has_child_folders || self.folder_has_descendant_notes(folder);
+            let has_any_descendant =
+                has_child_folders || self.folder_has_descendants(folder);
             if filtered && !has_visible_notes && !self.folder_has_matching_descendant(folder, needle) {
                 continue;
             }
@@ -3799,20 +4104,55 @@ impl NotesApp {
             kind: TreeKind::Note(note),
             label: self.notes[note].title.clone(),
         }));
+
+        // Attachments after the notes in the same folder, by name. The
+        // explorer filter matches their file names; search/index stay
+        // notes-only.
+        let mut folder_attachments: Vec<usize> = self
+            .attachments
+            .iter()
+            .enumerate()
+            .filter(|(_, attachment)| {
+                attachment.folder == parent
+                    && (!filtered || attachment.name.to_lowercase().contains(needle))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        folder_attachments.sort_by(|a, b| {
+            if self.sort_alpha {
+                self.attachments[*a]
+                    .name
+                    .to_lowercase()
+                    .cmp(&self.attachments[*b].name.to_lowercase())
+            } else {
+                self.attachments[*a].name.cmp(&self.attachments[*b].name)
+            }
+        });
+        rows.extend(folder_attachments.into_iter().map(|index| TreeEntry {
+            row: Row::leaf(depth),
+            kind: TreeKind::Attachment(index),
+            label: self.attachments[index].name.clone(),
+        }));
     }
 
-    fn folder_has_descendant_notes(&self, folder: usize) -> bool {
-        if self.notes.iter().any(|n| n.folder == Some(folder)) {
+    fn folder_has_descendants(&self, folder: usize) -> bool {
+        if self.notes.iter().any(|n| n.folder == Some(folder))
+            || self.attachments.iter().any(|a| a.folder == Some(folder))
+        {
             return true;
         }
         self.folders
             .iter()
             .enumerate()
-            .any(|(i, f)| f.parent == Some(folder) && self.folder_has_descendant_notes(i))
+            .any(|(i, f)| f.parent == Some(folder) && self.folder_has_descendants(i))
     }
 
     fn folder_has_matching_descendant(&self, folder: usize, needle: &str) -> bool {
-        if self.notes.iter().any(|n| n.folder == Some(folder) && self.matches(n, needle)) {
+        if self.notes.iter().any(|n| n.folder == Some(folder) && self.matches(n, needle))
+            || self.attachments.iter().any(|a| {
+                a.folder == Some(folder) && a.name.to_lowercase().contains(needle)
+            })
+        {
             return true;
         }
         self.folders.iter().enumerate().any(|(i, f)| {
@@ -3857,6 +4197,7 @@ impl NotesApp {
         match entry.kind {
             TreeKind::Folder(folder) => self.toggle_folder(folder, cx),
             TreeKind::Note(note) => self.show(note, cx),
+            TreeKind::Attachment(index) => self.open_attachment(index, cx),
         }
         window.focus(&self.tree_focus, cx);
         cx.notify();
@@ -4730,41 +5071,68 @@ impl NotesApp {
                             .filter_map(|index| {
                                 let entry = rows.get(index)?.clone();
                                 let selected = match entry.kind {
-                                    TreeKind::Note(note) => active == Some(note),
+                                    TreeKind::Note(note) => {
+                                        active == Some(note)
+                                            && this.attachment_preview.is_none()
+                                    }
+                                    TreeKind::Attachment(index) => this
+                                        .attachments
+                                        .get(index)
+                                        .is_some_and(|a| {
+                                            this.attachment_preview.as_ref() == Some(&a.path)
+                                        }),
                                     TreeKind::Folder(_) => false,
                                 };
                                 let dirty = match entry.kind {
                                     TreeKind::Note(note) => this.dirty.contains(&note),
-                                    TreeKind::Folder(_) => false,
+                                    TreeKind::Folder(_) | TreeKind::Attachment(_) => false,
                                 };
                                 let flagged = match entry.kind {
                                     TreeKind::Note(note) => {
                                         this.conflicts.contains(&note)
                                             || this.missing.contains(&note)
                                     }
-                                    TreeKind::Folder(_) => false,
+                                    TreeKind::Folder(_) | TreeKind::Attachment(_) => false,
                                 };
                                 let bookmarked = match entry.kind {
                                     TreeKind::Note(note) => this.bookmarked.contains(&note),
-                                    TreeKind::Folder(_) => false,
+                                    TreeKind::Folder(_) | TreeKind::Attachment(_) => false,
                                 };
                                 let id = match entry.kind {
                                     TreeKind::Folder(folder) => ("folder", folder),
                                     TreeKind::Note(note) => ("note", note),
+                                    TreeKind::Attachment(index) => ("attachment", index),
                                 };
                                 let icon = match entry.kind {
                                     TreeKind::Folder(folder) => {
                                         if this.expanded.contains(&folder) { glyph::FolderOpen } else { glyph::FolderClosed }
                                     }
                                     TreeKind::Note(_) => glyph::FileText,
+                                    TreeKind::Attachment(index) => {
+                                        use crate::attachments::Kind;
+                                        match this.attachments.get(index).map(|a| a.kind) {
+                                            Some(Kind::Image) => glyph::FileImage,
+                                            Some(Kind::Pdf) => glyph::FileType,
+                                            Some(Kind::Audio) => glyph::FileMusic,
+                                            Some(Kind::Video) => glyph::FileVideoCamera,
+                                            Some(Kind::Archive) => glyph::FileArchive,
+                                            _ => glyph::File,
+                                        }
+                                    }
                                 };
                                 let menu_key = match entry.kind {
                                     TreeKind::Folder(folder) => ExplorerMenu::Folder(folder),
                                     TreeKind::Note(note) => ExplorerMenu::Note(note),
+                                    TreeKind::Attachment(index) => {
+                                        ExplorerMenu::Attachment(index)
+                                    }
                                 };
                                 let git_status = match entry.kind {
                                     TreeKind::Note(note) => this.git_status_for_note(note),
                                     TreeKind::Folder(folder) => this.git_status_for_folder(folder),
+                                    TreeKind::Attachment(index) => {
+                                        this.git_status_for_attachment(index)
+                                    }
                                 };
                                 let git_color = git_status.map(|status| this.git_status_color(&theme, status));
                                 let label_color = if selected {
@@ -4963,6 +5331,109 @@ impl NotesApp {
             .into_any_element()
     }
 
+    /// An image attachment previewed in the editor area: the picture at
+    /// its natural size (capped to the pane), its name and path, and the
+    /// way out — back to the note, or into the default application.
+    fn render_attachment_preview(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(path) = self.attachment_preview.clone() else {
+            return gpui::div().into_any_element();
+        };
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("attachment")
+            .to_string();
+        let kind = crate::attachments::classify(&path);
+        let exists = path.is_file();
+        let open_path = path.clone();
+        let body: AnyElement = if exists {
+            scroll::pane("attachment-preview-scroll", Axes::Both)
+                .flex_1()
+                .min_h_0()
+                .child(
+                    gpui::div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p(px(24.0))
+                        .child(
+                            gpui::img(path.clone())
+                                .max_w(px(1100.0))
+                                .object_fit(gpui::ObjectFit::Contain),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            stack::column()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .child(theme.empty_state(
+                    glyph::FileImage,
+                    "File not found",
+                    "This attachment is no longer on disk.",
+                ))
+                .into_any_element()
+        };
+        shell::page(theme)
+            .child(
+                shell::bar()
+                    .h(px(36.0))
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .child(
+                        shell::icon(
+                            theme,
+                            self.painter,
+                            "attachment-preview-back",
+                            glyph::ChevronLeft,
+                            false,
+                        )
+                        .id("attachment-preview-back")
+                        .tooltip(|window, cx| Tooltip::text("Back to note", window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_attachment_preview(cx)
+                        })),
+                    )
+                    .child(
+                        stack::column()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                gpui::div()
+                                    .text_color(theme.text)
+                                    .text_size(px(13.0))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(name),
+                            )
+                            .child(
+                                gpui::div()
+                                    .text_color(theme.text_muted)
+                                    .text_size(px(11.0))
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(format!("{} — {}", kind.label(), path.display())),
+                            ),
+                    )
+                    .child(
+                        theme
+                            .button("Open in default app", ButtonStyle::Secondary, None)
+                            .id("attachment-preview-open")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_path_in_default_app(&open_path, cx)
+                            })),
+                    ),
+            )
+            .child(body)
+            .into_any_element()
+    }
+
     fn editor_nav(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let back = self.history_at > 0;
         let forward = self.history_at + 1 < self.history.len();
@@ -5044,6 +5515,9 @@ impl NotesApp {
     fn editor_area(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.history_tab_active && self.version_history.is_some() {
             return self.render_version_history(theme, window, cx);
+        }
+        if self.attachment_preview.is_some() {
+            return self.render_attachment_preview(theme, cx);
         }
         let banner = self
             .active_note()
@@ -5565,7 +6039,9 @@ impl Render for NotesApp {
 }
 // ---- the vault -----------------------------------------------------------
 
-fn read_vault(root: &Path) -> Option<(String, Vec<Folder>, Vec<Note>)> {
+fn read_vault(
+    root: &Path,
+) -> Option<(String, Vec<Folder>, Vec<Note>, Vec<AttachmentFile>)> {
     let name = root
         .file_name()
         .and_then(|n| n.to_str())
@@ -5575,11 +6051,12 @@ fn read_vault(root: &Path) -> Option<(String, Vec<Folder>, Vec<Note>)> {
 
     let mut folders: Vec<Folder> = Vec::new();
     let mut notes: Vec<Note> = Vec::new();
-    load_dir(root, None, &mut folders, &mut notes)?;
+    let mut attachments: Vec<AttachmentFile> = Vec::new();
+    load_dir(root, None, &mut folders, &mut notes, &mut attachments)?;
 
     // Stable ordering: folders by parent+name, notes by folder+title.
     // (tree_rows also sorts for display; this keeps indexes stable.)
-    Some((name, folders, notes))
+    Some((name, folders, notes, attachments))
 }
 
 fn should_skip_dir(name: &str) -> bool {
@@ -5616,10 +6093,15 @@ fn load_dir(
     parent: Option<usize>,
     folders: &mut Vec<Folder>,
     notes: &mut Vec<Note>,
+    attachments: &mut Vec<AttachmentFile>,
 ) -> Option<()> {
     const MAX_NOTES: usize = 20_000;
     const MAX_FOLDERS: usize = 10_000;
-    if notes.len() >= MAX_NOTES || folders.len() >= MAX_FOLDERS {
+    const MAX_ATTACHMENTS: usize = 20_000;
+    if notes.len() >= MAX_NOTES
+        || folders.len() >= MAX_FOLDERS
+        || attachments.len() >= MAX_ATTACHMENTS
+    {
         return Some(());
     }
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -5634,6 +6116,7 @@ fn load_dir(
 
     let mut child_dirs: Vec<PathBuf> = Vec::new();
     let mut md_files: Vec<PathBuf> = Vec::new();
+    let mut other_files: Vec<PathBuf> = Vec::new();
     for entry in entries {
         let file_name = entry
             .file_name()
@@ -5653,6 +6136,10 @@ fn load_dir(
             child_dirs.push(entry);
         } else if is_file && entry.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("md")).unwrap_or(false) {
             md_files.push(entry);
+        } else if is_file {
+            // Attachments: every other regular file (hidden files and
+            // symlinks are skipped above, as notes are).
+            other_files.push(entry);
         }
     }
 
@@ -5660,6 +6147,22 @@ fn load_dir(
         if let Some(note) = read_note(&file, parent) {
             notes.push(note);
         }
+    }
+
+    for file in other_files {
+        if attachments.len() >= MAX_ATTACHMENTS {
+            break;
+        }
+        attachments.push(AttachmentFile {
+            name: file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("attachment")
+                .to_string(),
+            kind: crate::attachments::classify(&file),
+            path: file,
+            folder: parent,
+        });
     }
 
     for dir in child_dirs {
@@ -5674,8 +6177,9 @@ fn load_dir(
             path: Some(dir.clone()),
             parent,
         });
-        // Recurse; keep folder even if empty of md (may contain nested md).
-        load_dir(&dir, Some(folder_index), folders, notes);
+        // Recurse; keep folder even if empty of md (may contain nested
+        // notes or attachments).
+        load_dir(&dir, Some(folder_index), folders, notes, attachments);
     }
 
     Some(())
@@ -5735,6 +6239,8 @@ struct PersistedState {
     diff_view_mode: String,
     #[serde(default = "default_true")]
     diff_show_commits: bool,
+    #[serde(default)]
+    attachments_folder: Option<String>,
     #[serde(default)]
     pdf: PersistedPdfState,
 }
