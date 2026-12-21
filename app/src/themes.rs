@@ -111,3 +111,65 @@ fn apply_glass(t: &mut Theme, appearance: Appearance, opacity_pct: u8) {
     t.input_bg = t.input_bg.opacity((alpha * 0.75).clamp(0.05, 0.98));
 }
 
+
+/// The same family's theme in `appearance`, keeping the glass variant:
+/// what Settings → Appearance's Dark/Light switch applies, so the
+/// choice lands in the persisted theme name instead of evaporating
+/// with the session's appearance mode.
+pub fn counterpart(current_name: &str, appearance: Appearance) -> Option<&'static str> {
+    counterpart_in(all(), current_name, appearance)
+}
+
+fn counterpart_in(
+    defs: &[ThemeDef],
+    current_name: &str,
+    appearance: Appearance,
+) -> Option<&'static str> {
+    let current = defs.iter().find(|def| def.name == current_name)?;
+    if current.appearance == appearance {
+        return Some(current.name);
+    }
+    defs.iter()
+        .find(|def| {
+            def.family == current.family && def.glass == current.glass && def.appearance == appearance
+        })
+        .map(|def| def.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn def(name: &'static str, appearance: Appearance, glass: bool) -> ThemeDef {
+        ThemeDef { name, appearance, family: "Fam", glass }
+    }
+
+    #[test]
+    fn counterpart_keeps_family_and_glass() {
+        let defs = [
+            def("Fam Dark", Appearance::Dark, false),
+            def("Fam Dark Glass", Appearance::Dark, true),
+            def("Fam Light", Appearance::Light, false),
+            def("Fam Light Glass", Appearance::Light, true),
+        ];
+        assert_eq!(
+            counterpart_in(&defs, "Fam Dark Glass", Appearance::Light),
+            Some("Fam Light Glass")
+        );
+        assert_eq!(
+            counterpart_in(&defs, "Fam Light", Appearance::Dark),
+            Some("Fam Dark")
+        );
+        // Already there: itself. Unknown theme: nothing to switch to.
+        assert_eq!(
+            counterpart_in(&defs, "Fam Dark", Appearance::Dark),
+            Some("Fam Dark")
+        );
+        assert_eq!(counterpart_in(&defs, "Nope", Appearance::Light), None);
+        // A family with no light variant has no counterpart.
+        assert_eq!(
+            counterpart_in(&defs[..2], "Fam Dark", Appearance::Light),
+            None
+        );
+    }
+}
