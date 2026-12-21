@@ -584,41 +584,48 @@ fn cmd_search(vault: &Path, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i
             .map_err(|_| usage(format!("--limit must be a number, got '{text}'")))?,
         None => 100,
     };
+    // Ranked search with Obsidian operators (see `search.rs` /
+    // docs/search.md): BM25 over notes + extracted PDF text. The
+    // persisted index the app maintains is reused when present; the
+    // CLI never writes it.
     let index = VaultIndex::build(vault);
-    let needle = query.to_lowercase();
-    let mut hits: Vec<(u8, &IndexedNote)> = index
-        .entries()
-        .filter_map(|note| note.search_rank(&needle).map(|rank| (rank, note)))
-        .collect();
-    hits.sort_by(|a, b| {
-        a.0.cmp(&b.0)
-            .then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase()))
-            .then_with(|| a.1.path.cmp(&b.1.path))
-    });
-    if limit > 0 {
-        hits.truncate(limit);
-    }
+    let mut engine = crate::search::SearchEngine::default();
+    let hits = crate::search::search_vault(
+        &mut engine,
+        1,
+        vault,
+        &index,
+        query,
+        if limit == 0 { usize::MAX } else { limit },
+    )
+    .map_err(usage)?;
     if parsed.json {
         let values: Vec<serde_json::Value> = hits
             .iter()
-            .map(|(rank, note)| {
+            .enumerate()
+            .map(|(rank, hit)| {
                 serde_json::json!({
-                    "path": relative(vault, &note.path),
-                    "title": note.title,
+                    "path": hit.rel_path,
+                    "title": hit.title,
                     "rank": rank,
-                    "snippet": snippet(note, &needle),
+                    "score": hit.score,
+                    "kind": match hit.kind {
+                        crate::search::DocKind::Pdf => "pdf",
+                        crate::search::DocKind::Note => "note",
+                    },
+                    "snippet": hit.snippets.first().map(|s| s.text.clone()),
                 })
             })
             .collect();
         print_json(out, &serde_json::Value::Array(values));
     } else {
-        for (_, note) in &hits {
-            match snippet(note, &needle) {
-                Some(text) => {
-                    let _ = writeln!(out, "{}: {text}", relative(vault, &note.path));
+        for hit in &hits {
+            match hit.snippets.first() {
+                Some(snippet) => {
+                    let _ = writeln!(out, "{}: {}", hit.rel_path, snippet.text);
                 }
                 None => {
-                    let _ = writeln!(out, "{}", relative(vault, &note.path));
+                    let _ = writeln!(out, "{}", hit.rel_path);
                 }
             }
         }
@@ -626,22 +633,6 @@ fn cmd_search(vault: &Path, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i
     // Grep's convention: no matches is a (quiet) failure, so
     // `mindvault search x && …` does the expected thing.
     Ok(if hits.is_empty() { EXIT_ERROR } else { EXIT_OK })
-}
-
-/// First body line containing the needle, trimmed and capped, for
-/// search-result context. `None` when the match was title/tag-only.
-fn snippet(note: &IndexedNote, needle_lower: &str) -> Option<String> {
-    let line = note
-        .body
-        .lines()
-        .find(|line| line.to_lowercase().contains(needle_lower))?;
-    let text = line.trim();
-    let capped: String = text.chars().take(160).collect();
-    Some(if capped.len() < text.len() {
-        format!("{capped}…")
-    } else {
-        capped
-    })
 }
 
 fn cmd_list(vault: &Path, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i32> {
@@ -1751,19 +1742,22 @@ fn command_help(command: &str) -> &'static str {
     match command {
         "search" => {
             "\
-mindvault search — full-text search over every note in the vault
+mindvault search — ranked search over every note (and PDF) in the vault
 
 USAGE:
     mindvault search <query...> [--limit <n>] [--json]
 
-The query is one case-insensitive phrase (unquoted words are joined).
-Title matches rank first, then aliases/tags/headings, frontmatter,
-then body. Each result prints its vault-relative path and the first
-matching body line. Exits 1 when nothing matches.
+Ranked full-text search (BM25; title/tags/headings outweigh body),
+over notes and extracted PDF text. The query uses Obsidian operators:
+path: file: tag: line: section: task: task-todo: task-done: /regex/
+-negation OR 'exact phrase' [property:value]. Unquoted words are
+joined with spaces (implicit AND). Each result prints its
+vault-relative path and a matching context line. Exits 1 when
+nothing matches.
 
 OPTIONS:
     --limit <n>    Maximum results (default 100; 0 = no limit)
-    --json         [{path, title, rank, snippet}]
+    --json         [{path, title, rank, score, kind, snippet}]
     --vault <path> Vault directory
 "
         }

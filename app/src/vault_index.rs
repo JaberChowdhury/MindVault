@@ -361,6 +361,9 @@ impl VaultIndex {
     }
 
     /// Rank of the entry at `path` for an already-lowercased needle.
+    /// (The search panel ranks via `search.rs` BM25 now; this stays as
+    /// the plain per-note API alongside `search`/`matches_path`.)
+    #[allow(dead_code)]
     pub(crate) fn rank_path(&self, path: &Path, needle_lower: &str) -> Option<u8> {
         self.entries
             .get(path)
