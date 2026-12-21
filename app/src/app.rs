@@ -586,6 +586,21 @@ pub struct NotesApp {
     /// Status-bar word/char counts for `(note, document revision)`,
     /// so painting never clones the whole document to count it.
     status_counts: std::cell::RefCell<Option<(usize, u64, usize, usize)>>,
+    /// Iconize assignments for this vault (see `iconize.rs`),
+    /// persisted in `.mindvault/state.json`.
+    pub(crate) file_icons: crate::iconize::IconMap,
+    /// Bezel's icon picker entity + what it is editing, when the
+    /// overlay is up.
+    pub(crate) icon_picker: Entity<ui::icon_picker::IconPicker>,
+    pub(crate) icon_target: Option<crate::iconize::IconTarget>,
+    /// Named-glyph lookup cache for explorer rows: `Icon::named`
+    /// scans the whole Lucide set, painting must not.
+    icon_cache: std::cell::RefCell<std::collections::HashMap<String, Option<Icon>>>,
+    /// Integrated terminal panel (see `terminal_panel.rs`).
+    pub(crate) terminal: crate::terminal_panel::TerminalPanel,
+    /// Recently closed tabs, most recent last: (path, title) so a
+    /// reopen survives index shifts from deletes. Session state.
+    closed_tabs: Vec<(Option<PathBuf>, String)>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -652,6 +667,20 @@ impl NotesApp {
             }
         })
         .detach();
+        let icon_picker = cx.new(|cx| {
+            ui::icon_picker::IconPicker::new(ui::icons::CATEGORIES, None, cx)
+        });
+        cx.subscribe(&icon_picker, |this, _, event, cx| match event {
+            ui::icon_picker::IconPickerEvent::Picked(name) => {
+                let name = name.to_string();
+                this.apply_icon_pick(&name, cx);
+            }
+            ui::icon_picker::IconPickerEvent::Dismissed => {
+                this.close_icon_picker(cx);
+            }
+        })
+        .detach();
+        let terminal = crate::terminal_panel::TerminalPanel::new(cx);
         let find = crate::find_replace::FindState::new(cx);
         cx.subscribe(&find.query, |this, _, event, cx| {
             if let FieldEvent::Changed(_) = event {
@@ -943,6 +972,12 @@ impl NotesApp {
             tree_cache: std::cell::RefCell::new(None),
             tags_cache: std::cell::RefCell::new(None),
             status_counts: std::cell::RefCell::new(None),
+            file_icons: crate::iconize::IconMap::new(),
+            icon_picker,
+            icon_target: None,
+            icon_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+            terminal,
+            closed_tabs: Vec::new(),
         };
         // PDF export numeric fields write through on every change,
         // like every other setting; the restore echo is swallowed by
@@ -1106,6 +1141,21 @@ impl NotesApp {
         // at startup so the shot example can photograph the pane.
         if let Some(path) = std::env::var_os("MINDVAULT_OPEN_CANVAS") {
             this.open_canvas_path(PathBuf::from(path), cx);
+        }
+        // SHOT_ICONIZE=1 seeds explorer icons in memory only (never
+        // persisted) so the shot example can photograph them.
+        if std::env::var_os("SHOT_ICONIZE").is_some() {
+            this.seed_iconize_shot();
+        }
+        // SHOT_TERMINAL=1 opens the terminal panel (spawning a shell
+        // in the vault) without persisting the open state;
+        // SHOT_TERMINAL_CMD is typed into it.
+        if std::env::var_os("SHOT_TERMINAL").is_some() {
+            this.terminal.open = true;
+            this.ensure_terminal_tab(cx);
+            if let Ok(command) = std::env::var("SHOT_TERMINAL_CMD") {
+                this.terminal_type(&format!("{command}\r"));
+            }
         }
         this
     }
@@ -1323,6 +1373,69 @@ impl NotesApp {
         self.settings.show_stats = !self.settings.show_stats;
         self.persist_state(cx);
         cx.notify();
+    }
+
+    /// Hand the keyboard back to the active editor tab.
+    pub(crate) fn refocus_editor(&mut self) {
+        self.pending_focus = self.tabs.active().copied();
+    }
+
+    /// In-memory Iconize seed for the headless screenshot: a few
+    /// coloured icons across folders/notes/attachments, plus one
+    /// inheriting folder. Never persisted.
+    fn seed_iconize_shot(&mut self) {
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        let seed = [
+            ("rocket", Some("#e5484d"), true),
+            ("star", Some("#ffb224"), false),
+            ("heart", Some("#d6409f"), false),
+            ("leaf", Some("#46a758"), false),
+            ("music", Some("#8e4ec6"), false),
+            ("camera", Some("#0090ff"), false),
+        ];
+        let mut paths: Vec<PathBuf> = Vec::new();
+        paths.extend(
+            self.folders
+                .iter()
+                .filter_map(|folder| folder.path.clone())
+                .take(2),
+        );
+        paths.extend(
+            self.notes
+                .iter()
+                .filter_map(|note| note.path.clone())
+                .take(4),
+        );
+        paths.extend(
+            self.attachments
+                .iter()
+                .map(|attachment| attachment.path.clone())
+                .take(1),
+        );
+        // Expand the seeded folders so inherited icons show.
+        for (index, folder) in self.folders.iter().enumerate() {
+            if folder
+                .path
+                .as_ref()
+                .is_some_and(|path| paths.contains(path))
+            {
+                self.expanded.insert(index);
+            }
+        }
+        for (path, (icon, color, inherit)) in paths.iter().zip(seed) {
+            if let Some(rel) = crate::iconize::rel_key(&vault, path) {
+                self.file_icons.insert(
+                    rel,
+                    crate::iconize::IconEntry {
+                        icon: Some(icon.to_string()),
+                        color: color.map(str::to_string),
+                        inherit,
+                    },
+                );
+            }
+        }
     }
 
     /// Show an honest status message in the status bar.
@@ -1548,6 +1661,19 @@ impl NotesApp {
                 cx.notify();
             }
             "open-help" => self.open_help(cx),
+            "toggle-terminal" => self.toggle_terminal(cx),
+            "new-terminal" => self.new_terminal_tab(cx),
+            "new-tab" => self.add_note(cx),
+            "reopen-closed-tab" => self.reopen_closed_tab(cx),
+            "set-icon" => {
+                if let Some(note) = self.active_note() {
+                    let path = self.note_path(note);
+                    let label = self.note_title(note);
+                    self.open_icon_picker(path.as_deref(), label, false, window, cx);
+                } else {
+                    self.show_notice("Open a note first", cx);
+                }
+            }
             "toggle-performance-overlay" => {
                 self.toggle_stats(cx);
                 let state = if self.settings.show_stats {
@@ -1644,6 +1770,22 @@ impl NotesApp {
             }
             cx.notify();
         }
+    }
+
+    /// Ctrl+Shift+T: reopen the most recently closed tab that is not
+    /// already open (Obsidian's reopen-closed-tab).
+    fn reopen_closed_tab(&mut self, cx: &mut Context<Self>) {
+        while let Some((path, title)) = self.closed_tabs.pop() {
+            let found = self.notes.iter().position(|note| match &path {
+                Some(path) => note.path.as_ref() == Some(path),
+                None => note.path.is_none() && note.title == title,
+            });
+            if let Some(note) = found {
+                self.show(note, cx);
+                return;
+            }
+        }
+        self.show_notice("No closed tab to reopen", cx);
     }
 
     // ---- split panes & workspaces ---------------------------------------
@@ -4166,6 +4308,17 @@ impl NotesApp {
             }
         }
         self.commit(note, cx);
+        // Remember for Ctrl+Shift+T (reopen closed tab), by path so
+        // later index shifts cannot point it at the wrong note.
+        if let Some(entry) = self.notes.get(note) {
+            let closed = (entry.path.clone(), entry.title.clone());
+            if self.closed_tabs.last() != Some(&closed) {
+                self.closed_tabs.push(closed);
+                if self.closed_tabs.len() > 20 {
+                    self.closed_tabs.remove(0);
+                }
+            }
+        }
         self.tabs.close(&note);
         // Still tabbed in the other pane: its buffer stays open.
         if !self.note_in_other_pane(note) {
@@ -6021,7 +6174,7 @@ impl NotesApp {
         self.persist_state(cx);
     }
 
-    fn persist_state(&self, cx: &App) {
+    pub(crate) fn persist_state(&self, cx: &App) {
         // Never write before the saved state has been restored, and
         // never write half-restored state back during restore: both
         // would stamp defaults over the user's real settings (the
@@ -6128,6 +6281,9 @@ impl NotesApp {
                     layout: Some(self.capture_layout(&relativize)),
                     workspaces: self.workspaces.clone(),
                     active_workspace: self.active_workspace.clone(),
+                    file_icons: self.file_icons.clone(),
+                    terminal_open: self.terminal.open,
+                    terminal_height: self.terminal.height,
                 },
             );
         }
@@ -6396,9 +6552,17 @@ impl NotesApp {
             self.split_editor = None;
             self.workspaces.clear();
             self.active_workspace = None;
+            self.file_icons.clear();
+            self.icon_target = None;
+            self.terminal.open = false;
             self.refresh_git_status();
             return;
         };
+        self.file_icons = state.file_icons.clone();
+        crate::iconize::sanitize(&mut self.file_icons);
+        self.icon_target = None;
+        self.terminal.open = state.terminal_open;
+        self.terminal.height = state.terminal_height.clamp(120.0, 720.0);
         self.workspaces = state
             .workspaces
             .iter()
@@ -6555,6 +6719,13 @@ impl NotesApp {
                     menu::Item::Separator,
                     menu::Item::action("Rename...").with_icon(glyph::Pencil),
                     menu::Item::action("Delete").with_icon(glyph::Trash).danger(),
+                    menu::Item::Separator,
+                    menu::Item::action("Set icon...").with_icon(glyph::Sparkles),
+                    menu::Item::action("Remove icon")
+                        .with_icon(glyph::X)
+                        .disabled(!self.has_own_icon(
+                            self.notes.get(_note).and_then(|n| n.path.as_deref()),
+                        )),
                 ]
             }
             ExplorerMenu::Attachment(index) => {
@@ -6585,6 +6756,15 @@ impl NotesApp {
                     menu::Item::action("Show in system explorer")
                         .with_icon(glyph::FolderOpen),
                 );
+                items.push(menu::Item::Separator);
+                items.push(menu::Item::action("Set icon...").with_icon(glyph::Sparkles));
+                items.push(
+                    menu::Item::action("Remove icon")
+                        .with_icon(glyph::X)
+                        .disabled(!self.has_own_icon(
+                            self.attachments.get(index).map(|a| a.path.as_path()),
+                        )),
+                );
                 items
             }
             ExplorerMenu::Folder(folder) => {
@@ -6607,6 +6787,15 @@ impl NotesApp {
                 items.push(menu::Item::action("Open vault...").with_icon(glyph::Folder));
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Delete").with_icon(glyph::Trash).danger());
+                items.push(menu::Item::Separator);
+                items.push(menu::Item::action("Set icon...").with_icon(glyph::Sparkles));
+                items.push(
+                    menu::Item::action("Remove icon")
+                        .with_icon(glyph::X)
+                        .disabled(!self.has_own_icon(
+                            self.folders.get(folder).and_then(|f| f.path.as_deref()),
+                        )),
+                );
                 items
             }
 
@@ -6647,6 +6836,15 @@ impl NotesApp {
                     15 => self.reveal_note_in_system_explorer(note, cx),
                     17 => self.prompt_rename_note(note, window, cx),
                     18 => self.request_delete_note(note, cx),
+                    20 => {
+                        let path = self.note_path(note);
+                        let label = self.note_title(note);
+                        self.open_icon_picker(path.as_deref(), label, false, window, cx);
+                    }
+                    21 => {
+                        let path = self.note_path(note);
+                        self.remove_icon_for_path(path.as_deref(), cx);
+                    }
                     _ => {}
                 }
             }
@@ -6693,6 +6891,17 @@ impl NotesApp {
                         ));
                     }
                     i if i == shift + 4 => self.reveal_in_file_manager(&path, cx),
+                    i if i == shift + 6 => {
+                        let label = path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("attachment")
+                            .to_string();
+                        self.open_icon_picker(Some(&path), label, false, window, cx);
+                    }
+                    i if i == shift + 7 => {
+                        self.remove_icon_for_path(Some(&path), cx);
+                    }
                     _ => {}
                 }
             }
@@ -6716,6 +6925,21 @@ impl NotesApp {
                     (3, false) | (6, true) => self.create_canvas_in(Some(folder), cx),
                     (5, false) | (8, true) => self.open_vault_picker(window, cx),
                     (7, false) | (10, true) => self.request_delete_folder(folder, cx),
+                    (9, false) | (12, true) => {
+                        let path =
+                            self.folders.get(folder).and_then(|f| f.path.clone());
+                        let label = self
+                            .folders
+                            .get(folder)
+                            .map(|f| f.name.clone())
+                            .unwrap_or_else(|| "Folder".to_string());
+                        self.open_icon_picker(path.as_deref(), label, true, window, cx);
+                    }
+                    (10, false) | (13, true) => {
+                        let path =
+                            self.folders.get(folder).and_then(|f| f.path.clone());
+                        self.remove_icon_for_path(path.as_deref(), cx);
+                    }
                     _ => {}
                 }
             }
@@ -6936,6 +7160,7 @@ impl NotesApp {
         // Re-map folder if destination is inside a known vault folder.
         self.notes[note].folder = self.folder_for_path(&new_path);
         self.refresh_editor_base(note, cx);
+        self.icon_renamed(&old_path, &new_path);
         self.index_rename_path(&old_path, &new_path);
         self.move_note_snapshots(&old_path, &new_path);
         self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);
@@ -11213,7 +11438,7 @@ impl NotesApp {
                                     TreeKind::Note(note) => ("note", note),
                                     TreeKind::Attachment(index) => ("attachment", index),
                                 };
-                                let icon = match entry.kind {
+                                let default_icon = match entry.kind {
                                     TreeKind::Folder(folder) => {
                                         if this.expanded.contains(&folder) { glyph::FolderOpen } else { glyph::FolderClosed }
                                     }
@@ -11231,6 +11456,38 @@ impl NotesApp {
                                         }
                                     }
                                 };
+                                // Iconize: a custom Lucide glyph and/or
+                                // colour for this path (own or inherited
+                                // from a folder) replaces the default.
+                                let entry_path: Option<PathBuf> = match entry.kind {
+                                    TreeKind::Folder(folder) => this
+                                        .folders
+                                        .get(folder)
+                                        .and_then(|f| f.path.clone()),
+                                    TreeKind::Note(note) => this
+                                        .notes
+                                        .get(note)
+                                        .and_then(|n| n.path.clone()),
+                                    TreeKind::Attachment(index) => this
+                                        .attachments
+                                        .get(index)
+                                        .map(|a| a.path.clone()),
+                                };
+                                let custom = this.resolved_icon(entry_path.as_deref());
+                                let icon: Icon = match custom.icon.as_deref() {
+                                    Some(name) => this
+                                        .icon_cache
+                                        .borrow_mut()
+                                        .entry(name.to_string())
+                                        .or_insert_with(|| Icon::named(name))
+                                        .clone()
+                                        .unwrap_or_else(|| Icon::glyph(default_icon)),
+                                    None => Icon::glyph(default_icon),
+                                };
+                                let custom_color = custom
+                                    .color
+                                    .as_deref()
+                                    .and_then(crate::themes::parse_hex);
                                 let menu_key = match entry.kind {
                                     TreeKind::Folder(folder) => ExplorerMenu::Folder(folder),
                                     TreeKind::Note(note) => ExplorerMenu::Note(note),
@@ -11246,14 +11503,18 @@ impl NotesApp {
                                     }
                                 };
                                 let git_color = git_status.map(|status| this.git_status_color(&theme, status));
-                                let label_color = if selected {
+                                let label_color = if let Some(color) = custom_color {
+                                    color
+                                } else if selected {
                                     theme.text
                                 } else if let Some(color) = git_color {
                                     color
                                 } else {
                                     theme.text_muted
                                 };
-                                let icon_color = if selected {
+                                let icon_color = if let Some(color) = custom_color {
+                                    color
+                                } else if selected {
                                     theme.text
                                 } else if let Some(color) = git_color {
                                     color
@@ -13824,6 +14085,16 @@ impl Render for NotesApp {
             let handle = self.workspace_name_field.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if self.terminal.open {
+            // Restored-open panel: spawn its first shell on the first
+            // frame (restore itself must not spawn processes).
+            self.ensure_terminal_tab(cx);
+            self.drain_terminal();
+            if std::mem::take(&mut self.terminal.focus_next) {
+                let handle = self.terminal.focus_handle();
+                window.focus(&handle, cx);
+            }
+        }
         if std::mem::take(&mut self.focus_search_next) {
             let handle = self.search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -13867,6 +14138,9 @@ impl Render for NotesApp {
                     .child(self.ribbon(&theme, cx))
                     .child(self.workspace(&theme, window, cx)),
             )
+            .when(self.terminal.open, |column| {
+                column.child(self.render_terminal(&theme, cx))
+            })
             .child(self.status_bar(&theme, cx));
         let root = crate::commands::register_handlers(root, cx);
 
@@ -13903,6 +14177,9 @@ impl Render for NotesApp {
         }
         if self.workspace_switcher_open {
             frame = frame.child(self.render_workspace_switcher(&theme, cx));
+        }
+        if self.icon_target.is_some() {
+            frame = frame.child(crate::iconize::render_overlay(self, &theme, cx));
         }
         if self.settings.show_stats {
             frame = frame.child(self.perf.render(window));
