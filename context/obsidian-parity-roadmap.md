@@ -80,7 +80,7 @@
 - [x] **Backlinks must cover unopened notes** — same root cause: `backlinks()` scans in-memory source only. Fix via index. _(M, shared with search)_
 - [x] **Vault index** — background indexer over all notes: content, links, tags, headings, frontmatter; incremental on file change. This unlocks search, backlinks, graph, tags, properties, Bases. _(L — the single most important architectural piece)_
 - [ ] **Rename/move must update links** — renaming or moving a note breaks every `[[link]]` to it; Obsidian rewrites them. Requires index + link rewriting. _(M)_
-- [ ] **Wikilinks as real links** — no wikilink support in crates/markdown or crates/editor (no `[[...]]` parsing, no click-to-open, no autocomplete). Backlinks only string-match the syntax. Parse `[[note]]`, `[[note|alias]]`, `[[note#heading]]`, `[[note#^block]]`; click navigates; `[[` autocomplete. _(L)_
+- [x] **Wikilinks as real links** — no wikilink support in crates/markdown or crates/editor (no `[[...]]` parsing, no click-to-open, no autocomplete). Backlinks only string-match the syntax. Parse `[[note]]`, `[[note|alias]]`, `[[note#heading]]`, `[[note#^block]]`; click navigates; `[[` autocomplete. _(L)_
 - [x] **Attachments in explorer** — vault scan only collects `.md`; images/PDFs/audio in the vault are invisible. Show all files (with type icons), open non-md in viewer/default app. _(M)_
 - [x] **Image paste/drop actually stores files** — editor has an ImageStore hook but the app never installs one and never sets editor base dir, so pasted/dropped images have nowhere to go _(verify)_. Install store writing to vault attachments folder, insert relative link. _(M)_
 - [x] **Relative image/link resolution** — resolve `![](../img.png)` and md links against note location/vault root. _(M, with above)_
@@ -100,9 +100,9 @@
 - [ ] **Page preview / hover popover** — hover a wikilink to preview the target note (heading/block aware). _(M)_
 - [ ] **Embeds / transclusion** — `![[note]]`, `![[note#heading]]`, `![[image.png]]`, `![[file.pdf]]` rendered inline. _(L)_
 - [ ] **Block references** — `^block-id` anchors and `[[note#^id]]` links/embeds. _(M)_
-- [ ] **Aliases** — frontmatter `aliases:` honoured by wikilink resolution, quick switcher, graph. _(S, after properties)_
-- [ ] **Link autocomplete** — `[[` popup with fuzzy note search, create-new-note entry. _(M, with wikilinks)_
-- [ ] **Create note from unresolved link** — clicking a dangling `[[link]]` creates the note. _(S)_
+- [x] **Aliases** — frontmatter `aliases:` honoured by wikilink resolution, quick switcher, graph. _(S, after properties)_
+- [x] **Link autocomplete** — `[[` popup with fuzzy note search, create-new-note entry. _(M, with wikilinks)_
+- [x] **Create note from unresolved link** — clicking a dangling `[[link]]` creates the note. _(S)_
 
 ### Properties, tags, structured data
 
