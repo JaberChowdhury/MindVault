@@ -340,6 +340,19 @@ pub struct NotesApp {
     focus_search_next: bool,
     window_title: String,
     theme_name: &'static str,
+    /// Live custom-theme overrides + named saved themes (global
+    /// state; see `themes.rs`). Every editor change reinstalls the
+    /// palette and persists immediately.
+    custom_theme: crate::themes::CustomTheme,
+    saved_themes: Vec<crate::themes::CustomTheme>,
+    active_custom_theme: Option<String>,
+    /// Settings → Appearance theme-editor widgets: one colour
+    /// picker per override slot, the save-name field, which picker
+    /// is open, and the last save/import/export outcome.
+    theme_pickers: [Entity<ui::color::ColorPicker>; 3],
+    theme_name_field: Entity<TextField>,
+    theme_open_slot: Option<crate::themes::ColorSlot>,
+    theme_message: Option<String>,
     settings: crate::settings::SettingsState,
     pdf_export: crate::pdf_export::PdfExportState,
     mermaid_viewer: Option<String>,
@@ -489,6 +502,16 @@ struct VersionHistoryState {
 
 impl NotesApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        // Read global state before anything can persist over it: the
+        // first theme install below must already carry the saved
+        // custom overrides, radius and font size.
+        let initial_global = crate::vault_config::load_global();
+        let mut initial_custom = initial_global.custom_theme.clone();
+        initial_custom.sanitize();
+        let mut initial_saved = initial_global.saved_themes.clone();
+        for saved in &mut initial_saved {
+            saved.sanitize();
+        }
         let search = cx.new(|cx| {
             TextField::new(cx)
                 .with_placeholder("Search notes…")
@@ -582,6 +605,40 @@ impl NotesApp {
             }
         })
         .detach();
+        // Theme-editor colour pickers. Dragging one writes the exact
+        // colour through immediately (live preview + persist).
+        let picker_color = |slot: crate::themes::ColorSlot| {
+            initial_custom
+                .color(slot)
+                .and_then(crate::themes::parse_hex)
+                .unwrap_or_else(|| match slot {
+                    crate::themes::ColorSlot::Accent => gpui::hsla(0.72, 0.65, 0.72, 1.0),
+                    crate::themes::ColorSlot::Background => gpui::hsla(0.0, 0.0, 0.12, 1.0),
+                    crate::themes::ColorSlot::Text => gpui::hsla(0.0, 0.0, 0.92, 1.0),
+                })
+        };
+        let theme_pickers: [Entity<ui::color::ColorPicker>; 3] =
+            crate::themes::ColorSlot::ALL.map(|slot| {
+                let picker =
+                    cx.new(|cx| ui::color::ColorPicker::new(picker_color(slot), false, cx));
+                cx.subscribe(&picker, move |this, _, event, cx| {
+                    let ui::color::ColorPickerEvent::Changed(color) = event;
+                    this.set_custom_color(
+                        slot,
+                        Some(crate::themes::to_hex(*color)),
+                        cx,
+                    );
+                })
+                .detach();
+                picker
+            });
+        let theme_name_field = cx.new(|cx| {
+            TextField::new(cx).with_placeholder("Theme name")
+        });
+        if let Some(active) = &initial_global.active_custom_theme {
+            let active = active.clone();
+            theme_name_field.update(cx, |field, cx| field.set_content(active, cx));
+        }
         let mut periodic_fields = Vec::new();
         for period in crate::periodic::Period::ALL {
             for kind in [
@@ -675,6 +732,13 @@ impl NotesApp {
                     })
                     .unwrap_or("DBDelve Dark")
             },
+            custom_theme: initial_custom,
+            saved_themes: initial_saved,
+            active_custom_theme: initial_global.active_custom_theme.clone(),
+            theme_pickers,
+            theme_name_field,
+            theme_open_slot: None,
+            theme_message: None,
             settings: crate::settings::SettingsState::default(),
             pdf_export: crate::pdf_export::PdfExportState::new(cx),
             mermaid_viewer: None,
@@ -786,7 +850,17 @@ impl NotesApp {
         // appearance mode via ui::init, and we should not override it.
         let shot_app = std::env::var("SHOT_APPEARANCE").ok();
         if shot_app.is_none() {
-            this.install_theme("DBDelve Dark", cx);
+            this.settings.glass_opacity = initial_global.glass_opacity.min(100);
+            let name = initial_global
+                .theme_name
+                .as_deref()
+                .filter(|name| crate::themes::find_def(name).is_some())
+                .unwrap_or("DBDelve Dark")
+                .to_string();
+            // No persist here: restore below re-reads the global
+            // file, and writing defaults over it first would lose
+            // the very settings being restored.
+            this.install_theme_inner(&name, cx, false);
         }
         let global = crate::vault_config::load_global();
         this.recent_vaults = crate::vault_config::recent_vault_paths(&global);
@@ -827,6 +901,13 @@ impl NotesApp {
         if std::env::var_os("SHOT_HOTKEYS").is_some() {
             this.settings.open = true;
             this.settings.tab = crate::settings::SettingsTab::Hotkeys;
+        }
+        // SHOT_THEMES=1: Settings → Appearance with a seeded custom
+        // theme (violet accent, slate tint, rounder corners) so the
+        // theme editor photographs without a compositor. In-memory
+        // only: nothing here persists.
+        if std::env::var_os("SHOT_THEMES").is_some() {
+            this.seed_theme_editor_shot(cx);
         }
         // Headless screenshot hook, like SHOT_APPEARANCE: with
         // MINDVAULT_OPEN_QUICK_CAPTURE=1 the capture dialog opens at
@@ -892,6 +973,37 @@ impl NotesApp {
 
     pub(crate) fn theme_name(&self) -> &'static str {
         self.theme_name
+    }
+
+    pub(crate) fn custom_theme(&self) -> &crate::themes::CustomTheme {
+        &self.custom_theme
+    }
+
+    pub(crate) fn saved_themes(&self) -> &[crate::themes::CustomTheme] {
+        &self.saved_themes
+    }
+
+    pub(crate) fn active_custom_theme(&self) -> Option<&str> {
+        self.active_custom_theme.as_deref()
+    }
+
+    pub(crate) fn theme_message(&self) -> Option<&str> {
+        self.theme_message.as_deref()
+    }
+
+    pub(crate) fn theme_name_field(&self) -> Entity<TextField> {
+        self.theme_name_field.clone()
+    }
+
+    pub(crate) fn theme_picker(
+        &self,
+        slot: crate::themes::ColorSlot,
+    ) -> Entity<ui::color::ColorPicker> {
+        self.theme_pickers[slot as usize].clone()
+    }
+
+    pub(crate) fn theme_open_slot(&self) -> Option<crate::themes::ColorSlot> {
+        self.theme_open_slot
     }
 
     pub(crate) fn vault_name(&self) -> &str {
@@ -4433,6 +4545,9 @@ impl NotesApp {
             pdf,
             hotkey_overrides: self.hotkey_overrides.clone(),
             pinned_commands: self.pinned_commands.clone(),
+            custom_theme: self.custom_theme.clone(),
+            saved_themes: self.saved_themes.clone(),
+            active_custom_theme: self.active_custom_theme.clone(),
         });
         // Vault-scoped: workspace + panel state into `<vault>/.mindvault/`.
         if let Some(vault) = self.vault_path.as_deref() {
@@ -4630,9 +4745,28 @@ impl NotesApp {
         self.hotkey_overrides =
             crate::commands::clean_overrides(&global.hotkey_overrides);
         self.pinned_commands = crate::commands::clean_pinned(&global.pinned_commands);
-        if let Some(name) = global.theme_name.as_deref() {
-            self.install_theme(name, cx);
+        self.custom_theme = global.custom_theme.clone();
+        self.custom_theme.sanitize();
+        self.saved_themes = global.saved_themes.clone();
+        for saved in &mut self.saved_themes {
+            saved.sanitize();
         }
+        self.active_custom_theme = global.active_custom_theme.clone();
+        if let Some(active) = self.active_custom_theme.clone() {
+            self.theme_name_field
+                .update(cx, |field, cx| field.set_content(active, cx));
+        }
+        // Install (family + custom overrides + radius + font size)
+        // without persisting: restore must not write state back
+        // over the file it is still reading other fields from.
+        let theme_name = global
+            .theme_name
+            .as_deref()
+            .filter(|name| crate::themes::find_def(name).is_some())
+            .map(str::to_string)
+            .unwrap_or_else(|| self.theme_name.to_string());
+        self.install_theme_inner(&theme_name, cx, false);
+        self.sync_theme_pickers(cx);
 
         // PDF export settings
         if let Some(v) = global.pdf.theme.as_deref() {
@@ -8250,26 +8384,347 @@ impl NotesApp {
     // ---- paint -----------------------------------------------------------
 
     fn install_theme(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
-        let Some(def) = crate::themes::all().iter().find(|d| d.name == name).copied() else {
+        self.install_theme_inner(name, cx, true)
+    }
+
+    /// Install family `name` with the live custom overrides:
+    /// palette builder (survives appearance switches), mirrored
+    /// Brand (corner radius), and base text size. `persist` is
+    /// false during startup/restore, where writing state back
+    /// would clobber fields not yet read.
+    fn install_theme_inner(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+        persist: bool,
+    ) -> bool {
+        let Some(def) = crate::themes::find_def(name) else {
             return false;
         };
         let opacity = self.settings.glass_opacity;
-        let theme = crate::themes::build(&def, opacity);
-        let appearance = def.appearance;
-        Theme::install_custom(theme, cx);
-        cx.set_palette(move |_| crate::themes::build(&def, opacity));
-        cx.set_appearance_mode(match appearance {
+        let custom = self.custom_theme.clone();
+        let built = crate::themes::build_custom(&def, opacity, &custom);
+        let brand = crate::themes::brand_for(&built, &def, &custom);
+        cx.set_palette(move |_| crate::themes::build_custom(&def, opacity, &custom));
+        // set_brand rebuilds from the palette builder and moves
+        // every corner radius; the mirrored brand keeps glass and
+        // ink exactly as built.
+        cx.set_brand(brand);
+        cx.set_base_text_size(self.custom_theme.font_size);
+        cx.set_appearance_mode(match def.appearance {
             Appearance::Dark => theme::appearance::AppearanceMode::Dark,
             Appearance::Light => theme::appearance::AppearanceMode::Light,
         });
         self.theme_name = def.name;
-        self.persist_state(cx);
+        if persist {
+            self.persist_state(cx);
+        }
         cx.notify();
         true
     }
 
+    /// Reinstall the current family with the current overrides and
+    /// write through to the global state file. Every theme-editor
+    /// change funnels here: live preview, persisted immediately.
+    fn refresh_custom_theme(&mut self, cx: &mut Context<Self>) {
+        let name = self.theme_name;
+        self.install_theme_inner(name, cx, false);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// One slider/stepper edit from Settings → Appearance.
+    pub(crate) fn update_custom_theme(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut crate::themes::CustomTheme),
+    ) {
+        edit(&mut self.custom_theme);
+        self.custom_theme.sanitize();
+        // The overrides no longer match the saved theme they came
+        // from (if any) until saved again.
+        self.active_custom_theme = None;
+        self.theme_message = None;
+        self.refresh_custom_theme(cx);
+    }
+
+    /// Exact-colour override from a picker (or `None` to clear it
+    /// back to the sliders/family).
+    pub(crate) fn set_custom_color(
+        &mut self,
+        slot: crate::themes::ColorSlot,
+        hex: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.custom_theme.color(slot).map(str::to_string) == hex {
+            return;
+        }
+        self.custom_theme.set_color(slot, hex);
+        self.active_custom_theme = None;
+        self.theme_message = None;
+        self.refresh_custom_theme(cx);
+        self.sync_theme_pickers(cx);
+    }
+
+    pub(crate) fn toggle_color_picker(
+        &mut self,
+        slot: crate::themes::ColorSlot,
+        cx: &mut Context<Self>,
+    ) {
+        self.theme_open_slot = if self.theme_open_slot == Some(slot) {
+            None
+        } else {
+            Some(slot)
+        };
+        if self.theme_open_slot.is_some() {
+            self.sync_theme_pickers(cx);
+        }
+        cx.notify();
+    }
+
+    /// Point each picker at the colour currently in effect (the
+    /// override, else the installed theme token) without emitting.
+    fn sync_theme_pickers(&mut self, cx: &mut Context<Self>) {
+        let theme = Theme::of(cx).clone();
+        for slot in crate::themes::ColorSlot::ALL {
+            let color = self
+                .custom_theme
+                .color(slot)
+                .and_then(crate::themes::parse_hex)
+                .unwrap_or(match slot {
+                    crate::themes::ColorSlot::Accent => theme.accent,
+                    crate::themes::ColorSlot::Background => theme.bg,
+                    crate::themes::ColorSlot::Text => theme.text,
+                });
+            self.theme_pickers[slot as usize]
+                .update(cx, |picker, cx| picker.set_color(color, cx));
+        }
+    }
+
+    /// Back to the family default: no tint, no overrides, default
+    /// radius/font/line width. Saved themes are kept.
+    pub(crate) fn reset_custom_theme(&mut self, cx: &mut Context<Self>) {
+        self.custom_theme = crate::themes::CustomTheme::default();
+        self.active_custom_theme = None;
+        self.theme_message = Some(format!("Reset to {} default.", self.theme_name));
+        self.refresh_custom_theme(cx);
+        self.sync_theme_pickers(cx);
+    }
+
+    fn theme_snapshot(&self, cx: &App) -> crate::themes::CustomTheme {
+        let mut snapshot = self.custom_theme.clone();
+        let typed = self.theme_name_field.read(cx).content().trim().to_string();
+        snapshot.name = if typed.is_empty() {
+            self.active_custom_theme.clone().unwrap_or_default()
+        } else {
+            typed
+        };
+        snapshot.base_theme = self.theme_name.to_string();
+        snapshot.glass_opacity = self.settings.glass_opacity;
+        snapshot.sanitize();
+        snapshot
+    }
+
+    /// Save the live overrides under the typed name (replacing a
+    /// same-named theme), and mark it active.
+    pub(crate) fn save_custom_theme(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self.theme_snapshot(cx);
+        if snapshot.name.is_empty() {
+            self.theme_message = Some("Type a name first, then save.".into());
+            cx.notify();
+            return;
+        }
+        let name = snapshot.name.clone();
+        match self
+            .saved_themes
+            .iter_mut()
+            .find(|saved| saved.name.eq_ignore_ascii_case(&name))
+        {
+            Some(existing) => *existing = snapshot,
+            None => self.saved_themes.push(snapshot),
+        }
+        self.custom_theme.name = name.clone();
+        self.active_custom_theme = Some(name.clone());
+        self.theme_message = Some(format!("Saved theme \u{201c}{name}\u{201d}."));
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Load a saved theme: its family, glass, and every override.
+    pub(crate) fn load_saved_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(saved) = self
+            .saved_themes
+            .iter()
+            .find(|saved| saved.name == name)
+            .cloned()
+        else {
+            return;
+        };
+        self.settings.glass_opacity = saved.glass_opacity.min(100);
+        self.custom_theme = saved.clone();
+        self.active_custom_theme = Some(saved.name.clone());
+        self.theme_name_field
+            .update(cx, |field, cx| field.set_content(saved.name.clone(), cx));
+        self.theme_message = Some(format!("Loaded theme \u{201c}{}\u{201d}.", saved.name));
+        let base = if crate::themes::find_def(&saved.base_theme).is_some() {
+            saved.base_theme.clone()
+        } else {
+            self.theme_name.to_string()
+        };
+        self.install_theme_inner(&base, cx, false);
+        self.persist_state(cx);
+        self.sync_theme_pickers(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn delete_saved_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.saved_themes.retain(|saved| saved.name != name);
+        if self.active_custom_theme.as_deref() == Some(name) {
+            self.active_custom_theme = None;
+        }
+        self.theme_message = Some(format!("Deleted theme \u{201c}{name}\u{201d}."));
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Export the live overrides as theme JSON via a save prompt.
+    pub(crate) fn export_custom_theme(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self.theme_snapshot(cx);
+        let json = match snapshot.to_json() {
+            Ok(json) => json,
+            Err(error) => {
+                self.theme_message = Some(format!("Export failed: {error}"));
+                cx.notify();
+                return;
+            }
+        };
+        let slug: String = snapshot
+            .name
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+            .collect();
+        let slug = slug.trim_matches('-');
+        let suggested = if slug.is_empty() {
+            "custom-theme.mindvault-theme.json".to_string()
+        } else {
+            format!("{slug}.mindvault-theme.json")
+        };
+        let dir = self
+            .vault_path
+            .clone()
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = receiver.await else { return };
+            let result = crate::save::atomic_write(&path, &json);
+            this.update(cx, |this, cx| {
+                this.theme_message = Some(match result {
+                    Ok(()) => format!("Exported theme to {}.", path.display()),
+                    Err(error) => format!("Export failed: {error}"),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Import a theme JSON file: saved under its name and applied.
+    pub(crate) fn import_custom_theme(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import theme".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let loaded = std::fs::read_to_string(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|text| crate::themes::CustomTheme::from_json(&text));
+            this.update(cx, |this, cx| {
+                match loaded {
+                    Ok(mut theme) => {
+                        if theme.name.is_empty() {
+                            theme.name = path
+                                .file_stem()
+                                .and_then(|stem| stem.to_str())
+                                .unwrap_or("Imported theme")
+                                .trim_end_matches(".mindvault-theme")
+                                .to_string();
+                        }
+                        let name = theme.name.clone();
+                        match this
+                            .saved_themes
+                            .iter_mut()
+                            .find(|saved| saved.name.eq_ignore_ascii_case(&name))
+                        {
+                            Some(existing) => *existing = theme,
+                            None => this.saved_themes.push(theme),
+                        }
+                        this.load_saved_theme(&name, cx);
+                        this.theme_message =
+                            Some(format!("Imported theme \u{201c}{name}\u{201d}."));
+                    }
+                    Err(error) => {
+                        this.theme_message = Some(format!("Import failed: {error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// SHOT_THEMES seed: a custom-coloured UI + open editor,
+    /// in-memory only (see the hook in `new`).
+    fn seed_theme_editor_shot(&mut self, cx: &mut Context<Self>) {
+        let violet = crate::themes::CustomTheme {
+            name: "Midnight Violet".into(),
+            base_theme: "DBDelve Dark".into(),
+            tint_hue: 257.417,
+            tint_chroma: 0.046,
+            accent_hue: 276.935,
+            accent_chroma: 0.182,
+            radius: 12.0,
+            font_size: 14.0,
+            line_width: 820.0,
+            glass_opacity: 65,
+            accent_color: Some("#a78bfa".into()),
+            background_color: Some("#17141f".into()),
+            text_color: Some("#ece7f5".into()),
+        };
+        let paper = crate::themes::CustomTheme {
+            name: "Solar Paper".into(),
+            base_theme: "DBDelve Light".into(),
+            tint_hue: 58.071,
+            tint_chroma: 0.013,
+            accent_hue: 45.0,
+            accent_chroma: 0.15,
+            radius: 6.0,
+            ..crate::themes::CustomTheme::default()
+        };
+        self.saved_themes = vec![violet.clone(), paper];
+        self.custom_theme = violet;
+        self.active_custom_theme = Some("Midnight Violet".into());
+        self.theme_name_field
+            .update(cx, |field, cx| field.set_content("Midnight Violet", cx));
+        self.readable_line_length = true;
+        self.settings.open = true;
+        self.settings.tab = crate::settings::SettingsTab::Appearance;
+        self.theme_open_slot = Some(crate::themes::ColorSlot::Accent);
+        self.theme_message = Some("Loaded theme \u{201c}Midnight Violet\u{201d}.".into());
+        self.install_theme_inner("DBDelve Dark", cx, false);
+        self.sync_theme_pickers(cx);
+    }
+
     pub(crate) fn apply_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.install_theme(name, cx) {
+            self.sync_theme_pickers(cx);
             let theme = Theme::of(cx);
             // Client-decorated windows must stay transparent so the frame's
             // rounded corners and shadow band don't get painted over.
@@ -9403,7 +9858,7 @@ impl NotesApp {
         };
         let content = stack::column().w_full().pt(px(16.0)).pb(px(120.0)).child(open.editor.clone());
         let content = if self.readable_line_length {
-            content.max_w(px(730.0)).mx_auto().px(px(34.0))
+            content.max_w(px(self.custom_theme.line_width)).mx_auto().px(px(34.0))
         } else {
             content.px(px(24.0))
         };
