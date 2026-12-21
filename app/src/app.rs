@@ -130,6 +130,9 @@ pub struct NotesApp {
     open: HashMap<usize, OpenNote>,
     tabs: Strip<usize>,
     dirty: HashSet<usize>,
+    /// Why the last save failed, shown in the status bar until a save
+    /// succeeds. `None` means the last save (if any) landed.
+    save_error: Option<String>,
     bookmarked: HashSet<usize>,
     /// The notes visited, and where in them back/forward stands.
     history: Vec<usize>,
@@ -220,6 +223,7 @@ impl NotesApp {
             open: HashMap::new(),
             tabs: Strip::new(),
             dirty: HashSet::new(),
+            save_error: None,
             bookmarked: HashSet::new(),
             history: Vec::new(),
             history_at: 0,
@@ -1034,6 +1038,39 @@ impl NotesApp {
         }
     }
 
+    /// Record a save's outcome for the status bar: a failure is shown
+    /// until a later save succeeds. Returns whether it landed.
+    fn apply_save_result(&mut self, path: &Path, result: std::io::Result<()>) -> bool {
+        match result {
+            Ok(()) => {
+                self.save_error = None;
+                true
+            }
+            Err(err) => {
+                self.save_error = Some(format!("Save failed for {}: {err}", path.display()));
+                false
+            }
+        }
+    }
+
+    /// Atomically write a note's source to its file. The dirty flag
+    /// clears only when the write actually landed.
+    fn write_note(&mut self, note: usize) -> bool {
+        let Some(path) = self.note_path(note) else {
+            self.save_error = Some(format!(
+                "Save failed: {} has no file yet",
+                self.note_title(note)
+            ));
+            return false;
+        };
+        let source = self.notes[note].source.clone();
+        let saved = self.apply_save_result(&path, crate::save::atomic_write(&path, &source));
+        if saved {
+            self.dirty.remove(&note);
+        }
+        saved
+    }
+
     fn add_note(&mut self, cx: &mut Context<Self>) {
         let mut n = 1;
         let title = loop {
@@ -1699,10 +1736,7 @@ impl NotesApp {
         // "Publish" has no remote service configured. Perform a useful local publish action:
         // ensure latest content is committed/saved to disk when possible, then copy markdown to clipboard.
         self.commit(note, cx);
-        if let Some(path) = self.note_path(note) {
-            let _ = std::fs::write(&path, &self.notes[note].source);
-            self.dirty.remove(&note);
-        }
+        self.write_note(note);
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.notes[note].source.clone()));
         self.persist_state(cx);
         cx.notify();
@@ -1736,7 +1770,7 @@ impl NotesApp {
                 .and_then(|s| s.to_str())
                 .unwrap_or(&copy_stem)
                 .to_string();
-            if std::fs::write(&new_path, &source).is_ok() {
+            if self.apply_save_result(&new_path, crate::save::atomic_write(&new_path, &source)) {
                 (new_title, Some(new_path))
             } else {
                 (format!("{title} copy"), None)
@@ -1834,7 +1868,7 @@ impl NotesApp {
                 }
                 merged.push_str("\n\n");
                 merged.push_str(&source);
-                if std::fs::write(&target, &merged).is_ok() {
+                if this.apply_save_result(&target, crate::save::atomic_write(&target, &merged)) {
                     // If target is an open/known note, refresh it.
                     if let Some((i, _)) = this.notes.iter().enumerate().find(|(_, n)| n.path.as_ref() == Some(&target)) {
                         this.notes[i].source = merged.clone();
@@ -1894,7 +1928,8 @@ impl NotesApp {
         let source = self.notes[note].source.clone();
         // Ensure content exists at destination.
         if std::fs::rename(&old_path, &new_path).is_err() {
-            if std::fs::write(&new_path, &source).is_err() {
+            if !self.apply_save_result(&new_path, crate::save::atomic_write(&new_path, &source)) {
+                cx.notify();
                 return;
             }
             let _ = std::fs::remove_file(&old_path);
@@ -2489,10 +2524,7 @@ impl NotesApp {
     fn save(&mut self, _: &SaveNote, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(note) = self.tabs.active().copied() {
             self.commit(note, cx);
-            if let Some(path) = self.notes.get(note).and_then(|n| n.path.clone()) {
-                let _ = std::fs::write(path, &self.notes[note].source);
-            }
-            self.dirty.remove(&note);
+            self.write_note(note);
             self.refresh_git_status();
             cx.notify();
         }
@@ -3721,6 +3753,24 @@ impl NotesApp {
                     .on_click(cx.listener(|this, _, _, cx| this.show(0, cx))),
             )
 
+            .when_some(self.save_error.clone(), |bar, error| {
+                bar.child(
+                    shell::item(theme, "status-save-error")
+                        .tooltip(|window, cx| {
+                            Tooltip::text(
+                                "The last save failed; the note is still unsaved",
+                                window,
+                                cx,
+                            )
+                        })
+                        .px(px(3.0))
+                        .child(
+                            shell::text(TextStyle::Caption, theme.danger, error)
+                                .max_w(px(420.0))
+                                .truncate(),
+                        ),
+                )
+            })
             .child(shell::spacer())
             .child(
                 shell::item(theme, "status-backlinks")
@@ -4045,6 +4095,9 @@ fn save_state_file(state: &PersistedState) {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(json) = serde_json::to_vec_pretty(state) {
-        let _ = std::fs::write(path, json);
+        // Atomic so a crash cannot leave a truncated state file. The
+        // error is not surfaced: this runs from `&self` persist paths
+        // all over the app, and losing UI state is not losing a note.
+        let _ = crate::save::atomic_write_bytes(&path, &json);
     }
 }
