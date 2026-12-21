@@ -115,7 +115,7 @@
 
 ### Capture & daily workflow
 
-- [ ] **Daily notes (real)** — open/create today's note from ribbon/hotkey, configurable folder + date format + template; prev/next day navigation. _(M)_
+- [x] **Daily notes (real)** — open/create today's note from ribbon/hotkey, configurable folder + date format + template; prev/next day navigation. _(M)_
 - [ ] **Templates** — insert template note with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` variables; template folder setting; insert-command + hotkey. _(M)_
 - [ ] **Unique note creator** — timestamped/Zettelkasten ID notes in a chosen folder. _(S)_
 - [ ] **Note composer** — extract selection to new note; merge notes (merge exists; add extract + heading-aware split). _(M)_
@@ -197,7 +197,7 @@
 
 ### Organisation helpers
 
-- [ ] **Calendar view** — month view over daily notes, click to open/create. _(M)_
+- [x] **Calendar view** — month view over daily notes, click to open/create. _(M)_
 - [ ] **Kanban boards** — markdown-backed boards (or via Bases kanban view). _(M)_
 - [ ] **Outline upgrades** — click scrolls (verify), fold in outline, search outline, current-heading highlight. _(S)_
 - [ ] **Backlinks in document** — embedded backlinks section at note end (menu item currently just opens pane). _(M)_
@@ -301,7 +301,7 @@ Direction: top community plugins become built-in features, format-compatible
 with existing vaults. See notes/mindvault-extensions-gpui.md.
 
 ### P1
-- [ ] **Calendar pane + periodic notes** — month view, daily/weekly/monthly/quarterly/yearly notes with templates (Calendar + Periodic Notes parity). _(M)_
+- [x] **Calendar pane + periodic notes** — month view, daily/weekly/monthly/quarterly/yearly notes with templates (Calendar + Periodic Notes parity). _(M)_
 - [x] **Advanced table editing** — cell nav, auto-format, row/column ops, sort, CSV (Advanced Tables parity). _(M)_
 - [ ] **Quick capture** — capture to note/heading/template with prompts + hotkeys (QuickAdd parity). _(M, needs command registry)_
 - [ ] **Tasks** — emoji-format tasks (📅⏳🛫✅🔁), recurrence, ```tasks queries, global tasks view (Tasks parity). _(M-L, needs index)_
