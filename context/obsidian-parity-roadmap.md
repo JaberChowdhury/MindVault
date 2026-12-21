@@ -1,0 +1,294 @@
+# MindVault — Obsidian Parity & "Better Than Obsidian" Roadmap
+
+> Purpose: everything MindVault needs to become a daily-driver Obsidian replacement,
+> and then to be _better_ than Obsidian — native, fast, git-native, no Electron.
+> Audited against the actual code on **2026-12-21**, baseline commit **`ddc6d69`**
+> ("UI improvements: frontmatter stripping, light theme preview, hotkeys settings,
+> outline/backlinks polish"). Items marked _(verify)_ could not be fully confirmed
+> from code reading alone — check behaviour before starting work on them.
+
+## How to read this
+
+- **P0** — blocks daily-driver use: data loss, broken core workflows, fake UI.
+  Do these before any new feature.
+- **P1** — major Obsidian features that are missing. This is the parity core.
+- **P2** — editor polish and secondary Obsidian features.
+- **P3** — ecosystem, extensibility, sync/publish/mobile, distribution.
+- **★ Differentiators** — where MindVault can beat Obsidian, not just match it.
+- Effort: **S** = hours–a day, **M** = days–a week, **L** = weeks / new subsystem.
+- Locations name where the work most likely lives (`app/src/app.rs` unless noted).
+
+---
+
+## ✅ Already done (baseline at ddc6d69)
+
+- [x] Open a real folder as a vault; recursive `.md` scan with skip-list, caps at 20k notes / 10k folders
+- [x] Lazy-loaded notes (content read on first open), tabs with per-tab editor + undo, dirty tracking
+- [x] File explorer tree with context menus, keyboard navigation, sort, reveal-in-tree
+- [x] File ops: new note/folder, rename, delete, duplicate, move-to-folder, merge-file-with
+- [x] Bookmarks panel; outline panel; backlinks panel (title string match — see P0)
+- [x] Quick switcher (Ctrl/Cmd+O), back/forward history, open in new window
+- [x] Block editor (live preview) + source mode toggle; slash menu; GFM alerts/callouts (5 kinds)
+- [x] Tables, task lists, code fences with tree-sitter highlighting (~20 languages), images, bookmark cards
+- [x] Full Mermaid renderer + viewer with zoom/pan (crates/mermaid)
+- [x] Settings modal (Appearance themes incl. glass + opacity, git toggle, hotkeys list)
+- [x] 29 bundled theme families, light/dark + glass appearances
+- [x] Git integration: status badges in explorer, per-file version history with split/unified diff viewer
+- [x] PDF export with page/theme/font/margin options, persisted prefs
+- [x] Persisted UI state (vault, tabs, bookmarks, theme, panel widths) in `~/.config/mindvault/state.json`
+- [x] Word/character count in status bar; readable line length toggle
+- [x] Headless screenshot example (`app/examples/shot.rs`) — great for visual regression tests
+- [x] Strict lints (app denies unwrap/expect/panic/todo), `./script/clippy` gate
+- [x] ~1,000 tests in framework crates (ui/markdown/editor/mermaid/syntax)
+
+---
+
+## 🔴 P0 — Data safety & core correctness (do first)
+
+### Data loss risks found in audit
+
+- [ ] **Stop destroying frontmatter on save** — `strip_frontmatter` (app.rs:920) removes YAML on load and the stripped text becomes the note source, so the next save deletes the user's properties forever. Preserve frontmatter separately and write it back. _(M)_
+- [ ] **Autosave** — saving is manual Ctrl+S only; closing a tab or quitting loses edits. Debounced autosave on edit + save-all on quit/window close. _(M)_
+- [ ] **Unsaved-changes guard** — closing a dirty tab/app silently drops the dirty flag. Prompt or autosave; never silent. _(S, if autosave lands this is mostly covered)_
+- [ ] **Surface save errors** — writes use `let _ = fs::write(...)` everywhere; a failed save looks like success. Toast/banner with retry. _(S)_
+- [ ] **Atomic saves** — write to temp file + rename so a crash mid-write can't truncate a note. _(S)_
+- [ ] **External change detection / file watching** — no watcher: edits from other apps, git pull, or sync tools are invisible and can be overwritten. Watch vault (notify crate), reload clean notes, conflict-prompt dirty ones. _(M)_
+- [ ] **Delete goes to trash, with confirmation** — `delete_note` calls `remove_file` immediately, no confirm, no undo. Use OS trash + confirm dialog. _(S)_
+- [ ] **File recovery / snapshots** — Obsidian keeps local snapshots; MindVault has none if a note is mangled. Periodic snapshot store under vault `.mindvault/` or config dir, with restore UI. _(M)_
+- [ ] **Crash recovery** — persist dirty buffers so a crash doesn't lose work; restore session incl. unsaved text on relaunch. _(M)_
+
+### Broken / fake UI found in audit (fix or remove — fake buttons erode trust)
+
+- [ ] **Ribbon "Graph view"** currently opens note index 0 (`show(0)`). Wire to real graph (P1) or disable until then. _(S)_
+- [ ] **Ribbon "Canvas"** currently opens note index 2 (`show(2)`). Same. _(S)_
+- [ ] **Ribbon "Help"** currently opens note index 0. Point at docs/shortcuts or remove. _(S)_
+- [ ] **Ribbon "Tags"** opens Backlinks panel. Wire to real tags pane (P1) or remove. _(S)_
+- [ ] **Ribbon "Command palette"** just focuses search. Build the real palette (P1). _(S to disable, M to build)_
+- [ ] **Ribbon "Daily note"** only finds a note literally titled "Daily note". Implement real daily notes (P1). _(S)_
+- [ ] **Editor menu dead items**: "Split right", "Split down", "Add file property", "Replace...", "Open linked view", "New drawing" have no handler. Implement (P1/P2) or remove from menu. _(S)_
+- [ ] **Tabs menu dead items**: "Stack tabs" and "Bookmark N tabs" do nothing. Implement or remove. _(S)_
+- [ ] **Explorer "New drawing"** is an explicit no-op. Implement drawings (P2) or remove. _(S)_
+- [ ] **"Publish current file"** only saves + copies markdown to clipboard. Rename to what it does, or build real publish (P3). _(S)_
+- [ ] **Settings → Editor tab is decorative** — readable line length / strict line breaks / line numbers are "(planned)" info rows, and readable-line-length state shown there is hardcoded "On" regardless of the real toggle. Wire real settings. _(M)_
+- [ ] **Settings → General placeholders** — vault name hardcoded "Bezel vault", "Files & links: Default" placeholder. Show real vault name; implement the settings. _(S)_
+- [ ] **Settings → About** says "Bezel Notes", not MindVault. Fix branding everywhere (also window title, actions namespace is internal-only, fine). _(S)_
+- [ ] **Hotkeys settings are display-only** — no rebinding, and list is hardcoded (can drift from real bindings). Make bindings data-driven + rebindable (P1). _(M)_
+
+### Core workflows that are silently incomplete
+
+- [ ] **Full-text search must cover unopened notes** — notes are lazy-loaded with empty `source`, and `matches()` only searches title + in-memory source, so search misses every note not yet opened this session. Build a vault index (see below). _(M)_
+- [ ] **Backlinks must cover unopened notes** — same root cause: `backlinks()` scans in-memory source only. Fix via index. _(M, shared with search)_
+- [ ] **Vault index** — background indexer over all notes: content, links, tags, headings, frontmatter; incremental on file change. This unlocks search, backlinks, graph, tags, properties, Bases. _(L — the single most important architectural piece)_
+- [ ] **Rename/move must update links** — renaming or moving a note breaks every `[[link]]` to it; Obsidian rewrites them. Requires index + link rewriting. _(M)_
+- [ ] **Wikilinks as real links** — no wikilink support in crates/markdown or crates/editor (no `[[...]]` parsing, no click-to-open, no autocomplete). Backlinks only string-match the syntax. Parse `[[note]]`, `[[note|alias]]`, `[[note#heading]]`, `[[note#^block]]`; click navigates; `[[` autocomplete. _(L)_
+- [ ] **Attachments in explorer** — vault scan only collects `.md`; images/PDFs/audio in the vault are invisible. Show all files (with type icons), open non-md in viewer/default app. _(M)_
+- [ ] **Image paste/drop actually stores files** — editor has an ImageStore hook but the app never installs one and never sets editor base dir, so pasted/dropped images have nowhere to go _(verify)_. Install store writing to vault attachments folder, insert relative link. _(M)_
+- [ ] **Relative image/link resolution** — resolve `![](../img.png)` and md links against note location/vault root. _(M, with above)_
+- [ ] **Multiple vaults** — one vault at a time, no vault switcher/list of recent vaults. Obsidian users keep several. _(M)_
+- [ ] **Per-vault config** — settings/state are global (`~/.config/mindvault/state.json`); Obsidian stores `.obsidian/` per vault so config travels with the vault. Move vault-scoped state into `<vault>/.mindvault/`. _(M)_
+
+---
+
+## 🟠 P1 — Major Obsidian features missing (parity core)
+
+### Linking & knowledge graph
+
+- [ ] **Graph view** — global force-directed link graph (the ribbon button exists but is fake). Needs vault index. Filters: search query, tags, folders, orphans toggle, attachment toggle; node sizing by degree; hover highlight neighbours. _(L)_
+- [ ] **Local graph** — graph centred on current note with depth control. _(M, after global graph)_
+- [ ] **Outgoing links pane** — links from current note, incl. unresolved (not-yet-created) targets. _(M, needs index)_
+- [ ] **Unlinked mentions** — plain-text mentions of the note title that could become links, with one-click linkify. _(M, needs index)_
+- [ ] **Page preview / hover popover** — hover a wikilink to preview the target note (heading/block aware). _(M)_
+- [ ] **Embeds / transclusion** — `![[note]]`, `![[note#heading]]`, `![[image.png]]`, `![[file.pdf]]` rendered inline. _(L)_
+- [ ] **Block references** — `^block-id` anchors and `[[note#^id]]` links/embeds. _(M)_
+- [ ] **Aliases** — frontmatter `aliases:` honoured by wikilink resolution, quick switcher, graph. _(S, after properties)_
+- [ ] **Link autocomplete** — `[[` popup with fuzzy note search, create-new-note entry. _(M, with wikilinks)_
+- [ ] **Create note from unresolved link** — clicking a dangling `[[link]]` creates the note. _(S)_
+
+### Properties, tags, structured data
+
+- [ ] **Properties (frontmatter) editor** — parse YAML frontmatter (after P0 preservation fix), typed fields (text/number/date/checkbox/list/tags), "Add file property" menu item works. _(L)_
+- [ ] **Properties view** — sidebar pane listing all properties in vault / current file. _(M)_
+- [ ] **Tags pane** — tag tree with counts, click to filter/search; nested tags `#a/b`. Ribbon button exists but is fake. _(M, needs index)_
+- [ ] **Inline tag parsing + autocomplete** — `#tag` in text recognised, coloured, clickable; `#` completion popup. _(M)_
+- [ ] **Bases (database views)** — Obsidian's `.base` files: table/cards/list/kanban views over note properties with filters, sorts, formulas. Big but now core Obsidian. Start with table view + filters. _(L)_
+- [ ] **Dataview-style queries** — if Bases is too big first, a query block (```query) listing notes by tag/property/folder. _(M)_
+
+### Capture & daily workflow
+
+- [ ] **Daily notes (real)** — open/create today's note from ribbon/hotkey, configurable folder + date format + template; prev/next day navigation. _(M)_
+- [ ] **Templates** — insert template note with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` variables; template folder setting; insert-command + hotkey. _(M)_
+- [ ] **Unique note creator** — timestamped/Zettelkasten ID notes in a chosen folder. _(S)_
+- [ ] **Note composer** — extract selection to new note; merge notes (merge exists; add extract + heading-aware split). _(M)_
+- [ ] **Random note** — open a random note (command + ribbon). _(S)_
+- [ ] **Slash commands in editor** — slash menu exists in editor crate; ensure app exposes full set (callouts, templates, date/time, etc.) _(verify coverage)_. _(S)_
+
+### Workspace & navigation
+
+- [ ] **Command palette (real)** — Ctrl/Cmd+P fuzzy command runner over a command registry; every action/menu item registered with name + hotkey. Ribbon button exists but is fake. _(M)_
+- [ ] **Command registry** — single source of truth for commands (palette, menus, hotkeys, ribbon all read from it). Prerequisite for palette + rebindable hotkeys + plugins. _(M)_
+- [ ] **Split panes** — split right/down (menu items exist, dead), drag tabs between panes, resize, per-pane tab strips. UI crate has docking primitives _(verify)_. _(L)_
+- [ ] **Stacked tabs** — Obsidian's sliding tab stacks (menu item exists, dead). _(M)_
+- [ ] **Workspaces** — save/restore named layouts (panes, tabs, sidebars); auto-save current. _(M, after splits)_
+- [ ] **Pinned tabs** — pin tab so it can't be closed/replaced accidentally. _(S)_
+- [ ] **Tab groups / colour** _(verify Obsidian parity need)_ — optional. _(S)_
+- [ ] **Rebindable hotkeys** — settings UI to capture chords, conflict detection, persisted; hotkeys tab becomes real. _(M, needs command registry)_
+- [ ] **Quick switcher upgrades** — fuzzy ranking, headings (`#`), aliases, recent files, create-on-Enter for missing note. _(M)_
+- [ ] **Search operators** — Obsidian query syntax: `path:`, `file:`, `tag:`, `line:`, `section:`, `task:`, `task-todo:`, regex `/.../`, negation, OR, exact phrase, property search `[key:value]`. _(L)_
+- [ ] **Search & replace across vault** — with preview + per-file confirm. _(M)_
+- [ ] **Bookmarks++** — bookmark headings, blocks, searches, folders, not just notes; bookmark groups. "Bookmark N tabs" menu item works. _(M)_
+- [ ] **File explorer upgrades** — drag-and-drop move (verify current drag is reorder-only), multi-select, folder note/index, manual sort order, show unsupported files toggle, excluded-files setting, auto-reveal active file setting. _(M)_
+
+### Canvas & visual
+
+- [ ] **Canvas** — infinite board, `.canvas` JSON Canvas format (open standard): text cards, note embeds, images, web pages, groups, edges with labels/colours. Ribbon button exists but is fake. _(L)_
+- [ ] **Slides** — present note split by `---` as slides, speaker view. _(M)_
+- [ ] **Drawings** — "New drawing" menu items exist (dead): Excalidraw-style sketching saved as `.excalidraw.md`/SVG. _(L)_
+
+### Editor core gaps
+
+- [ ] **Math rendering** — `$inline$` and `$$block$$` LaTeX (KaTeX-compatible). No math support at all currently. Native Rust renderer or bundled engine — decide early. _(L)_
+- [ ] **Footnotes** — parser explicitly drops footnotes/reference links (crates/markdown parse docs). Support `[^1]` + definitions + footnotes pane. _(M)_
+- [ ] **Reference-style links preserved** — currently not carried through parse/serialize; round-trip must not lose them. _(M)_
+- [ ] **Raw HTML handling** — currently read as literal text; render common HTML (details/summary, kbd, sub/sup, comments `%%...%%`). _(M)_
+- [ ] **Obsidian comments** — `%% hidden %%` not rendered in preview. _(S)_
+- [ ] **Highlight `==text==`** — verify mark exists (Custom marks registry may cover); wire syntax + rendering. _(S)_
+- [ ] **Callouts: Obsidian syntax** — GFM alerts exist; add Obsidian `[!note] Title`, foldable `[!note]-`, custom callout types. _(M)_
+- [ ] **Find & replace in note** — "Find..." currently focuses vault search; "Replace..." is dead. In-document find bar with highlight, next/prev, replace/all. _(M)_
+- [ ] **Heading folding** — fold/unfold sections in editor; fold all/unfold all commands. _(M)_
+- [ ] **List folding + indent guides** — fold nested lists; show indent guides. _(M)_
+- [ ] **Table editor** — add/remove row/column, move row/column, sort by column, tab navigation, alignment controls. Tables render; editing depth _(verify)_. _(M)_
+- [ ] **Task management** — toggle checkbox hotkey, due dates/priorities syntax, global task query view (Obsidian Tasks parity is community, but core checkbox handling must be solid). _(M)_
+
+---
+
+## 🟡 P2 — Editor polish & secondary features
+
+### Writing experience
+
+- [ ] **Vim mode** — modal editing in editor crate; big Obsidian power-user feature. _(L)_
+- [ ] **Spellcheck** — underline + suggestions, dictionary selection, ignore list. _(M)_
+- [ ] **Typewriter / focus mode** — centred caret line, dim unfocused paragraphs. _(M)_
+- [ ] **Readable line length setting wired** — toggle exists in menu; settings row is decorative and hardcoded. Unify. _(S)_
+- [ ] **Line numbers in source mode** — settings row exists (planned). _(S)_
+- [ ] **Strict line breaks setting** — settings row exists (planned); parser must honour. _(M)_
+- [ ] **Font settings** — editor/reading/monospace font family + size, zoom (Ctrl +/-/0) persisted. _(M)_
+- [ ] **Tab/indent settings** — tab width, indent with tabs/spaces, auto-pair brackets/quotes toggle. _(S)_
+- [ ] **Auto-pair markdown** — typing `**`, `[[`, `==`, `$` inserts closing pair, selection wrapping. _(M)_
+- [ ] **Smart lists** — Enter continues/renumbers, Tab/Shift-Tab indent, task continuation. _(verify current behaviour)_ _(S)_
+- [ ] **Paste URL over selection → link**; paste markdown/HTML rich text conversion. _(M)_
+- [ ] **Drag-and-drop blocks** — reorder paragraphs/lists by handle; drag files from explorer into editor as links/embeds. _(M)_
+- [ ] **Multi-cursor / column selection** _(verify editor crate support)_. _(M)_
+- [ ] **Word count goals / selection stats** — status bar has words/chars; add selection count, reading time, goal progress. _(S)_
+- [ ] **RTL / complex script support** — bidi text, IME correctness audit. _(M)_
+- [ ] **Emoji picker** — `:` shortcode autocomplete. _(S)_
+- [ ] **Insert date/time commands** with format setting. _(S)_
+
+### Reading & rendering
+
+- [ ] **True reading view** — menu toggles Blocks mode as "Reading view"; add a real read-only rendered mode distinct from live preview, per-tab mode memory. _(M)_
+- [ ] **PDF viewer** — open PDFs in-app (attachments), page nav, text selection, `![[file.pdf#page=3]]` embeds. _(L)_
+- [ ] **Image viewer** — zoom/pan image files, EXIF info. _(M)_
+- [ ] **Audio/video playback** — play embedded media; audio recorder core-plugin parity (record → attachment). _(M)_
+- [ ] **Web viewer** — open URLs in an in-app tab (Obsidian core plugin). Needs webview decision. _(L)_
+- [ ] **Link preview cards** — bookmark blocks exist; ensure hover/fetch works offline-first and caches. _(verify)_ _(S)_
+- [ ] **Print** — print note / export HTML (single file + whole vault static site). _(M)_
+- [ ] **Export formats** — DOCX/ODT via pandoc detection, plain text, copy as HTML/rich text. _(M)_
+- [ ] **Importers** — Notion, Evernote, OneNote, Bear, Apple Notes, Google Keep, Roam, Markdown folder, Zotero (Obsidian Importer parity). Start with generic markdown + Notion zip. _(L)_
+
+### Organisation helpers
+
+- [ ] **Calendar view** — month view over daily notes, click to open/create. _(M)_
+- [ ] **Kanban boards** — markdown-backed boards (or via Bases kanban view). _(M)_
+- [ ] **Outline upgrades** — click scrolls (verify), fold in outline, search outline, current-heading highlight. _(S)_
+- [ ] **Backlinks in document** — embedded backlinks section at note end (menu item currently just opens pane). _(M)_
+- [ ] **Tag rename/merge** across vault. _(M)_
+- [ ] **Orphan / dead-end reports** — notes with no links in/out, broken-link report, duplicate-title report. _(M, needs index)_
+- [ ] **Vault statistics** — note/word/link/tag counts, growth chart. _(S)_
+
+### Settings completeness (Obsidian has deep settings; MindVault has ~3 real toggles)
+
+- [ ] **Files & links settings** — default location for new notes, attachment folder, link format (wikilink vs markdown, relative vs absolute), auto-update links toggle, excluded files, detect all file extensions. _(M)_
+- [ ] **Editor settings** — default editing mode, live preview on/off, readable line length, strict line breaks, properties display, fold heading/indent, line numbers, spellcheck, auto-pair, vim. _(M)_
+- [ ] **Appearance settings** — base theme, accent colour picker, font sizes, zoom, ribbon toggle, tab title bar, native menus, translucent window. _(M)_
+- [ ] **Core plugins toggles** — enable/disable each core feature module (graph, canvas, daily, templates…) once they exist as modules. _(M)_
+- [ ] **About / updates** — real version, check-for-updates, changelog. _(S)_
+- [ ] **Settings search** — search box exists in modal; verify it filters all tabs, not just hotkeys. _(S)_
+- [ ] **Per-vault settings UI** — after `.mindvault/` config move (P0). _(M)_
+
+---
+
+## 🔵 P3 — Ecosystem, extensibility, distribution
+
+### Plugin system (Obsidian's moat — decide strategy early)
+
+- [ ] **Plugin API design doc** — WASM plugins (sandboxed, capability-based) vs native Rust dylib vs JS runtime. WASM fits Rust + safety story. Decide before building. _(M for design)_
+- [ ] **Plugin host v1** — load plugin, register commands, ribbon icons, settings tab, markdown post-processors, editor extensions. _(L)_
+- [ ] **Plugin registry / browser** — discover, install, update, enable/disable, safe mode. _(L)_
+- [ ] **Obsidian plugin compatibility layer** — run Obsidian's JS plugins unmodified (huge effort, huge payoff; others are attempting this). Evaluate feasibility spike first. _(L)_
+- [ ] **Theme system for users** — user themes as files (CSS-like or TOML tokens), theme browser, install from repo. Bundled themes exist; user themes don't. _(M)_
+- [ ] **CSS snippets equivalent** — user style overrides file(s) with live reload. _(M)_
+- [ ] **Custom hotkey profiles / import Obsidian config** — migrate `.obsidian/` settings, hotkeys, bookmarks, workspaces. _(M)_
+
+### Sync, publish, mobile
+
+- [ ] **Sync strategy** — git-based sync first (already git-aware): auto-commit/pull/push, conflict UI. Then optional E2E-encrypted sync service. _(L)_
+- [ ] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. Current "Publish" menu item is clipboard copy. _(L)_
+- [ ] **Mobile apps** — iOS/Android (GPUI mobile story _(verify)_); at minimum a read/capture companion. _(L)_
+- [ ] **Web version** — WASM build of editor/markdown crates for browser vault access. Mermaid crate is already wasm-capable. _(L)_
+- [ ] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
+- [ ] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_
+
+### Packaging & platforms
+
+- [ ] **CI** — no `.github/` at all: build + test + clippy + fmt on Linux/macOS/Windows per PR. _(M)_
+- [ ] **Release builds** — Linux AppImage/deb/rpm/Flatpak, macOS dmg (signed+notarized), Windows installer; auto-update. _(L)_
+- [ ] **macOS/Windows QA** — app enables Wayland+X11; verify window chrome, menus, shortcuts, file dialogs on macOS/Windows. _(M)_
+- [ ] **Crash reporting (opt-in, local-first)** — panic hook writing local crash log + "copy diagnostics" button; no telemetry by default. _(M)_
+- [ ] **Accessibility audit** — screen reader tree (a11y requested in new-window code), keyboard-only flows, focus visibility, contrast in all 29 themes. _(M)_
+- [ ] **Internationalisation** — string extraction + translations; date/number formats. _(L)_
+- [ ] **Docs site + help** — user docs, keyboard shortcut reference, migration-from-Obsidian guide; ribbon Help button points here. _(M)_
+- [ ] **README refresh** — layout, features, license note, screenshots are stale. _(S)_
+
+### Engineering health
+
+- [ ] **Tests for app/** — only pdf_export has tests; app.rs (4k lines) has none. Unit tests for save/rename/delete/search/backlinks; GPUI integration tests with shot example. _(M)_
+- [ ] **Visual regression tests** — golden PNGs from `shot` example per theme/mode in CI. _(M)_
+- [ ] **Split app.rs** — 4,050-line god file: extract vault, explorer, search, menus, persistence modules. Do before P1 features land in it. _(M)_
+- [ ] **Stable note identity** — notes referenced by Vec index everywhere (tabs, history, bookmarks, menus); deletions renumber the world. Move to stable IDs (path or UUID) before graph/canvas/splits multiply references. _(M)_
+- [ ] **Error handling pass** — replace silent `let _ =` on IO with surfaced errors + logging (`tracing`), log file location in settings. _(M)_
+- [ ] **Performance budgets** — 10k-note vault startup/search/graph timings in CI; virtualised explorer (verify), incremental index. _(M)_
+- [ ] **Fuzz markdown round-trip** — parse→serialize→parse fixed-point fuzzing; data-loss bugs hide here (see frontmatter, footnotes). _(M)_
+- [ ] **Dependency audit** — Bezel vendoring strategy: upstream sync process, version pinning, security updates (`cargo audit` in CI). _(S)_
+
+---
+
+## ★ Better than Obsidian — differentiators to lean into
+
+Obsidian is Electron; MindVault is native Rust/GPUI. Win on speed, safety, and git.
+
+- [ ] **Instant everything** — publish benchmarks: cold start, 10k-note vault open, search latency, graph render vs Obsidian. Keep them in CI so it stays true. _(M)_
+- [ ] **Git-native vault** — already ahead: status badges + history diff. Add: commit from app, branch switcher, stash, blame view, "time machine" scrub through note history, auto-commit snapshots. Obsidian needs community plugins for a fraction of this. _(M)_
+- [ ] **Mermaid first-class** — full native renderer already; add live diagram editor, export SVG/PNG, diagram gallery. No plugin needed, works offline. _(M)_
+- [ ] **PDF export quality** — already strong options; add batch export, book/booklet mode, custom Typst/LaTeX templates. _(M)_
+- [ ] **Glass/native window chrome** — vibrancy themes Obsidian can't match; per-OS native materials, accent colour from system. _(S)_
+- [ ] **Local-first AI (optional, offline)** — embeddings over vault for semantic search / related notes, fully on-device; no cloud, no account. Obsidian needs plugins + API keys. _(L)_
+- [ ] **Semantic search + auto-tagging suggestions** on top of local embeddings. _(M, after above)_
+- [ ] **Data-safety guarantees as a feature** — atomic saves, snapshots, trash, conflict UI, round-trip fuzzing; market "your notes are just files, and we never eat them." _(M, mostly P0)_
+- [ ] **No account, no subscription, open formats** — `.canvas` JSON Canvas, `.base`-compatible, plain markdown; import/export without lock-in. Say it loudly. _(S)_
+- [ ] **Keyboard-first power UX** — command palette + rebindable everything + vim mode + which-key style chord hints. _(M)_
+- [ ] **Multi-window done right** — new-window exists; make windows share one vault model/index instead of reloading vault per window _(verify current behaviour)_. _(M)_
+- [ ] **Plugin safety story** — sandboxed WASM plugins with declared permissions (Obsidian plugins run unsandboxed JS with full FS access). _(L, with plugin host)_
+- [ ] **Battery/memory footprint** — measure and publish; native app should idle in tens of MB, not hundreds. _(S)_
+
+---
+
+## Suggested order of attack
+
+1. **P0 data safety** (frontmatter, autosave, watcher, trash, error surfacing) — trust first.
+2. **Vault index + stable note IDs + split app.rs** — architecture that everything else stands on.
+3. **Wikilinks + link updating + command palette/registry** — the Obsidian feel.
+4. **Graph, tags, properties, daily notes, templates** — the visible parity wins (ribbon buttons already promise them).
+5. **Canvas, Bases, splits/workspaces, math** — the big-ticket parity items.
+6. **Settings completeness, search operators, find/replace, spellcheck, vim** — daily-driver polish.
+7. **CI, packaging, docs, plugin design** — make it shippable and extensible.
+8. **Differentiators** throughout: git, mermaid, performance, local AI.
