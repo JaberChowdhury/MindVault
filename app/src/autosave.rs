@@ -212,28 +212,35 @@ impl Autosave {
     /// notes vector: its own pending save is dropped and every later note
     /// shifts down by one, mirroring the app's dirty-set fixup.
     pub fn shift_after_removal(&mut self, removed: usize) {
+        self.remap(&|note| {
+            if note == removed {
+                None
+            } else if note > removed {
+                Some(note - 1)
+            } else {
+                Some(note)
+            }
+        });
+    }
+
+    /// Remap every pending/failure index through `map` (`None` drops
+    /// the entry), for bulk removals (folder delete) where survivors
+    /// renumber by more than a shift. Generation is deliberately not
+    /// bumped: deadlines are unchanged, so the already-armed timer is
+    /// still the right wakeup and will drain the remapped indices.
+    pub fn remap(&mut self, map: &dyn Fn(usize) -> Option<usize>) {
         let old_failures = std::mem::take(&mut self.failures);
         for (note, failure) in old_failures {
-            if note == removed {
-                continue;
+            if let Some(note) = map(note) {
+                self.failures.insert(note, failure);
             }
-            let note = if note > removed { note - 1 } else { note };
-            self.failures.insert(note, failure);
-        }
-        if self.pending.is_empty() {
-            return;
         }
         let old = std::mem::take(&mut self.pending);
         for (note, deadline) in old {
-            if note == removed {
-                continue;
+            if let Some(note) = map(note) {
+                self.pending.insert(note, deadline);
             }
-            let note = if note > removed { note - 1 } else { note };
-            self.pending.insert(note, deadline);
         }
-        // Generation is deliberately not bumped: deadlines are unchanged,
-        // so the already-armed timer is still the right wakeup and will
-        // drain the remapped indices.
     }
 }
 

@@ -34,6 +34,7 @@ use ui::widgets::{
 };
 
 use crate::autosave::{Autosave, Wakeup};
+use crate::note_id::NoteId;
 use crate::{frontmatter, shell};
 
 actions!(
@@ -109,6 +110,9 @@ fn plugin_icon(name: &str) -> &'static [u8] {
 /// One markdown file. `folder` indexes [`NotesApp::folders`]; `None` is a note
 /// at the vault root.
 pub(crate) struct Note {
+    /// Stable session identity (see `crate::note_id`): tabs, history
+    /// and bookmarks name notes by this, never by Vec index.
+    pub(crate) id: NoteId,
     pub(crate) title: String,
     /// The markdown body only. YAML frontmatter lives in `frontmatter`,
     /// so the editor never sees it and editing can never rewrite it.
@@ -212,7 +216,7 @@ struct SplitPane {
     axis: crate::layout::SplitAxis,
     ratio: f32,
     focused_second: bool,
-    other: Strip<usize>,
+    other: Strip<NoteId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -428,14 +432,14 @@ pub struct NotesApp {
     attachments_folder: Option<String>,
     expanded: HashSet<usize>,
     pub(crate) open: HashMap<usize, OpenNote>,
-    tabs: Strip<usize>,
+    tabs: Strip<NoteId>,
     /// The unfocused second pane, when split (see [`SplitPane`]).
     split: Option<SplitPane>,
     /// Second editor for a note active in both panes at once: same
     /// document, own editor/scroll, so the two panes do not fight
     /// over one editor entity. `(note, open)`, created lazily by
     /// `ensure_split_editor`.
-    split_editor: Option<(usize, OpenNote)>,
+    split_editor: Option<(NoteId, OpenNote)>,
     /// Two-step discard guard for closing a pane with dirty notes
     /// that exist only in that pane (mirrors the tab close guard).
     pane_close_guard_armed: bool,
@@ -461,7 +465,7 @@ pub struct NotesApp {
     /// Tab whose close was blocked once by the unsaved-changes guard.
     /// Closing it again discards the unsaved changes (there is no modal
     /// Save/Discard/Cancel dialog to ask with). Any edit disarms it.
-    close_guard_armed: Option<usize>,
+    close_guard_armed: Option<NoteId>,
     /// Same two-step discard, for closing the whole window.
     window_close_guard_armed: bool,
     /// Set when the user confirmed discarding via a second window close,
@@ -470,10 +474,17 @@ pub struct NotesApp {
     /// `on_window_should_close` is registered once, on first render
     /// (`new` has no window).
     window_close_hook_installed: bool,
-    bookmarked: HashSet<usize>,
+    bookmarked: HashSet<NoteId>,
     /// The notes visited, and where in them back/forward stands.
-    history: Vec<usize>,
+    history: Vec<NoteId>,
     history_at: usize,
+    /// Cache for resolving a [`NoteId`] to its current index in
+    /// `notes`. Entries are validated against the note at the cached
+    /// index before use, so structural changes (delete, vault load)
+    /// can never make it lie — a stale entry falls back to a scan
+    /// and is corrected. Interior mutability because resolution
+    /// happens from `&self` render paths.
+    note_id_index: std::cell::RefCell<HashMap<NoteId, usize>>,
     pub(crate) left_open: bool,
     right_open: bool,
     pub(crate) left_view: LeftView,
@@ -491,9 +502,9 @@ pub struct NotesApp {
     search_cursor: usize,
     sort_alpha: bool,
     drag: DragState,
-    reorder: Reorder<usize>,
+    reorder: Reorder<NoteId>,
     /// Tab-drag reorder state for the second visual pane's strip.
-    reorder_other: Reorder<usize>,
+    reorder_other: Reorder<NoteId>,
     /// Where this view's hover fades are painted: the library's one handle for
     /// asking for another frame.
     painter: Painter,
@@ -502,7 +513,7 @@ pub struct NotesApp {
     tree_cursor: usize,
     /// The tab to focus on the next frame. Focus needs a window, and `new`
     /// has none.
-    pending_focus: Option<usize>,
+    pending_focus: Option<NoteId>,
     /// Focus the search field once the frame that shows it has been laid out.
     focus_search_next: bool,
     window_title: String,
@@ -1027,6 +1038,7 @@ impl NotesApp {
             bookmarked: HashSet::new(),
             history: Vec::new(),
             history_at: 0,
+            note_id_index: std::cell::RefCell::new(HashMap::new()),
             left_open: true,
             right_open: true,
             left_view: LeftView::Files,
@@ -1375,6 +1387,7 @@ impl NotesApp {
                         i + 1
                     );
                     this.notes.push(Note {
+                        id: NoteId::next(),
                         source: format!("# {title}\n\nTab-overflow stress seed.\n"),
                         title,
                         frontmatter: None,
@@ -1385,11 +1398,15 @@ impl NotesApp {
                         this.dirty.insert(first + i);
                     }
                 }
-                this.tabs = Strip::from_iter(first..first + count);
+                this.tabs = Strip::from_iter(
+                    (first..first + count).filter_map(|i| this.note_id(i)),
+                );
                 let active = first + active_at.unwrap_or(count - 1).min(count - 1);
-                this.tabs.activate(&active);
+                this.pending_focus = this.note_id(active);
+                if let Some(id) = this.pending_focus {
+                    this.tabs.activate(&id);
+                }
                 this.ensure_open(active, cx);
-                this.pending_focus = Some(active);
             }
         }
         // Headless screenshot hook: SHOT_SPLIT=right|down splits the
@@ -1695,9 +1712,11 @@ impl NotesApp {
 
     #[doc(hidden)]
     pub fn leak_check_close_all(&mut self, cx: &mut Context<Self>) {
-        let tabs: Vec<usize> = self.tabs.tabs().to_vec();
-        for note in tabs {
-            self.close(note, cx);
+        let tabs: Vec<NoteId> = self.tabs.tabs().to_vec();
+        for id in tabs {
+            if let Some(note) = self.note_index(id) {
+                self.close(note, cx);
+            }
         }
     }
 
@@ -1749,12 +1768,14 @@ impl NotesApp {
                 .tabs
                 .tabs()
                 .iter()
-                .find(|&&note| Some(note) != self.active_note())
+                .find(|&&id| Some(id) != self.active_note_id())
             else {
                 break;
             };
             let before = self.tabs.tabs().len();
-            self.close(oldest, cx);
+            if let Some(note) = self.note_index(oldest) {
+                self.close(note, cx);
+            }
             if self.tabs.tabs().len() >= before {
                 break; // close was guarded; do not spin
             }
@@ -2033,7 +2054,7 @@ impl NotesApp {
                 self.schedule_recovery_sync(cx);
             }
             "close-tab" => {
-                if let Some(note) = self.tabs.active().copied() {
+                if let Some(note) = self.active_note() {
                     self.close(note, cx);
                 }
             }
@@ -2237,11 +2258,11 @@ impl NotesApp {
             return;
         }
         if self.tabs.cycle(step) {
-            if let Some(note) = self.tabs.active().copied() {
+            if let Some(id) = self.tabs.active().copied() {
                 self.graph = None;
                 self.kanban_sync(cx);
                 self.base_pane = None;
-                self.pending_focus = Some(note);
+                self.pending_focus = Some(id);
                 self.persist_state(cx);
             }
             cx.notify();
@@ -2274,25 +2295,30 @@ impl NotesApp {
 
     /// Every note with a tab in either pane, focused pane first.
     fn all_tab_notes(&self) -> Vec<usize> {
-        let mut notes: Vec<usize> = self.tabs.tabs().to_vec();
+        let mut ids: Vec<NoteId> = self.tabs.tabs().to_vec();
         if let Some(split) = &self.split {
-            for note in split.other.tabs() {
-                if !notes.contains(note) {
-                    notes.push(*note);
+            for id in split.other.tabs() {
+                if !ids.contains(id) {
+                    ids.push(*id);
                 }
             }
         }
-        notes
+        ids.iter()
+            .filter_map(|id| self.note_index(*id))
+            .collect()
     }
 
     fn note_in_other_pane(&self, note: usize) -> bool {
+        let Some(id) = self.note_id(note) else {
+            return false;
+        };
         self.split
             .as_ref()
-            .is_some_and(|split| split.other.contains(&note))
+            .is_some_and(|split| split.other.contains(&id))
     }
 
     /// The two strips in visual order: (first/left-or-top, second).
-    fn visual_strips(&self) -> (Strip<usize>, Option<Strip<usize>>) {
+    fn visual_strips(&self) -> (Strip<NoteId>, Option<Strip<NoteId>>) {
         match &self.split {
             None => (self.tabs.clone(), None),
             Some(split) if split.focused_second => (split.other.clone(), Some(self.tabs.clone())),
@@ -2315,9 +2341,11 @@ impl NotesApp {
             return;
         }
         let mut new_pane = Strip::new();
-        if let Some(active) = self.tabs.active().copied() {
+        if let Some(active) = self.active_note() {
             self.ensure_open(active, cx);
-            new_pane.open(active);
+        }
+        if let Some(id) = self.active_note_id() {
+            new_pane.open(id);
         }
         let other = std::mem::replace(&mut self.tabs, new_pane);
         self.split = Some(SplitPane {
@@ -2380,7 +2408,8 @@ impl NotesApp {
             .tabs()
             .iter()
             .copied()
-            .filter(|note| !split.other.contains(note))
+            .filter(|id| !split.other.contains(id))
+            .filter_map(|id| self.note_index(id))
             .collect();
         let dirty: Vec<usize> = exclusive
             .iter()
@@ -2450,16 +2479,19 @@ impl NotesApp {
         };
         let focused = self.tabs.active().copied();
         let unfocused = split.other.active().copied();
-        let (Some(note), true) = (focused, focused.is_some() && focused == unfocused) else {
+        let (Some(id), true) = (focused, focused.is_some() && focused == unfocused) else {
             return;
         };
         if self
             .split_editor
             .as_ref()
-            .is_some_and(|(cached, _)| *cached == note)
+            .is_some_and(|(cached, _)| *cached == id)
         {
             return;
         }
+        let Some(note) = self.note_index(id) else {
+            return;
+        };
         self.ensure_open(note, cx);
         let Some(document) = self.open.get(&note).map(|open| open.document.clone()) else {
             return;
@@ -2479,7 +2511,7 @@ impl NotesApp {
         });
         self.register_editor_target(note, editor.entity_id(), cx);
         self.split_editor = Some((
-            note,
+            id,
             OpenNote {
                 document,
                 editor,
@@ -2510,16 +2542,18 @@ impl NotesApp {
 
     /// Snapshot the live layout in persisted (vault-relative) form.
     fn capture_layout(&self, relativize: &dyn Fn(&Path) -> String) -> crate::layout::Layout {
-        let pane = |strip: &Strip<usize>| crate::layout::PaneLayout {
+        let pane = |strip: &Strip<NoteId>| crate::layout::PaneLayout {
             tabs: strip
                 .tabs()
                 .iter()
-                .filter_map(|note| self.notes.get(*note))
+                .filter_map(|id| self.note_index(*id))
+                .filter_map(|note| self.notes.get(note))
                 .filter_map(|note| note.path.as_deref().map(relativize))
                 .collect(),
             active: strip
                 .active()
-                .and_then(|note| self.notes.get(*note))
+                .and_then(|id| self.note_index(*id))
+                .and_then(|note| self.notes.get(note))
                 .and_then(|note| note.path.as_deref().map(relativize)),
         };
         let (first, second) = self.visual_strips();
@@ -2565,15 +2599,18 @@ impl NotesApp {
                     let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
                     if let Some(note) = this.note_index_for_path(&resolved) {
                         this.ensure_open(note, cx);
-                        strip.open(note);
+                        if let Some(id) = this.note_id(note) {
+                            strip.open(id);
+                        }
                     }
                 }
                 if let Some(active) = pane.active.as_deref() {
                     let resolved = crate::vault_config::resolve_stored_path(&vault, active);
                     if let Some(note) = this.note_index_for_path(&resolved)
-                        && strip.contains(&note)
+                        && let Some(id) = this.note_id(note)
+                        && strip.contains(&id)
                     {
-                        strip.open(note);
+                        strip.open(id);
                     }
                 }
                 strip
@@ -2710,17 +2747,27 @@ impl NotesApp {
         }
     }
 
-    /// After note indices were remapped (delete note/folder), remap
-    /// the unfocused pane the same way and collapse a pane that
-    /// lost its last tab. `map` returns the new index, or `None`
-    /// for a removed note.
-    fn remap_other_pane(&mut self, map: &dyn Fn(usize) -> Option<usize>) {
+    /// After notes were deleted, drop their tabs from the unfocused
+    /// pane and collapse a pane that lost its last tab. Tabs name
+    /// notes by id, so survivors need no remapping — only the
+    /// deleted ids are pruned.
+    fn prune_other_pane(&mut self, removed: &HashSet<NoteId>) {
         self.split_editor = None;
         let Some(split) = &mut self.split else {
             return;
         };
-        let order: Vec<usize> = split.other.tabs().iter().filter_map(|n| map(*n)).collect();
-        let active = split.other.active().copied().and_then(map);
+        let order: Vec<NoteId> = split
+            .other
+            .tabs()
+            .iter()
+            .copied()
+            .filter(|id| !removed.contains(id))
+            .collect();
+        let active = split
+            .other
+            .active()
+            .copied()
+            .filter(|id| !removed.contains(id));
         let mut strip = Strip::from_iter(order.clone());
         if let Some(active) = active.or_else(|| order.last().copied()) {
             strip.open(active);
@@ -2740,7 +2787,7 @@ impl NotesApp {
             self.canvas_save_now(cx);
             return;
         }
-        if let Some(note) = self.tabs.active().copied() {
+        if let Some(note) = self.active_note() {
             match self.save_note(note, cx) {
                 Ok(()) => {
                     self.save_status = None;
@@ -3407,6 +3454,7 @@ impl NotesApp {
                 let (frontmatter, body) = frontmatter::split(contents);
                 let id = self.notes.len();
                 self.notes.push(Note {
+                    id: NoteId::next(),
                     title: "Untitled Board".to_string(),
                     source: body,
                     frontmatter,
@@ -3873,6 +3921,7 @@ impl NotesApp {
             let folder = self.ensure_folder_for_path(&path);
             let title = name.strip_suffix(".md").unwrap_or(&name).to_string();
             self.notes.push(Note {
+                id: NoteId::next(),
                 title,
                 source: String::new(),
                 frontmatter: None,
@@ -6327,11 +6376,14 @@ impl NotesApp {
     }
 
     fn visit(&mut self, note: usize) {
-        if self.history.get(self.history_at) == Some(&note) {
+        let Some(id) = self.note_id(note) else {
+            return;
+        };
+        if self.history.get(self.history_at) == Some(&id) {
             return;
         }
         self.history.truncate(self.history_at + 1);
-        self.history.push(note);
+        self.history.push(id);
         // Bounded: back/forward only needs recent visits, and an
         // uncapped Vec grew by one entry per note ever shown.
         const MAX_HISTORY: usize = 200;
@@ -6365,11 +6417,13 @@ impl NotesApp {
         // Navigating to a note leaves the graph pane behind it.
         self.graph = None;
         self.ensure_open(note, cx);
-        self.tabs.open(note);
+        self.pending_focus = self.note_id(note);
+        if let Some(id) = self.pending_focus {
+            self.tabs.open(id);
+        }
         self.ensure_split_editor(cx);
         self.kanban_sync(cx);
         self.visit(note);
-        self.pending_focus = Some(note);
         self.persist_state(cx);
         cx.notify();
     }
@@ -6392,10 +6446,12 @@ impl NotesApp {
         self.attachment_preview = None;
         self.graph = None;
         self.ensure_open(note, cx);
-        self.tabs.open(note);
+        self.pending_focus = self.note_id(note);
+        if let Some(id) = self.pending_focus {
+            self.tabs.open(id);
+        }
         self.ensure_split_editor(cx);
         self.kanban_sync(cx);
-        self.pending_focus = Some(note);
         self.persist_state(cx);
         cx.notify();
     }
@@ -6412,17 +6468,18 @@ impl NotesApp {
     ///   and there is no modal dialog to ask Save/Discard/Cancel with.
     /// Any edit to the note disarms the discard confirmation.
     fn close(&mut self, note: usize, cx: &mut Context<Self>) {
+        let id = self.note_id(note);
         // A tab that only lives in the unfocused pane is closed by
         // focusing that pane first, so the guard below sees it.
-        if !self.tabs.contains(&note) && self.note_in_other_pane(note) {
+        if !id.is_some_and(|id| self.tabs.contains(&id)) && self.note_in_other_pane(note) {
             self.focus_other_pane(cx);
         }
-        if self.dirty.contains(&note) && self.close_guard_armed != Some(note) {
+        if self.dirty.contains(&note) && self.close_guard_armed != id {
             if self.autosave.enabled() {
                 match self.save_note(note, cx) {
                     Ok(()) => self.refresh_git_status(cx),
                     Err(error) => {
-                        self.close_guard_armed = Some(note);
+                        self.close_guard_armed = id;
                         self.save_status = Some(format!(
                             "{error}. Close the tab again to discard the unsaved changes."
                         ));
@@ -6431,7 +6488,7 @@ impl NotesApp {
                     }
                 }
             } else {
-                self.close_guard_armed = Some(note);
+                self.close_guard_armed = id;
                 self.save_status = Some(format!(
                     "'{}' has unsaved changes (autosave is off). Save first, or close the tab again to discard them.",
                     self.note_title(note)
@@ -6452,7 +6509,9 @@ impl NotesApp {
                 }
             }
         }
-        self.tabs.close(&note);
+        if let Some(id) = id {
+            self.tabs.close(&id);
+        }
         // Still tabbed in the other pane: its buffer stays open.
         if !self.note_in_other_pane(note) {
             self.drop_open(note, cx);
@@ -6469,7 +6528,7 @@ impl NotesApp {
             self.tabs = split.other;
             self.split_editor = None;
         }
-        if self.close_guard_armed == Some(note) {
+        if self.close_guard_armed == id && id.is_some() {
             self.close_guard_armed = None;
             self.save_status = None;
         }
@@ -6494,7 +6553,7 @@ impl NotesApp {
         self.dirty.insert(note);
         // Editing after a blocked close means the discard confirmation no
         // longer refers to the content the user was warned about.
-        if self.close_guard_armed == Some(note) {
+        if self.close_guard_armed.is_some() && self.close_guard_armed == self.note_id(note) {
             self.close_guard_armed = None;
         }
         self.window_close_guard_armed = false;
@@ -6647,7 +6706,7 @@ impl NotesApp {
         // (no Context to arm the trailing timer with); callers with one
         // schedule the trailing sync, and quit/close sync immediately.
         self.sync_recovery_throttled(cx);
-        if self.close_guard_armed == Some(note) {
+        if self.close_guard_armed.is_some() && self.close_guard_armed == self.note_id(note) {
             self.close_guard_armed = None;
         }
         Ok(())
@@ -6900,6 +6959,7 @@ impl NotesApp {
                         // than dropping the only copy of the text.
                         let folder = self.ensure_folder_for_path(&path);
                         self.notes.push(Note {
+                            id: NoteId::next(),
                             title: entry.title.clone(),
                             source: String::new(),
                             frontmatter: None,
@@ -6931,6 +6991,7 @@ impl NotesApp {
                     entry.title.clone()
                 };
                 self.notes.push(Note {
+                    id: NoteId::next(),
                     title,
                     source: String::new(),
                     frontmatter: None,
@@ -6952,12 +7013,16 @@ impl NotesApp {
             // recovered text, not what was loaded from disk.
             self.drop_open(note, cx);
             self.ensure_open(note, cx);
-            self.tabs.open(note);
+            if let Some(id) = self.note_id(note) {
+                self.tabs.open(id);
+            }
             recovered.push(note);
         }
         if let Some(first) = recovered.first().copied() {
-            self.tabs.open(first);
-            self.pending_focus = Some(first);
+            self.pending_focus = self.note_id(first);
+            if let Some(id) = self.pending_focus {
+                self.tabs.open(id);
+            }
             let mut message = format!(
                 "Recovered unsaved changes for {} note(s) from the previous session. \
                  They are marked unsaved \u{2014} save to keep them.",
@@ -7127,8 +7192,10 @@ impl NotesApp {
         self.notes[note].source = body;
         self.drop_open(note, cx);
         self.ensure_open(note, cx);
-        self.tabs.open(note);
-        self.pending_focus = Some(note);
+        self.pending_focus = self.note_id(note);
+        if let Some(id) = self.pending_focus {
+            self.tabs.open(id);
+        }
         self.snapshot_browser = None;
         self.on_note_edited(note, cx);
         self.show_notice(
@@ -7714,6 +7781,7 @@ impl NotesApp {
         };
         let id = self.notes.len();
         self.notes.push(Note {
+            id: NoteId::next(),
             title: title.clone(),
             source: format!("# {title}\n\n"),
             frontmatter: None,
@@ -8195,11 +8263,11 @@ impl NotesApp {
         self.graph_filter
             .update(cx, |field, cx| field.set_content("", cx));
         self.tree_cursor = 0;
-        if !self.notes.is_empty() {
-            self.tabs.open(0);
+        if let Some(id) = self.note_id(0) {
+            self.tabs.open(id);
             self.ensure_open(0, cx);
-            self.history.push(0);
-            self.pending_focus = Some(0);
+            self.history.push(id);
+            self.pending_focus = Some(id);
         }
         if restore {
             let global = crate::vault_config::load_global();
@@ -8211,7 +8279,7 @@ impl NotesApp {
                 crate::vault_config::global_state_file().as_deref(),
             );
             self.restore_persisted_state(&global, Some(&vault_state), cx);
-            if let Some(active) = self.tabs.active().copied() {
+            if let Some(active) = self.active_note() {
                 self.ensure_open(active, cx);
             }
         }
@@ -8469,6 +8537,7 @@ impl NotesApp {
                 }
                 self.index_path_from_disk(&change.path);
                 self.notes.push(Note {
+                    id: NoteId::next(),
                     title: change
                         .path
                         .file_stem()
@@ -8516,8 +8585,8 @@ impl NotesApp {
         self.missing.remove(&note);
         if self.drop_open(note, cx).is_some() {
             self.ensure_open(note, cx);
-            if self.tabs.active() == Some(&note) {
-                self.pending_focus = Some(note);
+            if self.active_note() == Some(note) {
+                self.pending_focus = self.note_id(note);
             }
         }
         // Discarding the dirty buffer (conflict reload) must also drop
@@ -8709,21 +8778,19 @@ impl NotesApp {
         let bookmarked = self
             .notes
             .iter()
-            .enumerate()
-            .filter(|(i, _)| self.bookmarked.contains(i))
-            .filter_map(|(_, n)| n.path.as_deref().map(&relativize))
+            .filter(|n| self.bookmarked.contains(&n.id))
+            .filter_map(|n| n.path.as_deref().map(&relativize))
             .collect();
         let active_note = self
-            .tabs
-            .active()
-            .copied()
+            .active_note()
             .and_then(|i| self.notes.get(i))
             .and_then(|n| n.path.as_deref().map(&relativize));
         let open_tabs = self
             .tabs
             .tabs()
             .iter()
-            .filter_map(|i| self.notes.get(*i))
+            .filter_map(|id| self.note_index(*id))
+            .filter_map(|i| self.notes.get(i))
             .filter_map(|n| n.path.as_deref().map(&relativize))
             .collect::<Vec<_>>();
         let pdf = crate::vault_config::PersistedPdfState {
@@ -8828,11 +8895,11 @@ impl NotesApp {
             menu::Item::action("Close all"),
             menu::Item::Separator,
         ];
-        for &note in self.tabs.tabs() {
-            let active = self.tabs.active() == Some(&note);
+        for &id in self.tabs.tabs() {
+            let active = self.tabs.active() == Some(&id);
             let title = self
-                .notes
-                .get(note)
+                .note_index(id)
+                .and_then(|note| self.notes.get(note))
                 .map(|n| n.title.clone())
                 .unwrap_or_else(|| "Untitled".to_string());
             items.push(menu::Item::action(title).checked(active));
@@ -8860,7 +8927,13 @@ impl NotesApp {
             }
             i if i >= 7 => {
                 let tab_index = i - 7;
-                if let Some(&note) = self.tabs.tabs().get(tab_index) {
+                if let Some(note) = self
+                    .tabs
+                    .tabs()
+                    .get(tab_index)
+                    .copied()
+                    .and_then(|id| self.note_index(id))
+                {
                     self.show(note, cx);
                 }
             }
@@ -8876,9 +8949,8 @@ impl NotesApp {
             .and_then(|n| n.path.as_ref())
             .is_some();
         let bookmarked = self
-            .active_note()
-            .map(|n| self.bookmarked.contains(&n))
-            .unwrap_or(false);
+            .active_note_id()
+            .is_some_and(|id| self.bookmarked.contains(&id));
         let source_mode = self
             .active_open()
             .map(|open| open.editor.read(cx).mode() == Mode::Source)
@@ -9063,7 +9135,7 @@ impl NotesApp {
     }
 
     fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        let Some(note) = self.tabs.active().copied() else {
+        let Some(note) = self.active_note() else {
             return;
         };
         let Some(open) = self.open.get(&note) else {
@@ -9325,13 +9397,13 @@ impl NotesApp {
 
             let bookmarked: Vec<PathBuf> = state.bookmarked.iter().map(|p| resolve(p)).collect();
             self.bookmarked.clear();
-            for (i, note) in self.notes.iter().enumerate() {
+            for note in &self.notes {
                 if note
                     .path
                     .as_ref()
                     .is_some_and(|path| bookmarked.contains(path))
                 {
-                    self.bookmarked.insert(i);
+                    self.bookmarked.insert(note.id);
                 }
             }
 
@@ -9352,7 +9424,9 @@ impl NotesApp {
                         .find(|(_, n)| n.path.as_deref() == Some(resolved.as_path()))
                     {
                         self.ensure_open(i, cx);
-                        self.tabs.open(i);
+                        if let Some(id) = self.note_id(i) {
+                            self.tabs.open(id);
+                        }
                     }
                 }
             }
@@ -9363,17 +9437,18 @@ impl NotesApp {
                     .iter()
                     .enumerate()
                     .find(|(_, n)| n.path.as_deref() == Some(active.as_path()))
+                    && let Some(id) = self.note_id(i)
                 {
-                    self.tabs.open(i);
+                    self.tabs.open(id);
                     self.ensure_open(i, cx);
                     self.history.clear();
-                    self.history.push(i);
+                    self.history.push(id);
                     self.history_at = 0;
-                    self.pending_focus = Some(i);
+                    self.pending_focus = Some(id);
                 }
-            } else if let Some(active) = self.tabs.active().copied() {
+            } else if let Some(active) = self.active_note() {
                 self.ensure_open(active, cx);
-                self.pending_focus = Some(active);
+                self.pending_focus = self.active_note_id();
             }
 
             // Split panes + sidebars from the auto-saved layout,
@@ -9400,8 +9475,11 @@ impl NotesApp {
     }
 
     fn toggle_bookmark(&mut self, note: usize, cx: &mut Context<Self>) {
-        if !self.bookmarked.remove(&note) {
-            self.bookmarked.insert(note);
+        let Some(id) = self.note_id(note) else {
+            return;
+        };
+        if !self.bookmarked.remove(&id) {
+            self.bookmarked.insert(id);
         }
         self.persist_state(cx);
         cx.notify();
@@ -9857,6 +9935,7 @@ impl NotesApp {
 
         let id = self.notes.len();
         self.notes.push(Note {
+            id: NoteId::next(),
             title: new_title,
             source,
             frontmatter: note_frontmatter,
@@ -10018,7 +10097,7 @@ impl NotesApp {
                             this.drop_open(i, cx);
                             this.dirty.remove(&i);
                             this.ensure_open(i, cx);
-                            this.pending_focus = Some(i);
+                            this.pending_focus = this.note_id(i);
                         }
                     } else {
                         // Add merged target as note if it's markdown.
@@ -10031,6 +10110,7 @@ impl NotesApp {
                         let id = this.notes.len();
                         let (merged_frontmatter, merged_body) = frontmatter::split(&merged);
                         this.notes.push(Note {
+                            id: NoteId::next(),
                             title: name,
                             source: merged_body,
                             frontmatter: merged_frontmatter,
@@ -10283,30 +10363,41 @@ impl NotesApp {
         if let Some(path) = path.as_ref() {
             self.index_remove_path(path);
         }
-        // Remove from tabs/open/history/bookmarks/dirty.
-        self.tabs.close(&note);
+        // Tabs, history and bookmarks name the note by id: prune the
+        // id and every survivor is untouched. (This used to rebuild
+        // all three collections with shifted indices.)
+        let id = self.notes[note].id;
+        self.tabs.close(&id);
+        self.prune_other_pane(&HashSet::from([id]));
         self.drop_open(note, cx);
         self.dirty.remove(&note);
-        self.bookmarked.remove(&note);
-        self.history.retain(|n| *n != note);
+        self.bookmarked.remove(&id);
+        self.history.retain(|held| *held != id);
         if self.history.is_empty() {
             self.history_at = 0;
         } else {
             self.history_at = self.history_at.min(self.history.len() - 1);
         }
+        if self.close_guard_armed == Some(id) {
+            self.close_guard_armed = None;
+        }
+        if self
+            .split_editor
+            .as_ref()
+            .is_some_and(|(cached, _)| *cached == id)
+        {
+            self.split_editor = None;
+        }
+        if self.pending_focus == Some(id) {
+            self.pending_focus = self.tabs.active().copied();
+        }
 
-        // Remove note and fix indices.
+        // Remove the note. The remaining index-keyed collections
+        // (open editors, dirty/conflict/missing/lint sets, autosave
+        // deadlines) still renumber — they are the next NoteId
+        // migration step (see `crate::note_id`).
         self.notes.remove(note);
-        // Fix tabs
-        let order: Vec<usize> = self
-            .tabs
-            .tabs()
-            .iter()
-            .copied()
-            .filter(|n| *n != note)
-            .map(|n| if n > note { n - 1 } else { n })
-            .collect();
-        let active = self.tabs.active().copied().and_then(|n| {
+        let shift = |n: usize| {
             if n == note {
                 None
             } else if n > note {
@@ -10314,80 +10405,20 @@ impl NotesApp {
             } else {
                 Some(n)
             }
-        });
-        self.tabs = Strip::from_iter(order.clone());
-        if let Some(active) = active {
-            self.tabs.open(active);
-        } else if let Some(last) = order.last().copied() {
-            self.tabs.open(last);
-        }
-        self.remap_other_pane(&|n| {
-            if n == note {
-                None
-            } else if n > note {
-                Some(n - 1)
-            } else {
-                Some(n)
-            }
-        });
-
-        // Fix open map keys
-        let old_open = std::mem::take(&mut self.open);
-        for (k, v) in old_open {
-            if k == note {
-                continue;
-            }
-            let k = if k > note { k - 1 } else { k };
-            self.open.insert(k, v);
-        }
-        // Fix dirty/bookmarked/history
-        self.dirty = self
-            .dirty
-            .iter()
-            .copied()
-            .filter(|n| *n != note)
-            .map(|n| if n > note { n - 1 } else { n })
-            .collect();
-        self.bookmarked = self
-            .bookmarked
-            .iter()
-            .copied()
-            .filter(|n| *n != note)
-            .map(|n| if n > note { n - 1 } else { n })
-            .collect();
-        self.autosave.shift_after_removal(note);
-        self.close_guard_armed = match self.close_guard_armed {
-            Some(n) if n == note => None,
-            Some(n) if n > note => Some(n - 1),
-            other => other,
         };
-        self.conflicts = self
-            .conflicts
-            .iter()
-            .copied()
-            .filter(|n| *n != note)
-            .map(|n| if n > note { n - 1 } else { n })
+        self.open = std::mem::take(&mut self.open)
+            .into_iter()
+            .filter_map(|(k, v)| shift(k).map(|k| (k, v)))
             .collect();
-        self.missing = self
-            .missing
-            .iter()
-            .copied()
-            .filter(|n| *n != note)
-            .map(|n| if n > note { n - 1 } else { n })
-            .collect();
-        for n in &mut self.history {
-            if *n > note {
-                *n -= 1;
-            }
+        for set in [
+            &mut self.dirty,
+            &mut self.conflicts,
+            &mut self.missing,
+            &mut self.lint_suppressed,
+        ] {
+            *set = set.iter().copied().filter_map(shift).collect();
         }
-        // pending focus / cursor
-        if let Some(p) = self.pending_focus {
-            if p == note {
-                self.pending_focus = self.tabs.active().copied();
-            } else if p > note {
-                self.pending_focus = Some(p - 1);
-            }
-        }
+        self.autosave.shift_after_removal(note);
         if self.tree_cursor >= self.notes.len() && !self.notes.is_empty() {
             self.tree_cursor = self.notes.len() - 1;
         }
@@ -10526,6 +10557,14 @@ impl NotesApp {
             .map(|(new, old)| (old, new))
             .collect();
 
+        // Ids of the removed notes, captured before the vec is
+        // rebuilt: tab/history/bookmark pruning is by id, so
+        // survivors need no remapping at all.
+        let removed_ids: HashSet<NoteId> = removed_notes
+            .iter()
+            .filter_map(|old| self.notes.get(*old))
+            .map(|note| note.id)
+            .collect();
         let mut notes = Vec::new();
         for (old, mut note) in std::mem::take(&mut self.notes).into_iter().enumerate() {
             if removed_notes.contains(&old) {
@@ -10560,42 +10599,42 @@ impl NotesApp {
             }
         }
 
-        let order: Vec<usize> = self
-            .tabs
-            .tabs()
-            .iter()
-            .filter_map(|note| note_map.get(note).copied())
-            .collect();
-        let active = self
-            .tabs
-            .active()
-            .copied()
-            .and_then(|note| note_map.get(&note).copied());
-        self.tabs = Strip::from_iter(order.clone());
-        if let Some(active) = active.or_else(|| order.last().copied()) {
-            self.tabs.open(active);
+        // Prune deleted ids from both panes; survivors keep their
+        // tabs exactly as they were.
+        for id in &removed_ids {
+            self.tabs.close(id);
         }
-        self.remap_other_pane(&|n| note_map.get(&n).copied());
+        self.prune_other_pane(&removed_ids);
 
+        // Index-keyed collections still renumber (next NoteId
+        // migration step; see `crate::note_id`). Conflicts, missing,
+        // lint suppression, autosave and the close guard were not
+        // remapped here before — a folder delete left them pointing
+        // at whichever notes inherited the indices.
         self.open = std::mem::take(&mut self.open)
             .into_iter()
             .filter_map(|(note, open)| note_map.get(&note).map(|&new| (new, open)))
             .collect();
-        self.dirty = self
-            .dirty
-            .iter()
-            .filter_map(|note| note_map.get(note).copied())
-            .collect();
-        self.bookmarked = self
-            .bookmarked
-            .iter()
-            .filter_map(|note| note_map.get(note).copied())
-            .collect();
-        self.history = self
-            .history
-            .iter()
-            .filter_map(|note| note_map.get(note).copied())
-            .collect();
+        for set in [
+            &mut self.dirty,
+            &mut self.conflicts,
+            &mut self.missing,
+            &mut self.lint_suppressed,
+        ] {
+            *set = set
+                .iter()
+                .filter_map(|note| note_map.get(note).copied())
+                .collect();
+        }
+        self.autosave.remap(&|note| note_map.get(&note).copied());
+        if self
+            .close_guard_armed
+            .is_some_and(|id| removed_ids.contains(&id))
+        {
+            self.close_guard_armed = None;
+        }
+        self.bookmarked.retain(|id| !removed_ids.contains(id));
+        self.history.retain(|id| !removed_ids.contains(id));
         self.history_at = if self.history.is_empty() {
             0
         } else {
@@ -10606,10 +10645,12 @@ impl NotesApp {
             .iter()
             .filter_map(|folder| folder_map.get(folder).copied())
             .collect();
-        self.pending_focus = self
+        if self
             .pending_focus
-            .and_then(|note| note_map.get(&note).copied())
-            .or_else(|| self.tabs.active().copied());
+            .is_some_and(|id| removed_ids.contains(&id))
+        {
+            self.pending_focus = self.tabs.active().copied();
+        }
         let history_note = self
             .version_history
             .as_ref()
@@ -11646,8 +11687,10 @@ impl NotesApp {
         self.notes[note].source = body;
         self.drop_open(note, cx);
         self.ensure_open(note, cx);
-        self.tabs.open(note);
-        self.pending_focus = Some(note);
+        self.pending_focus = self.note_id(note);
+        if let Some(id) = self.pending_focus {
+            self.tabs.open(id);
+        }
         self.version_history = None;
         self.history_tab_active = false;
         self.on_note_edited(note, cx);
@@ -11900,7 +11943,7 @@ impl NotesApp {
     }
 
     fn jump_to(&mut self, block: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(note) = self.tabs.active().copied() else {
+        let Some(note) = self.active_note() else {
             return;
         };
         let Some(open) = self.open.get(&note) else {
@@ -12097,7 +12140,7 @@ impl NotesApp {
         }
         if note.is_empty() {
             // `[[#heading]]` names this note.
-            if let Some(active) = self.tabs.active().copied() {
+            if let Some(active) = self.active_note() {
                 self.jump_to_fragment(active, target, window, cx);
             }
             return;
@@ -12117,11 +12160,7 @@ impl NotesApp {
     /// else in its own app, and a name no vault file answers to is a
     /// notice, not silence.
     fn open_wikilink_attachment(&mut self, note: &str, cx: &mut Context<Self>) {
-        let base = self
-            .tabs
-            .active()
-            .copied()
-            .and_then(|active| self.note_dir(active));
+        let base = self.active_note().and_then(|active| self.note_dir(active));
         match crate::embeds::find_attachment(self, note, base.as_deref()) {
             Some(path)
                 if crate::attachments::classify(&path) == crate::attachments::Kind::Image =>
@@ -12151,6 +12190,7 @@ impl NotesApp {
             // No vault: the note lives in memory, like `add_note`'s.
             let id = self.notes.len();
             self.notes.push(Note {
+                id: NoteId::next(),
                 title: title.clone(),
                 source: format!("# {title}\n\n"),
                 frontmatter: None,
@@ -12189,6 +12229,7 @@ impl NotesApp {
         let id = self.notes.len();
         self.index_path_from_disk(&path);
         self.notes.push(Note {
+            id: NoteId::next(),
             title,
             // An existing file the scan missed is read lazily by `ensure_open`.
             source: if exists {
@@ -12387,7 +12428,7 @@ impl NotesApp {
     /// `tp.file.cursor()` decides where the caret lands.
     pub(crate) fn insert_template(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.template_picker_open = false;
-        let Some(note) = self.tabs.active().copied() else {
+        let Some(note) = self.active_note() else {
             self.show_notice("Open a note before inserting a template", cx);
             return;
         };
@@ -12846,7 +12887,7 @@ impl NotesApp {
                 self.reload_open_document(note, &new_source, cx);
                 self.place_caret(note, &new_source, caret, cx);
                 self.on_note_edited(note, cx);
-                self.pending_focus = Some(note);
+                self.pending_focus = self.note_id(note);
                 self.show_notice(format!("Inserted template {name}"), cx);
             }
             TemplateAction::Create { path, title } => match path {
@@ -12860,6 +12901,7 @@ impl NotesApp {
                         .and_then(|offset| body_cursor_offset(&expanded.text, &body, offset));
                     let id = self.notes.len();
                     self.notes.push(Note {
+                        id: NoteId::next(),
                         title,
                         source: body.clone(),
                         frontmatter,
@@ -13117,6 +13159,7 @@ impl NotesApp {
         let id = self.notes.len();
         self.index_path_from_disk(path);
         self.notes.push(Note {
+            id: NoteId::next(),
             title: title.to_string(),
             source: body.clone(),
             frontmatter,
@@ -13127,7 +13170,7 @@ impl NotesApp {
         self.show(id, cx);
         if let Some(caret) = caret {
             self.place_caret(id, &body, caret, cx);
-            self.pending_focus = Some(id);
+            self.pending_focus = self.note_id(id);
         }
     }
 
@@ -13192,7 +13235,7 @@ impl NotesApp {
     }
 
     fn current_period(&self) -> Option<(crate::periodic::Period, chrono::NaiveDate)> {
-        if let Some(note) = self.tabs.active().copied()
+        if let Some(note) = self.active_note()
             && let Some(found) = crate::periodic::detect_period(&self.note_title(note))
         {
             return Some(found);
@@ -13650,6 +13693,7 @@ impl NotesApp {
         let folder = self.ensure_folder_for_path(path);
         let id = self.notes.len();
         self.notes.push(Note {
+            id: NoteId::next(),
             title: title.to_string(),
             source: body,
             frontmatter: frontmatter_block,
@@ -13988,7 +14032,7 @@ impl NotesApp {
     }
 
     fn toggle_source(&mut self, cx: &mut Context<Self>) {
-        let Some(note) = self.tabs.active().copied() else {
+        let Some(note) = self.active_note() else {
             return;
         };
         let Some(open) = self.open.get(&note) else {
@@ -14023,7 +14067,7 @@ impl NotesApp {
     }
 
     fn close_note(&mut self, _: &CloseNote, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(note) = self.tabs.active().copied() {
+        if let Some(note) = self.active_note() {
             self.close(note, cx);
         }
     }
@@ -14098,27 +14142,64 @@ impl NotesApp {
     // ---- back and forward ------------------------------------------------
 
     fn back(&mut self, cx: &mut Context<Self>) {
-        if self.history_at == 0 {
-            return;
+        while self.history_at > 0 {
+            self.history_at -= 1;
+            if let Some(note) = self
+                .history
+                .get(self.history_at)
+                .copied()
+                .and_then(|id| self.note_index(id))
+            {
+                self.activate(note, cx);
+                return;
+            }
         }
-        self.history_at -= 1;
-        let note = self.history[self.history_at];
-        self.activate(note, cx);
     }
 
     fn forward(&mut self, cx: &mut Context<Self>) {
-        if self.history_at + 1 >= self.history.len() {
-            return;
+        while self.history_at + 1 < self.history.len() {
+            self.history_at += 1;
+            if let Some(note) = self
+                .history
+                .get(self.history_at)
+                .copied()
+                .and_then(|id| self.note_index(id))
+            {
+                self.activate(note, cx);
+                return;
+            }
         }
-        self.history_at += 1;
-        let note = self.history[self.history_at];
-        self.activate(note, cx);
     }
 
     // ---- queries ---------------------------------------------------------
 
-    pub(crate) fn active_note(&self) -> Option<usize> {
+    /// The stable id of the note at `index`, if there is one.
+    pub(crate) fn note_id(&self, index: usize) -> Option<NoteId> {
+        self.notes.get(index).map(|note| note.id)
+    }
+
+    /// Resolve a stable id to the note's current index. `None` when
+    /// the note is gone (deleted, or from a previous vault) — callers
+    /// prune such ids rather than landing on a different note, which
+    /// is what a stale Vec index used to do.
+    pub(crate) fn note_index(&self, id: NoteId) -> Option<usize> {
+        if let Some(&index) = self.note_id_index.borrow().get(&id)
+            && self.notes.get(index).is_some_and(|note| note.id == id)
+        {
+            return Some(index);
+        }
+        let index = self.notes.iter().position(|note| note.id == id)?;
+        self.note_id_index.borrow_mut().insert(id, index);
+        Some(index)
+    }
+
+    /// The active tab's note id, unresolved.
+    pub(crate) fn active_note_id(&self) -> Option<NoteId> {
         self.tabs.active().copied()
+    }
+
+    pub(crate) fn active_note(&self) -> Option<usize> {
+        self.active_note_id().and_then(|id| self.note_index(id))
     }
 
     pub(crate) fn active_note_export_info(
@@ -14945,16 +15026,21 @@ impl NotesApp {
         &self,
         theme: &Theme,
         cx: &mut Context<Self>,
-        strip: &Strip<usize>,
+        strip: &Strip<NoteId>,
         focused_pane: bool,
         visual_second: bool,
     ) -> AnyElement {
         let pane = usize::from(visual_second);
         let mut items = Vec::new();
-        for note in strip.tabs() {
-            let note = *note;
-            let key = SharedString::from(format!("note-{pane}-{note}"));
-            let state = match (focused_pane, strip.active() == Some(&note)) {
+        for id in strip.tabs() {
+            let id = *id;
+            // A tab whose note is gone paints nothing; delete prunes
+            // ids, so this is only a guard against stale state.
+            let Some(note) = self.note_index(id) else {
+                continue;
+            };
+            let key = SharedString::from(format!("note-{pane}-{id}"));
+            let state = match (focused_pane, strip.active() == Some(&id)) {
                 (true, true) => tabs::State::Focused,
                 (false, true) => tabs::State::Front,
                 _ => tabs::State::Resting,
@@ -14991,7 +15077,7 @@ impl NotesApp {
                     this.focus_pane(visual_second, cx);
                     this.show(note, cx);
                 }));
-            items.push((note, tab));
+            items.push((id, tab));
         }
 
         // Reorder state is per visual pane; the strip it mutates is
@@ -15675,7 +15761,9 @@ impl NotesApp {
                                     TreeKind::Folder(_) | TreeKind::Attachment(_) => false,
                                 };
                                 let bookmarked = match entry.kind {
-                                    TreeKind::Note(note) => this.bookmarked.contains(&note),
+                                    TreeKind::Note(note) => this
+                                        .note_id(note)
+                                        .is_some_and(|id| this.bookmarked.contains(&id)),
                                     TreeKind::Folder(_) | TreeKind::Attachment(_) => false,
                                 };
                                 let id = match entry.kind {
@@ -16077,7 +16165,7 @@ impl NotesApp {
             .bookmarked
             .iter()
             .copied()
-            .filter(|n| *n < self.notes.len())
+            .filter_map(|id| self.note_index(id))
             .collect();
         notes.sort_by(|a, b| {
             self.notes[*a]
@@ -16112,7 +16200,7 @@ impl NotesApp {
                         stack::column()
                             .gap(px(1.0))
                             .children(notes.into_iter().map(|note| {
-                                let active = self.tabs.active() == Some(&note);
+                                let active = self.active_note() == Some(note);
                                 shell::item(theme, ("bookmark", note))
                                     .h(px(shell::TREE_ROW))
                                     .gap(px(8.0))
@@ -16494,7 +16582,7 @@ impl NotesApp {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-        strip: &Strip<usize>,
+        strip: &Strip<NoteId>,
         visual_second: bool,
     ) -> AnyElement {
         let focused = self
@@ -16525,7 +16613,7 @@ impl NotesApp {
                 .tooltip(|window, cx| Tooltip::text("Close pane", window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.close_pane_at(visual_second, cx))),
             );
-        let note = strip.active().copied();
+        let note = strip.active().copied().and_then(|id| self.note_index(id));
         let banner = if focused {
             note.and_then(|note| self.conflict_banner(theme, note, cx))
         } else {
@@ -16572,7 +16660,7 @@ impl NotesApp {
         };
         let open = if alt_editor
             && let Some((cached, open)) = &self.split_editor
-            && *cached == note
+            && self.note_id(note) == Some(*cached)
         {
             Some(open)
         } else {
@@ -17713,7 +17801,7 @@ impl NotesApp {
                 stack::column()
                     .gap(px(1.0))
                     .children(notes.into_iter().take(500).map(|note| {
-                        let active = self.tabs.active() == Some(&note);
+                        let active = self.active_note() == Some(note);
                         shell::item(theme, ("tag-note", note))
                             .h(px(shell::TREE_ROW))
                             .gap(px(8.0))
@@ -18633,7 +18721,10 @@ impl Render for NotesApp {
                     .unwrap_or(true)
             });
         }
-        if let Some(note) = self.pending_focus.take()
+        if let Some(note) = self
+            .pending_focus
+            .take()
+            .and_then(|id| self.note_index(id))
             && let Some(open) = self.open.get(&note)
         {
             let handle = open.editor.read(cx).focus_handle(cx);
@@ -19083,6 +19174,7 @@ fn read_note(path: &Path, folder: Option<usize>) -> Option<Note> {
         .unwrap_or("Untitled")
         .to_string();
     Some(Note {
+        id: NoteId::next(),
         title,
         source: String::new(),
         frontmatter: None,
