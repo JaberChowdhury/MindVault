@@ -59,6 +59,15 @@ pub(super) struct ParseState {
     pub(super) starts: Vec<usize>,
     /// Every block pushed, absorbed ones included.
     pushed: usize,
+    /// The next text event is the first chunk of a piped wikilink's
+    /// alias. pulldown-cmark processes backslash escapes inside an
+    /// alias (`[[a|b\]c]]` displays `b]c`) but not at its very start
+    /// (`[[a|\]c]]` displays `\]c`), so the serializer's escaping of a
+    /// leading `]`/`*`/`\` in the display text would grow a backslash
+    /// on every save. Normalise the leading escape away here, where
+    /// the alias boundary is still known; see the round-trip fuzz
+    /// harness (`tests/roundtrip_fuzz.rs`).
+    wikilink_alias_start: bool,
 }
 
 impl ParseState {
@@ -227,6 +236,12 @@ impl ParseState {
         if !matches!(event, Event::End(_)) {
             self.span.get_or_insert(range.start);
         }
+        // Only the alias's first text chunk gets the leading-escape
+        // normalisation; anything else first (a code span, emphasis)
+        // means pulldown already handled escapes the ordinary way.
+        if !matches!(event, Event::Text(_)) {
+            self.wikilink_alias_start = false;
+        }
         self.at = range;
         match event {
             Event::Start(tag) => self.start(tag),
@@ -234,7 +249,14 @@ impl ParseState {
 
             Event::Text(t) => match &mut self.code {
                 Some((_, _, code)) => code.push_str(&t),
-                None => self.builder.text.push_str(&t),
+                None => {
+                    let text = if std::mem::take(&mut self.wikilink_alias_start) {
+                        strip_leading_escape(&t)
+                    } else {
+                        &t
+                    };
+                    self.builder.text.push_str(text);
+                }
             },
             Event::Code(t) => self.builder.wrap(Mark::Code, &t),
             // Raw HTML is content, not structure: this model has no HTML node,
@@ -348,6 +370,7 @@ impl ParseState {
                 let url = dest_url.into_string();
                 if let LinkType::WikiLink { has_pothole } = link_type {
                     let destination = self.wikilink_destination(url, has_pothole);
+                    self.wikilink_alias_start = has_pothole;
                     self.builder.open(Mark::Wikilink(Wikilink {
                         destination,
                         piped: has_pothole,
@@ -375,6 +398,7 @@ impl ParseState {
                     // note's name. Keeping it a wikilink preserves the
                     // spelling; painting the transclusion is the app's work.
                     let destination = self.wikilink_destination(url, has_pothole);
+                    self.wikilink_alias_start = has_pothole;
                     self.builder.open(Mark::Wikilink(Wikilink {
                         destination,
                         piped: has_pothole,
@@ -487,5 +511,17 @@ pub(super) fn align_of(alignment: &Alignment) -> Align {
         Alignment::Center => Align::Center,
         Alignment::Right => Align::Right,
         Alignment::Left | Alignment::None => Align::Left,
+    }
+}
+
+/// Drop one leading backslash escape (`\]`, `\*`, `\\`, …) from a
+/// wikilink alias's first text chunk — the normalisation described on
+/// [`ParseState::wikilink_alias_start`]. A backslash before a
+/// non-punctuation character is literal text and stays.
+fn strip_leading_escape(text: &str) -> &str {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some('\\'), Some(next)) if next.is_ascii_punctuation() => &text[1..],
+        _ => text,
     }
 }

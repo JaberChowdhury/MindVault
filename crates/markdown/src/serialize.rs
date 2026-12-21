@@ -369,7 +369,7 @@ fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
         BlockKind::Image { url, alt, width } => {
             out.push_str(&pad);
             out.push_str("![");
-            escape_inline(out, &alt.text, marks, Lead::Line, false);
+            escape_inline(out, &alt.text, marks, Lead::Line, false, None);
             // After the escaping, and bare: every `|` a caption holds is
             // written `\|` to keep two body lines from reconstituting into a
             // table, so an unescaped one is the delimiter and nothing else.
@@ -573,6 +573,15 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
     let mut started = vec![false; text.marks.len()];
     // The delimiter a span opened with, so it closes with the same one.
     let mut delimiters = vec!['_'; text.marks.len()];
+    // Spans spelled as literal escaped delimiters instead of a mark:
+    // a delimiter mark whose text crosses a blank line cannot be
+    // written inline (the blank line ends the paragraph, so the
+    // closing delimiter lands in another block and both come back as
+    // literal text on the next parse — one drift step per save until
+    // they are escaped). Writing them escaped at once reaches the
+    // fixed point immediately; the words survive, the formatting
+    // that markdown cannot spell there does not.
+    let mut literal = vec![false; text.marks.len()];
     let mut cursor = 0usize;
 
     let mut boundaries: Vec<usize> = text
@@ -594,18 +603,23 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
             marks,
             lead,
             open_brackets(text, &open, point),
+            text.text[point..].chars().next(),
         );
         cursor = point;
 
         while let Some(&top) = open.last() {
             if text.marks[top].range.end <= point {
-                close_mark(
-                    &mut out,
-                    &text.marks[top].mark,
-                    delimiters[top],
-                    marks,
-                    in_table,
-                );
+                if literal[top] {
+                    write_literal_delimiter(&mut out, &text.marks[top].mark, delimiters[top], marks);
+                } else {
+                    close_mark(
+                        &mut out,
+                        &text.marks[top].mark,
+                        delimiters[top],
+                        marks,
+                        in_table,
+                    );
+                }
                 open.pop();
             } else {
                 break;
@@ -685,11 +699,21 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
             }
             let italic = italic_delimiter(&out, text, &span.range);
             delimiters[ix] = italic;
-            open_mark(&mut out, &span.mark, italic, marks, in_table);
+            literal[ix] = is_delimiter_mark(&span.mark)
+                && crosses_blank_line(text, ix);
+            if literal[ix] {
+                write_literal_delimiter(&mut out, &span.mark, italic, marks);
+            } else {
+                open_mark(&mut out, &span.mark, italic, marks, in_table);
+            }
             // A mark over nothing — an image with no alt text — closes here.
             // Leaving it on the stack would stretch it to the next boundary.
             if span.range.is_empty() {
-                close_mark(&mut out, &span.mark, italic, marks, in_table);
+                if literal[ix] {
+                    write_literal_delimiter(&mut out, &span.mark, italic, marks);
+                } else {
+                    close_mark(&mut out, &span.mark, italic, marks, in_table);
+                }
             } else {
                 open.push(ix);
             }
@@ -702,15 +726,20 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
         marks,
         lead,
         open_brackets(text, &open, cursor.min(text.text.len())),
+        None,
     );
     while let Some(ix) = open.pop() {
-        close_mark(
-            &mut out,
-            &text.marks[ix].mark,
-            delimiters[ix],
-            marks,
-            in_table,
-        );
+        if literal[ix] {
+            write_literal_delimiter(&mut out, &text.marks[ix].mark, delimiters[ix], marks);
+        } else {
+            close_mark(
+                &mut out,
+                &text.marks[ix].mark,
+                delimiters[ix],
+                marks,
+                in_table,
+            );
+        }
     }
     out
 }
@@ -892,17 +921,29 @@ fn open_brackets(text: &Text, open: &[usize], from: usize) -> bool {
 /// of a line in the *output*, not in the slice. `open_brackets` is
 /// [`open_brackets`]'s answer for the slice: an unclosed `[[` in it needs no
 /// escape, because nothing after it can close it.
-fn escape_inline(out: &mut String, s: &str, marks: &Marks, lead: Lead, open_brackets: bool) {
+fn escape_inline(
+    out: &mut String,
+    s: &str,
+    marks: &Marks,
+    lead: Lead,
+    open_brackets: bool,
+    next: Option<char>,
+) {
     let mut line_start = out.is_empty() || out.ends_with('\n');
     let mut lead = if out.is_empty() { lead } else { Lead::Line };
-    for (ix, line) in s.split('\n').enumerate() {
+    let lines: Vec<&str> = s.split('\n').collect();
+    for (ix, line) in lines.iter().enumerate() {
         if ix > 0 {
             out.push('\n');
             line_start = true;
             lead = Lead::Line;
         }
+        // Only the slice's last line can run into whatever follows the
+        // slice (a mark delimiter, more text); earlier lines end at a
+        // real newline inside the slice.
+        let following = if ix + 1 == lines.len() { next } else { None };
         let body = if line_start {
-            escape_block_marker(out, line, lead)
+            escape_block_marker(out, line, lead, following)
         } else {
             line
         };
@@ -914,7 +955,12 @@ fn escape_inline(out: &mut String, s: &str, marks: &Marks, lead: Lead, open_brac
 /// Escape a leading run that would open a block, returning what is left of the
 /// line. Only ever fires at a line start — mid-line these characters are
 /// ordinary text, and escaping them there is what turns `#123` into `\#123`.
-fn escape_block_marker<'a>(out: &mut String, line: &'a str, lead: Lead) -> &'a str {
+fn escape_block_marker<'a>(
+    out: &mut String,
+    line: &'a str,
+    lead: Lead,
+    next: Option<char>,
+) -> &'a str {
     // A position's sentinel is gone once the text is written, so what follows
     // it is what starts the line.
     let placed = line.len()
@@ -923,9 +969,17 @@ fn escape_block_marker<'a>(out: &mut String, line: &'a str, lead: Lead) -> &'a s
             .len();
     if placed > 0 {
         out.push_str(&line[..placed]);
-        return escape_block_marker(out, &line[placed..], lead);
+        return escape_block_marker(out, &line[placed..], lead, next);
     }
-    let after_space = |rest: &str| rest.starts_with([' ', '\t']) || rest.is_empty();
+    // A marker at the very end of the slice is only a block marker if
+    // what follows the slice ends the line or spaces it out: `#` then
+    // a mark delimiter (`#**x**`) or more text (`#x`) is a paragraph,
+    // and escaping it there drifts — the escape survives one parse,
+    // then the boundary that caused it is gone and it is written bare.
+    let after_space = |rest: &str| {
+        rest.starts_with([' ', '\t'])
+            || (rest.is_empty() && next.is_none_or(|c| c == ' ' || c == '\t' || c == '\n'))
+    };
 
     let hashes = line.len() - line.trim_start_matches('#').len();
     if hashes > 0 && after_space(&line[hashes..]) {
@@ -967,7 +1021,10 @@ fn escape_block_marker<'a>(out: &mut String, line: &'a str, lead: Lead) -> &'a s
         .chars()
         .filter(|c| sentinel_index(*c).is_none())
         .peekable();
-    if bare.peek().is_some() && bare.all(|c| c == '=' || c == '-') {
+    if bare.peek().is_some()
+        && bare.all(|c| c == '=' || c == '-')
+        && next.is_none_or(|c| c == '-' || c == '=' || c.is_whitespace())
+    {
         out.push('\\');
         out.push_str(&line[..1]);
         return &line[1..];
@@ -1142,4 +1199,69 @@ pub fn serialize_at_many(doc: &Doc, at: &[Cursor], marks: &Marks) -> (String, Ve
         }
     }
     (source, offsets)
+}
+
+/// Marks spelled with a symmetric delimiter pair, as opposed to the
+/// bracketed forms (links, images, wikilinks) whose destination must
+/// never be degraded to literal text.
+fn is_delimiter_mark(mark: &Mark) -> bool {
+    matches!(
+        mark,
+        Mark::Bold | Mark::Italic | Mark::Strike | Mark::Custom(_)
+    )
+}
+
+/// Does this span's text contain a blank line *in the output* — a
+/// paragraph break no inline delimiter pair can span? A blank line in
+/// the text is not enough: markup from another mark between the two
+/// newlines (`a*b\n![](i)\na*b`, where the image sits between them)
+/// keeps every output line non-blank, and the delimiter pair spells
+/// fine there.
+fn crosses_blank_line(text: &Text, ix: usize) -> bool {
+    let span = &text.marks[ix];
+    let body = &text.text[span.range.clone()];
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'\n' {
+            i += 1;
+            continue;
+        }
+        // Blank line: newline, optional spaces/tabs, newline.
+        let mut j = i + 1;
+        while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+            j += 1;
+        }
+        if j < bytes.len() && bytes[j] == b'\n' {
+            // Markup emitted strictly between the newlines (another
+            // mark opening or closing there) fills the line.
+            let (from, to) = (span.range.start + i, span.range.start + j);
+            let filled = text.marks.iter().enumerate().any(|(other, mark)| {
+                other != ix
+                    && ((mark.range.start > from && mark.range.start <= to)
+                        || (mark.range.end > from && mark.range.end <= to))
+            });
+            if !filled {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The escaped literal spelling of a delimiter mark's delimiter, for
+/// spans [`inline_in`] cannot write as a mark (see `literal` there).
+fn write_literal_delimiter(out: &mut String, mark: &Mark, italic: char, marks: &Marks) {
+    let delimiter: String = match mark {
+        Mark::Bold => "**".to_string(),
+        Mark::Italic => italic.to_string(),
+        Mark::Strike => "~~".to_string(),
+        Mark::Custom(name) => marks.delimiter(name).unwrap_or("").to_string(),
+        _ => String::new(),
+    };
+    for c in delimiter.chars() {
+        out.push('\\');
+        out.push(c);
+    }
 }
