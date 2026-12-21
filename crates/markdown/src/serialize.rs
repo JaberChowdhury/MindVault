@@ -705,7 +705,9 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
                     close_mark(
                         &mut out,
                         &text.marks[top].mark,
-                        text.text.get(text.marks[top].range.clone()).unwrap_or_default(),
+                        text.text
+                            .get(text.marks[top].range.clone())
+                            .unwrap_or_default(),
                         delimiters[top],
                         marks,
                         in_table,
@@ -864,7 +866,9 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
             close_mark(
                 &mut out,
                 &text.marks[ix].mark,
-                text.text.get(text.marks[ix].range.clone()).unwrap_or_default(),
+                text.text
+                    .get(text.marks[ix].range.clone())
+                    .unwrap_or_default(),
                 delimiters[ix],
                 marks,
                 in_table,

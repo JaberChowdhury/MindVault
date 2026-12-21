@@ -180,9 +180,13 @@ impl Text {
                 && (!span.range.is_empty()
                     || matches!(
                         span.mark,
-                        Mark::Image(_) | Mark::Wikilink(_) | Mark::Link(_) | Mark::FootnoteRef(_)
-                        | Mark::Html(_) | Mark::Comment
-                        | Mark::Math { .. }
+                        Mark::Image(_)
+                            | Mark::Wikilink(_)
+                            | Mark::Link(_)
+                            | Mark::FootnoteRef(_)
+                            | Mark::Html(_)
+                            | Mark::Comment
+                            | Mark::Math { .. }
                     ))
         });
 

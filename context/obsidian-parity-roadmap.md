@@ -165,7 +165,7 @@
 
 ### Writing experience
 
-- [ ] **Vim mode** — modal editing in editor crate; big Obsidian power-user feature. _(L)_
+- [x] **Vim mode** — modal editing in editor crate; big Obsidian power-user feature. _(L)_ — Wave 7 subset (see **Vim mode (subset)** below): normal/insert/visual, motions/operators/counts, status-bar indicator, Settings toggle; not full Vim (no macros/registers/ex commands).
 - [x] **Spellcheck** — underline + suggestions, dictionary selection, ignore list. _(M)_ — Wave 7: wavy underlines in live preview (Bezel `Annotation::Misspelled`), right-click suggestions + ignore, bundled offline en_US/en_GB dictionaries via `spellbook`, Settings → Editor toggle/dictionary (global, write-through, on by default), per-vault ignore list. Gaps: English only, source mode unchecked, no grammar.
 - [ ] **Typewriter / focus mode** — centred caret line, dim unfocused paragraphs. _(M)_
 - [ ] **Readable line length setting wired** — toggle exists in menu; settings row is decorative and hardcoded. Unify. _(S)_

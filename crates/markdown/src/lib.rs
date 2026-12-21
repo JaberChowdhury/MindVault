@@ -33,9 +33,9 @@
 pub mod app;
 pub mod doc;
 pub mod edit;
-pub mod fold;
 #[cfg(feature = "gpui")]
 pub mod fence;
+pub mod fold;
 pub mod html;
 pub mod marks;
 pub mod math;
@@ -68,9 +68,9 @@ pub use doc::{
     is_block_id, normalize_label,
 };
 pub use edit::{Shortcut, Splice, shortcut};
-pub use fold::{FoldKind, FoldOptions};
 #[cfg(feature = "gpui")]
 pub use fence::{BlockRenderer, Fence, Rewrite, highlight::Highlighter};
+pub use fold::{FoldKind, FoldOptions};
 pub use html::{Html, html};
 pub use marks::Marks;
 #[cfg(feature = "gpui")]

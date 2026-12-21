@@ -220,7 +220,12 @@ impl NotesApp {
     /// a typed edit. The caret lands inside the TeX, which reveals
     /// the source for typing; clicking away typesets it.
     pub(crate) fn insert_math(&mut self, display: bool, cx: &mut Context<Self>) {
-        let Some(note) = self.tabs.active().copied().and_then(|id| self.note_index(id)) else {
+        let Some(note) = self
+            .tabs
+            .active()
+            .copied()
+            .and_then(|id| self.note_index(id))
+        else {
             self.show_notice("Open a note before inserting math", cx);
             return;
         };

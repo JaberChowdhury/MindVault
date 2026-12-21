@@ -237,11 +237,14 @@ impl NotesApp {
             let roots = crate::folding::restore(&editor.doc().blocks, &persisted);
             editor.set_folded_blocks(roots, cx);
         });
-        cx.subscribe(&editor, move |this, editor, event: &editor::EditorEvent, cx| {
-            if matches!(event, editor::EditorEvent::FoldsChanged) {
-                this.note_folds_changed(note, &editor, cx);
-            }
-        })
+        cx.subscribe(
+            &editor,
+            move |this, editor, event: &editor::EditorEvent, cx| {
+                if matches!(event, editor::EditorEvent::FoldsChanged) {
+                    this.note_folds_changed(note, &editor, cx);
+                }
+            },
+        )
         .detach();
         self.split_editor = Some((
             id,
