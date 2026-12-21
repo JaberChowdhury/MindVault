@@ -574,7 +574,7 @@ mod tests {
             .iter()
             .filter_map(|r| match r {
                 DiffRow::Line { text, .. } => Some(text.clone()),
-                _ => None,
+                DiffRow::Hunk { .. } | DiffRow::Notice { .. } => None,
             })
             .collect();
         for mode in [DiffViewMode::Unified, DiffViewMode::Split] {
@@ -597,7 +597,7 @@ mod tests {
                     DiffDisplayRow::SplitBlock { left, right } => {
                         shown.extend(left.iter().chain(right).map(|s| s.text.clone()));
                     }
-                    _ => {}
+                    DiffDisplayRow::Hunk { .. } | DiffDisplayRow::Notice { .. } => {}
                 }
             }
             assert!(!shown.is_empty());

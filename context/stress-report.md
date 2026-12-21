@@ -104,3 +104,51 @@ killed at 60s); runner now redirects to temp files.
   don't mutate the vault.
 - Release-build and laptop numbers still to collect (plan asks for
   both); budgets in `script/stress.py` are initial, tune from these.
+
+## Wave 6.5 final integration (2026-12-21, VM dev build unless labelled)
+
+All six workers merged into `muse/wave-6-5`: harness, hostile (L4),
+diff/git, editor/render, memory/leak, index/search/graph.
+
+Final harness re-run on merged code (VM, 4 vCPU, debug; laptop was
+reachable earlier — merged branch `cargo check` passed there in 54.6s
+at load ~1.2→4.4, nice/flock/-j6 — then became unreachable before
+laptop stress numbers could be taken; laptop L0–L3 + release search
+p95 remain pending sync, NOT claimed):
+
+| level | scan+index median | cold CLI search p50/p95 | verdict |
+|---|---|---|---|
+| L0 100 | 0.048s | 0.071 / 0.23s | ✅ (shot/leak: lavapipe wiped by VM restart, see below) |
+| L1 2,032 | 0.673s | 1.151 / 1.884s | ✅ |
+| L2 10,036 | 2.731s (was 5.72s pre-fix) | 6.095 / 11.179s (was 16.7/18.1s, budget 15s) | ✅ cold-CLI budget |
+| L4 hostile | — | — | ✅ `script/hostile-checks.py` 9/9 pass, zero data loss |
+| L5 soak | 296 cycles/606s (memory worker) | RSS 202→103MiB plateau-down, fd Δ0, idle CPU 0.0–0.2% | ✅ |
+
+Indexed == generated and vault hash unchanged at every level.
+Shot/leak steps in the final re-run failed to start ("No usable
+headless GPU adapter") because a VM restart wiped lavapipe
+(`/usr/share/vulkan/icd.d/` absent); screenshots in
+`~/workspace/your_files/wave6-5-shots/` are from the harness/editor/
+diff workers' earlier runs on this branch's code. Restore lavapipe
+before W11 gate re-run.
+
+Budgets: L1 RSS 346MiB <400 ✅ (harness run); idle CPU ~0 ✅;
+zero data loss L4 ✅; graceful caps ✅ (graph/diff/table/editor/
+scan/index, all surfaced). Warm in-app search p95 <100ms at L2:
+**not verified** — needs release build (VM fat-LTO too slow,
+laptop offline at gate time); debug warm term search 68–92ms p50
+at 10k suggests plausible, not claimed. Keystroke <16ms: not
+measured headless. L3 50k: index/graph/search measured by index
+worker (scan cap exact 20k+30k skipped, index 12.3s, graph 1.86s);
+full L3 harness run pending laptop.
+
+Verification: lib tests 451 passed (markdown-editor 430 +
+bezel-markdown 16 + diff-view 5, 1 ignored scale bench);
+`./script/clippy` workspace --all-targets -D warnings clean;
+unwrap-ratchet ok (owned 0, vendored 125 ≤ baseline).
+
+Deferred with owners: release/laptop numbers + warm-search budget
+(W11 gate), intra-block virtualisation + wikilink candidate cache
+(W13), diff expand-context/wrap/prev-next + restore async (W11),
+bounded watcher channel + temp-file cleanup (W11), terminal tab cap
+(W11), trigram search index (W13).
