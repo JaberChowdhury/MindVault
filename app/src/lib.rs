@@ -40,4 +40,5 @@ mod watcher;
 mod embeds;
 mod wikilinks;
 mod iconize;
+mod linter;
 mod terminal_panel;
