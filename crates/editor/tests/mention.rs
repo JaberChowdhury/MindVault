@@ -112,5 +112,7 @@ fn a_character_with_no_source_opens_nothing(cx: &mut TestAppContext) {
     cx.simulate_input("$rel");
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
-    assert!(source_of(&editor, &mut cx).starts_with("$rel"));
+    // No mention opened; the serializer escapes the `$` so it is
+    // not read back as inline math (Wave 7).
+    assert!(source_of(&editor, &mut cx).starts_with("\\$rel"));
 }
