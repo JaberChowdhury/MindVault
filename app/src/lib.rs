@@ -26,6 +26,7 @@ mod canvas_pane;
 mod periodic;
 mod tags;
 mod tasks;
+mod dataview;
 mod templates;
 mod save;
 mod themes;

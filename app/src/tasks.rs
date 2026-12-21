@@ -1481,8 +1481,9 @@ struct Host(WeakEntity<NotesApp>);
 impl Global for Host {}
 
 /// Wire the fence renderer. Called from `NotesApp::new` beside the
-/// wikilink install. This claims markdown's one block-renderer slot;
-/// other fence languages return `None` and paint as code.
+/// wikilink install. This claims markdown's one block-renderer slot
+/// and dispatches it: tasks render here, dataview/dataviewjs chain
+/// to crate::dataview, other languages return None and paint as code.
 pub(crate) fn install(app: WeakEntity<NotesApp>, cx: &mut App) {
     cx.set_global(Host(app));
     markdown::AppExt::set_block_renderer(cx, render_fence);
@@ -1500,10 +1501,13 @@ fn render_fence(
     _window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    if fence.language != "tasks" {
+    if !matches!(fence.language, "tasks" | "dataview" | "dataviewjs") {
         return None;
     }
     let host = cx.try_global::<Host>().map(|host| host.0.clone())?;
+    if fence.language != "tasks" {
+        return crate::dataview::render_fence(fence, &host, _window, cx);
+    }
     let theme = Theme::of(cx).clone();
     let day = today();
     let mut code_hasher = DefaultHasher::new();
@@ -1606,7 +1610,7 @@ fn query_element(
     card.into_any_element()
 }
 
-fn task_row(host: &WeakEntity<NotesApp>, theme: &Theme, task: &Task, day: NaiveDate) -> AnyElement {
+pub(crate) fn task_row(host: &WeakEntity<NotesApp>, theme: &Theme, task: &Task, day: NaiveDate) -> AnyElement {
     let done = task.status.is_done();
     let cancelled = task.status == Status::Cancelled;
     let mut meta: Vec<(String, gpui::Hsla)> = Vec::new();
