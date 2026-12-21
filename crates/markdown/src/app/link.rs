@@ -6,7 +6,7 @@
 //! link reaches none of it: it names a heading of the document it is in — see
 //! [`heading`].
 
-use std::{path::Path, rc::Rc};
+use std::{path::Path, rc::Rc, time::Duration};
 
 use gpui::{AnyElement, App, Global, Window};
 
@@ -86,11 +86,22 @@ pub trait Links: 'static {
         None
     }
 
-    /// The card shown while the pointer rests on the link, in a tooltip:
-    /// nothing in it scrolls or takes a press. `None` shows nothing.
+    /// The card shown while the pointer rests on the link, in a
+    /// hoverable tooltip: the pointer may travel into it, scroll it
+    /// and press what it offers. Asked every frame the card is
+    /// open, so it tracks the target as it is edited. `None` shows
+    /// nothing.
     fn hover(link: Link<'_>, _window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         link.is_web()
             .then(|| crate::render::hover_bookmark(link, cx))
+    }
+
+    /// Extra wait before [`Self::hover`]'s card paints, beyond the
+    /// tooltip's own fixed delay — the app's page-preview delay
+    /// setting, for the links it applies to. Asked once, when the
+    /// card is first requested.
+    fn hover_delay(_link: Link<'_>, _cx: &App) -> Duration {
+        Duration::ZERO
     }
 }
 
@@ -106,6 +117,7 @@ struct Installed {
     card: fn(Link<'_>, Form, &mut Window, &mut App) -> Option<AnyElement>,
     embed: fn(Link<'_>, &str, usize, &mut Window, &mut App) -> Option<AnyElement>,
     hover: fn(Link<'_>, &mut Window, &mut App) -> Option<AnyElement>,
+    hover_delay: fn(Link<'_>, &App) -> Duration,
 }
 
 impl Global for Installed {}
@@ -118,6 +130,7 @@ impl Installed {
             card: L::card,
             embed: L::embed,
             hover: L::hover,
+            hover_delay: L::hover_delay,
         }
     }
 
@@ -161,6 +174,10 @@ pub(crate) fn embed(
 
 pub(crate) fn hover(link: Link<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     (Installed::get(cx).hover)(link, window, cx)
+}
+
+pub(crate) fn hover_delay(link: Link<'_>, cx: &App) -> Duration {
+    (Installed::get(cx).hover_delay)(link, cx)
 }
 
 /// The block of the heading `fragment` (without its `#`) names in `doc`. A

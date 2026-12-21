@@ -659,6 +659,39 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// Settings → Editor "Page preview", written through
+    /// immediately. The hover builder reads the setting when the
+    /// pointer rests, so no editor needs telling.
+    pub(crate) fn toggle_page_preview(&mut self, cx: &mut Context<Self>) {
+        self.settings.page_preview_enabled = !self.settings.page_preview_enabled;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Settings → Editor "Require Ctrl for page preview".
+    pub(crate) fn toggle_page_preview_require_ctrl(&mut self, cx: &mut Context<Self>) {
+        self.settings.page_preview_require_ctrl = !self.settings.page_preview_require_ctrl;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Settings → Editor "Page preview delay". Snapped to an
+    /// offered choice so the stored value always paints a row.
+    pub(crate) fn set_page_preview_delay(&mut self, delay_ms: u64, cx: &mut Context<Self>) {
+        self.settings.page_preview_delay_ms = crate::link_intel::preview_delay_choice(delay_ms);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// The one backlinks-in-document toggle: Settings, the editor
+    /// menu and the command palette all land here, written through
+    /// at once like every other toggle.
+    pub(crate) fn toggle_backlinks_in_document(&mut self, cx: &mut Context<Self>) {
+        self.settings.backlinks_in_document = !self.settings.backlinks_in_document;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     /// A note's folds changed in its editor: capture them into the
     /// per-note map and write through. Notes without a file have
     /// nowhere to persist to; their folds live in the editor only.

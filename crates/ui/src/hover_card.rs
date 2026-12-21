@@ -16,6 +16,8 @@
 //!     .child("@clearloop")
 //! ```
 
+use std::time::Duration;
+
 use gpui::{
     AnyElement, AnyView, App, Context, InteractiveText, IntoElement, SharedString,
     StatefulInteractiveElement, Window, div, prelude::*, px,
@@ -54,8 +56,45 @@ impl HoverCard {
         trigger: InteractiveText,
         at: impl Fn(usize, &mut Window, &mut App) -> Option<F> + 'static,
     ) -> InteractiveText {
+        Self::attach_text_delayed(trigger, |_, _| Duration::ZERO, at)
+    }
+
+    /// [`Self::attach_text`] with an extra hold-back: gpui's text
+    /// tooltip waits its own fixed delay before asking for the
+    /// card, and offers no knob; `delay` (asked at the hovered
+    /// byte index, when the card is first requested) is waited
+    /// *in addition*, painting nothing meanwhile. A zero delay is
+    /// [`Self::attach_text`] exactly. The gate is created once per
+    /// showing, so the content closure re-rendering every frame
+    /// cannot restart the wait.
+    #[allow(clippy::disallowed_methods)]
+    pub fn attach_text_delayed<F: Fn(&mut Window, &mut App) -> Option<AnyElement> + 'static>(
+        trigger: InteractiveText,
+        delay: impl Fn(usize, &App) -> Duration + 'static,
+        at: impl Fn(usize, &mut Window, &mut App) -> Option<F> + 'static,
+    ) -> InteractiveText {
         trigger.hoverable_tooltip(move |index, window, cx| {
-            at(index, window, cx).map(|render| HoverLayer::with_content(render, cx))
+            let render = at(index, window, cx)?;
+            let wait = delay(index, cx);
+            if wait.is_zero() {
+                return Some(HoverLayer::with_content(render, cx));
+            }
+            let gate = cx.new(|cx| {
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    this.update(cx, |this: &mut DelayedCard, cx| {
+                        this.ready = true;
+                        cx.notify();
+                    })
+                    .ok();
+                })
+                .detach();
+                DelayedCard {
+                    ready: false,
+                    render: Box::new(render),
+                }
+            });
+            Some(HoverLayer::with_view(gate.into(), cx))
         })
     }
 
@@ -147,5 +186,21 @@ impl Render for HoverCard {
                     })
             },
         )
+    }
+}
+
+/// The hold-back behind [`HoverCard::attach_text_delayed`]: paints
+/// nothing until its timer lands, then the card's own content,
+/// re-rendered per frame like an undelayed card's.
+struct DelayedCard {
+    ready: bool,
+    render: Box<dyn Fn(&mut Window, &mut App) -> Option<AnyElement>>,
+}
+
+impl Render for DelayedCard {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .children(self.ready.then(|| (self.render)(window, cx)).flatten())
+            .into_any_element()
     }
 }

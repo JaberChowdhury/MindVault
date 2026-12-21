@@ -28,6 +28,8 @@ use gpui::{
     AnyElement, App, CursorStyle, MouseButton, WeakEntity, Window, div, img, prelude::*, px,
 };
 use theme::Theme;
+use ui::scroll::{self, Axes};
+use ui::tooltip::Tooltip;
 
 use crate::app::NotesApp;
 
@@ -786,9 +788,15 @@ fn placeholder(
         .into_any_element()
 }
 
-/// The hover preview for a wikilink: the target's title over the opening
-/// of what it names — the whole note, its heading section, or its anchored
-/// block — in Bezel's hover card. `None` for a link with nothing to say.
+/// The hover preview for a wikilink (Obsidian's Page preview): the
+/// target rendered — the whole note, its heading section, or its
+/// anchored block — in a scrollable Bezel hover card. The header
+/// opens the note at the fragment named; the card itself is
+/// read-only and says so, editing being the note's own job (an
+/// editor entity per hover would fight the editor already open on
+/// the same note). `None` when the setting is off, or when Ctrl is
+/// required and not held. The delay setting is honoured before
+/// this is asked (see `markdown::Links::hover_delay`).
 pub(crate) fn hover(
     host: WeakEntity<NotesApp>,
     target: &markdown::Wikilink,
@@ -796,24 +804,45 @@ pub(crate) fn hover(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
+    let (enabled, require_ctrl) = host
+        .read_with(cx, |app, _| {
+            (
+                app.settings().page_preview_enabled,
+                app.settings().page_preview_require_ctrl,
+            )
+        })
+        .ok()?;
+    let modifiers = window.modifiers();
+    if !crate::link_intel::preview_allowed(
+        enabled,
+        require_ctrl,
+        modifiers.control,
+        modifiers.secondary(cx),
+    ) {
+        return None;
+    }
     let gathered = host
         .read_with(cx, |app, _| gather(app, target, base.as_deref()))
         .ok()?;
-    let (title, body) = match gathered {
+    let theme = Theme::of(cx).clone();
+    Some(match gathered {
         Gathered::Note {
-            title, source, key, ..
-        } => {
-            let body = extracted(&key, &source, target, cx)
-                .map(|doc| excerpt(&doc))
-                .filter(|text| !text.is_empty())
-                .unwrap_or_else(|| match (target.heading(), target.block_id()) {
-                    (_, Some(id)) => format!("No block ^{id} in this note."),
-                    (Some(heading), _) => format!("No heading \"{heading}\" in this note."),
-                    _ => "An empty note.".to_string(),
-                });
-            (title, body)
-        }
-        Gathered::Drawing { title, .. } => (title, "Excalidraw drawing".to_string()),
+            title,
+            source,
+            truncated,
+            dir,
+            key,
+            ..
+        } => note_preview(
+            &host, target, &title, &source, truncated, dir, &key, &theme, window, cx,
+        ),
+        Gathered::Drawing { title, .. } => preview_message(
+            &host,
+            target,
+            title,
+            "Excalidraw drawing — click the title to open it.".to_string(),
+            &theme,
+        ),
         Gathered::Attachment { path } => {
             let kind = crate::attachments::classify(&path);
             let name = path
@@ -821,56 +850,205 @@ pub(crate) fn hover(
                 .and_then(|name| name.to_str())
                 .unwrap_or_default()
                 .to_string();
-            (name, format!("{} in the vault.", kind.label()))
+            preview_message(
+                &host,
+                target,
+                name,
+                format!(
+                    "{} in the vault — click the title to open it.",
+                    kind.label()
+                ),
+                &theme,
+            )
         }
-        Gathered::MissingNote => (
+        Gathered::MissingNote => preview_message(
+            &host,
+            target,
             target.note().to_string(),
-            "Not created yet — click to create it.".to_string(),
+            "Not created yet — click the title to create it.".to_string(),
+            &theme,
         ),
-        Gathered::MissingAttachment => (
+        Gathered::MissingAttachment => preview_message(
+            &host,
+            target,
             target.note().to_string(),
             "No file in the vault matches this name.".to_string(),
+            &theme,
         ),
+    })
+}
+
+/// A note previewed: header, the extracted section rendered and
+/// scrollable, and the read-only footer. Extraction is the
+/// embed's own (cached, heading/block aware), bounded to
+/// `link_intel::PREVIEW_MAX_BLOCKS` painted blocks.
+#[allow(clippy::too_many_arguments)]
+fn note_preview(
+    host: &WeakEntity<NotesApp>,
+    target: &markdown::Wikilink,
+    title: &str,
+    source: &str,
+    source_truncated: bool,
+    dir: Option<PathBuf>,
+    key: &str,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let heading = crate::link_intel::preview_title(title, target.heading(), target.block_id());
+    let Some(mut doc) = extracted(key, source, target, cx) else {
+        let message = match (target.heading(), target.block_id()) {
+            (_, Some(id)) => format!("No block ^{id} in this note."),
+            (Some(heading), _) => format!("No heading \"{heading}\" in this note."),
+            _ => "An empty note.".to_string(),
+        };
+        return preview_message(host, target, heading, message, theme);
     };
-    Some(
+    let total_blocks = doc.blocks.len();
+    let truncation = crate::link_intel::preview_truncation(total_blocks).or_else(|| {
+        source_truncated.then(|| {
+            "Preview shows the first part of a very large note. \
+             Click the title to open it in full."
+                .to_string()
+        })
+    });
+    doc.blocks.truncate(crate::link_intel::PREVIEW_MAX_BLOCKS);
+    let empty = doc.blocks.iter().all(|block| {
+        block
+            .text_at(markdown::Part::Body)
+            .is_none_or(|text| text.text.trim().is_empty())
+    });
+    let body: AnyElement = if empty {
         div()
-            .child(ui::hover_card::HoverCard::summary(title, body, window, cx))
-            .into_any_element(),
+            .text_color(theme.text_faint)
+            .child("An empty note.")
+            .into_any_element()
+    } else {
+        markdown::render_with(
+            &doc,
+            markdown::Editing {
+                caption: markdown::Caption::Hidden,
+                copy: markdown::CopyButton::Hidden,
+                base: dir.as_deref(),
+                ..markdown::Editing::default()
+            },
+            window,
+            cx,
+        )
+    };
+    preview_card(
+        host,
+        target,
+        heading,
+        scroll::claiming_pane(
+            gpui::ElementId::Name(format!("page-preview-{key}").into()),
+            Axes::Vertical,
+            window,
+            cx,
+        )
+        .max_h(px(360.0))
+        .px(px(14.0))
+        .py(px(10.0))
+        .child(body)
+        .into_any_element(),
+        truncation,
+        theme,
     )
 }
 
-/// A document's opening words, for a hover card: block texts in order,
-/// whitespace folded, cut at a word boundary.
-fn excerpt(doc: &markdown::Doc) -> String {
-    let mut text = String::new();
-    for block in &doc.blocks {
-        for part in block.parts() {
-            if let Some(part) = block.text_at(part) {
-                let trimmed = part.text.trim();
-                if !trimmed.is_empty() {
-                    if !text.is_empty() {
-                        text.push(' ');
-                    }
-                    text.push_str(trimmed);
-                }
-            }
-        }
-        if text.len() > 280 {
-            break;
-        }
-    }
-    let folded = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if folded.len() <= 280 {
-        return folded;
-    }
-    let mut end = 280;
-    while end > 0 && !folded.is_char_boundary(end) {
-        end -= 1;
-    }
-    let cut = folded[..end]
-        .rsplit_once(' ')
-        .map_or(end, |(before, _)| before.len());
-    format!("{}…", &folded[..cut])
+/// A preview with nothing to render: the same card, a sentence
+/// where the note would be.
+fn preview_message(
+    host: &WeakEntity<NotesApp>,
+    target: &markdown::Wikilink,
+    title: String,
+    message: String,
+    theme: &Theme,
+) -> AnyElement {
+    preview_card(
+        host,
+        target,
+        title,
+        div()
+            .px(px(14.0))
+            .py(px(10.0))
+            .text_color(theme.text_muted)
+            .child(message)
+            .into_any_element(),
+        None,
+        theme,
+    )
+}
+
+/// The card every preview wears: Bezel's popover surface at reading
+/// width, a header that opens the target, the body, and a footer
+/// that is honest about the card being read-only.
+fn preview_card(
+    host: &WeakEntity<NotesApp>,
+    target: &markdown::Wikilink,
+    title: String,
+    body: AnyElement,
+    note: Option<String>,
+    theme: &Theme,
+) -> AnyElement {
+    let host = host.clone();
+    let target = target.clone();
+    ui::popover::popover_card_flush(theme)
+        .w(px(440.0))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .id(gpui::ElementId::Name(
+                    format!("page-preview-open-{}", target.destination).into(),
+                ))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(14.0))
+                .py(px(10.0))
+                .border_b_1()
+                .border_color(theme.border_faint)
+                .cursor(CursorStyle::PointingHand)
+                .hover(|el| el.bg(theme.element_hover))
+                .tooltip(|window, cx| Tooltip::text("Open note", window, cx))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, cx| {
+                    host.update(cx, |app, cx| app.open_wikilink(&target, window, cx))
+                        .ok();
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(12.0))
+                        .text_color(theme.text_faint)
+                        .child("Open ↗"),
+                ),
+        )
+        .child(body)
+        .child(
+            div()
+                .px(px(14.0))
+                .py(px(8.0))
+                .border_t_1()
+                .border_color(theme.border_faint)
+                .text_size(px(11.0))
+                .text_color(theme.text_faint)
+                .child(note.unwrap_or_else(|| {
+                    "Read-only preview — click the title to open and edit.".to_string()
+                })),
+        )
+        .into_any_element()
 }
 
 #[cfg(test)]

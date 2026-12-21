@@ -110,6 +110,20 @@ pub(crate) struct GlobalState {
     /// Strict line breaks (Settings -> Editor). Off by default.
     #[serde(default)]
     pub(crate) strict_line_breaks: bool,
+    /// Page preview on wikilink hover (Settings -> Editor). On by
+    /// default, like Obsidian's core plugin.
+    #[serde(default = "default_true")]
+    pub(crate) page_preview_enabled: bool,
+    /// Require Ctrl/Cmd held for the page preview. Off by default.
+    #[serde(default)]
+    pub(crate) page_preview_require_ctrl: bool,
+    /// Page-preview hover delay, milliseconds.
+    #[serde(default = "default_page_preview_delay_ms")]
+    pub(crate) page_preview_delay_ms: u64,
+    /// Backlinks section embedded at the note's end. Off by
+    /// default, as in Obsidian.
+    #[serde(default)]
+    pub(crate) backlinks_in_document: bool,
     /// Bundled dictionary id (`en_US`, `en_GB`).
     #[serde(default = "default_spellcheck_dictionary")]
     pub(crate) spellcheck_dictionary: String,
@@ -189,6 +203,10 @@ impl Default for GlobalState {
             indent_tab_width: default_tab_width(),
             auto_pair: true,
             strict_line_breaks: false,
+            page_preview_enabled: true,
+            page_preview_require_ctrl: false,
+            page_preview_delay_ms: default_page_preview_delay_ms(),
+            backlinks_in_document: false,
             spellcheck_dictionary: default_spellcheck_dictionary(),
             word_goal: 0,
             date_format: default_date_format(),
@@ -512,6 +530,10 @@ fn default_true() -> bool {
 
 fn default_tab_width() -> u8 {
     4
+}
+
+fn default_page_preview_delay_ms() -> u64 {
+    crate::link_intel::PREVIEW_BASE_DELAY_MS
 }
 fn default_spellcheck_dictionary() -> String {
     crate::spellcheck::DictionaryKind::default()
@@ -1189,6 +1211,10 @@ mod tests {
             indent_tab_width: 2,
             auto_pair: false,
             strict_line_breaks: true,
+            page_preview_enabled: false,
+            page_preview_require_ctrl: true,
+            page_preview_delay_ms: 1500,
+            backlinks_in_document: true,
             spellcheck_dictionary: "en_GB".to_string(),
             fonts: Some(crate::fonts::FontSettings {
                 editor_family: Some("Geist Mono".to_string()),
@@ -1238,6 +1264,10 @@ mod tests {
         assert_eq!(loaded.indent_tab_width, 2);
         assert!(!loaded.auto_pair);
         assert!(loaded.strict_line_breaks);
+        assert!(!loaded.page_preview_enabled);
+        assert!(loaded.page_preview_require_ctrl);
+        assert_eq!(loaded.page_preview_delay_ms, 1500);
+        assert!(loaded.backlinks_in_document);
         assert_eq!(loaded.spellcheck_dictionary, "en_GB");
         // Font settings round-trip exactly, zoom included.
         assert_eq!(loaded.fonts, state.fonts);
