@@ -431,6 +431,7 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
                         span.clone(),
                         layout.clone(),
                         Shown::default(),
+                        TextAlign::Left,
                     );
                     paint.paint_under(&span, &layout, window);
                 },

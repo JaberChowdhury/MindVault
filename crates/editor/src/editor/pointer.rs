@@ -193,6 +193,9 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A press elsewhere commits the composition first, so its
+        // text and undo step land before the caret leaves it.
+        self.commit_composition(cx);
         ui::popover::close_popup(self, cx, |this| &mut this.block_menu);
         ui::popover::close_popup(self, cx, |this| &mut this.language_menu);
         ui::popover::close_popup(self, cx, |this| &mut this.table_menu);

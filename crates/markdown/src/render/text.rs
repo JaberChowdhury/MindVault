@@ -1,6 +1,7 @@
 //! Inline text: flattening to runs, painting, carets and selection rects.
 
 use super::*;
+use crate::bidi::{Direction, contains_rtl, paragraph_direction};
 use ui::{hover_card::HoverCard, input::overdraw::Layers};
 
 /// Inline content flattened for shaping: one string, its runs, and the ranges
@@ -592,26 +593,43 @@ pub(super) fn text_element(
         |url| crate::app::link::preview(crate::Link::new(url, overlay.base), cx),
         InlineMath::of(&overlay, text.text.len(), cx),
     );
-    painted_text(flat, text.text.len(), size, line_height, overlay, theme)
+    // Auto-direction, per paragraph: the first strong character
+    // decides which edge the text hangs from, as `dir=auto` does.
+    // The glyphs themselves were already reordered by the shaper;
+    // this is only where the line sits in its box.
+    let align = match paragraph_direction(&flat.text) {
+        Direction::Rtl => TextAlign::Right,
+        Direction::Ltr => TextAlign::Left,
+    };
+    painted_text(
+        flat,
+        text.text.len(),
+        size,
+        line_height,
+        overlay,
+        theme,
+        align,
+    )
 }
 
-/// Cut `runs` at every misspelled range and give the pieces inside
-/// one a wavy underline in its colour. Ranges are in shown offsets,
-/// the same space the runs cover; a range reaching past the runs (a
-/// stale annotation) simply underlines what it still covers.
-fn with_misspellings(runs: Vec<TextRun>, misspelled: &[(Range<usize>, Hsla)]) -> Vec<TextRun> {
-    if misspelled.is_empty() {
+/// Cut `runs` at every underlined range and give the pieces inside
+/// one an underline in its colour — wavy for a misspelling, straight
+/// for an IME composition. Ranges are in shown offsets, the same
+/// space the runs cover; a range reaching past the runs (a stale
+/// annotation) simply underlines what it still covers.
+fn with_underlines(runs: Vec<TextRun>, underlined: &[(Range<usize>, Hsla, bool)]) -> Vec<TextRun> {
+    if underlined.is_empty() {
         return runs;
     }
-    let mut out = Vec::with_capacity(runs.len() + misspelled.len() * 2);
+    let mut out = Vec::with_capacity(runs.len() + underlined.len() * 2);
     let mut offset = 0usize;
     for run in runs {
         let (start, end) = (offset, offset + run.len);
         offset = end;
         // Every cut inside this run: its own ends plus each
-        // misspelling boundary that falls within it.
+        // underline boundary that falls within it.
         let mut cuts: Vec<usize> = vec![start, end];
-        for (range, _) in misspelled {
+        for (range, _, _) in underlined {
             for cut in [range.start, range.end] {
                 if start < cut && cut < end {
                     cuts.push(cut);
@@ -624,14 +642,14 @@ fn with_misspellings(runs: Vec<TextRun>, misspelled: &[(Range<usize>, Hsla)]) ->
             let (from, to) = (pair[0], pair[1]);
             let mut piece = run.clone();
             piece.len = to - from;
-            if let Some((_, color)) = misspelled
+            if let Some((_, color, wavy)) = underlined
                 .iter()
-                .find(|(range, _)| range.start <= from && to <= range.end)
+                .find(|(range, _, _)| range.start <= from && to <= range.end)
             {
                 piece.underline = Some(UnderlineStyle {
                     color: Some(*color),
                     thickness: px(1.0),
-                    wavy: true,
+                    wavy: *wavy,
                 });
             }
             out.push(piece);
@@ -652,6 +670,7 @@ pub(super) fn painted_text(
     line_height: f32,
     overlay: Overlay,
     theme: &Theme,
+    align: TextAlign,
 ) -> AnyElement {
     let (ix, part) = (overlay.block, overlay.part);
     let shown = flat.shown.clone();
@@ -688,14 +707,29 @@ pub(super) fn painted_text(
         .into_iter()
         .map(|(range, paint)| (shown.range(&range), paint))
         .collect();
-    let misspelled: Vec<(Range<usize>, Hsla)> = annotated
+    let underlined: Vec<(Range<usize>, Hsla, bool)> = annotated
         .iter()
         .filter_map(|(range, paint)| match paint {
-            AnnotationPaint::Misspelled(color) => Some((range.clone(), *color)),
+            AnnotationPaint::Misspelled(color) => Some((range.clone(), *color, true)),
+            AnnotationPaint::Composing(color) => Some((range.clone(), *color, false)),
             AnnotationPaint::Wash(_) => None,
         })
         .collect();
-    let runs = with_misspellings(flat.runs, &misspelled);
+    // The overdraw re-inks glyphs over a selection plate by walking
+    // logical offsets as if they were visual ones, at the layout's
+    // own origin. Over RTL text, or text aligned away from that
+    // origin, it would paint its plates and glyphs in the wrong
+    // places; the underlay's rects still carry the selection.
+    // Gpui's decoration runs walk the same logical order, so an
+    // underline it paints over an RTL run starts at the run's
+    // visual right end and extends past the text; there the
+    // underlay paints the underlines from the shaped cells.
+    let overdraw_ok = align == TextAlign::Left && !contains_rtl(&flat.text);
+    let runs = if overdraw_ok {
+        with_underlines(flat.runs, &underlined)
+    } else {
+        flat.runs
+    };
     let styled = StyledText::new(flat.text).with_runs(runs.clone());
     let layout = styled.layout().clone();
 
@@ -757,7 +791,11 @@ pub(super) fn painted_text(
     if let Some(range) = selected {
         layers = layers.select(range, theme.selection, Rows::ROUNDED);
     }
-    let overdraws = ui::input::overdraw::overdraws(&runs, theme.bg, &layers);
+    let overdraws = if overdraw_ok {
+        ui::input::overdraw::overdraws(&runs, theme.bg, &layers)
+    } else {
+        Vec::new()
+    };
     // Over the text, which a solid block hides: the glyph it covers is painted
     // again on top of it.
     let caret_layout = layout.clone();
@@ -783,6 +821,7 @@ pub(super) fn painted_text(
                 &caret_layout,
                 offset,
                 affinity,
+                align,
                 glyph.as_ref(),
                 CaretPaint {
                     shape,
@@ -817,11 +856,18 @@ pub(super) fn painted_text(
         },
         move |_, favicons, window, cx| {
             if let Some(layouts) = &layouts {
-                layouts.record(ix, part, span.clone(), layout.clone(), shown.clone());
+                layouts.record(ix, part, span.clone(), layout.clone(), shown.clone(), align);
+            }
+            if !overdraw_ok {
+                for (range, color, wavy) in &underlined {
+                    for rect in range_rects(&layout, range, 0.0, 0.0, align) {
+                        paint_underline(rect, *color, *wavy, window);
+                    }
+                }
             }
             // Under the glyphs.
             for (range, color, rows) in layers.painted() {
-                for rect in range_rects(&layout, range, rows.pad_x, rows.inset_y) {
+                for rect in range_rects(&layout, range, rows.pad_x, rows.inset_y, align) {
                     window.paint_quad(quad(
                         rect,
                         px(rows.radius),
@@ -833,7 +879,7 @@ pub(super) fn painted_text(
                 }
             }
             for (mention, favicon) in mentions.iter().zip(favicons) {
-                let Some(slot) = range_rects(&layout, &mention.icon, 0.0, 0.0).pop() else {
+                let Some(slot) = range_rects(&layout, &mention.icon, 0.0, 0.0, align).pop() else {
                     continue;
                 };
                 let side = slot.size.width.min(px(size));
@@ -898,8 +944,12 @@ pub(super) fn painted_text(
     .size_full();
 
     div()
+        .w_full()
+        .min_w_0()
         .text_size(px(size))
         .line_height(px(line_height))
+        .when(align == TextAlign::Right, |div| div.text_right())
+        .when(align == TextAlign::Center, |div| div.text_center())
         .relative()
         .child(underlay)
         .children(hint)
@@ -909,14 +959,49 @@ pub(super) fn painted_text(
         // release, and the editor around would take the press as extending
         // the selection.
         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-            let on_link = press_layout
-                .index_for_position(event.position)
-                .is_ok_and(|at| link_ranges.iter().any(|range| range.contains(&at)));
+            let on_link = index_at_position(&press_layout, event.position, align)
+                .is_some_and(|at| link_ranges.iter().any(|range| range.contains(&at)));
             if event.modifiers.shift && on_link {
                 cx.stop_propagation();
             }
         })
         .into_any_element()
+}
+
+/// An underline under one visual row of a range: straight for an
+/// IME composition, wavy for a misspelling, in the last two
+/// pixels of the line box where gpui puts its own.
+fn paint_underline(rect: Bounds<Pixels>, color: Hsla, wavy: bool, window: &mut Window) {
+    let y = rect.bottom() - px(2.0);
+    if !wavy {
+        window.paint_quad(quad(
+            Bounds::new(point(rect.left(), y), size(rect.size.width, px(1.0))),
+            px(0.0),
+            color,
+            px(0.0),
+            gpui::transparent_black(),
+            BorderStyle::default(),
+        ));
+        return;
+    }
+    let mut x = rect.left();
+    let mut up = false;
+    while x < rect.right() {
+        let width = (rect.right() - x).min(px(3.0));
+        window.paint_quad(quad(
+            Bounds::new(
+                point(x, if up { y - px(1.0) } else { y }),
+                size(width, px(1.0)),
+            ),
+            px(0.0),
+            color,
+            px(0.0),
+            gpui::transparent_black(),
+            BorderStyle::default(),
+        ));
+        x += width;
+        up = !up;
+    }
 }
 
 /// The caret's quad: the text's own size, centred in the line box.
@@ -952,38 +1037,223 @@ pub(super) struct CaretPaint {
     pub face: gpui::Font,
 }
 
-/// Where a caret at `offset` paints in `layout`, on the row `affinity` names
-/// at a soft wrap.
+/// One shaped glyph as a cell on its row: the logical range it
+/// covers and where it sits. Glyphs arrive from the shaper in
+/// visual order — an Arabic run's indices descend left to right —
+/// so every geometry question here is answered from cells, never
+/// from `x_for_index`, which reads the first glyph whose index is
+/// at or past the target and so puts an RTL caret at the wrong
+/// end of its line.
+#[derive(Clone, Copy)]
+pub(super) struct Cell {
+    /// Byte offset of the cluster this glyph belongs to.
+    pub index: usize,
+    /// Byte offset just past that cluster.
+    pub end: usize,
+    /// Left edge, in the unwrapped line's coordinates.
+    pub x: Pixels,
+    pub width: Pixels,
+    /// Whether the cluster reads right to left: its logical start
+    /// is its right edge.
+    pub rtl: bool,
+}
+
+/// A visual row of a line: its cells left to right, and where the
+/// row starts in the unwrapped line (a wrapped row's glyphs keep
+/// the x they had before the wrap).
+pub(super) struct Row {
+    pub cells: Vec<Cell>,
+    pub start_x: Pixels,
+    /// The row's width as gpui's alignment measures it: to the
+    /// next row's first glyph, trailing space included.
+    pub width: Pixels,
+}
+
+impl Row {
+    /// The logical range the row covers.
+    pub fn range(&self) -> Range<usize> {
+        match (
+            self.cells.iter().map(|cell| cell.index).min(),
+            self.cells.iter().map(|cell| cell.end).max(),
+        ) {
+            (Some(start), Some(end)) => start..end,
+            _ => 0..0,
+        }
+    }
+
+    /// Where alignment puts this row's left edge inside a box
+    /// `box_width` wide — gpui paints the glyphs there but does
+    /// not say so in the layout, so the overlay has to agree with
+    /// it by the same arithmetic.
+    fn align_offset(&self, align: TextAlign, box_width: Pixels) -> Pixels {
+        match align {
+            TextAlign::Left => px(0.0),
+            TextAlign::Center => (box_width - self.width) / 2.0,
+            TextAlign::Right => box_width - self.width,
+        }
+    }
+
+    /// A cell's left edge within the box.
+    fn cell_left(&self, cell: &Cell, align: TextAlign, box_width: Pixels) -> Pixels {
+        self.align_offset(align, box_width) + (cell.x - self.start_x)
+    }
+}
+
+/// The visual rows of one shaped line.
+pub(super) fn line_rows(line: &gpui::WrappedLineLayout) -> Vec<Row> {
+    let shaped = &line.unwrapped_layout;
+    let boundaries: Vec<(usize, usize)> = line
+        .wrap_boundaries()
+        .iter()
+        .map(|wrap| (wrap.run_ix, wrap.glyph_ix))
+        .collect();
+    // Every glyph in visual order, with the x the next one starts
+    // at for its width. A cluster's end is the next index the
+    // shaper used, or the line's end.
+    let mut indices: Vec<usize> = shaped
+        .runs
+        .iter()
+        .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
+        .collect();
+    indices.sort_unstable();
+    indices.dedup();
+    let cluster_end = |index: usize| {
+        indices
+            .get(indices.partition_point(|held| *held <= index))
+            .copied()
+            .unwrap_or(line.len())
+    };
+    let mut rows: Vec<Row> = vec![Row {
+        cells: Vec::new(),
+        start_x: px(0.0),
+        width: px(0.0),
+    }];
+    let mut glyphs = shaped
+        .runs
+        .iter()
+        .enumerate()
+        .flat_map(|(run_ix, run)| {
+            run.glyphs
+                .iter()
+                .enumerate()
+                .map(move |(glyph_ix, glyph)| (run_ix, glyph_ix, glyph))
+        })
+        .peekable();
+    while let Some((run_ix, glyph_ix, glyph)) = glyphs.next() {
+        if boundaries.contains(&(run_ix, glyph_ix)) {
+            if let Some(row) = rows.last_mut() {
+                row.width = glyph.position.x - row.start_x;
+            }
+            rows.push(Row {
+                cells: Vec::new(),
+                start_x: glyph.position.x,
+                width: px(0.0),
+            });
+        }
+        let next_x = glyphs
+            .peek()
+            .map_or(shaped.width, |(_, _, next)| next.position.x);
+        if let Some(row) = rows.last_mut() {
+            row.cells.push(Cell {
+                index: glyph.index,
+                end: cluster_end(glyph.index),
+                x: glyph.position.x,
+                width: (next_x - glyph.position.x).max(px(0.0)),
+                rtl: false,
+            });
+        }
+    }
+    if let Some(row) = rows.last_mut() {
+        row.width = shaped.width - row.start_x;
+    }
+    // A cell reads right to left when its visual neighbours'
+    // indices run against it.
+    for row in &mut rows {
+        let order: Vec<usize> = row.cells.iter().map(|cell| cell.index).collect();
+        for (ix, cell) in row.cells.iter_mut().enumerate() {
+            let before = ix.checked_sub(1).and_then(|at| order.get(at));
+            let after = order.get(ix + 1);
+            cell.rtl = before.is_some_and(|held| *held > cell.index)
+                || after.is_some_and(|held| *held < cell.index);
+        }
+    }
+    rows
+}
+
+/// Where a caret at `offset` paints in `layout`, on the row
+/// `affinity` names at a soft wrap.
 pub(super) fn caret_position(
     layout: &TextLayout,
     offset: usize,
     affinity: Affinity,
+    align: TextAlign,
 ) -> Option<Point<Pixels>> {
-    if affinity == Affinity::Downstream
-        && let Some(start) = wrapped_row_start(layout, offset)
-    {
-        return Some(start);
-    }
-    layout.position_for_index(offset)
-}
-
-/// The origin of the row a soft wrap at `offset` starts, or `None` when no
-/// wrap falls there.
-fn wrapped_row_start(layout: &TextLayout, offset: usize) -> Option<Point<Pixels>> {
+    let bounds = layout.bounds();
     let line_height = layout.line_height();
-    let mut origin = layout.bounds().origin;
+    let mut origin = bounds.origin;
     let mut line_start = 0;
     for line in layout.line_layouts() {
-        if offset > line_start + line.len() {
+        let line_end = line_start + line.len();
+        if offset > line_end {
             origin.y += line.size(line_height).height;
-            line_start += line.len() + 1;
+            line_start = line_end + 1;
             continue;
         }
-        let shaped = &line.unwrapped_layout;
-        let row = line.wrap_boundaries().iter().position(|wrap| {
-            line_start + shaped.runs[wrap.run_ix].glyphs[wrap.glyph_ix].index == offset
-        })?;
-        return Some(origin + point(px(0.0), line_height * (row + 1) as f32));
+        let at = offset - line_start;
+        let rows = line_rows(&line);
+        // The row holding the offset; at a wrap the offset ends
+        // one row and starts the next, and affinity says which.
+        let mut chosen = rows.len().saturating_sub(1);
+        for (ix, row) in rows.iter().enumerate() {
+            let range = row.range();
+            if at < range.start {
+                chosen = ix;
+                break;
+            }
+            if at <= range.end {
+                chosen = match (at == range.end, affinity, rows.get(ix + 1)) {
+                    (true, Affinity::Downstream, Some(next)) if next.range().start <= at => ix + 1,
+                    _ => ix,
+                };
+                break;
+            }
+        }
+        let row = rows.get(chosen)?;
+        let y = origin.y + line_height * chosen as f32;
+        let Some(cell) = row
+            .cells
+            .iter()
+            .find(|cell| cell.index <= at && at < cell.end)
+            .or_else(|| {
+                // Past the last cluster, or on a boundary no cell
+                // starts: the nearest cell by logical distance.
+                row.cells
+                    .iter()
+                    .min_by_key(|cell| cell.index.abs_diff(at).min(cell.end.abs_diff(at)))
+            })
+        else {
+            // An empty line: the caret hangs from the aligned edge.
+            let empty = Row {
+                cells: Vec::new(),
+                start_x: px(0.0),
+                width: px(0.0),
+            };
+            return Some(point(
+                bounds.origin.x + empty.align_offset(align, bounds.size.width),
+                y,
+            ));
+        };
+        let left = bounds.origin.x + row.cell_left(cell, align, bounds.size.width);
+        // Inside a cluster the caret interpolates from the edge it
+        // entered by: the left for LTR, the right for RTL.
+        let span = (cell.end - cell.index).max(1) as f32;
+        let through = (at.saturating_sub(cell.index) as f32 / span).clamp(0.0, 1.0);
+        let x = if cell.rtl {
+            left + cell.width * (1.0 - through)
+        } else {
+            left + cell.width * through
+        };
+        return Some(point(x, y));
     }
     None
 }
@@ -994,16 +1264,21 @@ pub(super) fn paint_caret(
     layout: &TextLayout,
     offset: usize,
     affinity: Affinity,
+    align: TextAlign,
     glyph: Option<&Range<usize>>,
     paint: CaretPaint,
     window: &mut Window,
 ) {
     let line_height = layout.line_height();
-    let covered = glyph.and_then(|glyph| range_rects(layout, glyph, 0.0, 0.0).into_iter().next());
+    let covered = glyph.and_then(|glyph| {
+        range_rects(layout, glyph, 0.0, 0.0, align)
+            .into_iter()
+            .next()
+    });
     let (head, width) = match covered {
         Some(rect) => (rect.origin, rect.size.width),
         None => {
-            let Some(head) = caret_position(layout, offset, affinity) else {
+            let Some(head) = caret_position(layout, offset, affinity, align) else {
                 return;
             };
             let width = match paint.shape {
@@ -1054,49 +1329,63 @@ fn line_of(
     None
 }
 
-/// The rectangles a byte range occupies, one per visual row.
+/// The rectangles a byte range occupies: one per contiguous visual
+/// run of it on each row. A logical range crossing a direction
+/// boundary is two runs on screen with unselected glyphs between
+/// them, and painting one box would claim those too.
 pub(super) fn range_rects(
     layout: &gpui::TextLayout,
     range: &Range<usize>,
     pad_x: f32,
     inset_y: f32,
+    align: TextAlign,
 ) -> Vec<Bounds<Pixels>> {
     let mut rects = Vec::new();
+    let bounds = layout.bounds();
     let line_height = layout.line_height();
-    let mut origin = layout.bounds().origin;
+    let mut origin = bounds.origin;
     let mut line_start = 0;
     for line in layout.line_layouts() {
-        let shaped = &line.unwrapped_layout;
-        // A wrap boundary index is both the end of one row and the start of
-        // the next.
-        let row_ends = line
-            .wrap_boundaries()
-            .iter()
-            .map(|wrap| shaped.runs[wrap.run_ix].glyphs[wrap.glyph_ix].index)
-            .chain([line.len()]);
-        let mut row_start = 0;
-        for (row, row_end) in row_ends.enumerate() {
-            let from = range
-                .start
-                .saturating_sub(line_start)
-                .clamp(row_start, row_end);
-            let to = range.end.saturating_sub(line_start).min(row_end);
-            let row_x = shaped.x_for_index(row_start);
-            let (left, right) = (shaped.x_for_index(from), shaped.x_for_index(to));
-            if from < to && right > left {
-                rects.push(Bounds::new(
-                    origin
-                        + point(
-                            left - row_x - px(pad_x),
-                            line_height * row as f32 + px(inset_y),
-                        ),
-                    size(
-                        right - left + px(2.0 * pad_x),
-                        line_height - px(2.0 * inset_y),
-                    ),
-                ));
+        let from = range.start.saturating_sub(line_start).min(line.len());
+        let to = range.end.saturating_sub(line_start).min(line.len());
+        if from < to {
+            for (row_ix, row) in line_rows(&line).iter().enumerate() {
+                let mut run: Option<(Pixels, Pixels)> = None;
+                let flush = |run: &mut Option<(Pixels, Pixels)>, rects: &mut Vec<_>| {
+                    if let Some((left, right)) = run.take()
+                        && right > left
+                    {
+                        rects.push(Bounds::new(
+                            point(
+                                bounds.origin.x + left - px(pad_x),
+                                origin.y + line_height * row_ix as f32 + px(inset_y),
+                            ),
+                            size(
+                                right - left + px(2.0 * pad_x),
+                                line_height - px(2.0 * inset_y),
+                            ),
+                        ));
+                    }
+                };
+                for cell in &row.cells {
+                    if cell.index < to && from < cell.end {
+                        let left = row.cell_left(cell, align, bounds.size.width);
+                        let right = left + cell.width;
+                        match &mut run {
+                            Some((_, held)) if left <= *held + px(0.5) => {
+                                *held = (*held).max(right);
+                            }
+                            _ => {
+                                flush(&mut run, &mut rects);
+                                run = Some((left, right));
+                            }
+                        }
+                    } else {
+                        flush(&mut run, &mut rects);
+                    }
+                }
+                flush(&mut run, &mut rects);
             }
-            row_start = row_end;
         }
         origin.y += line.size(line_height).height;
         // The newline between two lines is a byte of the text and of neither.
@@ -1105,18 +1394,96 @@ pub(super) fn range_rects(
     rects
 }
 
-/// Resolve the advance in the same shaped line that owns the caret position.
+/// The advance of the cluster at `offset` in the line that owns
+/// it, or `None` at a line's end — what a block caret covers.
 pub(super) fn caret_advance(layout: &TextLayout, offset: usize) -> Option<Pixels> {
-    let text = layout.text();
     let mut start = 0;
     for line in layout.line_layouts() {
         let end = start + line.len();
         if offset <= end {
-            return ui::input::caret::character_advance(&line, &text[start..end], offset - start);
+            let at = offset - start;
+            if at >= line.len() {
+                return None;
+            }
+            return line_rows(&line)
+                .iter()
+                .flat_map(|row| row.cells.iter())
+                .find(|cell| cell.index <= at && at < cell.end)
+                .map(|cell| cell.width)
+                .filter(|width| *width > px(0.0));
         }
         start = end + 1;
     }
     None
+}
+
+/// The byte offset a press at `position` lands on, in the
+/// layout's own offsets. The nearer edge of the cell under the
+/// press decides, read in the cell's direction: the right half
+/// of an Arabic letter is its logical start.
+pub(super) fn index_at_position(
+    layout: &TextLayout,
+    position: Point<Pixels>,
+    align: TextAlign,
+) -> Option<usize> {
+    let bounds = layout.bounds();
+    let line_height = layout.line_height();
+    let mut origin = bounds.origin;
+    let mut line_start = 0;
+    for line in layout.line_layouts() {
+        let height = line.size(line_height).height;
+        if position.y >= origin.y + height && line_start + line.len() < layout.text().len() {
+            origin.y += height;
+            line_start += line.len() + 1;
+            continue;
+        }
+        let row_ix =
+            (((position.y - origin.y) / line_height) as usize).min(line.wrap_boundaries().len());
+        let rows = line_rows(&line);
+        let row = rows.get(row_ix).or_else(|| rows.last())?;
+        return Some(
+            line_start + row_index_at(row, position.x - bounds.origin.x, align, bounds.size.width),
+        );
+    }
+    None
+}
+
+/// [`index_at_position`] for one row: `x` from the box's left edge.
+pub(super) fn row_index_at(row: &Row, x: Pixels, align: TextAlign, box_width: Pixels) -> usize {
+    let cells: Vec<Cell> = row
+        .cells
+        .iter()
+        .copied()
+        .filter(|cell| cell.width > px(0.0))
+        .collect();
+    let (Some(first), Some(last)) = (cells.first(), cells.last()) else {
+        return row.range().start;
+    };
+    let (first, last) = (*first, *last);
+    let left_edge = |cell: &Cell| {
+        if cell.rtl { cell.end } else { cell.index }
+    };
+    let right_edge = |cell: &Cell| {
+        if cell.rtl { cell.index } else { cell.end }
+    };
+    if x <= row.cell_left(&first, align, box_width) {
+        return left_edge(&first);
+    }
+    if x >= row.cell_left(&last, align, box_width) + last.width {
+        return right_edge(&last);
+    }
+    for cell in &cells {
+        let left = row.cell_left(cell, align, box_width);
+        if x < left + cell.width {
+            let nearer_left = x - left < cell.width / 2.0;
+            return if nearer_left {
+                left_edge(cell)
+            } else {
+                right_edge(cell)
+            };
+        }
+    }
+    right_edge(&last)
 }
 
 /// The Unicode sub- or superscript form of `c`, where one exists.
@@ -1186,7 +1553,7 @@ mod tests {
             a: 1.0,
         };
         // "teh cat" as one run; only "teh" is misspelled.
-        let out = with_misspellings(vec![run(7)], &[(0..3, red)]);
+        let out = with_underlines(vec![run(7)], &[(0..3, red, true)]);
         let lens: Vec<usize> = out.iter().map(|piece| piece.len).collect();
         assert_eq!(lens, vec![3, 4]);
         let underline = out[0].underline.expect("the word is underlined");
@@ -1196,7 +1563,7 @@ mod tests {
 
         // A word spanning two runs (a bold boundary inside it) waves
         // in both, and the total length never changes.
-        let out = with_misspellings(vec![run(2), run(5)], &[(1..4, red)]);
+        let out = with_underlines(vec![run(2), run(5)], &[(1..4, red, true)]);
         assert_eq!(out.iter().map(|piece| piece.len).sum::<usize>(), 7);
         let waved: Vec<usize> = out
             .iter()
@@ -1206,7 +1573,7 @@ mod tests {
         assert_eq!(waved, vec![1, 2]);
 
         // No misspellings: runs pass through untouched.
-        let out = with_misspellings(vec![run(3)], &[]);
+        let out = with_underlines(vec![run(3)], &[]);
         assert_eq!(out.len(), 1);
         assert!(out[0].underline.is_none());
     }

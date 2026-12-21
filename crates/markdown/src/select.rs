@@ -18,7 +18,12 @@ use std::ops::Range;
 #[cfg(feature = "gpui")]
 use ui::input::Granularity;
 
-use crate::doc::{Doc, Part};
+use unicode_segmentation::UnicodeSegmentation as _;
+
+use crate::{
+    bidi::{next_grapheme, previous_grapheme},
+    doc::{Doc, Part},
+};
 
 /// A caret: which block, which part of it, and how far into that part.
 ///
@@ -74,6 +79,10 @@ impl Cursor {
         while offset > 0 && !text.text.is_char_boundary(offset) {
             offset -= 1;
         }
+        // A caret inside a grapheme is left there: snapping to an
+        // edge here would stick any motion that steps by character
+        // (vim's h/l) inside the cluster it is crossing, and the
+        // grapheme steps out of it either way.
         if let Some(mention) = text.mention_around(offset) {
             offset = match offset - mention.start <= mention.end - offset {
                 true => mention.start,
@@ -116,16 +125,17 @@ impl Cursor {
         parts.get(ix.checked_add_signed(by)?).copied()
     }
 
-    /// One character left, stepping into the part or block before it.
+    /// One grapheme left — one cluster, however many characters
+    /// spell it — stepping into the part or block before it.
+    /// Logical, not visual: the editor's arrow keys ask
+    /// [`crate::bidi::visual_step`] first and come here at a
+    /// line's visual edge, or to delete.
     pub fn left(self, doc: &Doc) -> Self {
         let here = self.clamp(doc);
         if here.offset > 0
             && let Some(text) = doc.blocks[here.block].text_at(here.part)
         {
-            let mut offset = here.offset - 1;
-            while offset > 0 && !text.text.is_char_boundary(offset) {
-                offset -= 1;
-            }
+            let offset = previous_grapheme(&text.text, here.offset);
             let offset = text.mention_around(offset).map_or(offset, |m| m.start);
             return Self { offset, ..here };
         }
@@ -142,17 +152,14 @@ impl Cursor {
             .unwrap_or(here)
     }
 
-    /// One character right, stepping into the part or block after it.
+    /// One grapheme right, stepping into the part or block after it.
     pub fn right(self, doc: &Doc) -> Self {
         let here = self.clamp(doc);
         let len = here.len_in(doc).unwrap_or(0);
         if here.offset < len
             && let Some(text) = doc.blocks[here.block].text_at(here.part)
         {
-            let mut offset = here.offset + 1;
-            while offset < len && !text.text.is_char_boundary(offset) {
-                offset += 1;
-            }
+            let offset = next_grapheme(&text.text, here.offset);
             let offset = text.mention_around(offset).map_or(offset, |m| m.end);
             return Self { offset, ..here };
         }
@@ -240,10 +247,14 @@ impl Cursor {
         }
     }
 
-    /// The start of the word at or before the caret — alt-left.
+    /// The start of the word at or before the caret — alt-left, in
+    /// logical order (the editor swaps the keys in an RTL line;
+    /// delete-word keeps this reading, as every platform's does).
     ///
-    /// Whitespace first, then the run of word characters, which is the rule
-    /// every platform's word-left follows and the one `ui::TextField` uses.
+    /// Word units are Unicode word bounds (UAX #29), the rule
+    /// `ui::TextField` uses: `foo.bar` is one word, and so is a
+    /// Bengali word whose viramas and vowel signs are not
+    /// alphanumeric and used to cut it into pieces.
     pub fn word_left(self, doc: &Doc) -> Self {
         let here = self.clamp(doc);
         let Some(text) = doc.blocks[here.block].text_at(here.part) else {
@@ -252,9 +263,12 @@ impl Cursor {
         if here.offset == 0 {
             return here.left(doc);
         }
-        let head = &text.text[..here.offset];
-        let trimmed = head.trim_end_matches(|c: char| !c.is_alphanumeric());
-        let offset = trimmed.trim_end_matches(char::is_alphanumeric).len();
+        let offset = text
+            .text
+            .split_word_bound_indices()
+            .filter(|(start, _)| *start < here.offset)
+            .rfind(|(_, segment)| is_word(segment))
+            .map_or(0, |(start, _)| start);
         let offset = text.mention_around(offset).map_or(offset, |m| m.start);
         Self { offset, ..here }
     }
@@ -268,14 +282,12 @@ impl Cursor {
         if here.offset >= text.text.len() {
             return here.right(doc);
         }
-        let tail = &text.text[here.offset..];
-        let skipped = tail.len()
-            - tail
-                .trim_start_matches(|c: char| !c.is_alphanumeric())
-                .len();
-        let rest = &tail[skipped..];
-        let word = rest.len() - rest.trim_start_matches(char::is_alphanumeric).len();
-        let offset = here.offset + skipped + word;
+        let offset = text
+            .text
+            .split_word_bound_indices()
+            .filter(|(start, segment)| start + segment.len() > here.offset)
+            .find(|(_, segment)| is_word(segment))
+            .map_or(text.text.len(), |(start, segment)| start + segment.len());
         Self {
             offset: text.mention_around(offset).map_or(offset, |m| m.end),
             ..here
@@ -283,8 +295,9 @@ impl Cursor {
     }
 
     /// The span of `unit` holding the caret, inside its own part. A word is
-    /// the run of alphanumerics the caret touches, or of anything else when it
-    /// touches none; a line runs between the part's newlines. A mention is never split.
+    /// the UAX #29 segment the caret touches, preferring a word to the
+    /// punctuation beside it; a line runs between the part's newlines. A
+    /// mention is never split.
     #[cfg(feature = "gpui")]
     pub fn span(self, unit: Granularity, doc: &Doc) -> Range<Self> {
         let here = self.clamp(doc);
@@ -302,18 +315,23 @@ impl Cursor {
                 ui::input::line_end(&text.text, here.offset),
             ),
             Granularity::Word => {
-                let (head, tail) = text.text.split_at(here.offset);
-                let word = head.chars().next_back().is_some_and(char::is_alphanumeric)
-                    || tail.chars().next().is_some_and(char::is_alphanumeric);
-                let same = |c: &char| c.is_alphanumeric() == word;
-                let back: usize = head
-                    .chars()
-                    .rev()
-                    .take_while(same)
-                    .map(char::len_utf8)
-                    .sum();
-                let ahead: usize = tail.chars().take_while(same).map(char::len_utf8).sum();
-                (here.offset - back, here.offset + ahead)
+                // The UAX #29 segment the caret touches, preferring
+                // a word over the punctuation beside it — a double
+                // click takes the whole Bengali word, viramas and
+                // all, not the piece between two of them.
+                let segments = || {
+                    text.text
+                        .split_word_bound_indices()
+                        .map(|(start, segment)| (start..start + segment.len(), is_word(segment)))
+                };
+                let after = segments().find(|(range, _)| range.contains(&here.offset));
+                let before = segments().find(|(range, _)| range.end == here.offset);
+                let range = match (after, before) {
+                    (Some((range, true)), _) | (_, Some((range, true))) => range,
+                    (Some((range, _)), _) | (_, Some((range, _))) => range,
+                    (None, None) => here.offset..here.offset,
+                };
+                (range.start, range.end)
             }
         };
         let start = text.mention_around(start).map_or(start, |m| m.start);
@@ -428,4 +446,11 @@ impl Selection {
             Cursor::previous_editable(doc, doc.blocks.len().saturating_sub(1)).unwrap_or(start);
         Self::new(start, end)
     }
+}
+
+/// A word-bound segment counts as a word if it has any alphanumeric
+/// content; whitespace and punctuation runs are what word motion
+/// skips over.
+fn is_word(segment: &str) -> bool {
+    segment.chars().any(char::is_alphanumeric)
 }
