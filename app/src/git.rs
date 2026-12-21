@@ -15,7 +15,7 @@
 //! Nothing in this module ever force-pushes, hard-resets, or cleans:
 //! destructive actions are single-file and confirmed by the caller.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -53,7 +53,21 @@ pub struct GitStatusMap {
     /// deriving it per painted folder row rescanned every changed
     /// file (O(folders x files) per frame on a dirty 5k-file vault).
     pub folders: HashMap<PathBuf, GitFileStatus>,
+    /// Paths with a staged (index) change — the explorer badge shows
+    /// a filled dot for these, hollow for worktree-only changes, so
+    /// staged vs unstaged is distinguishable at a glance.
+    pub staged: HashSet<PathBuf>,
+    /// Folders containing a staged descendant (precomputed like
+    /// `folders`).
+    pub staged_folders: HashSet<PathBuf>,
+    /// True when the status output exceeded `MAX_STATUS_ENTRIES` and
+    /// badges past the cap were dropped (pathological dirty repo).
+    pub truncated: bool,
 }
+
+/// Badge map cap: a repo with >100k changed/untracked files would
+/// otherwise build an unbounded map on every refresh.
+pub const MAX_STATUS_ENTRIES: usize = 100_000;
 
 impl GitStatusMap {
     pub fn status_for_path(&self, path: &Path) -> Option<GitFileStatus> {
@@ -65,8 +79,28 @@ impl GitStatusMap {
         self.folders.get(folder).copied()
     }
 
+    pub fn is_staged(&self, path: &Path) -> bool {
+        self.staged.contains(path)
+    }
+
+    pub fn folder_has_staged(&self, folder: &Path) -> bool {
+        self.staged_folders.contains(folder)
+    }
+
     fn rebuild_folders(&mut self) {
         self.folders.clear();
+        self.staged_folders.clear();
+        let root = self._root.clone();
+        for path in &self.staged {
+            let mut ancestor = path.parent();
+            while let Some(dir) = ancestor {
+                self.staged_folders.insert(dir.to_path_buf());
+                if root.as_deref() == Some(dir) {
+                    break;
+                }
+                ancestor = dir.parent();
+            }
+        }
         let root = self._root.clone();
         for (path, status) in &self.files {
             let mut ancestor = path.parent();
@@ -113,8 +147,7 @@ pub fn load_status(vault: &Path) -> GitStatusMap {
         .output();
     let mut map = GitStatusMap {
         _root: Some(root.clone()),
-        files: HashMap::new(),
-        folders: HashMap::new(),
+        ..GitStatusMap::default()
     };
     let Ok(out) = out else {
         return map;
@@ -122,15 +155,27 @@ pub fn load_status(vault: &Path) -> GitStatusMap {
     if !out.status.success() {
         return map;
     }
-    map.files = parse_status_z(&String::from_utf8_lossy(&out.stdout), &root);
+    let parsed = parse_status_z(&String::from_utf8_lossy(&out.stdout), &root);
+    map.files = parsed.files;
+    map.staged = parsed.staged;
+    map.truncated = parsed.truncated;
     map.rebuild_folders();
     map
 }
 
+pub(crate) struct ParsedStatus {
+    pub files: HashMap<PathBuf, GitFileStatus>,
+    pub staged: HashSet<PathBuf>,
+    pub truncated: bool,
+}
+
 /// Parse `git status --porcelain=v1 -z` output. Rename/copy entries are
-/// followed by a second NUL field holding the *source* path.
-pub(crate) fn parse_status_z(text: &str, root: &Path) -> HashMap<PathBuf, GitFileStatus> {
+/// followed by a second NUL field holding the *source* path. The X
+/// column is the index (staged) state, Y the worktree state.
+pub(crate) fn parse_status_z(text: &str, root: &Path) -> ParsedStatus {
     let mut files = HashMap::new();
+    let mut staged = HashSet::new();
+    let mut truncated = false;
     let mut fields = text.split('\0');
     while let Some(entry) = fields.next() {
         let bytes = entry.as_bytes();
@@ -146,10 +191,39 @@ pub(crate) fn parse_status_z(text: &str, root: &Path) -> HashMap<PathBuf, GitFil
             continue;
         }
         if let Some(status) = classify_status(x, y) {
-            files.insert(root.join(path_part), status);
+            if files.len() >= MAX_STATUS_ENTRIES {
+                truncated = true;
+                continue;
+            }
+            let path = root.join(path_part);
+            // Staged = index column carries a real change (not
+            // untracked/ignored/conflict-only markers).
+            if !matches!(x, ' ' | '?' | '!' | 'U') {
+                staged.insert(path.clone());
+            }
+            files.insert(path, status);
         }
     }
-    files
+    ParsedStatus {
+        files,
+        staged,
+        truncated,
+    }
+}
+
+/// Is `path` (a file or directory) inside a git work tree? Lets the
+/// history pane explain a non-git vault instead of showing an empty
+/// commit list. Background-thread use only (spawns git).
+pub fn is_repo(path: &Path) -> bool {
+    let dir = if path.is_dir() {
+        path
+    } else {
+        match path.parent() {
+            Some(parent) => parent,
+            None => return false,
+        }
+    };
+    repo_root(dir).is_some()
 }
 
 fn severity(status: GitFileStatus) -> u8 {
@@ -220,6 +294,16 @@ pub fn file_history_count(path: &Path) -> Option<usize> {
 }
 
 pub fn file_history(path: &Path, limit: usize) -> Vec<FileCommit> {
+    file_history_page(path, 0, limit)
+}
+
+/// One page of file history, newest first: `skip` commits past the
+/// newest, then up to `limit`. Load-more in the history pane pages
+/// with this instead of stopping at the first 200. `--follow` makes
+/// each page re-walk from HEAD (measured ~0.3s at skip=4800 in a
+/// 5k-commit repo) — acceptable on a background thread, and the
+/// alternative (dropping --follow) loses rename history.
+pub fn file_history_page(path: &Path, skip: usize, limit: usize) -> Vec<FileCommit> {
     let Some(dir) = path.parent() else {
         return Vec::new();
     };
@@ -230,6 +314,7 @@ pub fn file_history(path: &Path, limit: usize) -> Vec<FileCommit> {
             "--follow",
             "--date=short",
             &format!("-n{}", limit.max(1)),
+            &format!("--skip={skip}"),
             &format!("--pretty=format:{format}"),
             "--",
         ])
@@ -1188,7 +1273,13 @@ mod tests {
     fn status_z_handles_unicode_and_renames() {
         let root = Path::new("/vault");
         let text = " M café 🚀.md\0R  new name.md\0old name.md\0?? untracked.md\0UU clash.md\0";
-        let files = parse_status_z(text, root);
+        let parsed = parse_status_z(text, root);
+        let files = &parsed.files;
+        // " M" is worktree-only, "R " is staged, "UU" is neither.
+        assert!(!parsed.staged.contains(&root.join("café 🚀.md")));
+        assert!(parsed.staged.contains(&root.join("new name.md")));
+        assert!(!parsed.staged.contains(&root.join("clash.md")));
+        assert!(!parsed.truncated);
         assert_eq!(
             files.get(&root.join("café 🚀.md")),
             Some(&GitFileStatus::Modified)
@@ -1206,6 +1297,56 @@ mod tests {
             files.get(&root.join("clash.md")),
             Some(&GitFileStatus::Conflict)
         );
+    }
+
+    #[test]
+    fn history_pages_beyond_first_page_and_is_repo() {
+        let dir = std::env::temp_dir().join(format!(
+            "mindvault-git-page-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp vault");
+        let result = (|| -> Result<(), String> {
+            assert!(!is_repo(&dir.join("a.md")));
+            init_repo(&dir)?;
+            run_git(&dir, &["config", "user.email", "test@example.com"])?;
+            run_git(&dir, &["config", "user.name", "MindVault Test"])?;
+            for i in 0..7 {
+                std::fs::write(dir.join("a.md"), format!("v{i}\n")).map_err(|e| e.to_string())?;
+                stage_all(&dir, "")?;
+                commit(&dir, &format!("c{i}"))?;
+            }
+            assert!(is_repo(&dir.join("a.md")));
+            let path = dir.join("a.md");
+            assert_eq!(file_history_count(&path), Some(7));
+            let page1 = file_history_page(&path, 0, 3);
+            let page2 = file_history_page(&path, 3, 3);
+            let page3 = file_history_page(&path, 6, 3);
+            assert_eq!((page1.len(), page2.len(), page3.len()), (3, 3, 1));
+            assert_eq!(page1[0].summary, "c6");
+            assert_eq!(page3[0].summary, "c0");
+            let hashes: HashSet<_> = page1
+                .iter()
+                .chain(&page2)
+                .chain(&page3)
+                .map(|c| &c.hash)
+                .collect();
+            assert_eq!(hashes.len(), 7, "pages must not overlap");
+            assert!(file_history_page(&path, 7, 3).is_empty());
+            // Staged badge data: modify + stage.
+            std::fs::write(dir.join("a.md"), "staged\n").map_err(|e| e.to_string())?;
+            stage_all(&dir, "")?;
+            let map = load_status(&dir);
+            assert!(map.is_staged(&path));
+            assert!(map.folder_has_staged(&dir));
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        result.expect("history paging");
     }
 
     #[test]
