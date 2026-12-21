@@ -4495,6 +4495,7 @@ dependencies = [
  "bezel-syntax",
  "bezel-theme",
  "bezel-ui",
+ "chrono",
  "diff-view",
  "font-kit",
  "image",
