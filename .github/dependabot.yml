@@ -1,0 +1,48 @@
+# Dependabot: weekly dependency updates for Cargo and GitHub Actions.
+# Policy (see context/bezel-sync-process.md):
+# - Minor/patch Cargo updates are grouped into one PR; majors arrive singly.
+# - The bezel-gpui family is exact-pinned (=0.4.1) and must only move with a
+#   deliberate Bezel sync, so Dependabot ignores it entirely.
+# - Vendored crates under crates/ are path dependencies; Dependabot never
+#   touches them. They move via the Bezel sync process.
+
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - rust
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+    ignore:
+      # Exact-pinned in the workspace Cargo.toml; bump only during a Bezel
+      # sync (context/bezel-sync-process.md).
+      - dependency-name: bezel-gpui
+      - dependency-name: bezel-gpui-platform
+      - dependency-name: bezel-gpui-shared-string
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    labels:
+      - dependencies
+      - ci
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      actions:
+        patterns:
+          - "*"
