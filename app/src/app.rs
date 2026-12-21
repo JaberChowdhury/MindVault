@@ -68,6 +68,15 @@ const PROPERTY_CONTEXT: &str = "BezelNotesProperty";
 
 const SIDEBAR_MIN: f32 = 190.0;
 const SIDEBAR_MAX: f32 = 460.0;
+/// Below this inspector width the four text tabs (Outline / Backlinks /
+/// Links / Properties + close) no longer fit — at the 250px default
+/// they squeezed/overflowed — so the tab bar goes icon-only with
+/// tooltips. Above it, labels return.
+const INSPECTOR_LABEL_MIN_WIDTH: f32 = 340.0;
+
+fn inspector_icon_only(right_width: f32) -> bool {
+    right_width < INSPECTOR_LABEL_MIN_WIDTH
+}
 const RIBBON_WIDTH: f32 = 46.0;
 
 /// One markdown file. `folder` indexes [`NotesApp::folders`]; `None` is a note
@@ -442,6 +451,15 @@ pub struct NotesApp {
     last_period: Option<(crate::periodic::Period, chrono::NaiveDate)>,
     /// Quick capture dialog + per-vault choices (see `quick_capture.rs`).
     capture: crate::quick_capture::CaptureState,
+    /// False until the persisted state has been restored once. Guards
+    /// `persist_state`: startup installs a default theme (which would
+    /// otherwise write default settings over the global state file
+    /// before it is even loaded, wiping theme/hotkeys/recents/…).
+    persist_ready: bool,
+    /// True while `restore_persisted_state` runs, so restore echoes
+    /// (theme install, field contents) never write half-restored
+    /// state back over the files being restored from.
+    restoring_state: bool,
     /// The Links pane's rows as last computed (see [`LinksCacheKey`]).
     /// Interior mutability because painting takes `&self`.
     links_cache: std::cell::RefCell<Option<LinksCache>>,
@@ -712,8 +730,28 @@ impl NotesApp {
             template_picker_open: false,
             last_period: None,
             capture,
+            persist_ready: false,
+            restoring_state: false,
             links_cache: std::cell::RefCell::new(None),
         };
+        // PDF export numeric fields write through on every change,
+        // like every other setting; the restore echo is swallowed by
+        // the `restoring_state` guard in `persist_state`.
+        for field in [
+            this.pdf_export.font_size.clone(),
+            this.pdf_export.line_height.clone(),
+            this.pdf_export.margin_top.clone(),
+            this.pdf_export.margin_right.clone(),
+            this.pdf_export.margin_bottom.clone(),
+            this.pdf_export.margin_left.clone(),
+        ] {
+            cx.subscribe(&field, |this, _, event, cx| {
+                if let FieldEvent::Changed(_) = event {
+                    this.persist_state(cx);
+                }
+            })
+            .detach();
+        }
         let handle = cx.entity().downgrade();
         let wikilink_handle = handle.clone();
         markdown::fence::mermaid::set_viewer(cx, move |code, _, cx| {
@@ -767,6 +805,13 @@ impl NotesApp {
             });
         if let Some(path) = vault_path {
             this.load_vault_from_path_with_restore(path, true, cx);
+            if !this.persist_ready {
+                // The vault failed to load before its state was
+                // restored; still restore the global preferences (and
+                // unblock write-through) instead of running on defaults
+                // that a later persist would stamp over the real file.
+                this.restore_persisted_state(&global, None, cx);
+            }
         } else {
             this.restore_persisted_state(&global, None, cx);
             // No vault: still restore any untitled buffers a previous
@@ -1150,10 +1195,12 @@ impl NotesApp {
             "graph-local" => self.open_graph(crate::graph_view::GraphMode::Local, cx),
             "toggle-left-sidebar" => {
                 self.left_open = !self.left_open;
+                self.persist_state(cx);
                 cx.notify();
             }
             "toggle-right-sidebar" => {
                 self.right_open = !self.right_open;
+                self.persist_state(cx);
                 cx.notify();
             }
             "toggle-source-mode" => self.toggle_source(cx),
@@ -4306,7 +4353,20 @@ impl NotesApp {
         cx.reveal_path(path);
     }
 
+    /// Write-through entry point for settings surfaces outside this
+    /// module (PDF export dialog): every change persists immediately.
+    pub(crate) fn persist_settings(&self, cx: &App) {
+        self.persist_state(cx);
+    }
+
     fn persist_state(&self, cx: &App) {
+        // Never write before the saved state has been restored, and
+        // never write half-restored state back during restore: both
+        // would stamp defaults over the user's real settings (the
+        // startup default-theme install used to do exactly that).
+        if !self.persist_ready || self.restoring_state {
+            return;
+        }
         // Vault-scoped paths are stored vault-relative so the config in
         // `<vault>/.mindvault/` travels with the vault folder.
         let relativize = |path: &Path| match self.vault_path.as_deref() {
@@ -4497,7 +4557,7 @@ impl NotesApp {
                 self.persist_state(cx);
                 cx.notify();
             }
-            2 => { self.right_open = true; self.right_tab = RightTab::Backlinks; cx.notify(); }
+            2 => { self.show_in_right(RightTab::Backlinks, cx); }
             3 => { self.start_add_property(cx); }
             4 => { self.set_editor_mode(Mode::Blocks, cx); }
             5 => { self.set_editor_mode(Mode::Source, cx); }
@@ -4520,6 +4580,7 @@ impl NotesApp {
                 if let Some(note) = self.active_note() {
                     self.reveal_note_in_tree(note);
                 }
+                self.persist_state(cx);
                 cx.notify();
             }
             25 => { if let Some(note) = self.active_note() { self.request_delete_note(note, cx); } }
@@ -4557,6 +4618,7 @@ impl NotesApp {
         vault_state: Option<&crate::vault_config::VaultState>,
         cx: &mut Context<Self>,
     ) {
+        self.restoring_state = true;
         // App-level preferences come from the global state file.
         self.readable_line_length = global.readable_line_length;
         self.settings.glass_opacity = global.glass_opacity.clamp(0, 100);
@@ -4615,6 +4677,8 @@ impl NotesApp {
         // global file on first open, same-vault only). Stored paths
         // are vault-relative; legacy absolute paths still resolve.
         let Some(state) = vault_state else {
+            self.restoring_state = false;
+            self.persist_ready = true;
             self.refresh_git_status();
             return;
         };
@@ -4719,6 +4783,8 @@ impl NotesApp {
             }
         }
 
+        self.restoring_state = false;
+        self.persist_ready = true;
         self.refresh_git_status();
     }
 
@@ -5912,6 +5978,7 @@ impl NotesApp {
     pub(crate) fn toggle_git_integration(&mut self, cx: &mut Context<Self>) {
         self.settings.git_integration_enabled = !self.settings.git_integration_enabled;
         self.refresh_git_status();
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -6323,11 +6390,13 @@ impl NotesApp {
             Some(tree::Move::Expand(index)) => {
                 if let TreeKind::Folder(folder) = rows[index].kind {
                     self.expanded.insert(folder);
+                    self.persist_state(cx);
                 }
             }
             Some(tree::Move::Collapse(index)) => {
                 if let TreeKind::Folder(folder) = rows[index].kind {
                     self.expanded.remove(&folder);
+                    self.persist_state(cx);
                 }
             }
             None => {}
@@ -6370,6 +6439,7 @@ impl NotesApp {
         self.left_open = true;
         self.left_view = LeftView::Search;
         self.focus_search_next = true;
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -6377,6 +6447,7 @@ impl NotesApp {
     fn show_in_left(&mut self, view: LeftView, cx: &mut Context<Self>) {
         self.left_open = true;
         self.left_view = view;
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -6384,6 +6455,7 @@ impl NotesApp {
     fn show_in_right(&mut self, tab: RightTab, cx: &mut Context<Self>) {
         self.right_open = true;
         self.right_tab = tab;
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -7965,11 +8037,13 @@ impl NotesApp {
 
     fn toggle_left(&mut self, _: &ToggleLeftSidebar, _: &mut Window, cx: &mut Context<Self>) {
         self.left_open = !self.left_open;
+        self.persist_state(cx);
         cx.notify();
     }
 
     fn toggle_right(&mut self, _: &ToggleRightSidebar, _: &mut Window, cx: &mut Context<Self>) {
         self.right_open = !self.right_open;
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -8210,6 +8284,28 @@ impl NotesApp {
         }
     }
 
+    /// Settings → Appearance Dark/Light: switch to the same family's
+    /// theme in the other appearance (keeping glass), through
+    /// `apply_theme`, so the choice persists like any theme pick.
+    /// Families with no counterpart just flip the appearance mode.
+    pub(crate) fn apply_appearance(
+        &mut self,
+        appearance: Appearance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match crate::themes::counterpart(self.theme_name, appearance) {
+            Some(name) => self.apply_theme(name, window, cx),
+            None => {
+                cx.set_appearance_mode(match appearance {
+                    Appearance::Dark => theme::appearance::AppearanceMode::Dark,
+                    Appearance::Light => theme::appearance::AppearanceMode::Light,
+                });
+                cx.notify();
+            }
+        }
+    }
+
     pub(crate) fn set_glass_opacity(&mut self, opacity: u8, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.glass_opacity = opacity.min(100);
         let name = self.theme_name;
@@ -8249,6 +8345,7 @@ impl NotesApp {
                         .tooltip(|window, cx| Tooltip::text("Toggle left sidebar", window, cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.left_open = !this.left_open;
+                            this.persist_state(cx);
                             cx.notify();
                         })),
                     )
@@ -8349,6 +8446,7 @@ impl NotesApp {
                             .tooltip(|window, cx| Tooltip::text("Toggle right sidebar", window, cx))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.right_open = !this.right_open;
+                                this.persist_state(cx);
                                 cx.notify();
                             })),
                     )
@@ -8494,6 +8592,7 @@ impl NotesApp {
                         this.left_open = true;
                         this.left_view = LeftView::Files;
                     }
+                    this.persist_state(cx);
                     cx.notify();
                 }),
             ))
@@ -8568,6 +8667,7 @@ impl NotesApp {
                         } else {
                             this.show_in_left(LeftView::Calendar, cx);
                         }
+                        this.persist_state(cx);
                         cx.notify();
                     }),
                 ),
@@ -8585,6 +8685,7 @@ impl NotesApp {
                     } else {
                         this.show_in_right(RightTab::Outline, cx);
                     }
+                    this.persist_state(cx);
                     cx.notify();
                 }),
             ))
@@ -8595,6 +8696,7 @@ impl NotesApp {
                     } else {
                         this.show_in_right(RightTab::Backlinks, cx);
                     }
+                    this.persist_state(cx);
                     cx.notify();
                 }),
             ))
@@ -8610,6 +8712,7 @@ impl NotesApp {
                     } else {
                         this.show_in_right(RightTab::Links, cx);
                     }
+                    this.persist_state(cx);
                     cx.notify();
                 }),
             ))
@@ -8620,6 +8723,7 @@ impl NotesApp {
                     } else {
                         this.show_in_left(LeftView::Tags, cx);
                     }
+                    this.persist_state(cx);
                     cx.notify();
                 }),
             ))
@@ -8653,6 +8757,7 @@ impl NotesApp {
             .on_drag_move::<LeftDrag>(cx.listener(|this, event: &DragMoveEvent<LeftDrag>, _, cx| {
                 let pointer = f32::from(event.event.position.x - event.bounds.origin.x);
                 this.left_width = pointer.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                this.persist_state(cx);
                 cx.notify();
             }))
             .on_drag_move::<RightDrag>(
@@ -8660,6 +8765,7 @@ impl NotesApp {
                     let right = event.bounds.origin.x + event.bounds.size.width;
                     let pointer = f32::from(right - event.event.position.x);
                     this.right_width = pointer.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                    this.persist_state(cx);
                     cx.notify();
                 }),
             )
@@ -8731,6 +8837,7 @@ impl NotesApp {
                 .tooltip(|window, cx| Tooltip::text("Sort alphabetically", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.sort_alpha = !this.sort_alpha;
+                    this.persist_state(cx);
                     cx.notify();
                 })),
             )
@@ -8746,6 +8853,7 @@ impl NotesApp {
                 .tooltip(|window, cx| Tooltip::text("Collapse all folders", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.expanded.clear();
+                    this.persist_state(cx);
                     cx.notify();
                 })),
             )
@@ -8755,6 +8863,7 @@ impl NotesApp {
                     .tooltip(|window, cx| Tooltip::text("Close sidebar", window, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.left_open = false;
+                        this.persist_state(cx);
                         cx.notify();
                     })),
             );
@@ -9350,57 +9459,56 @@ impl NotesApp {
     fn inspector(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let note = self.active_note();
         let painter = self.painter;
+        // Responsive tab bar: labelled tabs when they fit, icon-only
+        // (with tooltips) at narrow widths such as the 250px default,
+        // where four labels + close squeezed past the pane edge.
+        let icon_only = inspector_icon_only(self.right_width);
+        let tabs: [(RightTab, &'static str, &'static str, &'static [u8]); 4] = [
+            (RightTab::Outline, "Outline", "inspector-outline", glyph::ListTree),
+            (RightTab::Backlinks, "Backlinks", "inspector-backlinks", glyph::Link2),
+            (RightTab::Links, "Links", "inspector-links", glyph::ArrowRight),
+            (RightTab::Properties, "Properties", "inspector-properties", glyph::Settings2),
+        ];
+        let mut tab_bar = theme.tab_bar().flex_1().min_w_0().overflow_hidden().border_b_0();
+        for (tab, label, id, icon) in tabs {
+            let active = self.right_tab == tab;
+            tab_bar = if icon_only {
+                tab_bar.child(
+                    shell::icon(theme, painter, id, icon, active)
+                        .id(id)
+                        .flex_none()
+                        .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.right_tab = tab;
+                            this.persist_state(cx);
+                            cx.notify();
+                        })),
+                )
+            } else {
+                tab_bar.child(
+                    theme
+                        .tab(label, active)
+                        .id(id)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.right_tab = tab;
+                            this.persist_state(cx);
+                            cx.notify();
+                        })),
+                )
+            };
+        }
         let tabs_row = shell::bar()
             .h(px(38.0))
             .px(px(8.0))
-            .child(
-                theme
-                    .tab_bar()
-                    .flex_1()
-                    .border_b_0()
-                    .child(
-                        theme
-                            .tab("Outline", self.right_tab == RightTab::Outline)
-                            .id("inspector-outline")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.right_tab = RightTab::Outline;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        theme
-                            .tab("Backlinks", self.right_tab == RightTab::Backlinks)
-                            .id("inspector-backlinks")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.right_tab = RightTab::Backlinks;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        theme
-                            .tab("Links", self.right_tab == RightTab::Links)
-                            .id("inspector-links")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.right_tab = RightTab::Links;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        theme
-                            .tab("Properties", self.right_tab == RightTab::Properties)
-                            .id("inspector-properties")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.right_tab = RightTab::Properties;
-                                cx.notify();
-                            })),
-                    ),
-            )
+            .child(tab_bar)
             .child(
                 shell::icon(theme, painter, "inspector-close", glyph::X, false)
                     .id("inspector-close")
+                    .flex_none()
                     .tooltip(|window, cx| Tooltip::text("Close right sidebar", window, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.right_open = false;
+                        this.persist_state(cx);
                         cx.notify();
                     })),
             );
@@ -10590,6 +10698,7 @@ impl NotesApp {
         self.right_open = true;
         self.right_tab = RightTab::Properties;
         self.focus_prop_next = true;
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -10870,6 +10979,7 @@ impl NotesApp {
                     .child(self.vault_name.clone())
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.left_open = !this.left_open;
+                        this.persist_state(cx);
                         cx.notify();
                     })),
             )
@@ -11297,7 +11407,17 @@ pub(crate) fn daily_note_path(vault: &Path, has_daily_folder: bool, title: &str)
 
 #[cfg(test)]
 mod tests {
-    use super::{daily_note_path, daily_note_title};
+    use super::{daily_note_path, daily_note_title, inspector_icon_only};
+
+    #[test]
+    fn inspector_tabs_go_icon_only_when_narrow() {
+        // The 250px default (and the 190px minimum) cannot fit four
+        // labelled tabs + close; a widened pane gets labels back.
+        assert!(inspector_icon_only(190.0));
+        assert!(inspector_icon_only(250.0));
+        assert!(!inspector_icon_only(340.0));
+        assert!(!inspector_icon_only(460.0));
+    }
     use std::path::{Path, PathBuf};
 
     fn title(year: i32, month: u32, day: u32) -> Option<String> {

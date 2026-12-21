@@ -312,8 +312,40 @@ fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> std::io::Result<()
     }
     let json = serde_json::to_vec_pretty(value)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    // Write-through is called on every settings change, including
+    // per-tick drags (sidebar widths, glass opacity): skip the write
+    // when the serialized state is byte-identical to what this
+    // process last wrote there and the file is still present.
+    if last_written(path).as_deref() == Some(json.as_slice()) && path.exists() {
+        return Ok(());
+    }
     // Atomic so a crash cannot leave a truncated state file.
-    crate::save::atomic_write_bytes(path, &json)
+    crate::save::atomic_write_bytes(path, &json)?;
+    remember_written(path, json);
+    Ok(())
+}
+
+/// Last bytes this process wrote per state file, for [`write_json`]'s
+/// no-op dedup. Process-local only; a fresh launch always writes.
+fn last_written(path: &Path) -> Option<Vec<u8>> {
+    written_cache()
+        .lock()
+        .ok()
+        .and_then(|cache| cache.get(path).cloned())
+}
+
+fn remember_written(path: &Path, json: Vec<u8>) {
+    if let Ok(mut cache) = written_cache().lock() {
+        cache.insert(path.to_path_buf(), json);
+    }
+}
+
+fn written_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<u8>>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<u8>>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
 /// Load the global state; defaults when missing or unreadable.
@@ -651,6 +683,139 @@ mod tests {
         let first = recents[0].clone();
         remove_recent(&mut recents, Path::new(&first));
         assert_eq!(recents.len(), MAX_RECENT_VAULTS - 1);
+    }
+
+    #[test]
+    fn global_settings_write_through_and_reload() {
+        // Representative global settings: a change is on disk as soon
+        // as it is saved (no save-on-close), and a reload — the next
+        // launch — sees exactly it.
+        let root = temp_dir("global-write-through");
+        let file = root.join("state.json");
+        let mut state = GlobalState {
+            vault_path: Some("/vaults/notes".to_string()),
+            recent_vaults: vec!["/vaults/notes".to_string()],
+            readable_line_length: true,
+            glass_opacity: 42,
+            theme_name: Some("DBDelve Light Glass".to_string()),
+            autosave_enabled: false,
+            git_integration_enabled: false,
+            diff_view_mode: "unified".to_string(),
+            diff_show_commits: false,
+            pdf: PersistedPdfState {
+                theme: Some("github".to_string()),
+                page_size: Some("A3".to_string()),
+                toc: true,
+                font_size: Some("12.5".to_string()),
+                margin_top: Some("10".to_string()),
+                ..PersistedPdfState::default()
+            },
+            hotkey_overrides: [("save".to_string(), "ctrl-shift-s".to_string())]
+                .into_iter()
+                .collect(),
+            pinned_commands: vec!["open-daily-note".to_string()],
+        };
+        write_json(&file, &state).unwrap();
+        let loaded: GlobalState = read_json(&file).unwrap();
+        assert_eq!(loaded.theme_name.as_deref(), Some("DBDelve Light Glass"));
+        assert_eq!(loaded.glass_opacity, 42);
+        assert!(loaded.readable_line_length);
+        assert!(!loaded.autosave_enabled);
+        assert!(!loaded.git_integration_enabled);
+        assert_eq!(loaded.diff_view_mode, "unified");
+        assert!(!loaded.diff_show_commits);
+        assert_eq!(loaded.pdf.theme.as_deref(), Some("github"));
+        assert_eq!(loaded.pdf.page_size.as_deref(), Some("A3"));
+        assert!(loaded.pdf.toc);
+        assert_eq!(loaded.pdf.font_size.as_deref(), Some("12.5"));
+        assert_eq!(
+            loaded.hotkey_overrides.get("save").map(String::as_str),
+            Some("ctrl-shift-s")
+        );
+        assert_eq!(loaded.pinned_commands, vec!["open-daily-note".to_string()]);
+        assert_eq!(loaded.recent_vaults, vec!["/vaults/notes".to_string()]);
+
+        // The next change overwrites immediately; nothing stale stays.
+        state.autosave_enabled = true;
+        state.theme_name = Some("DBDelve Dark".to_string());
+        write_json(&file, &state).unwrap();
+        let loaded: GlobalState = read_json(&file).unwrap();
+        assert!(loaded.autosave_enabled);
+        assert_eq!(loaded.theme_name.as_deref(), Some("DBDelve Dark"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn vault_settings_write_through_and_reload() {
+        // Representative per-vault settings, including the panel
+        // layout the inspector/sidebar toggles mutate.
+        let root = temp_dir("vault-write-through");
+        let vault = root.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let mut state = VaultState {
+            expanded: vec!["sub".to_string()],
+            bookmarked: vec!["a.md".to_string()],
+            active_note: Some("a.md".to_string()),
+            open_tabs: vec!["a.md".to_string(), "b.md".to_string()],
+            left_open: false,
+            left_width: 280.0,
+            left_view: Some("tags".to_string()),
+            right_open: true,
+            right_width: 250.0,
+            right_tab: Some("properties".to_string()),
+            sort_alpha: true,
+            attachments_folder: Some("assets/img".to_string()),
+            templates_folder: Some("tpl".to_string()),
+            ..VaultState::default()
+        };
+        state.periodic.daily.enabled = false;
+        state.periodic.daily.folder = "Journal".to_string();
+        state.periodic.daily.format = "YYYY/MM/DD".to_string();
+        state.periodic.daily.template = "daily-tpl".to_string();
+        save_vault_state(&vault, &state);
+
+        let (loaded, source) = load_vault_state(&vault, None);
+        assert_eq!(source, VaultStateSource::VaultFile);
+        assert!(!loaded.left_open);
+        assert_eq!(loaded.left_width, 280.0);
+        assert_eq!(loaded.left_view.as_deref(), Some("tags"));
+        assert_eq!(loaded.right_width, 250.0);
+        assert_eq!(loaded.right_tab.as_deref(), Some("properties"));
+        assert!(loaded.sort_alpha);
+        assert_eq!(loaded.attachments_folder.as_deref(), Some("assets/img"));
+        assert_eq!(loaded.templates_folder.as_deref(), Some("tpl"));
+        assert_eq!(loaded.open_tabs, vec!["a.md".to_string(), "b.md".to_string()]);
+        assert!(!loaded.periodic.daily.enabled);
+        assert_eq!(loaded.periodic.daily.folder, "Journal");
+        assert_eq!(loaded.periodic.daily.format, "YYYY/MM/DD");
+        assert_eq!(loaded.periodic.daily.template, "daily-tpl");
+
+        // A later toggle is likewise on disk at once.
+        state.left_open = true;
+        state.right_tab = Some("outline".to_string());
+        save_vault_state(&vault, &state);
+        let (loaded, _) = load_vault_state(&vault, None);
+        assert!(loaded.left_open);
+        assert_eq!(loaded.right_tab.as_deref(), Some("outline"));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn identical_state_write_is_a_no_op_but_recreates_missing_file() {
+        let root = temp_dir("dedup");
+        let file = root.join("state.json");
+        let state = GlobalState::default();
+        write_json(&file, &state).unwrap();
+        let first = std::fs::read(&file).unwrap();
+        // Same bytes again: skipped, file untouched.
+        write_json(&file, &state).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), first);
+        // Deleted underneath us: the next write recreates it even
+        // though the serialized state did not change.
+        std::fs::remove_file(&file).unwrap();
+        write_json(&file, &state).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), first);
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

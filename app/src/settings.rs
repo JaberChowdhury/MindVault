@@ -1,7 +1,7 @@
 //! Obsidian-style settings modal: left category nav, right content pane.
 
 use gpui::{AnyElement, Context, SharedString, Window, prelude::*, px};
-use theme::{AppExt as _, Appearance, Theme};
+use theme::{Appearance, Theme};
 use ui::icons::glyph;
 use ui::scroll::{self, Axes};
 use ui::stack;
@@ -399,12 +399,12 @@ fn mode_button(theme: &Theme, label: &str, active: bool, appearance: Appearance,
         .text_color(text)
         .hover(move |s| s.bg(if active { bg } else { hover }))
         .cursor_pointer()
-        .on_click(cx.listener(move |_this, _, _, cx| {
-            cx.set_appearance_mode(match appearance {
-                Appearance::Dark => theme::appearance::AppearanceMode::Dark,
-                Appearance::Light => theme::appearance::AppearanceMode::Light,
-            });
-            cx.notify();
+        // Through the theme itself (same family, other appearance),
+        // so the choice is written through to the persisted theme
+        // name and survives restart — flipping only the session
+        // appearance mode did not.
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.apply_appearance(appearance, window, cx);
         }))
         .child(label.to_string())
         .into_any_element()

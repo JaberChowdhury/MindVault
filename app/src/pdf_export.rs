@@ -1261,11 +1261,12 @@ fn number_row(
         .on_drag(SliderDrag(slider_id.clone()), |_, _, _, cx| cx.new(|_| gpui::Empty))
         .on_drag_move(cx.listener({
             let field = field.clone();
-            move |_this, event: &gpui::DragMoveEvent<SliderDrag>, _window, cx| {
+            move |this, event: &gpui::DragMoveEvent<SliderDrag>, _window, cx| {
                 let Some(f) = ui::widgets::slider_fraction(event, slider_id.clone(), cx) else { return; };
                 let v = (min + f * (max - min)).clamp(min, max);
                 let stepped = (v / step).round() * step;
                 set_number_field(&field, stepped.clamp(min, max), decimals, cx);
+                this.persist_settings(cx);
             }
         }));
 
@@ -1288,11 +1289,12 @@ fn number_row(
             .text_color(theme.text)
             .hover(move |s| s.bg(hover))
             .child(label.to_string())
-            .on_click(cx.listener(move |_this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, _, cx| {
                 let cur = parse_f32(&field_value(&field, cx), min);
                 let next = (cur + delta).clamp(min, max);
                 let stepped = (next / step).round() * step;
                 set_number_field(&field, stepped.clamp(min, max), decimals, cx);
+                this.persist_settings(cx);
             }))
     };
 
@@ -1420,6 +1422,7 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
                         let st = this.pdf_export_state_mut();
                         if picking_body { st.body_font = name_for_click.clone(); st.picking_body_font = false; }
                         else { st.code_font = name_for_click.clone(); st.picking_code_font = false; }
+                        this.persist_settings(cx);
                         cx.notify();
                     }))
             );
@@ -1447,7 +1450,7 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
         let name_static = *name;
         let active = st.theme == name_static;
         theme_row = theme_row.child(chip(theme, name, active).id(SharedString::from(format!("pdf-theme-{name}"))).on_click(cx.listener(move |this, _, _, cx| {
-            this.pdf_export_state_mut().theme = name_static; cx.notify();
+            this.pdf_export_state_mut().theme = name_static; this.persist_settings(cx); cx.notify();
         })));
     }
     theme_block = theme_block.child(theme_row);
@@ -1456,13 +1459,13 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
     for size in PageSize::ALL {
         let active = st.page_size == size;
         page_row = page_row.child(chip(theme, size.label(), active).id(SharedString::from(format!("pdf-size-{}", size.label()))).on_click(cx.listener(move |this, _, _, cx| {
-            this.pdf_export_state_mut().page_size = size; cx.notify();
+            this.pdf_export_state_mut().page_size = size; this.persist_settings(cx); cx.notify();
         })));
     }
     for ori in Orientation::ALL {
         let active = st.orientation == ori;
         page_row = page_row.child(chip(theme, ori.label(), active).id(SharedString::from(format!("pdf-ori-{}", ori.label()))).on_click(cx.listener(move |this, _, _, cx| {
-            this.pdf_export_state_mut().orientation = ori; cx.notify();
+            this.pdf_export_state_mut().orientation = ori; this.persist_settings(cx); cx.notify();
         })));
     }
     theme_block = theme_block.child(page_row);
@@ -1471,7 +1474,7 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
     for a in Align::ALL {
         let active = st.align == a;
         align_row = align_row.child(chip(theme, a.label(), active).id(SharedString::from(format!("pdf-align-{}", a.label()))).on_click(cx.listener(move |this, _, _, cx| {
-            this.pdf_export_state_mut().align = a; cx.notify();
+            this.pdf_export_state_mut().align = a; this.persist_settings(cx); cx.notify();
         })));
     }
     theme_block = theme_block.child(align_row);
@@ -1493,7 +1496,7 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
             .border_1().border_color(if toc { theme.accent } else { theme.border })
             .text_size(px(12.0)).text_color(theme.text).cursor_pointer()
             .child(if toc { "Table of contents: On" } else { "Table of contents: Off" })
-            .on_click(cx.listener(|this, _, _, cx| { let st = this.pdf_export_state_mut(); st.toc = !st.toc; cx.notify(); }))
+            .on_click(cx.listener(|this, _, _, cx| { let st = this.pdf_export_state_mut(); st.toc = !st.toc; this.persist_settings(cx); cx.notify(); }))
     );
     doc_tab = doc_tab.child(meta);
 
