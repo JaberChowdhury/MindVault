@@ -15,20 +15,17 @@
 //! `id -> chord`, where an empty chord means "explicitly unbound" and a
 //! missing entry means "use the default".
 //!
-//! Bezel-first: the palette UI is `ui::palette::CommandPalette` (its
-//! bindings come from `ui::init`, and are also bound in [`bind_all`] so a
-//! host that skipped `ui::init` still gets navigation keys), hotkey labels
-//! are read back from the live keymap with `ui::keys::shortcut_in` so the
-//! printed chord is the one that fires, and rows use the theme/stack
-//! primitives. Known Bezel limits, worked around rather than forked:
-//! `CommandPalette` items are fixed strings with a substring/prefix filter
-//! (no fuzzy hook, no category/chord columns), so the entity is recreated
-//! on each open with labels carrying category + chord, and the fuzzy scorer
-//! below remains the registry's search API for when the component grows a
-//! filter hook. `ui::pending` is for multi-stroke sequences; chords here
-//! are single-stroke, so it does not apply. The scrim overlay matches
-//! Settings/Help; `ui::popover::modal` needs a viewport size the render
-//! path does not carry.
+//! Bezel-first, with one deliberate exception: `ui::palette::CommandPalette`
+//! (Bezel 0.3.2) takes fixed string items and filters them by
+//! prefix/substring (`popover::Filter`) — there is no fuzzy hook, no
+//! query access, and no category/chord columns — so the palette overlay
+//! below is app-layer: a Bezel `TextField` over rows ranked by the fuzzy
+//! scorer in this module, which matches title, category, and keywords
+//! as a subsequence. Rows use the theme/stack/icon primitives and the
+//! scrim overlay matches Settings/Help; `ui::popover::modal` needs a
+//! viewport size the render path does not carry. `ui::pending` is for
+//! multi-stroke sequences; chords here are single-stroke, so it does
+//! not apply.
 //!
 //! Rebinding at runtime layers bindings the way GPUI expects: the new chord
 //! is bound to the command's action and the old chord is bound to
@@ -39,11 +36,13 @@
 use std::collections::BTreeMap;
 
 use gpui::{
-    Action, AnyElement, App, Context, InteractiveElement as _, KeyBinding, NoAction, SharedString,
+    Action, AnyElement, App, Context, Entity, InteractiveElement as _, KeyBinding, NoAction,
+    SharedString,
     Window, actions, prelude::*, px,
 };
 use theme::Theme;
 use ui::icons::glyph;
+use ui::input::TextField;
 use ui::stack;
 
 use crate::app::NotesApp;
@@ -95,8 +94,29 @@ actions!(
         CmdOpenHelp,
         CmdToggleAutosave,
         CmdToggleGit,
+        CmdFindInNote,
+        CmdReplaceInNote,
+        CmdFindNext,
+        CmdFindPrevious,
+        CmdQuickCapture,
+        CmdNewUniqueNote,
+        CmdInsertTemplate,
+        CmdShowCalendar,
+        CmdWeeklyNote,
+        CmdMonthlyNote,
+        CmdQuarterlyNote,
+        CmdYearlyNote,
     ]
 );
+
+actions!(
+    mindvault_palette,
+    [PaletteNext, PalettePrevious, PaletteConfirm, PaletteDismiss]
+);
+
+/// The palette query field's key context: navigation and confirm mean
+/// "the palette" only while its field holds the keyboard.
+pub(crate) const PALETTE_CONTEXT: &str = "MindVaultPalette";
 
 /// How many commands may be pinned to the ribbon (Commander-lite).
 pub(crate) const MAX_PINNED: usize = 8;
@@ -110,7 +130,6 @@ pub(crate) struct Command {
     pub(crate) category: &'static str,
     pub(crate) description: &'static str,
     /// Extra words the fuzzy filter matches against.
-    #[allow(dead_code)] // read by fuzzy_score; Bezel palette filter is substring-only for now
     pub(crate) keywords: &'static str,
     pub(crate) default_chord: Option<&'static str>,
     pub(crate) icon: &'static [u8],
@@ -575,6 +594,126 @@ pub(crate) const COMMANDS: &[Command] = &[
         glyph::GitGraph,
         CmdToggleGit
     ),
+    command!(
+        "find-in-note",
+        "Find in note",
+        "Editor",
+        "Search the active note",
+        "search current file",
+        Some("primary-f"),
+        glyph::Search,
+        CmdFindInNote
+    ),
+    command!(
+        "replace-in-note",
+        "Find and replace in note",
+        "Editor",
+        "Replace text in the active note",
+        "search substitute",
+        Some("primary-h"),
+        glyph::Replace,
+        CmdReplaceInNote
+    ),
+    command!(
+        "find-next",
+        "Find next match",
+        "Editor",
+        "Jump to the next find match",
+        "search forward",
+        Some("f3"),
+        glyph::ChevronDown,
+        CmdFindNext
+    ),
+    command!(
+        "find-previous",
+        "Find previous match",
+        "Editor",
+        "Jump to the previous find match",
+        "search backward",
+        Some("shift-f3"),
+        glyph::ChevronUp,
+        CmdFindPrevious
+    ),
+    command!(
+        "quick-capture",
+        "Quick capture",
+        "Capture",
+        "Capture text into a note without leaving this one",
+        "inbox append jot",
+        Some("primary-shift-q"),
+        glyph::Zap,
+        CmdQuickCapture
+    ),
+    command!(
+        "new-unique-note",
+        "New unique note",
+        "Capture",
+        "Create a note with a timestamp ID",
+        "zettelkasten id timestamp",
+        Some("primary-shift-u"),
+        glyph::FilePlus,
+        CmdNewUniqueNote
+    ),
+    command!(
+        "insert-template",
+        "Insert template",
+        "Templates",
+        "Insert a template into the active note",
+        "expand variables snippet",
+        Some("alt-t"),
+        glyph::FileText,
+        CmdInsertTemplate
+    ),
+    command!(
+        "show-calendar",
+        "Show calendar",
+        "View",
+        "Show the calendar panel",
+        "daily periodic month",
+        None,
+        glyph::CalendarDays,
+        CmdShowCalendar
+    ),
+    command!(
+        "weekly-note",
+        "Open weekly note",
+        "Periodic",
+        "Open (or create) this week's note",
+        "journal calendar period",
+        None,
+        glyph::CalendarDays,
+        CmdWeeklyNote
+    ),
+    command!(
+        "monthly-note",
+        "Open monthly note",
+        "Periodic",
+        "Open (or create) this month's note",
+        "journal calendar period",
+        None,
+        glyph::CalendarDays,
+        CmdMonthlyNote
+    ),
+    command!(
+        "quarterly-note",
+        "Open quarterly note",
+        "Periodic",
+        "Open (or create) this quarter's note",
+        "journal calendar period",
+        None,
+        glyph::CalendarDays,
+        CmdQuarterlyNote
+    ),
+    command!(
+        "yearly-note",
+        "Open yearly note",
+        "Periodic",
+        "Open (or create) this year's note",
+        "journal calendar period",
+        None,
+        glyph::CalendarDays,
+        CmdYearlyNote
+    ),
 ];
 
 pub(crate) fn command(id: &str) -> Option<&'static Command> {
@@ -588,33 +727,78 @@ impl Command {
     }
 }
 
-/// Commands shown in the palette: everything except the palette itself.
-/// `CommandPalette` reports selection by index into its items, so labels
-/// and selection both go through this list.
-pub(crate) fn palette_commands() -> Vec<&'static Command> {
-    COMMANDS
-        .iter()
+/// The palette overlay's state: the query field and which filtered row
+/// is active. The query lives in a Bezel `TextField`; filtering is the
+/// fuzzy scorer below, applied in [`render_palette`] and on confirm, so
+/// the rows the reader sees are the rows Enter can pick.
+pub(crate) struct PaletteState {
+    pub(crate) query: Entity<TextField>,
+    pub(crate) active: usize,
+}
+
+impl PaletteState {
+    pub(crate) fn new(cx: &mut Context<NotesApp>) -> Self {
+        Self {
+            query: cx.new(|cx| {
+                TextField::new(cx)
+                    .with_placeholder("Type a command…")
+                    .with_key_context(PALETTE_CONTEXT)
+            }),
+            active: 0,
+        }
+    }
+}
+
+/// Commands matching `query` for the palette, best first: everything the
+/// fuzzy filter accepts except the palette itself.
+pub(crate) fn palette_filter(query: &str) -> Vec<&'static Command> {
+    filter_commands(query)
+        .into_iter()
         .filter(|command| command.id != "open-command-palette")
         .collect()
 }
 
-/// Palette row labels. Bezel's palette renders bare strings, so category
-/// and the effective chord ride in the label (which also makes them
-/// searchable); the chord is formatted by `ui::keys::printed`.
-pub(crate) fn palette_labels(overrides: &Overrides, cx: &App) -> Vec<SharedString> {
-    palette_commands()
-        .iter()
-        .map(|command| {
-            let mut label = format!("{}  ·  {}", command.title, command.category);
-            if let Some(chord) = effective_chord(command, overrides) {
-                label.push_str(&format!(
-                    "  ·  {}",
-                    ui::keys::printed(&chord.gpui_chord(), cx)
-                ));
-            }
-            SharedString::from(label)
-        })
-        .collect()
+impl NotesApp {
+    /// Move the palette's active row, wrapping at both ends.
+    pub(crate) fn palette_step(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let query = self.palette.query.read(cx).content().to_string();
+        let len = palette_filter(&query).len();
+        if len == 0 {
+            return;
+        }
+        self.palette.active =
+            (self.palette.active as isize + delta).rem_euclid(len as isize) as usize;
+        cx.notify();
+    }
+
+    pub(crate) fn palette_hover(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.palette.active != index {
+            self.palette.active = index;
+            cx.notify();
+        }
+    }
+
+    /// Run the palette's active command and close the overlay.
+    pub(crate) fn palette_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.palette.query.read(cx).content().to_string();
+        let rows = palette_filter(&query);
+        if let Some(command) = rows.get(self.palette.active.min(rows.len().saturating_sub(1))) {
+            let id = command.id;
+            self.close_palette(cx);
+            self.run_command(id, window, cx);
+        }
+    }
+
+    /// Run one palette row by id (the mouse path).
+    pub(crate) fn palette_run(
+        &mut self,
+        id: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_palette(cx);
+        self.run_command(id, window, cx);
+    }
 }
 
 // ---- chords ---------------------------------------------------------------
@@ -970,10 +1154,18 @@ pub(crate) fn bind_all(cx: &mut App, overrides: &Overrides) {
         }
     }
     cx.bind_keys(bindings);
-    // Bezel's palette navigation keys. `ui::init` already binds these;
-    // binding again is harmless (identical, later wins) and keeps the
-    // palette keyboard-driven for hosts that skipped `ui::init`.
-    cx.bind_keys(ui::palette::bindings());
+    // The palette's navigation keys, scoped to its query field. The
+    // emacs pair (ctrl-n/ctrl-p) matches what Bezel's palette bound;
+    // inside the palette ctrl-p steps instead of reopening it.
+    let ctx = Some(PALETTE_CONTEXT);
+    cx.bind_keys([
+        KeyBinding::new("down", PaletteNext, ctx),
+        KeyBinding::new("up", PalettePrevious, ctx),
+        KeyBinding::new("enter", PaletteConfirm, ctx),
+        KeyBinding::new("escape", PaletteDismiss, ctx),
+        KeyBinding::new("ctrl-n", PaletteNext, ctx),
+        KeyBinding::new("ctrl-p", PalettePrevious, ctx),
+    ]);
 }
 
 /// Apply one command's chord change at runtime: bind the new chord to its
@@ -1055,7 +1247,27 @@ where
     let root = on!(root, CmdOpenHotkeys, "open-hotkeys");
     let root = on!(root, CmdOpenHelp, "open-help");
     let root = on!(root, CmdToggleAutosave, "toggle-autosave");
-    on!(root, CmdToggleGit, "toggle-git-integration")
+    let root = on!(root, CmdToggleGit, "toggle-git-integration");
+    let root = on!(root, CmdFindInNote, "find-in-note");
+    let root = on!(root, CmdReplaceInNote, "replace-in-note");
+    let root = on!(root, CmdFindNext, "find-next");
+    let root = on!(root, CmdFindPrevious, "find-previous");
+    let root = on!(root, CmdQuickCapture, "quick-capture");
+    let root = on!(root, CmdNewUniqueNote, "new-unique-note");
+    let root = on!(root, CmdInsertTemplate, "insert-template");
+    let root = on!(root, CmdShowCalendar, "show-calendar");
+    let root = on!(root, CmdWeeklyNote, "weekly-note");
+    let root = on!(root, CmdMonthlyNote, "monthly-note");
+    let root = on!(root, CmdQuarterlyNote, "quarterly-note");
+    let root = on!(root, CmdYearlyNote, "yearly-note");
+    let root = root
+        .on_action(cx.listener(|this, _: &PaletteNext, _, cx| this.palette_step(1, cx)))
+        .on_action(cx.listener(|this, _: &PalettePrevious, _, cx| this.palette_step(-1, cx)))
+        .on_action(cx.listener(|this, _: &PaletteConfirm, window, cx| {
+            this.palette_confirm(window, cx)
+        }))
+        .on_action(cx.listener(|this, _: &PaletteDismiss, _, cx| this.close_palette(cx)));
+    root
 }
 
 // ---- fuzzy filter -------------------------------------------------------------
@@ -1064,7 +1276,6 @@ where
 /// Subsequence matching over title + category + keywords, rewarding
 /// substring, word-start, and consecutive hits so the obvious command
 /// floats to the top.
-#[allow(dead_code)] // registry search API; see module docs
 pub(crate) fn fuzzy_score(query: &str, command: &Command) -> Option<i32> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -1122,7 +1333,6 @@ fn subsequence_score(query: &str, haystack: &str) -> Option<i32> {
 
 /// Commands matching `query`, best first; registry order breaks ties (and
 /// is the order for an empty query).
-#[allow(dead_code)] // registry search API; see module docs
 pub(crate) fn filter_commands(query: &str) -> Vec<&'static Command> {
     let mut scored: Vec<(i32, usize, &Command)> = COMMANDS
         .iter()
@@ -1137,14 +1347,104 @@ pub(crate) fn filter_commands(query: &str) -> Vec<&'static Command> {
 
 // ---- palette UI ---------------------------------------------------------------
 
-/// The command palette overlay: Bezel's `CommandPalette` (query field,
-/// filtered rows, up/down/enter/escape, mouse) over a scrim. Selection and
-/// dismissal arrive as `PaletteEvent`s subscribed in `NotesApp`.
+/// The command palette overlay: query field over fuzzy-filtered command
+/// rows (icon, title, category, chord), on the Settings/Help scrim.
+/// Twelve rows show; the window follows the active row. Filtering is
+/// [`palette_filter`], so a subsequence query ("cmdpal", "wkly") finds
+/// its command the way Obsidian's palette does.
 pub(crate) fn render_palette(
     app: &NotesApp,
     theme: &Theme,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
+    let query = app.palette.query.read(cx).content().to_string();
+    let rows = palette_filter(&query);
+    let active = if rows.is_empty() {
+        0
+    } else {
+        app.palette.active.min(rows.len() - 1)
+    };
+    const VISIBLE: usize = 12;
+    let start = active
+        .saturating_sub(VISIBLE - 1)
+        .min(rows.len().saturating_sub(VISIBLE));
+    let overrides = app.hotkey_overrides();
+
+    let mut list = stack::column().gap(px(2.0));
+    if rows.is_empty() {
+        list = list.child(
+            gpui::div()
+                .px(px(10.0))
+                .py(px(8.0))
+                .text_size(px(13.0))
+                .text_color(theme.text_muted)
+                .child("No matching commands"),
+        );
+    }
+    for (offset, command) in rows.iter().skip(start).take(VISIBLE).enumerate() {
+        let index = start + offset;
+        let is_active = index == active;
+        let id = command.id;
+        let chord = effective_chord(command, overrides).map(|chord| chord.display());
+        list = list.child(
+            gpui::div()
+                .id(gpui::SharedString::from(format!("palette-row-{id}")))
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .px(px(10.0))
+                .py(px(7.0))
+                .rounded(px(8.0))
+                .when(is_active, |row| row.bg(theme.element_hover))
+                .cursor_pointer()
+                .on_mouse_move(cx.listener(move |this, _, _, cx| this.palette_hover(index, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.palette_run(id, window, cx)))
+                .child(
+                    ui::icons::icon(command.icon)
+                        .size(px(15.0))
+                        .text_color(if is_active {
+                            theme.accent
+                        } else {
+                            theme.text_muted
+                        }),
+                )
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(13.0))
+                        .text_color(theme.text)
+                        .child(command.title),
+                )
+                .child(
+                    gpui::div()
+                        .flex_none()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_faint)
+                        .child(command.category),
+                )
+                .when_some(chord, |row, chord| {
+                    row.child(chord_chip(theme, &chord, false))
+                }),
+        );
+    }
+
+    let card = gpui::div()
+        .id("command-palette-card")
+        .w(px(520.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface_dialog)
+        .p(px(12.0))
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+        .child(app.palette.query.clone())
+        .child(list);
+
     gpui::div()
         .id("command-palette-overlay")
         .absolute()
@@ -1159,11 +1459,7 @@ pub(crate) fn render_palette(
             cx.listener(|this, _, _, cx| this.close_palette(cx)),
         )
         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(
-            gpui::div()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(app.palette()),
-        )
+        .child(card)
         .into_any_element()
 }
 
@@ -1615,5 +1911,31 @@ mod tests {
         assert_eq!(hits.first().map(|c| c.id), Some("save-note"));
 
         assert!(filter_commands("zzzzqq").is_empty());
+    }
+
+    #[test]
+    fn palette_filter_is_fuzzy_and_covers_wave3_features() {
+        // The palette never lists itself.
+        let all = palette_filter("");
+        assert_eq!(all.len(), COMMANDS.len() - 1);
+        assert!(all.iter().all(|c| c.id != "open-command-palette"));
+
+        // Wave 3 features are registered commands, findable by
+        // subsequence queries a substring filter would miss.
+        for (query, id) in [
+            ("qckcap", "quick-capture"),
+            ("uniq", "new-unique-note"),
+            ("instmpl", "insert-template"),
+            ("wkly", "weekly-note"),
+            ("calndr", "show-calendar"),
+            ("findnote", "find-in-note"),
+        ] {
+            let hits = palette_filter(query);
+            assert!(
+                hits.iter().any(|c| c.id == id),
+                "{query} should surface {id}: {:?}",
+                hits.iter().map(|c| c.id).collect::<Vec<_>>()
+            );
+        }
     }
 }
