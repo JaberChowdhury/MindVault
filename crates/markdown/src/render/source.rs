@@ -277,6 +277,7 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
     let mut theme = editing.theme(cx);
     let Editing {
         selection,
+        caret_shape,
         caret_on,
         layouts,
         annotations,
@@ -293,7 +294,7 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         part: Part::Code,
         selection,
         caret_on,
-        caret_shape: cx.caret_shape(),
+        caret_shape: caret_shape.unwrap_or_else(|| cx.caret_shape()),
         caret_height: cx.caret_height(),
         caret_inactive: cx.inactive_caret(),
         // No window reaches here; a source view's rows read their own below.

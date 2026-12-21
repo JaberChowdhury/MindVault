@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use editor::{Document, DocumentEvent, Editor, Mode};
+use editor::{Document, DocumentEvent, Editor, EditorEvent, Mode};
 use gpui::{
     AnyElement, App, AppContext as _, Context, DragMoveEvent, Entity, FocusHandle, Focusable,
     KeyBinding, PathPromptOptions, Point, Render, ScrollHandle, SharedString, Window, actions,
@@ -1211,8 +1211,17 @@ impl NotesApp {
         let capture_handle = cx.entity().downgrade();
         cx.intercept_keystrokes(move |event, _window, cx| {
             if let Some(app) = capture_handle.upgrade() {
-                let consumed =
-                    app.update(cx, |this, cx| this.capture_keystroke(&event.keystroke, cx));
+                // This interceptor is registered before any editor's,
+                // so it runs first: while a host dialog (or hotkey
+                // capture) owns the keyboard, vim stands down and Esc
+                // reaches the dialog instead of the mode machine.
+                let (consumed, modal) = app.update(cx, |this, cx| {
+                    (
+                        this.capture_keystroke(&event.keystroke, cx),
+                        this.vim_modal_open(),
+                    )
+                });
+                editor::set_vim_suspended(modal, cx);
                 if consumed {
                     cx.stop_propagation();
                 }
@@ -1323,6 +1332,29 @@ impl NotesApp {
         // without flipping the persisted toggle.
         if std::env::var_os("SHOT_STATS").is_some() {
             this.settings.show_stats = true;
+        }
+        // SHOT_VIM=1 enables vim mode in memory (normal mode, status
+        // indicator + block caret) for its screenshot; SHOT_VIM=visual
+        // also enters visual mode with a selection swept out.
+        // In-memory only: nothing persists.
+        if let Ok(mode) = std::env::var("SHOT_VIM") {
+            this.settings.vim_enabled = true;
+            this.apply_vim_to_editors(cx);
+            if mode == "visual"
+                && let Some(open) = this.active_open().map(|open| open.editor.clone())
+            {
+                open.update(cx, |editor, cx| {
+                    editor.set_vim_mode(editor::VimMode::Visual, cx);
+                    let head = editor.selection().head;
+                    editor.select(
+                        Selection::new(
+                            head,
+                            markdown::Cursor::new(head.block, head.part, head.offset + 24),
+                        ),
+                        cx,
+                    );
+                });
+            }
         }
         // Headless screenshot hook, like SHOT_APPEARANCE: with
         // MINDVAULT_OPEN_QUICK_CAPTURE=1 the capture dialog opens at
@@ -1804,6 +1836,74 @@ impl NotesApp {
         cx.notify();
     }
 
+    pub(crate) fn vim_enabled(&self) -> bool {
+        self.settings.vim_enabled
+    }
+
+    /// Flip vim modal editing and write it through to the global
+    /// state immediately, like every other editor toggle. Every open
+    /// editor follows; enabling starts each in normal mode.
+    pub(crate) fn toggle_vim_mode(&mut self, cx: &mut Context<Self>) {
+        self.settings.vim_enabled = !self.settings.vim_enabled;
+        self.apply_vim_to_editors(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    fn apply_vim_to_editors(&mut self, cx: &mut Context<Self>) {
+        let enabled = self.settings.vim_enabled;
+        let editors: Vec<Entity<Editor>> = self
+            .open
+            .values()
+            .map(|open| open.editor.clone())
+            .chain(
+                self.split_editor
+                    .iter()
+                    .map(|(_, open)| open.editor.clone()),
+            )
+            .collect();
+        for editor in editors {
+            editor.update(cx, |editor, cx| editor.set_vim_enabled(enabled, cx));
+        }
+    }
+
+    /// A new editor joins the vim setting and reports mode changes
+    /// back, so the status-bar indicator follows the focused editor.
+    fn wire_editor_vim(&mut self, editor: &Entity<Editor>, cx: &mut Context<Self>) {
+        let enabled = self.settings.vim_enabled;
+        editor.update(cx, |editor, cx| editor.set_vim_enabled(enabled, cx));
+        cx.subscribe(editor, |_this, _editor, event: &EditorEvent, cx| {
+            if matches!(event, EditorEvent::VimStateChanged) {
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+
+    /// Whether a host dialog owns the keyboard right now, so vim
+    /// must not consume keys (above all Esc) meant for it. Dialogs
+    /// that take focus already starve the editor; this covers the
+    /// ones that leave focus where it was (settings, help, …) and
+    /// hotkey capture.
+    fn vim_modal_open(&self) -> bool {
+        self.capturing_command.is_some()
+            || self.settings.open
+            || self.palette_open
+            || self.capture.open
+            || self.find_is_open()
+            || self.template_picker_open
+            || self.template_prompt.is_some()
+            || self.pending_delete.is_some()
+            || self.help_open
+            || self.pdf_export.open
+            || self.snapshot_browser.is_some()
+            || self.version_history.is_some()
+            || self.mermaid_viewer.is_some()
+            || self.workspace_switcher_open
+            || self.task_dialog.is_some()
+            || self.graph.is_some()
+    }
+
     /// Flip the developer performance overlay and write it through
     /// to the global state immediately, like every other toggle.
     pub(crate) fn toggle_stats(&mut self, cx: &mut Context<Self>) {
@@ -2119,6 +2219,7 @@ impl NotesApp {
             }
             "toggle-source-mode" => self.toggle_source(cx),
             "toggle-readable-line-length" => self.toggle_readable_line_length(cx),
+            "toggle-vim-mode" => self.toggle_vim_mode(cx),
             "go-back" => self.back(cx),
             "go-forward" => self.forward(cx),
             "open-settings" => self.open_settings(cx),
@@ -2478,6 +2579,7 @@ impl NotesApp {
             }
         });
         self.register_editor_target(note, editor.entity_id(), cx);
+        self.wire_editor_vim(&editor, cx);
         self.split_editor = Some((
             note,
             OpenNote {
@@ -6127,6 +6229,7 @@ impl NotesApp {
             }
         });
         self.register_editor_target(note, editor.entity_id(), cx);
+        self.wire_editor_vim(&editor, cx);
         cx.subscribe(
             &document,
             move |this, _document, event: &DocumentEvent, cx| {
@@ -8753,6 +8856,7 @@ impl NotesApp {
                 .map(|p| p.to_string_lossy().to_string())
                 .collect(),
             readable_line_length: self.readable_line_length,
+            vim_enabled: self.settings.vim_enabled,
             show_stats: self.settings.show_stats,
             search_show_context: self.settings.search_show_context,
             search_sort_title: self.settings.search_sort_title,
@@ -9098,6 +9202,8 @@ impl NotesApp {
         self.restoring_state = true;
         // App-level preferences come from the global state file.
         self.readable_line_length = global.readable_line_length;
+        self.settings.vim_enabled = global.vim_enabled;
+        self.apply_vim_to_editors(cx);
         self.settings.show_stats = global.show_stats;
         self.settings.search_show_context = global.search_show_context;
         self.settings.search_sort_title = global.search_sort_title;
@@ -18600,6 +18706,30 @@ impl NotesApp {
                 theme.text_muted,
                 format!("{chars} characters"),
             ))
+            .when(self.settings.vim_enabled, |bar| {
+                let (label, pending) = open.map_or(("-- NORMAL --", String::new()), |open| {
+                    let editor = open.editor.read(cx);
+                    (editor.vim_mode().label(), editor.vim_pending())
+                });
+                bar.child(
+                    shell::item(theme, "status-vim")
+                        .tooltip(|window, cx| {
+                            Tooltip::text("Vim mode (Settings -> Editor)", window, cx)
+                        })
+                        .px(px(3.0))
+                        .text_color(theme.accent)
+                        .child(if pending.is_empty() {
+                            label.to_string()
+                        } else {
+                            format!("{label} {pending}")
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.settings.open = true;
+                            this.settings.tab = crate::settings::SettingsTab::Editor;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 shell::item(theme, "status-mode")
                     .tooltip(shell::command_tip(
