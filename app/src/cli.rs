@@ -1480,6 +1480,7 @@ img { max-width: 100%; }\n\
 
 #[allow(clippy::wildcard_enum_match_arm)] // pulldown Tag/Event are wide; unhandled kinds render as their contents
 fn markdown_to_html(markdown: &str) -> String {
+    let strict_line_breaks = crate::vault_config::load_global().strict_line_breaks;
     use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
     let options = Options::ENABLE_TABLES
@@ -1652,7 +1653,9 @@ fn markdown_to_html(markdown: &str) -> String {
                     escape_html(&label)
                 ));
             }
-            Event::SoftBreak => out.push('\n'),
+            // Strict line breaks: a soft break is a space, as the
+            // editor reads it; off, it breaks the line.
+            Event::SoftBreak => out.push(if strict_line_breaks { ' ' } else { '\n' }),
             Event::HardBreak => out.push_str("<br>\n"),
             Event::Rule => out.push_str("<hr>\n"),
             Event::TaskListMarker(checked) => {

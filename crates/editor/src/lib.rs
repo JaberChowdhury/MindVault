@@ -34,8 +34,8 @@ pub use document::{ApplyError, Document, DocumentEvent, SourceEdit};
 #[doc(hidden)]
 pub use editor::menu::{BLOCK_HANDLE, BLOCK_MENU, SLASH_MENU, TAG_MENU, TEXT_MENU, WIKILINK_MENU};
 pub use editor::{
-    CONTEXT, Chrome, Editor, EditorEvent, FileDrop, FoldSettings, Formatting, HIGHLIGHT_MARK, Mode,
-    VimMode,
+    CONTEXT, Chrome, Editor, EditorEvent, FileDrop, FoldSettings, Formatting, HIGHLIGHT_MARK,
+    IndentSettings, Mode, VimMode,
     image::{ImageStore, Source},
     init, keys, quotes, set_vim_suspended, turns,
 };

@@ -588,6 +588,77 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// The indent settings every editor types with, from the
+    /// Settings toggles.
+    pub(super) fn indent_settings(&self) -> editor::IndentSettings {
+        editor::IndentSettings {
+            use_tabs: self.settings.indent_use_tabs,
+            tab_width: self.settings.indent_tab_width,
+            auto_pair: self.settings.auto_pair,
+            strict_line_breaks: self.settings.strict_line_breaks,
+        }
+    }
+
+    /// Push the indent settings into every open editor (both
+    /// panes). A strict-line-breaks change re-reads each open
+    /// note under the new reading.
+    pub(super) fn apply_indent_settings(&mut self, cx: &mut Context<Self>) {
+        let settings = self.indent_settings();
+        let editors: Vec<Entity<Editor>> = self
+            .open
+            .values()
+            .map(|open| open.editor.clone())
+            .chain(
+                self.split_editor
+                    .iter()
+                    .map(|(_, open)| open.editor.clone()),
+            )
+            .collect();
+        for editor in editors {
+            editor.update(cx, |editor, cx| editor.set_indent_settings(settings, cx));
+        }
+    }
+
+    /// Settings → Editor "Indent using tabs", written through.
+    pub(crate) fn toggle_indent_use_tabs(&mut self, cx: &mut Context<Self>) {
+        self.settings.indent_use_tabs = !self.settings.indent_use_tabs;
+        self.apply_indent_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Settings → Editor "Tab size".
+    pub(crate) fn set_indent_tab_width(&mut self, width: u8, cx: &mut Context<Self>) {
+        self.settings.indent_tab_width = width.clamp(1, 8);
+        self.apply_indent_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Settings → Editor "Auto pair brackets / markdown syntax".
+    pub(crate) fn toggle_auto_pair(&mut self, cx: &mut Context<Self>) {
+        self.settings.auto_pair = !self.settings.auto_pair;
+        self.apply_indent_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Settings → Editor "Strict line breaks". The installed
+    /// dialect moves with it, so notes opened afterwards read the
+    /// same way the open ones were just re-read.
+    pub(crate) fn toggle_strict_line_breaks(&mut self, cx: &mut Context<Self>) {
+        self.settings.strict_line_breaks = !self.settings.strict_line_breaks;
+        <App as markdown::AppExt>::set_parse_options(
+            cx,
+            markdown::ParseOptions {
+                strict_line_breaks: self.settings.strict_line_breaks,
+            },
+        );
+        self.apply_indent_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     /// A note's folds changed in its editor: capture them into the
     /// per-note map and write through. Notes without a file have
     /// nowhere to persist to; their folds live in the editor only.

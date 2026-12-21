@@ -36,6 +36,7 @@ mod caret;
 mod clipboard;
 mod folding;
 pub(crate) mod image;
+mod indent;
 mod input;
 pub mod keys;
 pub(crate) mod menu;
@@ -50,6 +51,7 @@ mod typing;
 mod vim;
 
 pub use folding::FoldSettings;
+pub use indent::IndentSettings;
 pub use keys::init;
 use keys::{
     AddCaretAbove, AddCaretBelow, Backspace, Copy, Cut, DecreaseTextSize, Delete, DeleteToHome,
@@ -229,10 +231,6 @@ pub fn quotes() -> Vec<(gpui::SharedString, Option<markdown::Callout>)> {
 /// to say that `/` does anything.
 const PLACEHOLDER: &str = "Type / for commands";
 
-/// What tab inserts in the source, where there are no blocks to indent. Two
-/// spaces, which is what markdown's own nesting is written in.
-const INDENT: &str = "  ";
-
 /// The handle's box. Wide enough to be hit without crowding the margin; how
 /// far left of the text it sits is [`Layout::text_inset`](crate::Layout).
 const HANDLE_SIZE: f32 = 18.0;
@@ -408,6 +406,7 @@ pub struct Editor {
     /// Line numbers in the source view. On by default, matching
     /// `markdown::SourceStyle`'s default; the host's setting drives it.
     line_numbers: bool,
+    indent_settings: IndentSettings,
     placeholder: Option<SharedString>,
     /// In [`Mode::Source`] `doc` is one fenced block holding the markdown, so
     /// every operation below that is about *blocks* asks [`Editor::blocks`]
@@ -624,6 +623,7 @@ impl Editor {
             fold_settings: FoldSettings::default(),
             focus_mode: false,
             line_numbers: true,
+            indent_settings: IndentSettings::default(),
             placeholder: None,
             focus_handle: cx.focus_handle(),
             marked: None,
