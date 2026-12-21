@@ -106,9 +106,9 @@
 
 ### Properties, tags, structured data
 
-- [ ] **Properties (frontmatter) editor** — parse YAML frontmatter (after P0 preservation fix), typed fields (text/number/date/checkbox/list/tags), "Add file property" menu item works. _(L)_
+- [x] **Properties (frontmatter) editor** — parse YAML frontmatter (after P0 preservation fix), typed fields (text/number/date/checkbox/list/tags), "Add file property" menu item works. _(L)_
 - [ ] **Properties view** — sidebar pane listing all properties in vault / current file. _(M)_
-- [ ] **Tags pane** — tag tree with counts, click to filter/search; nested tags `#a/b`. Ribbon button exists but is fake. _(M, needs index)_
+- [x] **Tags pane** — tag tree with counts, click to filter/search; nested tags `#a/b`. Ribbon button exists but is fake. _(M, needs index)_
 - [ ] **Inline tag parsing + autocomplete** — `#tag` in text recognised, coloured, clickable; `#` completion popup. _(M)_
 - [ ] **Bases (database views)** — Obsidian's `.base` files: table/cards/list/kanban views over note properties with filters, sorts, formulas. Big but now core Obsidian. Start with table view + filters. _(L)_
 - [ ] **Dataview-style queries** — if Bases is too big first, a query block (```query) listing notes by tag/property/folder. _(M)_
