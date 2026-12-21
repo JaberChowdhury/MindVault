@@ -327,3 +327,20 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [ ] **Extension system** — JS (QuickJS/gpui-shell) or WASM plugins, capability-gated; enables DataviewJS-class features. _(L)_
 - [ ] **AI panel (BYO key)** — chat over vault, local-first options. _(L, product decision)_
 - [ ] **Remote sync targets** — S3/WebDAV (Remotely Save parity), after recovery/watcher hardening. _(L)_
+
+---
+
+## Phase: platform, polish & performance (MD, 2026-12-21)
+
+Each feature below is tested one by one **visually** (screenshot per feature)
+before being ticked. Bezel-first: check Bezel docs/repo and vendored crates
+before building anything from scratch — reuse existing components.
+
+- [ ] **Theme configuration** — custom themes with CSS-like variables + Style Settings-style UI (sliders/toggles/color pickers declared by theme), persisted per vault. _(M)_
+- [ ] **MCP server for the app** — expose vault search/read/write/commands over Model Context Protocol, capability-gated, off by default. _(M-L)_
+- [ ] **App CLI** — `mindvault` CLI: open note/vault, search, create, daily, capture, export; scriptable, documented. _(M)_
+- [ ] **Iconic note graph + relations polish** — Obsidian-style graph: node sizing by links, tag/attachment nodes, filters, forces, hover highlight, local graph depth; relations (backlinks/outgoing/unlinked) polished. _(M)_
+- [ ] **Runtime memory-leak check + optimisation** — long-session RSS profiling, leak hunt (listeners, caches, images), idle footprint budget. _(M)_
+- [ ] **Rendering optimisation** — frame-time profiling, culling/virtualisation audit, large-note + large-vault smoothness budgets. _(M)_
+- [ ] **Persistent settings after every change** — audit ALL settings/config: every change writes through immediately and survives restart/crash; no apply-button-only state. _(S-M)_
+- [ ] **Obsidian-identical default keyboard bindings** — full default hotkey set matches Obsidian's; rebindable on top. _(S-M, with command registry)_
