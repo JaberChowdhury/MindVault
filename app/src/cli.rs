@@ -168,8 +168,10 @@ impl Parsed {
 /// Parse `args` for subcommand `command`, which accepts the named
 /// `--flag value` options and boolean `--switch` options. A value
 /// flag consumes the next token verbatim (even one starting with
-/// `--`); `--flag=value` works too; `--` ends flag parsing; a lone
-/// `-` is a positional (the stdin marker).
+/// `--`); `--flag=value` works too; `--` ends flag parsing;
+/// a lone dash is a positional (the stdin marker), as is any token
+/// whose second character is not a letter, so capture text starting
+/// with a dash-space is not parsed as an option.
 fn parse_args(
     command: &str,
     args: &[String],
@@ -182,7 +184,11 @@ fn parse_args(
     while index < args.len() {
         let arg = &args[index];
         index += 1;
-        if only_positional || arg == "-" || !arg.starts_with('-') {
+        let looks_like_flag = arg.starts_with("--")
+            || (arg.len() > 1
+                && arg.starts_with('-')
+                && arg[1..].starts_with(|c: char| c.is_ascii_alphabetic()));
+        if only_positional || !looks_like_flag {
             parsed.positional.push(arg.clone());
             continue;
         }

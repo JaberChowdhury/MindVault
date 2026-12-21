@@ -235,7 +235,7 @@
 - [ ] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. Current "Publish" menu item is clipboard copy. _(L)_
 - [ ] **Mobile apps** — iOS/Android (GPUI mobile story _(verify)_); at minimum a read/capture companion. _(L)_
 - [ ] **Web version** — WASM build of editor/markdown crates for browser vault access. Mermaid crate is already wasm-capable. _(L)_
-- [ ] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
+- [x] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
 - [ ] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_
 
 ### Packaging & platforms
@@ -338,7 +338,7 @@ before building anything from scratch — reuse existing components.
 
 - [x] **Theme configuration** — Settings → Appearance custom-theme editor: Brand tint/accent hue+strength sliders + base-colour presets, exact accent/background/text via `ui::color::ColorPicker`, corner radius, font size, line width; named save/load/delete, JSON import/export, reset to family default; live preview, write-through persisted in global state (with `theme_name`). Screenshot-verified (`SHOT_THEMES=1`).
 - [ ] **MCP server for the app** — expose vault search/read/write/commands over Model Context Protocol, capability-gated, off by default. _(M-L)_
-- [ ] **App CLI** — `mindvault` CLI: open note/vault, search, create, daily, capture, export; scriptable, documented. _(M)_
+- [x] **App CLI** — `mindvault` CLI: open note/vault, search, create, daily, capture, export; scriptable, documented. _(M)_
 - [ ] **Iconic note graph + relations polish** — Obsidian-style graph: node sizing by links, tag/attachment nodes, filters, forces, hover highlight, local graph depth; relations (backlinks/outgoing/unlinked) polished. _(M)_
 - [x] **Runtime memory-leak check + optimisation** — long-session RSS profiling, leak hunt (listeners, caches, images), idle footprint budget. _(M)_
 - [x] **Rendering optimisation** — frame-time profiling, culling/virtualisation audit, large-note + large-vault smoothness budgets. _(M)_
