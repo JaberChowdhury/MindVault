@@ -40,4 +40,6 @@ mod watcher;
 mod embeds;
 mod wikilinks;
 mod iconize;
+mod pdf_text;
+mod search;
 mod terminal_panel;

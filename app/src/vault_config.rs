@@ -63,6 +63,13 @@ pub(crate) struct GlobalState {
     /// written through immediately like every other preference.
     #[serde(default)]
     pub(crate) show_stats: bool,
+    /// Search panel: show snippet context under each result
+    /// (Obsidian's "Show more context"). On by default.
+    #[serde(default = "default_true")]
+    pub(crate) search_show_context: bool,
+    /// Search panel sort: relevance (BM25) by default, or title.
+    #[serde(default)]
+    pub(crate) search_sort_title: bool,
     #[serde(default = "default_glass_opacity")]
     pub(crate) glass_opacity: u8,
     #[serde(default)]
@@ -105,6 +112,8 @@ impl Default for GlobalState {
             recent_vaults: Vec::new(),
             readable_line_length: false,
             show_stats: false,
+            search_show_context: true,
+            search_sort_title: false,
             glass_opacity: default_glass_opacity(),
             theme_name: None,
             autosave_enabled: true,

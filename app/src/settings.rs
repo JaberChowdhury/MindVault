@@ -86,6 +86,11 @@ pub struct SettingsState {
     /// MCP write capability for the open vault; only takes effect
     /// while `mcp_enabled` is on.
     pub mcp_allow_write: bool,
+    /// Search panel: snippet context under results (global,
+    /// write-through; see `search.rs`).
+    pub search_show_context: bool,
+    /// Search panel: sort by title instead of BM25 relevance.
+    pub search_sort_title: bool,
 }
 
 impl Default for SettingsState {
@@ -102,6 +107,8 @@ impl Default for SettingsState {
             attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
             mcp_enabled: false,
             mcp_allow_write: false,
+            search_show_context: true,
+            search_sort_title: false,
         }
     }
 }
@@ -928,6 +935,29 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         })),
     ));
     col
+        .child(group_title(theme, "Search"))
+        .child(setting_row(
+            theme,
+            "Show search context",
+            "Show matching lines with highlighted terms under each result in the search panel (Ctrl+Shift+F). Search supports Obsidian operators: path:, file:, tag:, line:, section:, task:, task-todo:, task-done:, /regex/, -negation, OR, \"exact phrase\" and [property:value].",
+            toggle_switch(
+                theme,
+                app.settings().search_show_context,
+                "search-context-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_search_context(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Sort search results by title",
+            "Off: ranked by relevance (BM25 over title, tags, headings and body, PDFs included). On: alphabetical by title.",
+            toggle_switch(
+                theme,
+                app.settings().search_sort_title,
+                "search-sort-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_search_sort(cx)),
+            ),
+        ))
         .child(group_title(theme, "Saving"))
         .child(setting_row(
             theme,
