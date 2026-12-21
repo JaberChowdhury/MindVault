@@ -84,8 +84,8 @@
 - [ ] **Attachments in explorer** — vault scan only collects `.md`; images/PDFs/audio in the vault are invisible. Show all files (with type icons), open non-md in viewer/default app. _(M)_
 - [ ] **Image paste/drop actually stores files** — editor has an ImageStore hook but the app never installs one and never sets editor base dir, so pasted/dropped images have nowhere to go _(verify)_. Install store writing to vault attachments folder, insert relative link. _(M)_
 - [ ] **Relative image/link resolution** — resolve `![](../img.png)` and md links against note location/vault root. _(M, with above)_
-- [ ] **Multiple vaults** — one vault at a time, no vault switcher/list of recent vaults. Obsidian users keep several. _(M)_
-- [ ] **Per-vault config** — settings/state are global (`~/.config/mindvault/state.json`); Obsidian stores `.obsidian/` per vault so config travels with the vault. Move vault-scoped state into `<vault>/.mindvault/`. _(M)_
+- [x] **Multiple vaults** — one vault at a time, no vault switcher/list of recent vaults. Obsidian users keep several. _(M)_
+- [x] **Per-vault config** — settings/state are global (`~/.config/mindvault/state.json`); Obsidian stores `.obsidian/` per vault so config travels with the vault. Move vault-scoped state into `<vault>/.mindvault/`. _(M)_
 
 ---
 
