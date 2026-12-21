@@ -57,6 +57,19 @@ fn main() {
     })
     .expect("drawing a frame");
 
+    // SHOT_SETTLE_MS=700: let time-based UI (the stats meter's tick,
+    // the vault index build) land, then draw the settled frame.
+    if let Ok(ms) = std::env::var("SHOT_SETTLE_MS")
+        && let Ok(ms) = ms.parse::<u64>()
+    {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .expect("drawing the settled frame");
+    }
+
     let image = cx.capture_screenshot(handle).expect("capturing the frame");
     image.save(&path).expect("writing the PNG");
     println!("wrote {}", path.display());
