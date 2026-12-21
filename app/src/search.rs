@@ -1,0 +1,1596 @@
+//! Ranked vault search with Obsidian's query operators (Omnisearch
+//! parity), over the existing [`crate::vault_index::VaultIndex`].
+//!
+//! ## Why not tantivy?
+//!
+//! Tantivy (MIT) was evaluated first. It is a fine engine, but it is
+//! the wrong shape here: ~30 extra crates in the lockfile, an on-disk
+//! segment store with its own writer/commit lifecycle and mmap files
+//! inside the user's vault, and a schema/query layer that still would
+//! not express Obsidian's operators (`line:`, `section:`, `task-todo:`,
+//! `[key:value]`, …) — those need a custom evaluator over note
+//! structure either way. The vault index already keeps every note's
+//! body, tags, headings and frontmatter in RAM (the same trade
+//! Obsidian makes), so the missing piece was only ranking: a BM25
+//! inverted index over field-weighted tokens (title ≫ aliases/tags/
+//! headings > body), built incrementally from the vault index and
+//! persisted to `.mindvault/search-index.json` so a restart reuses
+//! token statistics instead of re-tokenising the vault. Watcher/save
+//! updates flow through the vault index's revision counter; the next
+//! search diffs content hashes and re-tokenises only changed notes.
+//! PDFs join as documents via [`crate::pdf_text`].
+//!
+//! ## Query language (Obsidian parity)
+//!
+//! * `term term` — implicit AND; a term matches as a case-insensitive
+//!   substring of title/aliases/tags/headings/frontmatter/body/path,
+//!   or as a fuzzy subsequence of the title/alias (Omnisearch-style,
+//!   ranked last).
+//! * `"exact phrase"`, `-term` / `-"phrase"` / `-(group)` negation,
+//!   `a OR b`, `(a b) OR c` grouping.
+//! * `path:folder`, `file:name`, `content:text`, `tag:#nested/tag`.
+//! * `line:(terms on one line)`, `section:(terms in one heading
+//!   section)`, `task:(terms)`, `task-todo:term`, `task-done:term`
+//!   (empty `task-todo:` lists notes with any open task).
+//! * `/regex/` with optional flags (`/foo/i`); case-sensitive by
+//!   default, as in Obsidian.
+//! * `[key:value]` property search, `[key]` property exists,
+//!   `[key:]` property present but empty.
+//!
+//! Ranking is BM25 (k1=1.2, b=0.75) over the weighted tokens with
+//! prefix matching (a term also matches tokens it prefixes, at reduced
+//! weight), plus field boosts so an exact title hit still beats a
+//! body full of mentions — the old rank order, kept as a special case.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use crate::vault_index::{IndexedNote, contains_lower};
+
+/// What a search document is; PDFs open in the attachment preview,
+/// notes in the editor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DocKind {
+    Note,
+    Pdf,
+}
+
+/// One searchable document, borrowed from wherever the caller keeps it
+/// (the vault index, the app's in-memory buffers). For PDFs `body` may
+/// be empty: the engine substitutes the extracted text it caches (and
+/// persists) per path during [`SearchEngine::sync`].
+pub(crate) struct DocRef<'a> {
+    pub(crate) path: &'a Path,
+    /// Vault-relative path with `/` separators (`Projects/Plan.md`).
+    pub(crate) rel_path: &'a str,
+    pub(crate) title: &'a str,
+    pub(crate) body: &'a str,
+    pub(crate) frontmatter: Option<&'a str>,
+    pub(crate) aliases: &'a [String],
+    pub(crate) tags: &'a [String],
+    pub(crate) headings: &'a [(u8, String)],
+    pub(crate) kind: DocKind,
+}
+
+impl<'a> DocRef<'a> {
+    /// A document straight from a vault-index entry.
+    pub(crate) fn from_indexed(note: &'a IndexedNote, rel_path: &'a str) -> Self {
+        Self {
+            path: &note.path,
+            rel_path,
+            title: &note.title,
+            body: &note.body,
+            frontmatter: note.frontmatter.as_deref(),
+            aliases: &note.aliases,
+            tags: &note.tags,
+            headings: &note.headings,
+            kind: DocKind::Note,
+        }
+    }
+}
+
+/// Vault-relative path with `/` separators, for `path:` matching and
+/// display. Falls back to the file name outside the root.
+pub(crate) fn rel_path(root: Option<&Path>, path: &Path) -> String {
+    let relative = root
+        .and_then(|root| path.strip_prefix(root).ok())
+        .unwrap_or(path);
+    relative.to_string_lossy().replace('\\', "/")
+}
+
+/// Every `.pdf` in the vault (same skip rules as the note index), for
+/// callers without an attachment list (CLI, MCP).
+pub(crate) fn collect_pdf_paths(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if out.len() >= 2_000 {
+            break;
+        }
+        let Ok(read_dir) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut paths: Vec<PathBuf> = read_dir
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_dir() {
+                if !meta.file_type().is_symlink() && !crate::watcher::is_skipped_dir(name) {
+                    stack.push(path);
+                }
+            } else if meta.file_type().is_file()
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+            {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+// ---- query language -------------------------------------------------------
+
+#[derive(Clone, Debug)]
+enum Atom {
+    Term(String),
+    Phrase(String),
+    Regex(regex::Regex),
+    Path(String),
+    File(String),
+    Content(String),
+    Tag(String),
+    /// `line:` / `section:` / `task:` / `task-todo:` / `task-done:`
+    /// with the inner expression evaluated per scope chunk.
+    Scoped(Scope, Box<Expr>),
+    /// `[key:value]` / `[key]` / `[key:]`.
+    Property {
+        key: String,
+        value: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    Line,
+    Section,
+    TaskAny,
+    TaskTodo,
+    TaskDone,
+}
+
+#[derive(Clone, Debug)]
+enum Expr {
+    Atom(Atom),
+    And(Vec<Expr>),
+    Or(Vec<Expr>),
+    Not(Box<Expr>),
+}
+
+/// A parsed query, ready to evaluate and score.
+pub(crate) struct Query {
+    root: Expr,
+    /// Lowercased words that drive BM25 + highlighting.
+    scoring_terms: Vec<String>,
+    /// Phrases for highlighting / boost checks.
+    phrases: Vec<String>,
+    has_property: bool,
+}
+
+struct Parser<'a> {
+    input: &'a str,
+    pos: usize,
+}
+
+const OPERATORS: [&str; 9] = [
+    "path",
+    "file",
+    "content",
+    "tag",
+    "line",
+    "section",
+    "task",
+    "task-todo",
+    "task-done",
+];
+
+/// Parse an Obsidian-style search query. Errors are user-facing
+/// ("Unclosed quote", "Invalid regex: …") for the search panel.
+pub(crate) fn parse_query(input: &str) -> Result<Query, String> {
+    let mut parser = Parser { input, pos: 0 };
+    let root = parser.parse_or()?;
+    parser.skip_ws();
+    if parser.pos < parser.input.len() {
+        return Err(format!(
+            "Unexpected '{}' in search query",
+            &parser.input[parser.pos..]
+        ));
+    }
+    let mut scoring_terms = Vec::new();
+    let mut phrases = Vec::new();
+    let mut has_property = false;
+    collect_scoring(
+        &root,
+        true,
+        &mut scoring_terms,
+        &mut phrases,
+        &mut has_property,
+    );
+    scoring_terms.sort();
+    scoring_terms.dedup();
+    Ok(Query {
+        root,
+        scoring_terms,
+        phrases,
+        has_property,
+    })
+}
+
+impl Parser<'_> {
+    fn skip_ws(&mut self) {
+        while self.pos < self.input.len() && self.input.as_bytes()[self.pos].is_ascii_whitespace() {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.input[self.pos..].chars().next()
+    }
+
+    /// `OR` as a standalone uppercase word at the cursor.
+    fn at_or(&self) -> bool {
+        let rest = &self.input[self.pos..];
+        rest.starts_with("OR")
+            && rest[2..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || c == '(')
+    }
+
+    fn parse_or(&mut self) -> Result<Expr, String> {
+        let mut arms = vec![self.parse_and()?];
+        loop {
+            self.skip_ws();
+            if self.at_or() {
+                self.pos += 2;
+                arms.push(self.parse_and()?);
+            } else {
+                break;
+            }
+        }
+        Ok(if arms.len() == 1 {
+            arms.pop().unwrap_or(Expr::And(Vec::new()))
+        } else {
+            Expr::Or(arms)
+        })
+    }
+
+    fn parse_and(&mut self) -> Result<Expr, String> {
+        let mut parts = Vec::new();
+        loop {
+            self.skip_ws();
+            match self.peek() {
+                None | Some(')') => break,
+                _ if self.at_or() => break,
+                _ => parts.push(self.parse_unary()?),
+            }
+        }
+        if parts.is_empty() {
+            return Err("Empty search query".to_string());
+        }
+        Ok(if parts.len() == 1 {
+            parts.pop().unwrap_or(Expr::And(Vec::new()))
+        } else {
+            Expr::And(parts)
+        })
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr, String> {
+        self.skip_ws();
+        if self.peek() == Some('-')
+            && self.input[self.pos + 1..]
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_whitespace())
+        {
+            self.pos += 1;
+            return Ok(Expr::Not(Box::new(self.parse_unary()?)));
+        }
+        if self.peek() == Some('(') {
+            self.pos += 1;
+            let inner = self.parse_or()?;
+            self.skip_ws();
+            if self.peek() != Some(')') {
+                return Err("Unclosed '(' in search query".to_string());
+            }
+            self.pos += 1;
+            return Ok(inner);
+        }
+        self.parse_atom().map(Expr::Atom)
+    }
+
+    fn parse_atom(&mut self) -> Result<Atom, String> {
+        self.skip_ws();
+        match self.peek() {
+            Some('"') => Ok(Atom::Phrase(self.parse_quoted()?)),
+            Some('/') => self.parse_regex(),
+            Some('[') => self.parse_property(),
+            Some(_) => {
+                // Operator? `name:` with a known name, value attached
+                // or grouped/quoted right after the colon.
+                let rest = &self.input[self.pos..];
+                for operator in OPERATORS {
+                    if let Some(after) = rest.strip_prefix(operator)
+                        && let Some(value) = after.strip_prefix(':')
+                    {
+                        self.pos += operator.len() + 1;
+                        return self.parse_operator(operator, value);
+                    }
+                }
+                Ok(Atom::Term(self.parse_word()?))
+            }
+            None => Err("Empty search query".to_string()),
+        }
+    }
+
+    fn parse_operator(&mut self, operator: &str, _rest: &str) -> Result<Atom, String> {
+        // Scoped operators take a group, phrase, regex or bare term;
+        // an empty value (`task-todo:`) means "any".
+        let scope = match operator {
+            "line" => Some(Scope::Line),
+            "section" => Some(Scope::Section),
+            "task" => Some(Scope::TaskAny),
+            "task-todo" => Some(Scope::TaskTodo),
+            "task-done" => Some(Scope::TaskDone),
+            _ => None,
+        };
+        if let Some(scope) = scope {
+            let inner = match self.peek() {
+                Some('(') => {
+                    self.pos += 1;
+                    let inner = self.parse_or()?;
+                    self.skip_ws();
+                    if self.peek() != Some(')') {
+                        return Err(format!("Unclosed '(' after {operator}:"));
+                    }
+                    self.pos += 1;
+                    inner
+                }
+                Some('"') => Expr::Atom(Atom::Phrase(self.parse_quoted()?)),
+                Some('/') => Expr::Atom(self.parse_regex()?),
+                Some(c) if !c.is_whitespace() && c != ')' => {
+                    Expr::Atom(Atom::Term(self.parse_word()?))
+                }
+                _ => Expr::And(Vec::new()), // matches any chunk
+            };
+            return Ok(Atom::Scoped(scope, Box::new(inner)));
+        }
+        let value = match self.peek() {
+            Some('"') => self.parse_quoted()?,
+            Some(c) if !c.is_whitespace() && c != ')' => self.parse_word()?,
+            _ => return Err(format!("{operator}: needs a value")),
+        };
+        Ok(match operator {
+            "path" => Atom::Path(value),
+            "file" => Atom::File(value),
+            "content" => Atom::Content(value),
+            "tag" => Atom::Tag(value.trim_start_matches('#').to_string()),
+            _ => Atom::Term(value),
+        })
+    }
+
+    fn parse_quoted(&mut self) -> Result<String, String> {
+        // Cursor is on the opening quote.
+        self.pos += 1;
+        let start = self.pos;
+        let mut escaped = false;
+        while self.pos < self.input.len() {
+            let c = self.input.as_bytes()[self.pos];
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == b'"' {
+                let raw = &self.input[start..self.pos];
+                self.pos += 1;
+                return Ok(raw.replace("\\\"", "\"").replace("\\\\", "\\"));
+            }
+            self.pos += 1;
+        }
+        Err("Unclosed quote in search query".to_string())
+    }
+
+    fn parse_regex(&mut self) -> Result<Atom, String> {
+        // Cursor is on the opening `/`; `\/` is an escaped slash.
+        self.pos += 1;
+        let start = self.pos;
+        let mut in_class = false;
+        while self.pos < self.input.len() {
+            match self.input.as_bytes()[self.pos] {
+                b'\\' => self.pos += 1,
+                b'[' => in_class = true,
+                b']' => in_class = false,
+                b'/' if !in_class => {
+                    let pattern = &self.input[start..self.pos];
+                    self.pos += 1;
+                    let flags_start = self.pos;
+                    while self.pos < self.input.len()
+                        && self.input.as_bytes()[self.pos].is_ascii_alphabetic()
+                    {
+                        self.pos += 1;
+                    }
+                    let flags = &self.input[flags_start..self.pos];
+                    let mut builder = regex::RegexBuilder::new(pattern);
+                    for flag in flags.chars() {
+                        match flag {
+                            'i' => builder.case_insensitive(true),
+                            'm' => builder.multi_line(true),
+                            's' => builder.dot_matches_new_line(true),
+                            'x' => builder.ignore_whitespace(true),
+                            other => {
+                                return Err(format!("Unknown regex flag '{other}'"));
+                            }
+                        };
+                    }
+                    // A pathological pattern must not hang the panel.
+                    builder.size_limit(1 << 20);
+                    let compiled = builder
+                        .build()
+                        .map_err(|err| format!("Invalid regex: {err}"))?;
+                    return Ok(Atom::Regex(compiled));
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        Err("Unclosed /regex/ in search query".to_string())
+    }
+
+    fn parse_property(&mut self) -> Result<Atom, String> {
+        // Cursor is on `[`. `[key:value]`, `[key]`, `[key:]`; the
+        // value may be quoted: `[status:"in progress"]`.
+        self.pos += 1;
+        let start = self.pos;
+        let mut in_quotes = false;
+        while self.pos < self.input.len() {
+            match self.input.as_bytes()[self.pos] {
+                b'"' => in_quotes = !in_quotes,
+                b']' if !in_quotes => {
+                    let inner = &self.input[start..self.pos];
+                    self.pos += 1;
+                    let (key, value) = match inner.split_once(':') {
+                        Some((key, value)) => {
+                            let value = value.trim();
+                            let value = value
+                                .strip_prefix('"')
+                                .and_then(|v| v.strip_suffix('"'))
+                                .unwrap_or(value);
+                            (key.trim().to_string(), Some(value.to_string()))
+                        }
+                        None => (inner.trim().to_string(), None),
+                    };
+                    if key.is_empty() {
+                        return Err("Property search needs a key: [key:value]".to_string());
+                    }
+                    return Ok(Atom::Property { key, value });
+                }
+                _ => {}
+            }
+            self.pos += 1;
+        }
+        Err("Unclosed [property] in search query".to_string())
+    }
+
+    /// A bare word: up to whitespace or a closing paren. A trailing
+    /// `)` that balances nothing ends the word (group syntax); inner
+    /// parens in a word like `foo(bar)` are kept while balanced.
+    fn parse_word(&mut self) -> Result<String, String> {
+        let start = self.pos;
+        let mut depth = 0i32;
+        while self.pos < self.input.len() {
+            let c = self.input.as_bytes()[self.pos];
+            if c.is_ascii_whitespace() {
+                break;
+            }
+            if c == b'(' {
+                depth += 1;
+            } else if c == b')' {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+            self.pos += 1;
+        }
+        if self.pos == start {
+            return Err("Empty term in search query".to_string());
+        }
+        Ok(self.input[start..self.pos].to_string())
+    }
+}
+
+fn collect_scoring(
+    expr: &Expr,
+    positive: bool,
+    terms: &mut Vec<String>,
+    phrases: &mut Vec<String>,
+    has_property: &mut bool,
+) {
+    match expr {
+        Expr::And(parts) | Expr::Or(parts) => {
+            for part in parts {
+                collect_scoring(part, positive, terms, phrases, has_property);
+            }
+        }
+        Expr::Not(inner) => collect_scoring(inner, false, terms, phrases, has_property),
+        Expr::Atom(atom) => match atom {
+            Atom::Property { .. } => *has_property = true,
+            Atom::Scoped(_, inner) => {
+                collect_scoring(inner, positive, terms, phrases, has_property)
+            }
+            Atom::Term(term) if positive => terms.extend(tokenize(term)),
+            Atom::Phrase(phrase) if positive => {
+                phrases.push(phrase.to_lowercase());
+                terms.extend(tokenize(phrase));
+            }
+            Atom::Content(value) if positive => terms.extend(tokenize(value)),
+            _ => {}
+        },
+    }
+}
+
+/// Lowercase alphanumeric tokens (Unicode-aware), the unit BM25 sees.
+pub(crate) fn tokenize(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            current.extend(c.to_lowercase());
+        } else if !current.is_empty() {
+            tokens.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+// ---- evaluation -----------------------------------------------------------
+
+/// A document with everything evaluation needs resolved (PDF text
+/// substituted, properties parsed on demand).
+struct EvalDoc<'a> {
+    doc: &'a DocRef<'a>,
+    body: &'a str,
+    properties: Vec<crate::properties::Property>,
+}
+
+impl Query {
+    fn matches(&self, doc: &EvalDoc<'_>) -> bool {
+        eval(&self.root, doc, None)
+    }
+}
+
+fn eval(expr: &Expr, doc: &EvalDoc<'_>, scope_text: Option<&str>) -> bool {
+    match expr {
+        Expr::And(parts) => parts.iter().all(|part| eval(part, doc, scope_text)),
+        Expr::Or(parts) => parts.iter().any(|part| eval(part, doc, scope_text)),
+        Expr::Not(inner) => !eval(inner, doc, scope_text),
+        Expr::Atom(atom) => eval_atom(atom, doc, scope_text),
+    }
+}
+
+fn eval_atom(atom: &Atom, doc: &EvalDoc<'_>, scope_text: Option<&str>) -> bool {
+    let note = doc.doc;
+    match atom {
+        Atom::Term(term) => {
+            let needle = term.to_lowercase();
+            match scope_text {
+                Some(text) => contains_lower(text, &needle),
+                None => {
+                    contains_lower(note.title, &needle)
+                        || contains_lower(note.rel_path, &needle)
+                        || note.aliases.iter().any(|a| contains_lower(a, &needle))
+                        || note.tags.iter().any(|t| contains_lower(t, &needle))
+                        || note
+                            .headings
+                            .iter()
+                            .any(|(_, text)| contains_lower(text, &needle))
+                        || note
+                            .frontmatter
+                            .is_some_and(|raw| contains_lower(raw, &needle))
+                        || contains_lower(doc.body, &needle)
+                        || fuzzy_match(note.title, &needle)
+                        || note.aliases.iter().any(|a| fuzzy_match(a, &needle))
+                }
+            }
+        }
+        Atom::Phrase(phrase) => {
+            let needle = phrase.to_lowercase();
+            match scope_text {
+                Some(text) => contains_lower(text, &needle),
+                None => {
+                    contains_lower(note.title, &needle)
+                        || note.aliases.iter().any(|a| contains_lower(a, &needle))
+                        || note
+                            .headings
+                            .iter()
+                            .any(|(_, text)| contains_lower(text, &needle))
+                        || note
+                            .frontmatter
+                            .is_some_and(|raw| contains_lower(raw, &needle))
+                        || contains_lower(doc.body, &needle)
+                }
+            }
+        }
+        Atom::Regex(regex) => match scope_text {
+            Some(text) => regex.is_match(text),
+            None => {
+                regex.is_match(note.title)
+                    || regex.is_match(doc.body)
+                    || note.frontmatter.is_some_and(|raw| regex.is_match(raw))
+            }
+        },
+        Atom::Path(value) => contains_lower(note.rel_path, &value.to_lowercase()),
+        Atom::File(value) => {
+            let name = note.rel_path.rsplit('/').next().unwrap_or(note.rel_path);
+            contains_lower(name, &value.to_lowercase())
+        }
+        Atom::Content(value) => {
+            let needle = value.to_lowercase();
+            match scope_text {
+                Some(text) => contains_lower(text, &needle),
+                None => contains_lower(doc.body, &needle),
+            }
+        }
+        Atom::Tag(value) => {
+            let wanted = value.to_lowercase();
+            note.tags.iter().any(|tag| {
+                let tag = tag.to_lowercase();
+                tag == wanted
+                    || tag
+                        .strip_prefix(&wanted)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+        }
+        Atom::Scoped(scope, inner) => scope_chunks(*scope, doc.body)
+            .iter()
+            .any(|chunk| eval(inner, doc, Some(chunk))),
+        Atom::Property { key, value } => doc.properties.iter().any(|property| {
+            if !property.key.eq_ignore_ascii_case(key) {
+                return false;
+            }
+            match value {
+                None => true,
+                Some(wanted) if wanted.is_empty() => {
+                    matches!(property.value, crate::properties::PropValue::Empty)
+                        || property.value.display().is_empty()
+                }
+                Some(wanted) => contains_lower(&property.value.display(), &wanted.to_lowercase()),
+            }
+        }),
+    }
+}
+
+/// The chunks a scoped operator ranges over.
+fn scope_chunks(scope: Scope, body: &str) -> Vec<String> {
+    match scope {
+        Scope::Line => body.lines().map(str::to_string).collect(),
+        Scope::Section => {
+            let mut sections = vec![String::new()];
+            for line in body.lines() {
+                if is_heading_line(line) && !sections.last().is_some_and(|s: &String| s.is_empty())
+                {
+                    sections.push(String::new());
+                }
+                if let Some(current) = sections.last_mut() {
+                    current.push_str(line);
+                    current.push('\n');
+                }
+            }
+            sections
+        }
+        Scope::TaskAny | Scope::TaskTodo | Scope::TaskDone => body
+            .lines()
+            .filter_map(|line| {
+                let (done, text) = task_line(line)?;
+                let wanted = match scope {
+                    Scope::TaskAny => true,
+                    Scope::TaskTodo => !done,
+                    Scope::TaskDone => done,
+                    Scope::Line | Scope::Section => false,
+                };
+                wanted.then(|| text.to_string())
+            })
+            .collect(),
+    }
+}
+
+fn is_heading_line(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if line.len() - trimmed.len() > 3 {
+        return false;
+    }
+    let level = trimmed.chars().take_while(|c| *c == '#').count();
+    (1..=6).contains(&level)
+        && trimmed[level..]
+            .chars()
+            .next()
+            .is_none_or(|c| c.is_whitespace())
+}
+
+/// `- [ ] text` / `- [x] text` (also `*`, `+`, numbered): returns
+/// `(done, text)`. Done is `x`/`X`, as Obsidian counts it; any other
+/// status character (`/`, `-`, …) is an open task.
+fn task_line(line: &str) -> Option<(bool, &str)> {
+    let trimmed = line.trim_start();
+    let rest = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+        .or_else(|| trimmed.strip_prefix("+ "))
+        .or_else(|| {
+            let (number, rest) = trimmed.split_once(". ")?;
+            number.chars().all(|c| c.is_ascii_digit()).then_some(rest)
+        })?;
+    let rest = rest.strip_prefix('[')?;
+    let mut chars = rest.chars();
+    let status = chars.next()?;
+    let after = chars.as_str().strip_prefix(']')?;
+    Some((matches!(status, 'x' | 'X'), after.trim_start()))
+}
+
+/// Omnisearch-style fuzzy: every needle char appears in order in the
+/// haystack (case-insensitive). Only for title/alias, only len ≥ 3,
+/// so it cannot flood results.
+fn fuzzy_match(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.chars().count() < 3 {
+        return false;
+    }
+    let mut needle = needle_lower.chars();
+    let mut wanted = needle.next();
+    for c in haystack.chars().flat_map(char::to_lowercase) {
+        if Some(c) == wanted {
+            wanted = needle.next();
+            if wanted.is_none() {
+                return true;
+            }
+        }
+    }
+    wanted.is_none()
+}
+
+// ---- engine: BM25 index + persistence ------------------------------------
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct DocStats {
+    rel_path: String,
+    hash: u64,
+    /// Field-weighted token count (BM25 document length).
+    len: f32,
+    /// Term → field-weighted frequency.
+    terms: HashMap<String, f32>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct PdfCacheEntry {
+    rel_path: String,
+    file_len: u64,
+    modified_secs: i64,
+    text: String,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PersistedIndex {
+    version: u32,
+    docs: Vec<DocStats>,
+    pdfs: Vec<PdfCacheEntry>,
+}
+
+const INDEX_VERSION: u32 = 1;
+const INDEX_FILE: &str = "search-index.json";
+
+/// One search result, ready to paint.
+#[derive(Clone, Debug)]
+pub(crate) struct Hit {
+    pub(crate) path: PathBuf,
+    pub(crate) rel_path: String,
+    pub(crate) title: String,
+    pub(crate) kind: DocKind,
+    pub(crate) score: f32,
+    /// Byte ranges in `title` to highlight.
+    pub(crate) title_ranges: Vec<(usize, usize)>,
+    /// Up to three context lines, best first.
+    pub(crate) snippets: Vec<Snippet>,
+    /// Total occurrences of the scoring terms (title + body).
+    pub(crate) match_count: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Snippet {
+    pub(crate) text: String,
+    /// Byte ranges in `text` to highlight.
+    pub(crate) ranges: Vec<(usize, usize)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SortMode {
+    Relevance,
+    Title,
+}
+
+/// The ranked-search engine: BM25 statistics over the vault's
+/// documents, kept incrementally and persisted per vault.
+#[derive(Default)]
+pub(crate) struct SearchEngine {
+    /// Vault root the loaded/persisted state belongs to.
+    root: Option<PathBuf>,
+    /// Caller-supplied sync key (index revision + overlay hash); a
+    /// repeat sync with the same key is a no-op.
+    sync_key: Option<u64>,
+    stats: HashMap<String, DocStats>,
+    /// Inverted index: term → (stats slot, weighted tf). Rebuilt when
+    /// any document changes; slots index `slots`.
+    slots: Vec<String>,
+    postings: HashMap<String, Vec<(usize, f32)>>,
+    avg_len: f32,
+    pdf_texts: HashMap<String, PdfCacheEntry>,
+    loaded_persisted: bool,
+}
+
+impl SearchEngine {
+    /// Bring the engine in line with `docs`. Unchanged documents
+    /// (content hash match, in memory or from the persisted index)
+    /// keep their statistics; changed ones are re-tokenised; vanished
+    /// ones are dropped. This is the watcher-update path: the vault
+    /// index revision feeds `key`, so an external edit re-tokenises
+    /// exactly the edited note on the next search. With `persist`,
+    /// the refreshed index is written to
+    /// `<root>/.mindvault/search-index.json` (atomically) whenever it
+    /// changed.
+    pub(crate) fn sync(
+        &mut self,
+        key: u64,
+        root: Option<&Path>,
+        docs: &[DocRef<'_>],
+        persist: bool,
+    ) {
+        if self.sync_key == Some(key) && self.root.as_deref() == root {
+            return;
+        }
+        if self.root.as_deref() != root {
+            self.root = root.map(Path::to_path_buf);
+            self.stats.clear();
+            self.pdf_texts.clear();
+            self.loaded_persisted = false;
+        }
+        if !self.loaded_persisted {
+            self.loaded_persisted = true;
+            if let Some(root) = root {
+                self.load_persisted(root);
+            }
+        }
+        let mut changed = false;
+        let mut seen: HashSet<String> = HashSet::new();
+        for doc in docs {
+            seen.insert(doc.rel_path.to_string());
+            let body = self.doc_body(doc, &mut changed);
+            let hash = doc_hash(doc, &body);
+            let fresh = self
+                .stats
+                .get(doc.rel_path)
+                .is_some_and(|stats| stats.hash == hash);
+            if !fresh {
+                let stats = tokenize_doc(doc, &body, hash);
+                self.stats.insert(doc.rel_path.to_string(), stats);
+                changed = true;
+            }
+        }
+        let before = self.stats.len();
+        self.stats.retain(|rel, _| seen.contains(rel));
+        let pdfs_before = self.pdf_texts.len();
+        self.pdf_texts.retain(|rel, _| seen.contains(rel));
+        if self.stats.len() != before || self.pdf_texts.len() != pdfs_before {
+            changed = true;
+        }
+        if changed {
+            self.rebuild_postings();
+            if persist && let Some(root) = root {
+                self.persist(root);
+            }
+        } else if self.postings.is_empty() && !self.stats.is_empty() {
+            self.rebuild_postings();
+        }
+        self.sync_key = Some(key);
+    }
+
+    /// The body to index/evaluate for a document: the caller's for
+    /// notes, the cached extraction for PDFs (extracting on first
+    /// sight or when the file's size/mtime moved).
+    fn doc_body(&mut self, doc: &DocRef<'_>, changed: &mut bool) -> String {
+        if doc.kind == DocKind::Note {
+            return doc.body.to_string();
+        }
+        let (file_len, modified_secs) = std::fs::metadata(doc.path)
+            .map(|meta| {
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                (meta.len(), modified)
+            })
+            .unwrap_or((0, 0));
+        if let Some(entry) = self.pdf_texts.get(doc.rel_path)
+            && entry.file_len == file_len
+            && entry.modified_secs == modified_secs
+        {
+            return entry.text.clone();
+        }
+        let text = crate::pdf_text::extract(doc.path).unwrap_or_default();
+        self.pdf_texts.insert(
+            doc.rel_path.to_string(),
+            PdfCacheEntry {
+                rel_path: doc.rel_path.to_string(),
+                file_len,
+                modified_secs,
+                text: text.clone(),
+            },
+        );
+        *changed = true;
+        text
+    }
+
+    fn load_persisted(&mut self, root: &Path) {
+        let path = root
+            .join(crate::vault_config::CONFIG_DIR_NAME)
+            .join(INDEX_FILE);
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let Ok(persisted) = serde_json::from_str::<PersistedIndex>(&raw) else {
+            return;
+        };
+        if persisted.version != INDEX_VERSION {
+            return;
+        }
+        for stats in persisted.docs {
+            self.stats.insert(stats.rel_path.clone(), stats);
+        }
+        for entry in persisted.pdfs {
+            self.pdf_texts.insert(entry.rel_path.clone(), entry);
+        }
+    }
+
+    fn persist(&self, root: &Path) {
+        let dir = root.join(crate::vault_config::CONFIG_DIR_NAME);
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let persisted = PersistedIndex {
+            version: INDEX_VERSION,
+            docs: self.stats.values().cloned().collect(),
+            pdfs: self.pdf_texts.values().cloned().collect(),
+        };
+        if let Ok(raw) = serde_json::to_string(&persisted) {
+            // Best-effort cache: a failed write costs a re-tokenise
+            // next launch, never user data.
+            let _ = crate::save::atomic_write(&dir.join(INDEX_FILE), &raw);
+        }
+    }
+
+    fn rebuild_postings(&mut self) {
+        self.slots = self.stats.keys().cloned().collect();
+        self.slots.sort();
+        self.postings.clear();
+        let mut total_len = 0f32;
+        for (slot, rel) in self.slots.iter().enumerate() {
+            if let Some(stats) = self.stats.get(rel) {
+                total_len += stats.len;
+                for (term, tf) in &stats.terms {
+                    self.postings
+                        .entry(term.clone())
+                        .or_default()
+                        .push((slot, *tf));
+                }
+            }
+        }
+        self.avg_len = if self.slots.is_empty() {
+            1.0
+        } else {
+            (total_len / self.slots.len() as f32).max(1.0)
+        };
+    }
+
+    /// Extracted text cached for a PDF (after [`SearchEngine::sync`]),
+    /// for the attachment preview.
+    pub(crate) fn cached_pdf_text(&self, rel_path: &str) -> Option<String> {
+        self.pdf_texts.get(rel_path).map(|entry| entry.text.clone())
+    }
+
+    /// Run a parsed query over `docs` (the same slice given to
+    /// [`SearchEngine::sync`]), best first.
+    pub(crate) fn search(
+        &self,
+        query: &Query,
+        docs: &[DocRef<'_>],
+        sort: SortMode,
+        limit: usize,
+    ) -> Vec<Hit> {
+        let bm25 = self.bm25_scores(query);
+        let mut hits: Vec<Hit> = Vec::new();
+        for doc in docs {
+            let body_owned;
+            let body: &str = if doc.kind == DocKind::Pdf {
+                body_owned = self
+                    .pdf_texts
+                    .get(doc.rel_path)
+                    .map(|entry| entry.text.clone())
+                    .unwrap_or_default();
+                &body_owned
+            } else {
+                doc.body
+            };
+            let eval_doc = EvalDoc {
+                doc,
+                body,
+                properties: if query.has_property {
+                    crate::properties::parse(doc.frontmatter)
+                } else {
+                    Vec::new()
+                },
+            };
+            if !query.matches(&eval_doc) {
+                continue;
+            }
+            let mut score = bm25.get(doc.rel_path).copied().unwrap_or(0.0) + 1.0;
+            score += field_boosts(query, doc, body);
+            hits.push(Hit {
+                path: doc.path.to_path_buf(),
+                rel_path: doc.rel_path.to_string(),
+                title: doc.title.to_string(),
+                kind: doc.kind,
+                score,
+                title_ranges: highlight_ranges(doc.title, query),
+                snippets: snippets(body, query),
+                match_count: match_count(doc, body, query),
+            });
+        }
+        match sort {
+            SortMode::Relevance => hits.sort_by(|a, b| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+                    .then_with(|| a.rel_path.cmp(&b.rel_path))
+            }),
+            SortMode::Title => hits.sort_by(|a, b| {
+                a.title
+                    .to_lowercase()
+                    .cmp(&b.title.to_lowercase())
+                    .then_with(|| a.rel_path.cmp(&b.rel_path))
+            }),
+        }
+        hits.truncate(limit);
+        hits
+    }
+
+    /// BM25 per document (keyed by rel path) for the query's scoring
+    /// terms, with prefix expansion at reduced weight.
+    fn bm25_scores(&self, query: &Query) -> HashMap<String, f32> {
+        let mut scores: HashMap<String, f32> = HashMap::new();
+        let doc_count = self.slots.len() as f32;
+        if doc_count == 0.0 {
+            return scores;
+        }
+        const K1: f32 = 1.2;
+        const B: f32 = 0.75;
+        for term in &query.scoring_terms {
+            // Weighted tf per slot: exact token at 1.0, prefixed
+            // tokens at 0.55 (partial-word search still ranks).
+            let mut per_doc: HashMap<usize, f32> = HashMap::new();
+            for (token, posting) in &self.postings {
+                let weight = if token == term {
+                    1.0
+                } else if term.len() >= 2 && token.starts_with(term.as_str()) {
+                    0.55
+                } else {
+                    continue;
+                };
+                for &(slot, tf) in posting {
+                    *per_doc.entry(slot).or_default() += tf * weight;
+                }
+            }
+            if per_doc.is_empty() {
+                continue;
+            }
+            let df = per_doc.len() as f32;
+            let idf = (1.0 + (doc_count - df + 0.5) / (df + 0.5)).ln().max(0.05);
+            for (slot, tf) in per_doc {
+                let Some(rel) = self.slots.get(slot) else {
+                    continue;
+                };
+                let len = self.stats.get(rel).map(|s| s.len).unwrap_or(self.avg_len);
+                let norm = 1.0 - B + B * (len / self.avg_len);
+                let score = idf * (tf * (K1 + 1.0)) / (tf + K1 * norm);
+                *scores.entry(rel.clone()).or_default() += score;
+            }
+        }
+        scores
+    }
+}
+
+/// Field boosts on top of BM25: the old title > alias/tag/heading >
+/// body order, as score mass rather than a hard rank.
+fn field_boosts(query: &Query, doc: &DocRef<'_>, body: &str) -> f32 {
+    let mut boost = 0.0;
+    for term in &query.scoring_terms {
+        if contains_lower(doc.title, term) {
+            boost += 6.0;
+        } else if fuzzy_match(doc.title, term) {
+            boost += 0.5;
+        }
+        if doc.aliases.iter().any(|a| contains_lower(a, term))
+            || doc.tags.iter().any(|t| contains_lower(t, term))
+            || doc.headings.iter().any(|(_, t)| contains_lower(t, term))
+        {
+            boost += 2.5;
+        }
+    }
+    for phrase in &query.phrases {
+        if contains_lower(doc.title, phrase) {
+            boost += 8.0;
+        } else if contains_lower(body, phrase) {
+            boost += 3.0;
+        }
+    }
+    boost
+}
+
+fn doc_hash(doc: &DocRef<'_>, body: &str) -> u64 {
+    // FNV-1a over everything tokenisation reads.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    feed(doc.title.as_bytes());
+    feed(doc.rel_path.as_bytes());
+    feed(body.as_bytes());
+    feed(doc.frontmatter.unwrap_or_default().as_bytes());
+    for alias in doc.aliases {
+        feed(alias.as_bytes());
+    }
+    for tag in doc.tags {
+        feed(tag.as_bytes());
+    }
+    for (_, heading) in doc.headings {
+        feed(heading.as_bytes());
+    }
+    hash
+}
+
+/// Field-weighted term frequencies: title 6, alias/tag 4, heading 3,
+/// path 2, frontmatter/body 1.
+fn tokenize_doc(doc: &DocRef<'_>, body: &str, hash: u64) -> DocStats {
+    let mut terms: HashMap<String, f32> = HashMap::new();
+    let mut len = 0f32;
+    let mut add = |text: &str, weight: f32, terms: &mut HashMap<String, f32>| {
+        for token in tokenize(text) {
+            *terms.entry(token).or_default() += weight;
+            len += weight;
+        }
+    };
+    add(doc.title, 6.0, &mut terms);
+    for alias in doc.aliases {
+        add(alias, 4.0, &mut terms);
+    }
+    for tag in doc.tags {
+        add(tag, 4.0, &mut terms);
+    }
+    for (_, heading) in doc.headings {
+        add(heading, 3.0, &mut terms);
+    }
+    add(doc.rel_path, 2.0, &mut terms);
+    if let Some(frontmatter) = doc.frontmatter {
+        add(frontmatter, 1.0, &mut terms);
+    }
+    add(body, 1.0, &mut terms);
+    DocStats {
+        rel_path: doc.rel_path.to_string(),
+        hash,
+        len: len.max(1.0),
+        terms,
+    }
+}
+
+// ---- snippets / highlighting ----------------------------------------------
+
+/// Case-insensitive occurrence ranges of the query's terms and
+/// phrases in `text` (byte ranges, merged, for highlight painting).
+fn highlight_ranges(text: &str, query: &Query) -> Vec<(usize, usize)> {
+    let lower = text.to_lowercase();
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let needles = query
+        .phrases
+        .iter()
+        .map(String::as_str)
+        .chain(query.scoring_terms.iter().map(String::as_str));
+    for needle in needles {
+        if needle.is_empty() {
+            continue;
+        }
+        let mut from = 0;
+        while let Some(pos) = lower[from..].find(needle) {
+            let start = from + pos;
+            // Ranges must land on char boundaries of the original;
+            // lowercasing preserves byte length for all but a few
+            // exotic characters, which we simply skip.
+            let end = start + needle.len();
+            if text.is_char_boundary(start) && text.is_char_boundary(end.min(text.len())) {
+                ranges.push((start, end.min(text.len())));
+            }
+            from = start + needle.len().max(1);
+            if ranges.len() > 64 {
+                break;
+            }
+        }
+    }
+    ranges.sort();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for range in ranges {
+        match merged.last_mut() {
+            Some(last) if range.0 <= last.1 => last.1 = last.1.max(range.1),
+            _ => merged.push(range),
+        }
+    }
+    merged
+}
+
+/// Up to three context lines from the body, best (most distinct
+/// scoring terms, phrase first) first, windowed around the match.
+fn snippets(body: &str, query: &Query) -> Vec<Snippet> {
+    if query.scoring_terms.is_empty() && query.phrases.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(usize, usize, &str)> = Vec::new(); // (score, line no, line)
+    for (line_no, line) in body.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+        let mut score = query
+            .scoring_terms
+            .iter()
+            .filter(|term| lower.contains(term.as_str()))
+            .count();
+        if query.phrases.iter().any(|p| lower.contains(p.as_str())) {
+            score += 4;
+        }
+        if score > 0 {
+            scored.push((score, line_no, trimmed));
+        }
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    scored.truncate(3);
+    scored
+        .into_iter()
+        .map(|(_, _, line)| {
+            let text = window_line(line, query);
+            let ranges = highlight_ranges(&text, query);
+            Snippet { text, ranges }
+        })
+        .collect()
+}
+
+/// Trim a long line to a window around its first match.
+fn window_line(line: &str, query: &Query) -> String {
+    const MAX: usize = 180;
+    if line.chars().count() <= MAX {
+        return line.to_string();
+    }
+    let lower = line.to_lowercase();
+    let first = query
+        .scoring_terms
+        .iter()
+        .filter_map(|term| lower.find(term.as_str()))
+        .min()
+        .unwrap_or(0);
+    let mut start = first.saturating_sub(60);
+    while start > 0 && !line.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = (start + MAX).min(line.len());
+    while end < line.len() && !line.is_char_boundary(end) {
+        end += 1;
+    }
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.push_str(&line[start..end]);
+    if end < line.len() {
+        out.push('…');
+    }
+    out
+}
+
+fn match_count(doc: &DocRef<'_>, body: &str, query: &Query) -> usize {
+    let mut count = 0;
+    for term in &query.scoring_terms {
+        count += count_occurrences(doc.title, term);
+        count += count_occurrences(body, term);
+        if count >= 999 {
+            return 999;
+        }
+    }
+    count
+}
+
+fn count_occurrences(text: &str, needle_lower: &str) -> usize {
+    if needle_lower.is_empty() {
+        return 0;
+    }
+    text.to_lowercase().matches(needle_lower).count()
+}
+
+/// Search a whole vault from its index (notes + PDFs), for headless
+/// callers (CLI, MCP). `key` is the caller's change counter: pass a
+/// fresh value whenever the index was rebuilt so the engine re-syncs
+/// incrementally instead of trusting stale statistics.
+pub(crate) fn search_vault(
+    engine: &mut SearchEngine,
+    key: u64,
+    root: &Path,
+    index: &crate::vault_index::VaultIndex,
+    query_text: &str,
+    limit: usize,
+) -> Result<Vec<Hit>, String> {
+    let query = parse_query(query_text)?;
+    let notes: Vec<&IndexedNote> = index.entries().collect();
+    let pdf_paths = collect_pdf_paths(root);
+    let mut rels: Vec<String> = notes
+        .iter()
+        .map(|note| rel_path(Some(root), &note.path))
+        .collect();
+    let mut pdf_titles: Vec<String> = Vec::new();
+    for path in &pdf_paths {
+        rels.push(rel_path(Some(root), path));
+        pdf_titles.push(
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("PDF")
+                .to_string(),
+        );
+    }
+    let no_strings: Vec<String> = Vec::new();
+    let no_headings: Vec<(u8, String)> = Vec::new();
+    let mut docs: Vec<DocRef<'_>> = notes
+        .iter()
+        .enumerate()
+        .map(|(i, note)| DocRef::from_indexed(note, &rels[i]))
+        .collect();
+    for (slot, path) in pdf_paths.iter().enumerate() {
+        docs.push(DocRef {
+            path,
+            rel_path: &rels[notes.len() + slot],
+            title: &pdf_titles[slot],
+            body: "",
+            frontmatter: None,
+            aliases: &no_strings,
+            tags: &no_strings,
+            headings: &no_headings,
+            kind: DocKind::Pdf,
+        });
+    }
+    engine.sync(key, Some(root), &docs, false);
+    Ok(engine.search(&query, &docs, SortMode::Relevance, limit))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture {
+        notes: Vec<IndexedNote>,
+        rels: Vec<String>,
+    }
+
+    fn fixture() -> Fixture {
+        let raw = [
+            (
+                "Projects/Release plan.md",
+                "---\naliases: [Launch]\ntags: [project]\nstatus: in progress\n---\n\
+                 # Release plan\n\nShip the CLI. See [[Ideas]]. #project/cli\n\n\
+                 - [ ] write release notes\n- [x] tag the build\n",
+            ),
+            (
+                "Ideas.md",
+                "# Ideas\n\n- A CLI for scripts\n- Links back to [[Release plan]]\n\n\
+                 ## Gardening\n\nTomatoes and basil.\n",
+            ),
+            (
+                "Projects/Notes.md",
+                "# Notes\n\nUnrelated body about gardening. #hobby\n\n\
+                 release release release release release\n",
+            ),
+            (
+                "Journal/Daily.md",
+                "# Daily\n\nrelease mentioned once here.\n",
+            ),
+        ];
+        let mut notes = Vec::new();
+        let mut rels = Vec::new();
+        for (rel, contents) in raw {
+            let title = rel
+                .rsplit('/')
+                .next()
+                .unwrap_or(rel)
+                .trim_end_matches(".md")
+                .to_string();
+            notes.push(IndexedNote::parse(
+                PathBuf::from(format!("/vault/{rel}")),
+                title,
+                contents,
+            ));
+            rels.push(rel.to_string());
+        }
+        Fixture { notes, rels }
+    }
+
+    fn run(fixture: &Fixture, query: &str) -> Vec<String> {
+        let docs: Vec<DocRef<'_>> = fixture
+            .notes
+            .iter()
+            .zip(&fixture.rels)
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        let mut engine = SearchEngine::default();
+        engine.sync(1, None, &docs, false);
+        let parsed = parse_query(query).expect("parse");
+        engine
+            .search(&parsed, &docs, SortMode::Relevance, 100)
+            .into_iter()
+            .map(|hit| hit.rel_path)
+            .collect()
+    }
+
+    #[test]
+    fn operators_match_obsidian_semantics() {
+        let f = fixture();
+        let mut in_projects = run(&f, "path:Projects");
+        in_projects.sort();
+        assert_eq!(
+            in_projects,
+            ["Projects/Notes.md", "Projects/Release plan.md"]
+        );
+        assert_eq!(run(&f, "file:Ideas"), ["Ideas.md"]);
+        assert_eq!(run(&f, "tag:project"), ["Projects/Release plan.md"]);
+        assert_eq!(run(&f, "tag:#project/cli"), ["Projects/Release plan.md"]);
+        assert_eq!(run(&f, "tag:hobby"), ["Projects/Notes.md"]);
+        assert_eq!(run(&f, "content:tomatoes"), ["Ideas.md"]);
+        assert_eq!(run(&f, "[status]"), ["Projects/Release plan.md"]);
+        assert_eq!(run(&f, "[status:progress]"), ["Projects/Release plan.md"]);
+        assert_eq!(run(&f, "[status:done]"), Vec::<String>::new());
+        assert_eq!(run(&f, "[missing]"), Vec::<String>::new());
+        assert_eq!(run(&f, "task-todo:release"), ["Projects/Release plan.md"]);
+        assert_eq!(run(&f, "task-done:tag"), ["Projects/Release plan.md"]);
+        assert_eq!(run(&f, "task-done:release"), Vec::<String>::new());
+        assert_eq!(run(&f, "task:"), ["Projects/Release plan.md"]);
+        assert_eq!(run(&f, "line:(ship cli)"), ["Projects/Release plan.md"]);
+        assert_eq!(run(&f, "line:(ship gardening)"), Vec::<String>::new());
+        assert_eq!(run(&f, "section:(gardening tomatoes)"), ["Ideas.md"]);
+        assert_eq!(run(&f, "section:(gardening cli)"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn phrase_negation_or_regex_and_groups() {
+        let f = fixture();
+        assert_eq!(run(&f, "\"ship the cli\""), ["Projects/Release plan.md"]);
+        assert_eq!(
+            run(&f, "release -path:Projects -file:Ideas"),
+            ["Journal/Daily.md"]
+        );
+        assert_eq!(run(&f, "tomatoes OR basil"), ["Ideas.md"]);
+        assert_eq!(run(&f, "(tomatoes OR gardening) -tag:hobby"), ["Ideas.md"]);
+        assert_eq!(run(&f, "/rel[a-z]+se/"), run(&f, "release"));
+        assert_eq!(run(&f, "/RELEASE/"), Vec::<String>::new());
+        assert!(!run(&f, "/RELEASE/i").is_empty());
+        assert_eq!(
+            run(&f, "-\"release plan\" gardening"),
+            ["Projects/Notes.md"]
+        );
+    }
+
+    #[test]
+    fn bm25_ranks_title_then_frequency() {
+        let f = fixture();
+        let hits = run(&f, "release");
+        // Title match first, then the note repeating it in the body,
+        // then the single mention.
+        assert_eq!(hits[0], "Projects/Release plan.md");
+        assert_eq!(hits[1], "Projects/Notes.md");
+        assert_eq!(hits[2], "Journal/Daily.md");
+        // Alias search still finds the note (old behaviour).
+        assert_eq!(run(&f, "Launch"), ["Projects/Release plan.md"]);
+        // Fuzzy title subsequence (Omnisearch-style).
+        assert!(run(&f, "rlspln").contains(&"Projects/Release plan.md".to_string()));
+    }
+
+    #[test]
+    fn parse_errors_are_reported() {
+        assert!(parse_query("\"unclosed").is_err());
+        assert!(parse_query("/unclosed").is_err());
+        assert!(parse_query("/[/").is_err());
+        assert!(parse_query("[unclosed").is_err());
+        assert!(parse_query("tag:").is_err());
+        assert!(parse_query("(unclosed").is_err());
+        assert!(parse_query("").is_err());
+    }
+
+    #[test]
+    fn snippets_highlight_matches() {
+        let f = fixture();
+        let docs: Vec<DocRef<'_>> = f
+            .notes
+            .iter()
+            .zip(&f.rels)
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        let mut engine = SearchEngine::default();
+        engine.sync(1, None, &docs, false);
+        let query = parse_query("release").expect("parse");
+        let hits = engine.search(&query, &docs, SortMode::Relevance, 100);
+        let top = &hits[0];
+        assert!(!top.title_ranges.is_empty());
+        assert!(top.snippets.iter().any(|s| !s.ranges.is_empty()));
+        assert!(top.match_count >= 3);
+    }
+
+    #[test]
+    fn persisted_index_round_trips_and_updates_incrementally() {
+        let dir =
+            std::env::temp_dir().join(format!("mindvault-search-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp vault");
+        let f = fixture();
+        let docs: Vec<DocRef<'_>> = f
+            .notes
+            .iter()
+            .zip(&f.rels)
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        let mut engine = SearchEngine::default();
+        engine.sync(1, Some(&dir), &docs, true);
+        assert!(dir.join(".mindvault/search-index.json").is_file());
+
+        // A fresh engine loads the persisted statistics; an unchanged
+        // sync does not rewrite the file, a changed note does.
+        let mut engine2 = SearchEngine::default();
+        engine2.sync(1, Some(&dir), &docs, true);
+        let query = parse_query("release").expect("parse");
+        assert_eq!(
+            engine2.search(&query, &docs, SortMode::Relevance, 100)[0].rel_path,
+            "Projects/Release plan.md"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

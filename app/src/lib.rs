@@ -43,4 +43,6 @@ mod embeds;
 mod wikilinks;
 mod iconize;
 mod linter;
+mod pdf_text;
+mod search;
 mod terminal_panel;

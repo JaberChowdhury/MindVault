@@ -45,6 +45,8 @@ actions!(bezel_notes, [
     ToggleSource,
     SaveNote,
     OpenSearchResult,
+    SearchNextResult,
+    SearchPreviousResult,
     OpenSettings,
     CloseSettings,
     CommitProperty,
@@ -110,6 +112,40 @@ struct LintNoteResult {
     skipped_kanban: bool,
     rename_to_stem: Option<String>,
 }
+
+/// What a search hit opens: a note in the editor, a PDF in the
+/// attachment preview (extracted text + open-in-default-app).
+#[derive(Clone)]
+enum SearchTarget {
+    Note(usize),
+    Pdf(PathBuf),
+}
+
+/// Text with search-match ranges painted in the accent wash
+/// (GPUI `StyledText` highlights, Bezel theme colours).
+fn highlighted_text(
+    theme: &Theme,
+    text: &str,
+    ranges: &[(usize, usize)],
+    style: TextStyle,
+    color: gpui::Hsla,
+) -> AnyElement {
+    let highlight = gpui::HighlightStyle {
+        color: Some(theme.text),
+        background_color: Some(theme.accent.opacity(0.35)),
+        font_weight: Some(gpui::FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    gpui::div()
+        .flex_1()
+        .min_w_0()
+        .text_style(style)
+        .text_color(color)
+        .child(
+            gpui::StyledText::new(text.to_string())
+                .with_highlights(ranges.iter().map(|&(a, b)| (a..b, highlight))),
+        )
+        .into_any_element()
 
 struct Folder {
     name: String,
@@ -417,6 +453,13 @@ pub struct NotesApp {
     right_width: f32,
     search: Entity<TextField>,
     filter: String,
+    /// Ranked-search engine (BM25 + Obsidian operators, `search.rs`).
+    /// Interior mutability because the panel renders from `&self` yet
+    /// a render may need to sync the index (watcher updates land via
+    /// the vault index revision) and persist it.
+    search_engine: std::cell::RefCell<crate::search::SearchEngine>,
+    /// Keyboard cursor into the current search results (↑/↓ + Enter).
+    search_cursor: usize,
     sort_alpha: bool,
     drag: DragState,
     reorder: Reorder<usize>,
@@ -676,12 +719,13 @@ impl NotesApp {
         }
         let search = cx.new(|cx| {
             TextField::new(cx)
-                .with_placeholder("Search notes…")
+                .with_placeholder("Search…  (tag:  path:  /regex/)")
                 .with_key_context(SEARCH_CONTEXT)
         });
         cx.subscribe(&search, |this, field, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 this.filter = field.read(cx).content().to_string();
+                this.search_cursor = 0;
                 cx.notify();
             }
         })
@@ -912,6 +956,8 @@ impl NotesApp {
             right_width: 250.0,
             search,
             filter: String::new(),
+            search_engine: std::cell::RefCell::new(crate::search::SearchEngine::default()),
+            search_cursor: 0,
             sort_alpha: false,
             drag: DragState::default(),
             reorder: Reorder::new(),
@@ -1122,6 +1168,15 @@ impl NotesApp {
         // Screenshot hooks for the headless shot example (cf. SHOT_APPEARANCE):
         // SHOT_PALETTE=1 opens the command palette, SHOT_HOTKEYS=1 opens
         // Settings on the Hotkeys tab.
+        // SHOT_SEARCH=<query> opens the search panel seeded with the
+        // query, for the shot example (ranked results + snippets).
+        if let Ok(query) = std::env::var("SHOT_SEARCH") {
+            this.left_open = true;
+            this.left_view = LeftView::Search;
+            this.filter = query.clone();
+            this.search
+                .update(cx, |field, cx| field.set_content(query, cx));
+        }
         if std::env::var_os("SHOT_PALETTE").is_some() {
             this.palette_open = true;
         }
@@ -1334,6 +1389,8 @@ impl NotesApp {
         );
         cx.bind_keys([
             KeyBinding::new("enter", OpenSearchResult, Some(SEARCH_CONTEXT)),
+            KeyBinding::new("down", SearchNextResult, Some(SEARCH_CONTEXT)),
+            KeyBinding::new("up", SearchPreviousResult, Some(SEARCH_CONTEXT)),
             KeyBinding::new("enter", CommitProperty, Some(PROPERTY_CONTEXT)),
             KeyBinding::new("escape", CancelProperty, Some(PROPERTY_CONTEXT)),
             KeyBinding::new(
@@ -1545,6 +1602,20 @@ impl NotesApp {
     /// to the global state immediately, like every other toggle.
     pub(crate) fn toggle_stats(&mut self, cx: &mut Context<Self>) {
         self.settings.show_stats = !self.settings.show_stats;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Search panel: snippet context on/off, written through.
+    pub(crate) fn toggle_search_context(&mut self, cx: &mut Context<Self>) {
+        self.settings.search_show_context = !self.settings.search_show_context;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Search panel: relevance vs title sort, written through.
+    pub(crate) fn toggle_search_sort(&mut self, cx: &mut Context<Self>) {
+        self.settings.search_sort_title = !self.settings.search_sort_title;
         self.persist_state(cx);
         cx.notify();
     }
@@ -4957,7 +5028,9 @@ impl NotesApp {
             self.open_canvas_path(path, cx);
         } else if attachment.kind == crate::attachments::Kind::Base {
             self.open_base_path(path, cx);
-        } else if attachment.kind == crate::attachments::Kind::Image {
+        } else if attachment.kind == crate::attachments::Kind::Image
+            || attachment.kind == crate::attachments::Kind::Pdf
+        {
             if !self.leave_canvas(cx) {
                 return;
             }
@@ -7309,6 +7382,8 @@ impl NotesApp {
                 .collect(),
             readable_line_length: self.readable_line_length,
             show_stats: self.settings.show_stats,
+            search_show_context: self.settings.search_show_context,
+            search_sort_title: self.settings.search_sort_title,
             glass_opacity: self.settings.glass_opacity,
             theme_name: Some(self.theme_name.to_string()),
             autosave_enabled: self.settings.autosave_enabled,
@@ -7546,6 +7621,8 @@ impl NotesApp {
         // App-level preferences come from the global state file.
         self.readable_line_length = global.readable_line_length;
         self.settings.show_stats = global.show_stats;
+        self.settings.search_show_context = global.search_show_context;
+        self.settings.search_sort_title = global.search_sort_title;
         self.settings.glass_opacity = global.glass_opacity.clamp(0, 100);
         self.settings.autosave_enabled = global.autosave_enabled;
         self.autosave.set_enabled(global.autosave_enabled);
@@ -11784,10 +11861,56 @@ impl NotesApp {
         if self.filter.trim().is_empty() {
             return;
         }
-        if let Some(note) = self.matching_notes().first().copied() {
-            self.filter.clear();
-            self.search.update(cx, |field, cx| field.set_content("", cx));
-            self.show(note, cx);
+        let Ok(results) = self.search_results() else {
+            return;
+        };
+        let Some((_, target)) = results
+            .get(self.search_cursor.min(results.len().saturating_sub(1)))
+        else {
+            return;
+        };
+        let target = target.clone();
+        self.filter.clear();
+        self.search_cursor = 0;
+        self.search.update(cx, |field, cx| field.set_content("", cx));
+        self.open_search_target(target, cx);
+    }
+
+    fn search_next_result(
+        &mut self,
+        _: &SearchNextResult,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let count = self.search_results().map(|r| r.len()).unwrap_or(0);
+        if count > 0 {
+            self.search_cursor = (self.search_cursor + 1).min(count - 1);
+            cx.notify();
+        }
+    }
+
+    fn search_previous_result(
+        &mut self,
+        _: &SearchPreviousResult,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_cursor = self.search_cursor.saturating_sub(1);
+        cx.notify();
+    }
+
+    fn open_search_target(&mut self, target: SearchTarget, cx: &mut Context<Self>) {
+        match target {
+            SearchTarget::Note(note) => self.show(note, cx),
+            SearchTarget::Pdf(path) => {
+                if !self.leave_canvas(cx) {
+                    return;
+                }
+                self.base_pane = None;
+                self.history_tab_active = false;
+                self.attachment_preview = Some(path);
+                cx.notify();
+            }
         }
     }
 
@@ -11835,11 +11958,9 @@ impl NotesApp {
         }
     }
 
-    /// Whether a note matches the (already lowercased) search needle.
-    /// The in-memory title/source covers open and unsaved notes; the
-    /// vault index covers every note on disk, opened or not — an
-    /// unopened note's `source` is empty, so without the index its body
-    /// could never match.
+    /// Whether a note matches the explorer's filter needle (the
+    /// file-tree filter, not the search panel): in-memory title/source
+    /// for open notes, the vault index for everything on disk.
     fn matches(&self, note: &Note, needle: &str) -> bool {
         needle.is_empty()
             || crate::vault_index::contains_lower(&note.title, needle)
@@ -11850,45 +11971,125 @@ impl NotesApp {
                 .is_some_and(|path| self.index.matches_path(path, needle))
     }
 
-    /// Notes matching the search field, best match first: title matches
-    /// ahead of alias/tag/heading, frontmatter and body matches (see
-    /// `IndexedNote::search_rank`), ties in explorer order. Enter opens
-    /// the first, so the best match is what it lands on.
-    fn matching_notes(&self) -> Vec<usize> {
-        let needle = self.filter.trim().to_lowercase();
-        let mut ranked: Vec<(u8, usize)> = Vec::new();
-        let mut consider = |index: usize, note: &Note| {
-            if !self.matches(note, &needle) {
-                return;
-            }
-            let rank = if needle.is_empty()
-                || crate::vault_index::contains_lower(&note.title, &needle)
-            {
-                0
-            } else {
-                // Matched only via the index, or unsaved in-memory source.
-                note.path
-                    .as_deref()
-                    .and_then(|path| self.index.rank_path(path, &needle))
-                    .unwrap_or(3)
+    /// Ranked search over the whole vault (see `search.rs`): BM25 +
+    /// Obsidian operators over the vault index, in-memory buffers for
+    /// open/unsaved notes (so live edits are findable before save),
+    /// and extracted PDF text. The engine syncs incrementally — the
+    /// sync key folds in the vault index revision, so watcher/save
+    /// updates re-tokenise only the notes that changed, and the
+    /// persisted index in `.mindvault/` is refreshed on change.
+    fn search_results(&self) -> Result<Vec<(crate::search::Hit, SearchTarget)>, String> {
+        let query = crate::search::parse_query(self.filter.trim())?;
+        let root = self.vault_path.as_deref();
+        let no_strings: Vec<String> = Vec::new();
+        let no_headings: Vec<(u8, String)> = Vec::new();
+        let mut rels: Vec<String> = Vec::new();
+        let mut pdf_titles: Vec<String> = Vec::new();
+        let mut targets: HashMap<String, SearchTarget> = HashMap::new();
+        for (index, note) in self.notes.iter().enumerate() {
+            let rel = match &note.path {
+                Some(path) => crate::search::rel_path(root, path),
+                None => note.title.clone(),
             };
-            ranked.push((rank, index));
-        };
-        for folder in 0..self.folders.len() {
-            for (index, note) in self.notes.iter().enumerate() {
-                if note.folder == Some(folder) {
-                    consider(index, note);
+            targets.insert(rel.clone(), SearchTarget::Note(index));
+            rels.push(rel);
+        }
+        let pdf_attachments: Vec<usize> = self
+            .attachments
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.kind == crate::attachments::Kind::Pdf)
+            .map(|(index, _)| index)
+            .collect();
+        for &index in &pdf_attachments {
+            let attachment = &self.attachments[index];
+            let rel = crate::search::rel_path(root, &attachment.path);
+            targets.insert(rel.clone(), SearchTarget::Pdf(attachment.path.clone()));
+            rels.push(rel);
+            pdf_titles.push(
+                attachment
+                    .path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("PDF")
+                    .to_string(),
+            );
+        }
+        let mut docs: Vec<crate::search::DocRef<'_>> = Vec::new();
+        for (index, note) in self.notes.iter().enumerate() {
+            let indexed = note
+                .path
+                .as_deref()
+                .and_then(|path| self.index.get(path));
+            let loaded = self.open.contains_key(&index)
+                || !note.source.is_empty()
+                || self.dirty.contains(&index);
+            match (indexed, loaded) {
+                (Some(entry), false) => {
+                    docs.push(crate::search::DocRef::from_indexed(entry, &rels[index]));
+                }
+                _ => {
+                    // Open/unsaved (or index still building): the
+                    // in-memory buffer is the truth; aliases/tags/
+                    // headings still come from the index when present.
+                    docs.push(crate::search::DocRef {
+                        path: note.path.as_deref().unwrap_or(Path::new("")),
+                        rel_path: &rels[index],
+                        title: &note.title,
+                        body: &note.source,
+                        frontmatter: note.frontmatter.as_deref(),
+                        aliases: indexed.map(|e| &e.aliases).unwrap_or(&no_strings),
+                        tags: indexed.map(|e| &e.tags).unwrap_or(&no_strings),
+                        headings: indexed.map(|e| &e.headings).unwrap_or(&no_headings),
+                        kind: crate::search::DocKind::Note,
+                    });
                 }
             }
         }
-        for (index, note) in self.notes.iter().enumerate() {
-            if note.folder.is_none() {
-                consider(index, note);
+        for (slot, &index) in pdf_attachments.iter().enumerate() {
+            let attachment = &self.attachments[index];
+            docs.push(crate::search::DocRef {
+                path: &attachment.path,
+                rel_path: &rels[self.notes.len() + slot],
+                title: &pdf_titles[slot],
+                body: "",
+                frontmatter: None,
+                aliases: &no_strings,
+                tags: &no_strings,
+                headings: &no_headings,
+                kind: crate::search::DocKind::Pdf,
+            });
+        }
+        // Sync key: vault index revision (watcher/saves), document
+        // counts, and a hash of loaded buffers (unsaved edits).
+        let mut key = self.index.revision().wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        key ^= (self.notes.len() as u64).rotate_left(17);
+        key ^= (pdf_attachments.len() as u64).rotate_left(41);
+        for note in &self.notes {
+            if !note.source.is_empty() {
+                for &byte in note.source.as_bytes() {
+                    key = (key ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+                }
             }
         }
-        // Stable sort keeps explorer order within a rank.
-        ranked.sort_by_key(|(rank, _)| *rank);
-        ranked.into_iter().map(|(_, index)| index).collect()
+        let sort = if self.settings.search_sort_title {
+            crate::search::SortMode::Title
+        } else {
+            crate::search::SortMode::Relevance
+        };
+        let mut engine = self.search_engine.borrow_mut();
+        engine.sync(key, root, &docs, true);
+        let hits = engine.search(&query, &docs, sort, 200);
+        drop(engine);
+        Ok(hits
+            .into_iter()
+            .filter_map(|hit| {
+                targets
+                    .get(&hit.rel_path)
+                    .cloned()
+                    .map(|target| (hit, target))
+            })
+            .collect())
     }
 
     /// Notes linking to `note`. The vault index resolves wikilink and
@@ -13243,6 +13444,10 @@ impl NotesApp {
             .into_any_element()
     }
 
+    /// Ranked search panel (Ctrl+Shift+F): BM25 results with
+    /// highlighted snippets, keyboard cursor (↑/↓, Enter opens),
+    /// context/sort toggles persisted in the global state. Query
+    /// syntax is Obsidian's — see `search.rs`.
     fn search_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let field = stack::column()
             .flex_none()
@@ -13251,41 +13456,144 @@ impl NotesApp {
             .pb(px(6.0))
             .child(self.search.clone());
 
-        let matches = self.matching_notes();
-        let body: AnyElement = if self.filter.trim().is_empty() {
-            shell::hint(theme, "Search the titles and the text of every note.").into_any_element()
-        } else if matches.is_empty() {
-            theme
-                .empty_state(glyph::Search, "No matches", "Try a different word.")
-                .into_any_element()
-        } else {
-            stack::column()
-                .gap(px(1.0))
-                .children(matches.into_iter().map(|note| {
-                    let folder = self.notes[note]
-                        .folder
-                        .map(|index| self.folders[index].name.clone())
-                        .unwrap_or_else(|| "Vault root".into());
-                    shell::item(theme, ("result", note))
-                        .flex_col()
-                        .gap(px(2.0))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .child(shell::text(
-                            TextStyle::Callout,
-                            theme.text_muted,
-                            self.notes[note].title.clone(),
-                        ))
-                        .child(shell::text(TextStyle::Caption2, theme.text_faint, folder))
-                        .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)))
-                }))
-                .into_any_element()
+        if self.filter.trim().is_empty() {
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .child(field)
+                .child(shell::hint(
+                    theme,
+                    "Search titles and text across the vault, PDFs included. \
+                     Operators: path: file: tag: line: section: task: task-todo: \
+                     task-done: /regex/ -exclude OR \"exact phrase\" [property:value].",
+                ))
+                .into_any_element();
+        }
+
+        let results = self.search_results();
+        let (count_label, body): (String, AnyElement) = match results {
+            Err(error) => (
+                "Invalid query".to_string(),
+                shell::hint(theme, error).into_any_element(),
+            ),
+            Ok(results) if results.is_empty() => (
+                "0 results".to_string(),
+                theme
+                    .empty_state(glyph::Search, "No matches", "Try a different word.")
+                    .into_any_element(),
+            ),
+            Ok(results) => {
+                let count = results.len();
+                let cursor = self.search_cursor.min(count - 1);
+                let show_context = self.settings.search_show_context;
+                let rows = stack::column().gap(px(1.0)).children(
+                    results.into_iter().enumerate().map(|(row, (hit, target))| {
+                        let folder = hit
+                            .rel_path
+                            .rsplit_once('/')
+                            .map(|(dir, _)| dir.to_string())
+                            .unwrap_or_else(|| "Vault root".into());
+                        let meta = match hit.match_count {
+                            0 => folder,
+                            1 => format!("{folder} · 1 match"),
+                            count => format!("{folder} · {count} matches"),
+                        };
+                        let mut item = shell::item(theme, ("result", row))
+                            .flex_col()
+                            .items_start()
+                            .gap(px(2.0))
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .when(row == cursor, |item| item.bg(theme.element_hover))
+                            .child(
+                                stack::row()
+                                    .gap(px(6.0))
+                                    .items_center()
+                                    .child(
+                                        theme
+                                            .icon(match hit.kind {
+                                                crate::search::DocKind::Pdf => glyph::FileText,
+                                                crate::search::DocKind::Note => glyph::File,
+                                            })
+                                            .size(px(13.0))
+                                            .text_color(theme.text_faint),
+                                    )
+                                    .child(highlighted_text(
+                                        theme,
+                                        &hit.title,
+                                        &hit.title_ranges,
+                                        TextStyle::Callout,
+                                        theme.text,
+                                    )),
+                            )
+                            .child(shell::text(TextStyle::Caption2, theme.text_faint, meta));
+                        if show_context {
+                            for snippet in &hit.snippets {
+                                item = item.child(
+                                    gpui::div()
+                                        .w_full()
+                                        .pl(px(19.0))
+                                        .child(highlighted_text(
+                                            theme,
+                                            &snippet.text,
+                                            &snippet.ranges,
+                                            TextStyle::Caption,
+                                            theme.text_muted,
+                                        )),
+                                );
+                            }
+                        }
+                        item.on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_search_target(target.clone(), cx)
+                        }))
+                    }),
+                );
+                (
+                    format!("{count} result{}", if count == 1 { "" } else { "s" }),
+                    rows.into_any_element(),
+                )
+            }
         };
+
+        let header = stack::row()
+            .flex_none()
+            .items_center()
+            .px(px(10.0))
+            .pb(px(4.0))
+            .child(shell::text(TextStyle::Caption2, theme.text_faint, count_label))
+            .child(shell::spacer())
+            .child(
+                shell::icon(
+                    theme,
+                    self.painter,
+                    "search-context-toggle",
+                    glyph::FileText,
+                    self.settings.search_show_context,
+                )
+                .id("search-context-toggle")
+                .tooltip(|window, cx| Tooltip::text("Show context", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_search_context(cx))),
+            )
+            .child(
+                shell::icon(
+                    theme,
+                    self.painter,
+                    "search-sort-toggle",
+                    glyph::ArrowUpNarrowWide,
+                    self.settings.search_sort_title,
+                )
+                .id("search-sort-toggle")
+                .tooltip(|window, cx| {
+                    Tooltip::text("Sort by title (off: relevance)", window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_search_sort(cx))),
+            );
 
         stack::column()
             .flex_1()
             .min_h_0()
             .child(field)
+            .child(header)
             .child(
                 scroll::pane("bezel-search-results", Axes::Vertical)
                     .flex_1()
@@ -13358,7 +13666,42 @@ impl NotesApp {
         let kind = crate::attachments::classify(&path);
         let exists = path.is_file();
         let open_path = path.clone();
-        let body: AnyElement = if exists {
+        let body: AnyElement = if exists && kind == crate::attachments::Kind::Pdf {
+            // PDFs preview as their extracted text (the same text
+            // search indexes); the button above opens the real file.
+            let rel = crate::search::rel_path(self.vault_path.as_deref(), &path);
+            let text = self
+                .search_engine
+                .borrow()
+                .cached_pdf_text(&rel)
+                .filter(|text| !text.trim().is_empty())
+                .or_else(|| crate::pdf_text::extract(&path));
+            match text {
+                Some(text) => scroll::pane("attachment-preview-scroll", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        gpui::div()
+                            .max_w(px(760.0))
+                            .mx_auto()
+                            .p(px(24.0))
+                            .text_color(theme.text)
+                            .text_size(px(13.0))
+                            .child(text),
+                    )
+                    .into_any_element(),
+                None => stack::column()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .child(theme.empty_state(
+                        glyph::FileText,
+                        "No extractable text",
+                        "This PDF may be scanned images or encrypted. Open it in the default app to read it.",
+                    ))
+                    .into_any_element(),
+            }
+        } else if exists {
             scroll::pane("attachment-preview-scroll", Axes::Both)
                 .flex_1()
                 .min_h_0()
@@ -15782,6 +16125,8 @@ impl Render for NotesApp {
             .on_action(cx.listener(Self::toggle_source_action))
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::open_search_result))
+            .on_action(cx.listener(Self::search_next_result))
+            .on_action(cx.listener(Self::search_previous_result))
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_close_settings))
             .on_action(cx.listener(Self::commit_property_action))
