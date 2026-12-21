@@ -37,6 +37,7 @@ pub mod edit;
 pub mod fence;
 pub mod html;
 pub mod marks;
+pub mod math;
 #[cfg(feature = "gpui")]
 pub mod paint;
 pub mod parse;

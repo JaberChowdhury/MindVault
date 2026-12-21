@@ -401,6 +401,27 @@ fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
                 }
             }
         }
+        BlockKind::Math { tex } => {
+            // One line when the TeX is one line (`$$x^2$$` stays as typed),
+            // fenced by newlines when it is not. The TeX is written raw —
+            // it is source, not prose — but for a bare `$`, which would
+            // close the formula early and is spelled `\$` in TeX anyway.
+            let tex = tex.text.trim();
+            out.push_str(&pad);
+            out.push_str("$$");
+            if tex.contains('\n') {
+                out.push('\n');
+                for line in tex.split('\n') {
+                    out.push_str(&pad);
+                    write_tex(out, line, false);
+                    out.push('\n');
+                }
+                out.push_str(&pad);
+            } else {
+                write_tex(out, tex, false);
+            }
+            out.push_str("$$");
+        }
         BlockKind::Table {
             align,
             header,
@@ -654,6 +675,23 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
                 cursor = cursor.max(span.range.end);
                 continue;
             }
+            // Math is its TeX, emitted whole for the same reason a code
+            // span is: nothing inside the dollars is markdown. An empty
+            // formula spells `$$$$` whichever way it was written — `$$`
+            // alone is two literal dollars, not an empty display.
+            if let Mark::Math { display } = span.mark {
+                let body = &text.text[span.range.clone()];
+                let dollars = if display || body.is_empty() {
+                    "$$"
+                } else {
+                    "$"
+                };
+                out.push_str(dollars);
+                write_tex(&mut out, body, in_table);
+                out.push_str(dollars);
+                cursor = cursor.max(span.range.end);
+                continue;
+            }
             // The shorthand is its angles, emitted whole for the same reason a
             // code span is: the text between them *is* the URL, so there is
             // nothing inside for another mark to open against. Anything the
@@ -784,6 +822,10 @@ fn open_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, in_tabl
             out.push_str(if in_table { "\\|" } else { "|" });
         }
         Mark::Image(_) => out.push_str("!["),
+        // Emitted whole in `inline_in`; a math span reaching here has a
+        // boundary inside it no spelling can hold, so it degrades to its
+        // TeX as text rather than corrupting the file.
+        Mark::Math { .. } => {}
         // A name no registry spells writes nothing and reads back as the text
         // it wrapped, which is the only degradation that cannot corrupt a file.
         Mark::Custom(name) => out.push_str(marks.delimiter(name).unwrap_or("")),
@@ -812,7 +854,23 @@ fn close_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, _in_ta
             out.push_str("\")");
         }
         Mark::Custom(name) => out.push_str(marks.delimiter(name).unwrap_or("")),
-        Mark::Code => {}
+        Mark::Code | Mark::Math { .. } => {}
+    }
+}
+
+/// TeX as written between dollars: raw, but for a bare `$` — one the author
+/// did not already escape — which would end the formula at the next read.
+/// `\$` is how TeX itself spells a dollar, so nothing is lost.
+fn write_tex(out: &mut String, tex: &str, in_table: bool) {
+    let mut backslashes = 0usize;
+    for c in tex.chars() {
+        // In a table cell a bare `|` ends the cell before math is read;
+        // `\|` is the spelling that survives (and TeX reads it as ‖).
+        if (c == '$' || (in_table && c == '|')) && backslashes.is_multiple_of(2) {
+            out.push('\\');
+        }
+        out.push(c);
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
     }
 }
 
@@ -1015,7 +1073,12 @@ fn escape_span(out: &mut String, s: &str, marks: &Marks, open_brackets: bool) {
             // to find each other. Pipes are here because two consecutive body
             // lines that happen to look like a header and a delimiter row will
             // otherwise reconstitute themselves into a table.
-            '\\' | '*' | '`' | '[' | ']' | '~' | '|' => {
+            // `$` too: a dollar pair in plain text would re-read as a
+            // formula nobody wrote (`\$x\$` was the author's spelling,
+            // and it is the one that survives). Currency pays one
+            // backslash on the save that rewrites its block; the
+            // alternative is silently turning prose into math.
+            '\\' | '*' | '`' | '[' | ']' | '~' | '|' | '$' => {
                 out.push('\\');
                 out.push(c);
             }

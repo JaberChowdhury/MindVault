@@ -62,7 +62,10 @@ pub(crate) const OPTIONS: Options = Options::ENABLE_TABLES
     // `[[note]]`, `[[note|alias]]`, `![[note]]` — pulldown hands them over
     // as links/images whose type says wikilink, which is what lets a code
     // span or an escaped `\[[` stay literal without a second scanner.
-    .union(Options::ENABLE_WIKILINKS);
+    .union(Options::ENABLE_WIKILINKS)
+    // `$inline$` and `$$display$$` — Obsidian's math delimiters, with
+    // pulldown's flanking rules, which keep `$5 and $10` currency.
+    .union(Options::ENABLE_MATH);
 
 impl From<BlockQuoteKind> for QuoteKind {
     fn from(kind: BlockQuoteKind) -> Self {

@@ -1392,6 +1392,42 @@ impl NotesApp {
                 this.pending_focus = Some(active);
             }
         }
+        // SHOT_MATH=1 seeds an in-memory note exercising the math
+        // renderer — inline, display, matrix, cases, and one broken
+        // formula — with the caret parked in the last paragraph so
+        // every formula paints typeset (or honestly broken), not
+        // revealed. In-memory only: nothing persists (run against a
+        // temp HOME/vault regardless).
+        if std::env::var_os("SHOT_MATH").is_some() {
+            let source = concat!(
+                "# Math\n\n",
+                "Euler: $e^{i\\pi} + 1 = 0$, and half of it is $\\frac{1}{2}$ ",
+                "while $\\sqrt{x^2 + y^2}$ is a hypotenuse. Costs $5 and $10 stay prose.\n\n",
+                "$$\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$\n\n",
+                "$$\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}, \\qquad ",
+                "\\int_0^\\infty e^{-x^2} \\, dx = \\frac{\\sqrt{\\pi}}{2}$$\n\n",
+                "$$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix} ",
+                "\\begin{cases} x & \\text{if } x \\geq 0 \\\\ -x & \\text{otherwise} \\end{cases}$$\n\n",
+                "$$\\frac{1}{\\unknowncmd}$$\n\n",
+                "Click a formula to edit its TeX.\n",
+            )
+            .to_string();
+            let note = this.notes.len();
+            this.notes.push(Note {
+                title: "Math".to_string(),
+                source: source.clone(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter([note]);
+            this.tabs.activate(&note);
+            this.left_open = false;
+            this.right_open = false;
+            this.ensure_open(note, cx);
+            this.place_caret(note, &source, source.len(), cx);
+            this.pending_focus = Some(note);
+        }
         // Headless screenshot hook: SHOT_SPLIT=right|down splits the
         // editor and opens another note in the new pane (SHOT_SPLIT=dup
         // keeps the duplicated active note); SHOT_WORKSPACES=1 opens
@@ -1798,6 +1834,20 @@ impl NotesApp {
         self.readable_line_length
     }
 
+    pub(crate) fn render_math(&self) -> bool {
+        self.settings.render_math
+    }
+
+    /// Flip math typesetting and write it through immediately, like
+    /// every other toggle; the markdown renderer reads the installed
+    /// global, so the open note repaints at once.
+    pub(crate) fn toggle_render_math(&mut self, cx: &mut Context<Self>) {
+        self.settings.render_math = !self.settings.render_math;
+        <App as markdown::AppExt>::set_math_rendering(cx, self.settings.render_math);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     pub(crate) fn toggle_readable_line_length(&mut self, cx: &mut Context<Self>) {
         self.readable_line_length = !self.readable_line_length;
         self.persist_state(cx);
@@ -2179,6 +2229,8 @@ impl NotesApp {
                 Err(error) => self.show_notice(error, cx),
             },
             "insert-template" => self.open_template_picker(cx),
+            "insert-math-block" => self.insert_math(true, cx),
+            "insert-inline-math" => self.insert_math(false, cx),
             "create-note-from-template" => self.open_template_picker(cx),
             "show-calendar" => self.show_in_left(LeftView::Calendar, cx),
             "weekly-note" => self.open_period_note_current(crate::periodic::Period::Weekly, cx),
@@ -8753,6 +8805,7 @@ impl NotesApp {
                 .map(|p| p.to_string_lossy().to_string())
                 .collect(),
             readable_line_length: self.readable_line_length,
+            render_math: self.settings.render_math,
             show_stats: self.settings.show_stats,
             search_show_context: self.settings.search_show_context,
             search_sort_title: self.settings.search_sort_title,
@@ -9098,6 +9151,8 @@ impl NotesApp {
         self.restoring_state = true;
         // App-level preferences come from the global state file.
         self.readable_line_length = global.readable_line_length;
+        self.settings.render_math = global.render_math;
+        <App as markdown::AppExt>::set_math_rendering(cx, global.render_math);
         self.settings.show_stats = global.show_stats;
         self.settings.search_show_context = global.search_show_context;
         self.settings.search_sort_title = global.search_sort_title;
@@ -12457,6 +12512,94 @@ impl NotesApp {
             name,
             cx,
         );
+    }
+
+    /// Insert math at the caret: a `$$…$$` block standing on its own
+    /// lines, or `$…$` around the selection (placeholder `x`). The
+    /// splice is on the markdown source — the caret's source offset
+    /// comes from the serializer, exact through marks — through the
+    /// document, so it is one undo step and the note goes dirty like
+    /// a typed edit. The caret lands inside the TeX, which reveals
+    /// the source for typing; clicking away typesets it.
+    pub(crate) fn insert_math(&mut self, display: bool, cx: &mut Context<Self>) {
+        let Some(note) = self.tabs.active().copied() else {
+            self.show_notice("Open a note before inserting math", cx);
+            return;
+        };
+        let Some(open) = self.open.get(&note) else {
+            self.show_notice("Open a note before inserting math", cx);
+            return;
+        };
+        let document = open.document.clone();
+        let editor = open.editor.clone();
+        let mode = editor.read(cx).mode();
+        let selection = editor.read(cx).selection();
+        let (source, start, end) = match mode {
+            Mode::Source => (
+                document.read(cx).source(),
+                selection.anchor.offset,
+                selection.head.offset,
+            ),
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                let (source, offsets) = markdown::serialize_at_many(
+                    document.read(cx).doc(),
+                    &[selection.anchor, selection.head],
+                    &marks,
+                );
+                let end_of_source = source.len();
+                (
+                    source,
+                    offsets.first().copied().flatten().unwrap_or(end_of_source),
+                    offsets.get(1).copied().flatten().unwrap_or(end_of_source),
+                )
+            }
+        };
+        let (low, high) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let (low, high) = (low.min(source.len()), high.min(source.len()));
+        let selected = source.get(low..high).unwrap_or_default();
+        let (inserted, select) = if display {
+            let (inserted, caret) = crate::math::block_insertion(&source, low..high);
+            (inserted, caret..caret)
+        } else {
+            crate::math::inline_insertion(selected)
+        };
+        let mut new_source = String::with_capacity(source.len() + inserted.len());
+        new_source.push_str(&source[..low]);
+        new_source.push_str(&inserted);
+        new_source.push_str(&source[high..]);
+        let revision = document.read(cx).revision();
+        let edit = editor::SourceEdit {
+            range: low..high,
+            text: inserted,
+        };
+        if document
+            .update(cx, |document, cx| document.apply(revision, &[edit], cx))
+            .is_err()
+        {
+            self.show_notice("Could not insert math", cx);
+            return;
+        }
+        // Land the caret/selection inside the TeX just spliced.
+        let (from, to) = (low + select.start, low + select.end);
+        let cursor_at = |offset: usize, cx: &App| match mode {
+            Mode::Source => Cursor::new(0, Part::Code, offset.min(new_source.len())),
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                markdown::parse_at(&new_source, offset.min(new_source.len()), &marks).1
+            }
+        };
+        let anchor = cursor_at(from, cx);
+        let head = cursor_at(to, cx);
+        editor.update(cx, |editor, cx| {
+            editor.select(Selection::new(anchor, head), cx)
+        });
+        self.pending_focus = Some(note);
+        cx.notify();
     }
 
     /// Create a new note from a template and open it. The note is

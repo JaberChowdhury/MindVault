@@ -12,6 +12,7 @@ pub enum Shortcut {
     Quote,
     Code,
     Rule,
+    Math,
 }
 
 impl Doc {
@@ -40,6 +41,7 @@ impl Doc {
                 height: None,
             },
             Shortcut::Rule => BlockKind::Rule,
+            Shortcut::Math => BlockKind::Math { tex: text() },
         };
         self.set_kind(ix, kind);
     }
@@ -68,6 +70,10 @@ pub fn shortcut(text: &str) -> Option<(Shortcut, usize)> {
         ("> ", Shortcut::Quote),
         ("```", Shortcut::Code),
         ("---", Shortcut::Rule),
+        // `$$` at the start of a block is display math, as in Obsidian:
+        // the block turns and the TeX is typed into it, no closing
+        // delimiter needed (the serializer writes both).
+        ("$$", Shortcut::Math),
     ];
     PREFIXES
         .iter()
@@ -88,6 +94,8 @@ pub fn inline_rule(text: &str, caret: usize) -> Option<(Range<usize>, Range<usiz
         ("**", Mark::Bold),
         ("__", Mark::Bold),
         ("~~", Mark::Strike),
+        ("$$", Mark::Math { display: true }),
+        ("$", Mark::Math { display: false }),
         ("`", Mark::Code),
         ("_", Mark::Italic),
         ("*", Mark::Italic),
@@ -102,6 +110,16 @@ pub fn inline_rule(text: &str, caret: usize) -> Option<(Range<usize>, Range<usiz
         // star as italic's spends it, and the star still to come then finds no
         // `**` to close. The same holds for `__bold_`.
         if matches!(delimiter, "*" | "_") && text[..open].ends_with(delimiter) {
+            continue;
+        }
+        // A lone `$` that is half of a `$$` is not an inline opener:
+        // `$$x$` is one keystroke from display math, and spending the
+        // first closing dollar on inline math strands the second. An
+        // escaped opener (`\$x$`) is the author saying "literal".
+        if delimiter == "$" && (closes[..open].ends_with('$') || closes[..open].ends_with('\\')) {
+            continue;
+        }
+        if delimiter == "$$" && closes[..open].ends_with('\\') {
             continue;
         }
         let inner = open + delimiter.len()..closes.len();
