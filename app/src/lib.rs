@@ -14,6 +14,7 @@ mod shell;
 mod settings;
 mod pdf_export;
 mod properties;
+mod quick_capture;
 mod recovery;
 mod calendar_view;
 mod periodic;

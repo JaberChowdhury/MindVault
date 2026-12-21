@@ -630,6 +630,7 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 cx.listener(|this, _, _, cx| this.toggle_readable_line_length(cx)),
             ),
         ))
+        .child(crate::quick_capture::settings_section(app, theme, cx))
         .into_any_element()
 }
 
