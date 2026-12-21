@@ -39,6 +39,27 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
 
+  # No-unwrap ratchet: vendored Bezel unwrap count may only decrease against
+  # the committed baseline; app/ and crates/diff_view deny unwrap outright
+  # (also enforced by their clippy lints). The script + baseline come from
+  # the Wave 6 hardening work — this job auto-activates once
+  # script/unwrap-ratchet lands on the branch, and is a no-op (with a
+  # notice) until then. Coordinator: if the script needs a Rust toolchain,
+  # add dtolnay/rust-toolchain@stable here when enabling.
+  unwrap-ratchet:
+    name: unwrap ratchet
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: script/unwrap-ratchet
+        run: |
+          if [ -f script/unwrap-ratchet ]; then
+            bash script/unwrap-ratchet
+          else
+            echo "::notice::script/unwrap-ratchet not present on this branch yet; ratchet inactive until the hardening work merges."
+          fi
+
   clippy:
     name: clippy
     runs-on: ubuntu-latest
