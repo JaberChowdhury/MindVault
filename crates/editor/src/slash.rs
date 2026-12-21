@@ -14,7 +14,7 @@ use ui::{
     popover::filter_indices,
 };
 
-use markdown::{Align, BlockKind, Cursor, QuoteKind, Text};
+use markdown::{Align, BlockKind, Callout, Cursor, Text};
 
 /// Every block a block can be turned into, and what each is called.
 ///
@@ -90,15 +90,40 @@ pub fn items() -> Vec<(SharedString, BlockKind)> {
     ]
 }
 
-/// Every quote a block can be put in, and what each is called.
-pub fn quotes() -> Vec<(SharedString, Option<QuoteKind>)> {
+/// Every quote a block can be put in, and what each is called: a plain
+/// quote, then Obsidian's callout types. A custom type is typed as its
+/// marker (`[!recipe]`) in a quote, which the editor promotes.
+pub fn quotes() -> Vec<(SharedString, Option<Callout>)> {
+    let callout = |label: &str, kind: &str| {
+        (
+            SharedString::from(label.to_string()),
+            Some(Callout::new(kind)),
+        )
+    };
     vec![
         ("Quote".into(), None),
-        ("Note".into(), Some(QuoteKind::Note)),
-        ("Tip".into(), Some(QuoteKind::Tip)),
-        ("Important".into(), Some(QuoteKind::Important)),
-        ("Warning".into(), Some(QuoteKind::Warning)),
-        ("Caution".into(), Some(QuoteKind::Caution)),
+        callout("Note callout", "note"),
+        callout("Abstract callout", "abstract"),
+        callout("Info callout", "info"),
+        callout("Todo callout", "todo"),
+        callout("Tip callout", "tip"),
+        callout("Success callout", "success"),
+        callout("Question callout", "question"),
+        callout("Important callout", "important"),
+        callout("Warning callout", "warning"),
+        callout("Caution callout", "caution"),
+        callout("Failure callout", "failure"),
+        callout("Danger callout", "danger"),
+        callout("Bug callout", "bug"),
+        callout("Example callout", "example"),
+        callout("Quote callout", "quote"),
+        (
+            "Foldable callout".into(),
+            Some(Callout {
+                fold: Some(true),
+                ..Callout::new("note")
+            }),
+        ),
     ]
 }
 
@@ -112,7 +137,7 @@ pub enum SlashAction {
     Block(BlockKind),
     /// Put the block in a quote with this alert — see
     /// [`markdown::Doc::toggle_quote`].
-    Quote(Option<QuoteKind>),
+    Quote(Option<Callout>),
     /// Hand the block to the app, after the menu's own update ends. From the
     /// slash menu the `/query` is gone from the block by then; what the block
     /// becomes, and where the caret goes, is the app's.
@@ -165,7 +190,7 @@ pub fn defaults() -> Vec<SlashItem> {
                     .into_iter()
                     .map(|(label, alert)| SlashRow {
                         label,
-                        icon: Some(quote_glyph(alert)),
+                        icon: Some(quote_glyph(&alert)),
                         action: SlashAction::Quote(alert),
                     })
                     .collect(),
@@ -198,14 +223,10 @@ fn glyph_of(kind: &BlockKind) -> Icon {
 }
 
 /// The glyph a quote's slash row carries.
-fn quote_glyph(alert: Option<QuoteKind>) -> Icon {
+fn quote_glyph(alert: &Option<Callout>) -> Icon {
     match alert {
         None => glyph::TextQuote.into(),
-        Some(QuoteKind::Note) => glyph::Info.into(),
-        Some(QuoteKind::Tip) => glyph::Lightbulb.into(),
-        Some(QuoteKind::Important) => glyph::MessageSquareWarning.into(),
-        Some(QuoteKind::Warning) => glyph::TriangleAlert.into(),
-        Some(QuoteKind::Caution) => glyph::OctagonAlert.into(),
+        Some(callout) => Icon::named(callout.icon_name()).unwrap_or_else(|| glyph::Info.into()),
     }
 }
 

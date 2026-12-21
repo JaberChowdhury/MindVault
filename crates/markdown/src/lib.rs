@@ -41,6 +41,7 @@ pub mod marks;
 pub mod paint;
 pub mod parse;
 pub mod quote;
+pub mod raw_html;
 #[cfg(feature = "gpui")]
 pub mod render;
 pub mod select;
@@ -60,8 +61,8 @@ pub use app::{
     typography::Typography,
 };
 pub use doc::{
-    Align, Block, BlockKind, Doc, Form, Mark, MarkSpan, Part, QuoteKind, Quoted, SharedBlock, Text,
-    Wikilink, is_block_id,
+    Align, Block, BlockKind, Callout, Doc, Form, Mark, MarkSpan, Part, QuoteKind, Quoted,
+    SharedBlock, Text, Wikilink, is_block_id,
 };
 pub use edit::{Shortcut, Splice, shortcut};
 #[cfg(feature = "gpui")]

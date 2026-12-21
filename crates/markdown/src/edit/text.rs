@@ -107,9 +107,13 @@ impl Text {
                     mark: span.mark.clone(),
                 });
             }
-            if span.range.end > at {
+            if span.range.end > at
+                || (span.range.is_empty()
+                    && span.range.start == at
+                    && matches!(span.mark, Mark::Html(_) | Mark::Comment))
+            {
                 tail.marks.push(MarkSpan {
-                    range: span.range.start.saturating_sub(at)..span.range.end - at,
+                    range: span.range.start.saturating_sub(at)..span.range.end.saturating_sub(at),
                     mark: span.mark,
                 });
             }
@@ -170,7 +174,10 @@ impl Text {
         self.marks.retain(|span| {
             span.range.end <= len
                 && (!span.range.is_empty()
-                    || matches!(span.mark, Mark::Image(_) | Mark::Wikilink(_)))
+                    || matches!(
+                        span.mark,
+                        Mark::Image(_) | Mark::Wikilink(_) | Mark::Html(_) | Mark::Comment
+                    ))
         });
 
         // A code span is atomic: nothing can start or stop inside one. A mark
@@ -264,7 +271,11 @@ impl Text {
                     && b.range.start <= a.range.end
                     && !matches!(
                         a.mark,
-                        Mark::Image(_) | Mark::Mention { .. } | Mark::Wikilink(_)
+                        Mark::Image(_)
+                            | Mark::Mention { .. }
+                            | Mark::Wikilink(_)
+                            | Mark::Html(_)
+                            | Mark::Comment
                     )
                 {
                     merged = Some((

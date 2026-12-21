@@ -186,7 +186,7 @@ pub fn turns() -> Vec<(gpui::SharedString, BlockKind)> {
 
 /// Every quote a block can be put in, and what each is called. Pair with
 /// [`Editor::toggle_quote`].
-pub fn quotes() -> Vec<(gpui::SharedString, Option<markdown::QuoteKind>)> {
+pub fn quotes() -> Vec<(gpui::SharedString, Option<markdown::Callout>)> {
     crate::slash::quotes()
 }
 
@@ -372,6 +372,11 @@ pub struct Editor {
     /// Ranges washed for one frame's worth of the app's say — find hits. Not
     /// mapped through edits and not in the history: the app sets them again.
     washes: Vec<(Selection, Annotation)>,
+    /// Fold overrides for callouts and `<details>`, by first block:
+    /// view state, never written to the document. Keyed by block index,
+    /// so an edit above a fold can move the override to a neighbour —
+    /// the source fold (`[!note]-`) is the durable one.
+    callout_folds: std::collections::HashMap<usize, bool>,
     /// Marks the next typed character will carry — cmd-B at a collapsed caret,
     /// which otherwise has no range to apply to and so would do nothing.
     /// Cleared by any motion, because they belong to a spot and not to a mood.
@@ -508,6 +513,7 @@ impl Editor {
             run: Run::default(),
             blink: Default::default(),
             washes: Vec::new(),
+            callout_folds: std::collections::HashMap::new(),
             stored: Vec::new(),
             slash: None,
             mention: None,
