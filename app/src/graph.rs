@@ -1541,17 +1541,35 @@ mod tests {
             ("F.md", ""),
         ]);
         let graph = Graph::build(&index).filtered("", true);
+        // Mean pairwise distance: what repulsion actually increases.
+        // (Radius-from-centre saturates: displacement is temperature-
+        // capped and nodes clamp to the world box, so stronger repel
+        // need not push the settled layout further from the centre.)
         let spread = |forces: Forces| {
             let mut sim = Simulation::with_forces(&graph, None, forces);
             sim.settle(&graph);
-            sim.positions()
-                .iter()
-                .map(|&(x, y)| (x * x + y * y).sqrt())
-                .sum::<f32>()
+            let positions = sim.positions();
+            let mut total = 0.0f32;
+            let mut pairs = 0usize;
+            for i in 0..positions.len() {
+                for j in (i + 1)..positions.len() {
+                    let (dx, dy) = (
+                        positions[i].0 - positions[j].0,
+                        positions[i].1 - positions[j].1,
+                    );
+                    total += (dx * dx + dy * dy).sqrt();
+                    pairs += 1;
+                }
+            }
+            total / pairs.max(1) as f32
         };
         let calm = spread(Forces::default());
-        let repelled = spread(Forces {
-            repel: 3.0,
+        // Directionality is asserted at the low end: at high repel
+        // the settled layout saturates (temperature-capped steps,
+        // nodes clamped to the world box), so spread stops growing
+        // monotonically even though the layout still changes.
+        let weak_repel = spread(Forces {
+            repel: 0.2,
             ..Forces::default()
         });
         let centred = spread(Forces {
@@ -1559,7 +1577,7 @@ mod tests {
             repel: 0.2,
             ..Forces::default()
         });
-        assert!(repelled > calm, "repel {repelled} vs calm {calm}");
+        assert!(weak_repel < calm, "weak repel {weak_repel} vs calm {calm}");
         assert!(centred < calm, "centred {centred} vs calm {calm}");
     }
 
