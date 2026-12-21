@@ -1,0 +1,2338 @@
+//! The headless `mindvault` command-line interface.
+//!
+//! The binary (`src/bin/mindvault.rs`) is a thin shell over [`run`]: it
+//! never initialises GPUI, opens a window, or touches the display, so
+//! every command works over SSH, in scripts, and from other agents.
+//! All vault work reuses the app's own modules — [`crate::vault_index`]
+//! for search/list/tags/backlinks, [`crate::periodic`] +
+//! [`crate::templates`] for the daily note, [`crate::quick_capture`]'s
+//! heading-aware insertion for capture, [`crate::frontmatter`] for
+//! splitting/joining properties, and [`crate::save::atomic_write`]
+//! for every write.
+//!
+//! Conventions (also in `--help`):
+//!
+//! * Paths printed for notes inside the vault are vault-relative.
+//! * Exit codes: `0` success, `1` runtime error (vault/note missing,
+//!   note already exists, search found nothing), `2` usage error.
+//! * `--json` (search/list/tags/backlinks/stats and the writing
+//!   commands) prints one JSON value on stdout; diagnostics always go
+//!   to stderr, so stdout stays pipeable.
+//! * Vault resolution: `--vault`, then `$MINDVAULT_VAULT`, then the
+//!   current directory when it contains `.mindvault/`, then the last
+//!   vault the app opened (`~/.config/mindvault/state.json`), then
+//!   the current directory.
+
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+
+use chrono::{NaiveDate, NaiveDateTime};
+
+use crate::frontmatter;
+use crate::periodic::{self, Period};
+use crate::quick_capture::{self, CapturePosition};
+use crate::save;
+use crate::templates;
+use crate::vault_config::{self, VaultState};
+use crate::vault_index::{IndexedNote, VaultIndex};
+
+/// Exit code: the command did what was asked.
+pub const EXIT_OK: i32 = 0;
+/// Exit code: runtime failure (missing vault/note, already exists,
+/// search with no matches).
+pub const EXIT_ERROR: i32 = 1;
+/// Exit code: the command line itself was wrong.
+pub const EXIT_USAGE: i32 = 2;
+
+/// Everything the CLI needs from its environment, injected so tests
+/// can run against a temp vault/home/clock without touching globals.
+pub struct Context {
+    /// Working directory: relative `--vault`/`--output` paths and the
+    /// default-vault rule are resolved against it.
+    pub cwd: PathBuf,
+    /// Home directory for the global state file (last vault).
+    pub home: Option<PathBuf>,
+    /// `$MINDVAULT_VAULT`, when set.
+    pub env_vault: Option<PathBuf>,
+    /// "Now" for the daily note and capture.
+    pub now: NaiveDateTime,
+    /// Pre-read stdin for tests; `None` reads the real stdin on demand.
+    pub stdin: Option<String>,
+}
+
+impl Context {
+    fn from_env() -> Self {
+        Self {
+            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            home: std::env::var_os("HOME").map(PathBuf::from),
+            env_vault: std::env::var_os("MINDVAULT_VAULT")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
+            now: chrono::Local::now().naive_local(),
+            stdin: None,
+        }
+    }
+
+    fn read_stdin(&self) -> Result<String, CliError> {
+        if let Some(text) = &self.stdin {
+            return Ok(text.clone());
+        }
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|error| fail(format!("could not read stdin: {error}")))?;
+        Ok(text)
+    }
+}
+
+/// Run the CLI over `args` (without the program name) on the real
+/// stdout/stderr. Returns the process exit code.
+pub fn run(args: Vec<String>) -> i32 {
+    let context = Context::from_env();
+    let mut stdout = std::io::stdout().lock();
+    let mut stderr = std::io::stderr().lock();
+    run_with(&args, &context, &mut stdout, &mut stderr)
+}
+
+/// [`run`] with injected environment and streams (the testable core).
+pub fn run_with(
+    args: &[String],
+    context: &Context,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    match dispatch(args, context, out, err) {
+        Ok(code) => code,
+        Err(error) => {
+            let _ = writeln!(err, "mindvault: {}", error.message);
+            if error.code == EXIT_USAGE {
+                let _ = writeln!(err, "Try 'mindvault --help' for usage.");
+            }
+            error.code
+        }
+    }
+}
+
+struct CliError {
+    code: i32,
+    message: String,
+}
+
+fn fail(message: String) -> CliError {
+    CliError {
+        code: EXIT_ERROR,
+        message,
+    }
+}
+
+fn usage(message: String) -> CliError {
+    CliError {
+        code: EXIT_USAGE,
+        message,
+    }
+}
+
+type CliResult<T> = Result<T, CliError>;
+
+// ---- argument parsing -------------------------------------------------------
+
+/// One subcommand's parsed arguments. `--json`/`--vault` are accepted
+/// both before and after the subcommand, so they live here too.
+#[derive(Default)]
+struct Parsed {
+    positional: Vec<String>,
+    values: BTreeMap<String, String>,
+    switches: Vec<String>,
+    json: bool,
+    vault: Option<PathBuf>,
+    help: bool,
+}
+
+impl Parsed {
+    fn value(&self, name: &str) -> Option<&str> {
+        self.values.get(name).map(String::as_str)
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.switches.iter().any(|switch| switch == name)
+    }
+
+    /// Positional words joined with spaces, so unquoted multi-word
+    /// titles/queries/captures work (`mindvault search release notes`).
+    fn joined(&self) -> String {
+        self.positional.join(" ")
+    }
+}
+
+/// Parse `args` for subcommand `command`, which accepts the named
+/// `--flag value` options and boolean `--switch` options. A value
+/// flag consumes the next token verbatim (even one starting with
+/// `--`); `--flag=value` works too; `--` ends flag parsing; a lone
+/// `-` is a positional (the stdin marker).
+fn parse_args(
+    command: &str,
+    args: &[String],
+    value_flags: &[&str],
+    switch_flags: &[&str],
+) -> CliResult<Parsed> {
+    let mut parsed = Parsed::default();
+    let mut only_positional = false;
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        index += 1;
+        if only_positional || arg == "-" || !arg.starts_with('-') {
+            parsed.positional.push(arg.clone());
+            continue;
+        }
+        if arg == "--" {
+            only_positional = true;
+            continue;
+        }
+        if arg == "-h" || arg == "--help" {
+            parsed.help = true;
+            continue;
+        }
+        let Some(long) = arg.strip_prefix("--") else {
+            return Err(usage(format!(
+                "unknown option '{arg}' for '{command}' (see 'mindvault {command} --help')"
+            )));
+        };
+        let (name, inline_value) = match long.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_string())),
+            None => (long, None),
+        };
+        let take_value = |index: &mut usize| -> CliResult<String> {
+            if let Some(value) = &inline_value {
+                return Ok(value.clone());
+            }
+            let Some(value) = args.get(*index) else {
+                return Err(usage(format!("option '--{name}' needs a value")));
+            };
+            *index += 1;
+            Ok(value.clone())
+        };
+        match name {
+            "json" if inline_value.is_none() => parsed.json = true,
+            "vault" => {
+                parsed.vault = Some(PathBuf::from(take_value(&mut index)?));
+            }
+            _ if value_flags.contains(&name) => {
+                let value = take_value(&mut index)?;
+                parsed.values.insert(name.to_string(), value);
+            }
+            _ if switch_flags.contains(&name) && inline_value.is_none() => {
+                parsed.switches.push(name.to_string());
+            }
+            _ => {
+                return Err(usage(format!(
+                    "unknown option '--{name}' for '{command}' (see 'mindvault {command} --help')"
+                )));
+            }
+        }
+    }
+    Ok(parsed)
+}
+
+const COMMANDS: &[&str] = &[
+    "search",
+    "create",
+    "daily",
+    "capture",
+    "export",
+    "list",
+    "tags",
+    "backlinks",
+    "stats",
+];
+
+fn dispatch(
+    args: &[String],
+    context: &Context,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> CliResult<i32> {
+    // Global options may precede the subcommand.
+    let mut global_vault: Option<PathBuf> = None;
+    let mut global_json = false;
+    let mut index = 0;
+    let command = loop {
+        let Some(arg) = args.get(index) else {
+            let _ = write!(err, "{MAIN_HELP}");
+            return Ok(EXIT_USAGE);
+        };
+        index += 1;
+        match arg.as_str() {
+            "-h" | "--help" => {
+                // `mindvault --help search` shows the subcommand help.
+                match args.get(index).map(String::as_str) {
+                    Some(topic) if COMMANDS.contains(&topic) => {
+                        let _ = write!(out, "{}", command_help(topic));
+                    }
+                    _ => {
+                        let _ = write!(out, "{MAIN_HELP}");
+                    }
+                }
+                return Ok(EXIT_OK);
+            }
+            "-V" | "--version" => {
+                let _ = writeln!(out, "mindvault {}", env!("CARGO_PKG_VERSION"));
+                return Ok(EXIT_OK);
+            }
+            "help" => match args.get(index).map(String::as_str) {
+                Some(topic) if COMMANDS.contains(&topic) => {
+                    let _ = write!(out, "{}", command_help(topic));
+                    return Ok(EXIT_OK);
+                }
+                Some(topic) => {
+                    return Err(usage(format!("unknown command '{topic}'")));
+                }
+                None => {
+                    let _ = write!(out, "{MAIN_HELP}");
+                    return Ok(EXIT_OK);
+                }
+            },
+            "--json" => global_json = true,
+            "--vault" => {
+                let Some(value) = args.get(index) else {
+                    return Err(usage("option '--vault' needs a value".to_string()));
+                };
+                global_vault = Some(PathBuf::from(value));
+                index += 1;
+            }
+            _ if arg.starts_with("--vault=") => {
+                global_vault = Some(PathBuf::from(&arg["--vault=".len()..]));
+            }
+            _ if arg.starts_with('-') && arg != "-" => {
+                return Err(usage(format!("unknown option '{arg}'")));
+            }
+            _ => break arg.clone(),
+        }
+    };
+    if !COMMANDS.contains(&command.as_str()) {
+        return Err(usage(format!(
+            "unknown command '{command}' (commands: {})",
+            COMMANDS.join(", ")
+        )));
+    }
+    let rest = &args[index..];
+    let (value_flags, switch_flags): (&[&str], &[&str]) = match command.as_str() {
+        "search" => (&["limit"], &[]),
+        "create" => (&["content", "folder"], &[]),
+        "daily" => (&["date"], &[]),
+        "capture" => (&["heading", "note"], &["prepend"]),
+        "export" => (&["format", "output"], &["force"]),
+        "list" => (&["tag"], &[]),
+        _ => (&[], &[]),
+    };
+    let mut parsed = parse_args(&command, rest, value_flags, switch_flags)?;
+    if parsed.help {
+        let _ = write!(out, "{}", command_help(&command));
+        return Ok(EXIT_OK);
+    }
+    parsed.json = parsed.json || global_json;
+    if parsed.vault.is_none() {
+        parsed.vault = global_vault;
+    }
+    let vault = resolve_vault(context, parsed.vault.as_deref())?;
+    match command.as_str() {
+        "search" => cmd_search(&vault, &parsed, out),
+        "create" => cmd_create(&vault, context, &parsed, out),
+        "daily" => cmd_daily(&vault, context, &parsed, out),
+        "capture" => cmd_capture(&vault, context, &parsed, out, err),
+        "export" => cmd_export(&vault, context, &parsed, out),
+        "list" => cmd_list(&vault, &parsed, out),
+        "tags" => cmd_tags(&vault, &parsed, out),
+        "backlinks" => cmd_backlinks(&vault, &parsed, out, err),
+        "stats" => cmd_stats(&vault, &parsed, out),
+        _ => Err(usage(format!("unknown command '{command}'"))),
+    }
+}
+
+// ---- vault resolution -------------------------------------------------------
+
+/// Resolve which vault to operate on (see module docs for the order).
+/// The result is canonicalised when it exists so index paths and
+/// vault-relative printing agree.
+fn resolve_vault(context: &Context, explicit: Option<&Path>) -> CliResult<PathBuf> {
+    let check = |path: PathBuf, source: &str| -> CliResult<PathBuf> {
+        let absolute = if path.is_absolute() {
+            path
+        } else {
+            context.cwd.join(path)
+        };
+        if absolute.is_dir() {
+            Ok(std::fs::canonicalize(&absolute).unwrap_or(absolute))
+        } else {
+            Err(fail(format!(
+                "vault not found: {} ({source})",
+                absolute.display()
+            )))
+        }
+    };
+    if let Some(path) = explicit {
+        return check(path.to_path_buf(), "--vault");
+    }
+    if let Some(path) = &context.env_vault {
+        return check(path.clone(), "$MINDVAULT_VAULT");
+    }
+    if context.cwd.join(vault_config::CONFIG_DIR_NAME).is_dir() {
+        return check(context.cwd.clone(), "current directory");
+    }
+    if let Some(home) = &context.home
+        && let Some(last) = last_vault(home)
+        && last.is_dir()
+    {
+        return check(last, "last opened vault");
+    }
+    check(context.cwd.clone(), "current directory")
+}
+
+/// The last vault the app opened, from the global state file.
+/// Read-only: unlike `vault_config::load_vault_state`, the CLI never
+/// migrates or renames state files as a side effect of a read.
+fn last_vault(home: &Path) -> Option<PathBuf> {
+    let bytes = std::fs::read(vault_config::global_state_file_in(home)).ok()?;
+    let state: vault_config::GlobalState = serde_json::from_slice(&bytes).ok()?;
+    state.vault_path.map(PathBuf::from)
+}
+
+/// The vault's persisted state (periodic-note config, templates
+/// folder), read without side effects; defaults when absent/corrupt.
+fn load_vault_state(vault: &Path) -> VaultState {
+    std::fs::read(vault_config::vault_state_file(vault))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// `path` relative to `vault` with `/` separators, or the full path
+/// when it lives outside the vault.
+fn relative(vault: &Path, path: &Path) -> String {
+    match path.strip_prefix(vault) {
+        Ok(rest) if !rest.as_os_str().is_empty() => rest
+            .components()
+            .filter_map(|component| match component {
+                Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+                Component::Prefix(_)
+                | Component::RootDir
+                | Component::CurDir
+                | Component::ParentDir => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/"),
+        _ => path.display().to_string(),
+    }
+}
+
+fn print_json(out: &mut dyn Write, value: &serde_json::Value) {
+    // Serialising our own json! values cannot fail; if it somehow
+    // did, printing nothing beats printing a half value.
+    if let Ok(text) = serde_json::to_string_pretty(value) {
+        let _ = writeln!(out, "{text}");
+    }
+}
+
+// ---- note resolution --------------------------------------------------------
+
+enum Resolution {
+    One { path: PathBuf, title: String },
+    Ambiguous(Vec<PathBuf>),
+    Missing,
+}
+
+/// Resolve a user-supplied note reference: vault-relative path
+/// (`.md` optional), then title, then frontmatter alias — all
+/// case-insensitive. Several notes sharing a title/alias is
+/// `Ambiguous`, never a silent guess.
+fn resolve_note(index: &VaultIndex, vault: &Path, query: &str) -> Resolution {
+    let query = query.trim();
+    let wanted_path = strip_md(query).to_lowercase();
+    let wanted_name = wanted_path
+        .rsplit('/')
+        .next()
+        .unwrap_or(&wanted_path)
+        .to_string();
+    let mut by_path = Vec::new();
+    let mut by_title = Vec::new();
+    let mut by_alias = Vec::new();
+    for note in index.entries() {
+        if strip_md(&relative(vault, &note.path)).to_lowercase() == wanted_path {
+            by_path.push(note);
+        } else if note.title.to_lowercase() == wanted_name {
+            by_title.push(note);
+        } else if note
+            .aliases
+            .iter()
+            .any(|alias| alias.to_lowercase() == wanted_name)
+        {
+            by_alias.push(note);
+        }
+    }
+    for tier in [by_path, by_title, by_alias] {
+        match tier.len() {
+            0 => continue,
+            1 => {
+                let note = tier[0];
+                return Resolution::One {
+                    path: note.path.clone(),
+                    title: note.title.clone(),
+                };
+            }
+            _ => {
+                let mut paths: Vec<PathBuf> = tier.iter().map(|note| note.path.clone()).collect();
+                paths.sort();
+                return Resolution::Ambiguous(paths);
+            }
+        }
+    }
+    Resolution::Missing
+}
+
+fn strip_md(name: &str) -> &str {
+    let lower = name.to_lowercase();
+    if lower.ends_with(".md") {
+        &name[..name.len() - 3]
+    } else {
+        name
+    }
+}
+
+fn ambiguous_error(vault: &Path, query: &str, paths: &[PathBuf]) -> CliError {
+    let list = paths
+        .iter()
+        .map(|path| relative(vault, path))
+        .collect::<Vec<_>>()
+        .join(", ");
+    fail(format!(
+        "'{query}' matches several notes: {list} (use the vault-relative path)"
+    ))
+}
+
+/// Validate and build the vault path for a new note named by a
+/// possibly `/`-separated title (`Projects/New note`). Each component
+/// goes through the app's filename sanitiser; `..`/empty components
+/// are refused rather than silently rewritten.
+fn new_note_path(vault: &Path, title: &str) -> CliResult<PathBuf> {
+    let title = strip_md(title.trim());
+    let mut path = vault.to_path_buf();
+    let mut components = 0;
+    for component in title.split('/') {
+        let component = component.trim();
+        if component.is_empty() || component == "." || component == ".." {
+            return Err(usage(format!(
+                "invalid note title '{title}': empty or '..' path component"
+            )));
+        }
+        let clean = quick_capture::sanitize_stem(component, 200);
+        if clean.is_empty() {
+            return Err(usage(format!(
+                "invalid note title '{title}': '{component}' has no usable filename characters"
+            )));
+        }
+        path.push(clean);
+        components += 1;
+    }
+    if components == 0 {
+        return Err(usage("a note title is required".to_string()));
+    }
+    path.set_extension("md");
+    Ok(path)
+}
+
+fn note_title(path: &Path) -> String {
+    path.file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Create `path` with `contents` atomically, creating parent folders.
+/// Refuses to overwrite: callers check existence first for the nicer
+/// error, this is the backstop.
+fn create_note_file(path: &Path, contents: &str) -> CliResult<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| fail(format!("could not create {}: {error}", parent.display())))?;
+    }
+    save::atomic_write(path, contents)
+        .map_err(|error| fail(format!("could not write {}: {error}", path.display())))
+}
+
+// ---- search / list / tags / backlinks / stats -------------------------------
+
+fn cmd_search(vault: &Path, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i32> {
+    let query = parsed.joined();
+    let query = query.trim();
+    if query.is_empty() {
+        return Err(usage("search needs a query".to_string()));
+    }
+    let limit = match parsed.value("limit") {
+        Some(text) => text
+            .parse::<usize>()
+            .map_err(|_| usage(format!("--limit must be a number, got '{text}'")))?,
+        None => 100,
+    };
+    let index = VaultIndex::build(vault);
+    let needle = query.to_lowercase();
+    let mut hits: Vec<(u8, &IndexedNote)> = index
+        .entries()
+        .filter_map(|note| note.search_rank(&needle).map(|rank| (rank, note)))
+        .collect();
+    hits.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase()))
+            .then_with(|| a.1.path.cmp(&b.1.path))
+    });
+    if limit > 0 {
+        hits.truncate(limit);
+    }
+    if parsed.json {
+        let values: Vec<serde_json::Value> = hits
+            .iter()
+            .map(|(rank, note)| {
+                serde_json::json!({
+                    "path": relative(vault, &note.path),
+                    "title": note.title,
+                    "rank": rank,
+                    "snippet": snippet(note, &needle),
+                })
+            })
+            .collect();
+        print_json(out, &serde_json::Value::Array(values));
+    } else {
+        for (_, note) in &hits {
+            match snippet(note, &needle) {
+                Some(text) => {
+                    let _ = writeln!(out, "{}: {text}", relative(vault, &note.path));
+                }
+                None => {
+                    let _ = writeln!(out, "{}", relative(vault, &note.path));
+                }
+            }
+        }
+    }
+    // Grep's convention: no matches is a (quiet) failure, so
+    // `mindvault search x && …` does the expected thing.
+    Ok(if hits.is_empty() { EXIT_ERROR } else { EXIT_OK })
+}
+
+/// First body line containing the needle, trimmed and capped, for
+/// search-result context. `None` when the match was title/tag-only.
+fn snippet(note: &IndexedNote, needle_lower: &str) -> Option<String> {
+    let line = note
+        .body
+        .lines()
+        .find(|line| line.to_lowercase().contains(needle_lower))?;
+    let text = line.trim();
+    let capped: String = text.chars().take(160).collect();
+    Some(if capped.len() < text.len() {
+        format!("{capped}…")
+    } else {
+        capped
+    })
+}
+
+fn cmd_list(vault: &Path, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i32> {
+    if !parsed.positional.is_empty() {
+        return Err(usage("list takes no arguments (see --tag)".to_string()));
+    }
+    let wanted_tag = parsed
+        .value("tag")
+        .map(|tag| tag.trim().trim_start_matches('#').to_lowercase());
+    let index = VaultIndex::build(vault);
+    let mut notes: Vec<&IndexedNote> = index
+        .entries()
+        .filter(|note| match &wanted_tag {
+            None => true,
+            // `#project` also matches nested `#project/sub`, as in
+            // Obsidian's tag pane.
+            Some(wanted) => note.tags.iter().any(|tag| {
+                let tag = tag.to_lowercase();
+                tag == *wanted || tag.starts_with(&format!("{wanted}/"))
+            }),
+        })
+        .collect();
+    notes.sort_by(|a, b| a.path.cmp(&b.path));
+    if parsed.json {
+        let values: Vec<serde_json::Value> = notes
+            .iter()
+            .map(|note| {
+                serde_json::json!({
+                    "path": relative(vault, &note.path),
+                    "title": note.title,
+                    "tags": note.tags,
+                })
+            })
+            .collect();
+        print_json(out, &serde_json::Value::Array(values));
+    } else {
+        for note in &notes {
+            let _ = writeln!(out, "{}", relative(vault, &note.path));
+        }
+    }
+    Ok(EXIT_OK)
+}
+
+fn cmd_tags(vault: &Path, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i32> {
+    if !parsed.positional.is_empty() {
+        return Err(usage("tags takes no arguments".to_string()));
+    }
+    let index = VaultIndex::build(vault);
+    // Count notes per tag (a note carrying a tag twice counts once);
+    // tag identity is case-insensitive, first spelling wins.
+    let mut counts: BTreeMap<String, (String, usize)> = BTreeMap::new();
+    for note in index.entries() {
+        let mut seen: Vec<String> = Vec::new();
+        for tag in &note.tags {
+            let key = tag.to_lowercase();
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key.clone());
+            counts.entry(key).or_insert_with(|| (tag.clone(), 0)).1 += 1;
+        }
+    }
+    let mut tags: Vec<(String, usize)> = counts.into_values().collect();
+    tags.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+    if parsed.json {
+        let values: Vec<serde_json::Value> = tags
+            .iter()
+            .map(|(tag, count)| serde_json::json!({ "tag": tag, "count": count }))
+            .collect();
+        print_json(out, &serde_json::Value::Array(values));
+    } else {
+        for (tag, count) in &tags {
+            let _ = writeln!(out, "#{tag}\t{count}");
+        }
+    }
+    Ok(EXIT_OK)
+}
+
+fn cmd_backlinks(
+    vault: &Path,
+    parsed: &Parsed,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> CliResult<i32> {
+    let query = parsed.joined();
+    let query = query.trim();
+    if query.is_empty() {
+        return Err(usage("backlinks needs a note title or path".to_string()));
+    }
+    let index = VaultIndex::build(vault);
+    let (title, path, resolved) = match resolve_note(&index, vault, query) {
+        Resolution::One { path, title } => (title, Some(path), true),
+        Resolution::Ambiguous(paths) => return Err(ambiguous_error(vault, query, &paths)),
+        // Links to a not-yet-created note are still real backlinks;
+        // report them, but say the note itself does not exist.
+        Resolution::Missing => (
+            strip_md(query)
+                .rsplit('/')
+                .next()
+                .unwrap_or(query)
+                .to_string(),
+            None,
+            false,
+        ),
+    };
+    let links = index.backlinks(&title, path.as_deref());
+    if !resolved && links.is_empty() {
+        return Err(fail(format!("note not found: {query}")));
+    }
+    if !resolved {
+        let _ = writeln!(
+            err,
+            "mindvault: note '{query}' does not exist yet; showing links to it"
+        );
+    }
+    if parsed.json {
+        let values: Vec<serde_json::Value> = links
+            .iter()
+            .map(|path| {
+                serde_json::json!({
+                    "path": relative(vault, path),
+                    "title": note_title(path),
+                })
+            })
+            .collect();
+        print_json(out, &serde_json::Value::Array(values));
+    } else {
+        for path in &links {
+            let _ = writeln!(out, "{}", relative(vault, path));
+        }
+    }
+    Ok(EXIT_OK)
+}
+
+fn cmd_stats(vault: &Path, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i32> {
+    if !parsed.positional.is_empty() {
+        return Err(usage("stats takes no arguments".to_string()));
+    }
+    let index = VaultIndex::build(vault);
+    let mut tags: Vec<String> = Vec::new();
+    let mut links = 0usize;
+    let mut words = 0usize;
+    for note in index.entries() {
+        links += note.links.len();
+        words += note.body.split_whitespace().count();
+        for tag in &note.tags {
+            let key = tag.to_lowercase();
+            if !tags.contains(&key) {
+                tags.push(key);
+            }
+        }
+    }
+    let notes = index.entries().count();
+    if parsed.json {
+        print_json(
+            out,
+            &serde_json::json!({
+                "vault": vault.display().to_string(),
+                "notes": notes,
+                "tags": tags.len(),
+                "links": links,
+                "words": words,
+            }),
+        );
+    } else {
+        let _ = writeln!(out, "vault: {}", vault.display());
+        let _ = writeln!(out, "notes: {notes}");
+        let _ = writeln!(out, "tags: {}", tags.len());
+        let _ = writeln!(out, "links: {links}");
+        let _ = writeln!(out, "words: {words}");
+    }
+    Ok(EXIT_OK)
+}
+
+// ---- create / daily / capture ------------------------------------------------
+
+fn cmd_create(
+    vault: &Path,
+    context: &Context,
+    parsed: &Parsed,
+    out: &mut dyn Write,
+) -> CliResult<i32> {
+    let title = parsed.joined();
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(usage("create needs a note title".to_string()));
+    }
+    let titled = match parsed.value("folder") {
+        Some(folder) if !folder.trim().is_empty() => {
+            format!("{}/{}", folder.trim().trim_matches('/'), title)
+        }
+        _ => title.to_string(),
+    };
+    let path = new_note_path(vault, &titled)?;
+    if path.exists() {
+        return Err(fail(format!(
+            "note already exists: {}",
+            relative(vault, &path)
+        )));
+    }
+    let contents = match parsed.value("content") {
+        Some("-") => context.read_stdin()?,
+        Some(text) => text.to_string(),
+        None => format!("# {}\n\n", note_title(&path)),
+    };
+    let contents = if contents.is_empty() || contents.ends_with('\n') {
+        contents
+    } else {
+        format!("{contents}\n")
+    };
+    create_note_file(&path, &contents)?;
+    if parsed.json {
+        print_json(
+            out,
+            &serde_json::json!({
+                "path": relative(vault, &path),
+                "title": note_title(&path),
+                "created": true,
+            }),
+        );
+    } else {
+        let _ = writeln!(out, "{}", relative(vault, &path));
+    }
+    Ok(EXIT_OK)
+}
+
+/// Where the daily note for `date` lives, mirroring the app's
+/// `period_note_candidates`: the configured folder/format wins; with
+/// no folder configured the legacy rule applies (`Daily/` when the
+/// vault has one, else the root); an existing legacy-location note
+/// is opened rather than duplicated.
+fn daily_note_path(vault: &Path, state: &VaultState, date: NaiveDate) -> Option<PathBuf> {
+    let config = state.periodic.get(Period::Daily);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if config.folder.trim().is_empty() {
+        if let Some(name) = periodic::note_name(Period::Daily, config, date) {
+            let base = if vault.join("Daily").is_dir() {
+                vault.join("Daily")
+            } else {
+                vault.to_path_buf()
+            };
+            let mut path = base;
+            for part in name.split('/') {
+                path.push(part);
+            }
+            path.set_extension("md");
+            candidates.push(path);
+        }
+    } else if let Some(path) = periodic::note_path(vault, Period::Daily, config, date) {
+        candidates.push(path);
+    }
+    let title = date.format("%Y-%m-%d").to_string();
+    for legacy in [
+        vault.join("Daily").join(format!("{title}.md")),
+        vault.join(format!("{title}.md")),
+    ] {
+        if !candidates.contains(&legacy) {
+            candidates.push(legacy);
+        }
+    }
+    candidates
+        .iter()
+        .find(|candidate| candidate.is_file())
+        .cloned()
+        .or_else(|| candidates.into_iter().next())
+}
+
+/// Ensure the daily note for `date` exists (template-aware, like the
+/// app), returning its path and whether it was just created.
+fn ensure_daily_note(
+    vault: &Path,
+    context: &Context,
+    date: NaiveDate,
+) -> CliResult<(PathBuf, bool)> {
+    let state = load_vault_state(vault);
+    let Some(path) = daily_note_path(vault, &state, date) else {
+        return Err(fail(
+            "the daily-note format/folder in .mindvault/state.json would leave the vault"
+                .to_string(),
+        ));
+    };
+    if path.is_file() {
+        return Ok((path, false));
+    }
+    let title = note_title(&path);
+    let config = state.periodic.get(Period::Daily);
+    let contents =
+        daily_template_contents(vault, &state, config.template.trim(), &title, date, context);
+    create_note_file(&path, &contents)?;
+    Ok((path, true))
+}
+
+fn daily_template_contents(
+    vault: &Path,
+    state: &VaultState,
+    template_name: &str,
+    title: &str,
+    date: NaiveDate,
+    context: &Context,
+) -> String {
+    let plain = format!("# {title}\n\n");
+    if template_name.is_empty() {
+        return plain;
+    }
+    let folder = state.templates_folder.as_deref().unwrap_or_default();
+    let Some(template) = templates::find_template(vault, folder, template_name) else {
+        return plain;
+    };
+    match std::fs::read_to_string(&template.path) {
+        Ok(contents) => {
+            // `{{date}}` is the note's day, `{{time}}` is now — the
+            // same split the app makes.
+            let when = date.and_time(context.now.time());
+            templates::expand(&contents, title, when).text
+        }
+        Err(_) => plain,
+    }
+}
+
+fn cmd_daily(
+    vault: &Path,
+    context: &Context,
+    parsed: &Parsed,
+    out: &mut dyn Write,
+) -> CliResult<i32> {
+    if !parsed.positional.is_empty() {
+        return Err(usage("daily takes no arguments (see --date)".to_string()));
+    }
+    let date = match parsed.value("date") {
+        Some(text) => NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
+            .map_err(|_| usage(format!("--date must be YYYY-MM-DD, got '{text}'")))?,
+        None => context.now.date(),
+    };
+    let (path, created) = ensure_daily_note(vault, context, date)?;
+    if parsed.json {
+        print_json(
+            out,
+            &serde_json::json!({
+                "path": relative(vault, &path),
+                "date": date.format("%Y-%m-%d").to_string(),
+                "created": created,
+            }),
+        );
+    } else {
+        let _ = writeln!(out, "{}", relative(vault, &path));
+    }
+    Ok(EXIT_OK)
+}
+
+fn cmd_capture(
+    vault: &Path,
+    context: &Context,
+    parsed: &Parsed,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> CliResult<i32> {
+    let text = if parsed.positional.len() == 1 && parsed.positional[0] == "-" {
+        context.read_stdin()?
+    } else {
+        parsed.joined()
+    };
+    let text = text.trim_end_matches(['\n', '\r']);
+    if text.trim().is_empty() {
+        return Err(usage("capture needs text (or '-' for stdin)".to_string()));
+    }
+    let heading = parsed.value("heading").filter(|h| !h.trim().is_empty());
+    let position = if parsed.has("prepend") {
+        CapturePosition::Prepend
+    } else {
+        CapturePosition::Append
+    };
+
+    let (path, created) = match parsed.value("note") {
+        Some(query) => {
+            let index = VaultIndex::build(vault);
+            match resolve_note(&index, vault, query) {
+                Resolution::One { path, .. } => (path, false),
+                Resolution::Ambiguous(paths) => {
+                    return Err(ambiguous_error(vault, query, &paths));
+                }
+                // Capturing into a note that does not exist yet
+                // creates it — a capture must never be lost to a
+                // missing inbox.
+                Resolution::Missing => {
+                    let path = new_note_path(vault, query)?;
+                    create_note_file(&path, &format!("# {}\n\n", note_title(&path)))?;
+                    let _ = writeln!(err, "mindvault: created {}", relative(vault, &path));
+                    (path, true)
+                }
+            }
+        }
+        None => ensure_daily_note(vault, context, context.now.date())?,
+    };
+
+    let contents = std::fs::read_to_string(&path)
+        .map_err(|error| fail(format!("could not read {}: {error}", path.display())))?;
+    let (properties, body) = frontmatter::split(&contents);
+    let body = quick_capture::insert_capture(&body, text, heading, position);
+    let updated = frontmatter::join(properties.as_deref(), &body);
+    save::atomic_write(&path, &updated)
+        .map_err(|error| fail(format!("could not write {}: {error}", path.display())))?;
+
+    if parsed.json {
+        print_json(
+            out,
+            &serde_json::json!({
+                "path": relative(vault, &path),
+                "heading": heading,
+                "created": created,
+            }),
+        );
+    } else {
+        let _ = writeln!(out, "{}", relative(vault, &path));
+    }
+    Ok(EXIT_OK)
+}
+
+// ---- export ------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportFormat {
+    Markdown,
+    Html,
+    Pdf,
+}
+
+impl ExportFormat {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Markdown => "md",
+            Self::Html => "html",
+            Self::Pdf => "pdf",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_lowercase().as_str() {
+            "md" | "markdown" => Some(Self::Markdown),
+            "html" | "htm" => Some(Self::Html),
+            "pdf" => Some(Self::Pdf),
+            _ => None,
+        }
+    }
+}
+
+fn cmd_export(
+    vault: &Path,
+    context: &Context,
+    parsed: &Parsed,
+    out: &mut dyn Write,
+) -> CliResult<i32> {
+    let query = parsed.joined();
+    let query = query.trim();
+    if query.is_empty() {
+        return Err(usage("export needs a note title or path".to_string()));
+    }
+    let index = VaultIndex::build(vault);
+    let (path, title) = match resolve_note(&index, vault, query) {
+        Resolution::One { path, title } => (path, title),
+        Resolution::Ambiguous(paths) => return Err(ambiguous_error(vault, query, &paths)),
+        Resolution::Missing => return Err(fail(format!("note not found: {query}"))),
+    };
+    let output = parsed.value("output");
+    let format = match parsed.value("format") {
+        Some(name) => ExportFormat::from_name(name)
+            .ok_or_else(|| usage(format!("--format must be md, html or pdf, got '{name}'")))?,
+        None => output
+            .and_then(|path| Path::new(path).extension())
+            .and_then(|ext| ext.to_str())
+            .and_then(ExportFormat::from_name)
+            .unwrap_or(ExportFormat::Markdown),
+    };
+    let to_stdout = match output {
+        Some("-") => true,
+        Some(_) => false,
+        // Markdown/HTML pipe naturally; PDF is binary, so it lands
+        // in ./<title>.pdf unless --output says otherwise.
+        None => format != ExportFormat::Pdf,
+    };
+    if to_stdout && format == ExportFormat::Pdf {
+        return Err(usage(
+            "PDF export needs --output <file> (binary output is not written to stdout)".to_string(),
+        ));
+    }
+    if to_stdout && parsed.json {
+        return Err(usage(
+            "--json cannot be combined with export to stdout; use --output <file>".to_string(),
+        ));
+    }
+
+    let source = std::fs::read_to_string(&path)
+        .map_err(|error| fail(format!("could not read {}: {error}", path.display())))?;
+
+    if to_stdout {
+        let text = match format {
+            ExportFormat::Markdown => source,
+            ExportFormat::Html => note_to_html(&title, &source),
+            ExportFormat::Pdf => unreachable_pdf(),
+        };
+        let _ = write!(out, "{text}");
+        if !text.ends_with('\n') {
+            let _ = writeln!(out);
+        }
+        return Ok(EXIT_OK);
+    }
+
+    let output_path = match output {
+        Some(text) => {
+            let path = PathBuf::from(text);
+            if path.is_absolute() {
+                path
+            } else {
+                context.cwd.join(path)
+            }
+        }
+        None => context.cwd.join(format!("{title}.{}", format.name())),
+    };
+    if output_path.exists() && !parsed.has("force") {
+        return Err(fail(format!(
+            "output already exists: {} (use --force to overwrite)",
+            output_path.display()
+        )));
+    }
+    if let Some(parent) = output_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| fail(format!("could not create {}: {error}", parent.display())))?;
+    }
+    match format {
+        ExportFormat::Markdown => save::atomic_write(&output_path, &source),
+        ExportFormat::Html => save::atomic_write(&output_path, &note_to_html(&title, &source)),
+        ExportFormat::Pdf => {
+            let bytes = note_to_pdf(&source)?;
+            save::atomic_write_bytes(&output_path, &bytes)
+        }
+    }
+    .map_err(|error| {
+        fail(format!(
+            "could not write {}: {error}",
+            output_path.display()
+        ))
+    })?;
+
+    if parsed.json {
+        print_json(
+            out,
+            &serde_json::json!({
+                "path": output_path.display().to_string(),
+                "format": format.name(),
+                "source": relative(vault, &path),
+            }),
+        );
+    } else {
+        let _ = writeln!(out, "{}", output_path.display());
+    }
+    Ok(EXIT_OK)
+}
+
+/// The stdout-PDF case is rejected before rendering; this keeps the
+/// match exhaustive without a panic.
+fn unreachable_pdf() -> String {
+    String::new()
+}
+
+/// Render a note to PDF bytes with markdown2pdf's default style —
+/// the same engine the app's export dialog uses, minus its GUI-only
+/// mermaid/code rasterisation. Frontmatter is kept (markdown2pdf
+/// reads title/author metadata from it); wikilinks become their
+/// display text, since there is nothing to link to in a PDF.
+fn note_to_pdf(source: &str) -> CliResult<Vec<u8>> {
+    let markdown = rewrite_wikilinks(source, WikilinkStyle::PlainText);
+    markdown2pdf::parse_into_bytes(markdown, markdown2pdf::config::ConfigSource::Default, None)
+        .map_err(|error| fail(format!("PDF export failed: {error}")))
+}
+
+// ---- wikilink rewriting -------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WikilinkStyle {
+    /// `[[Note|alias]]` → `[alias](Note.html)`, image embeds stay images.
+    HtmlLinks,
+    /// `[[Note|alias]]` → `alias` (image embeds stay images).
+    PlainText,
+}
+
+/// Rewrite wikilinks/embeds outside fenced code blocks and inline
+/// code spans, so exported HTML/PDF never shows raw `[[…]]` syntax
+/// and code samples showing the syntax stay literal.
+fn rewrite_wikilinks(source: &str, style: WikilinkStyle) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut fence: Option<char> = None;
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        let mut is_fence_line = false;
+        if indent <= 3 {
+            for marker in ['`', '~'] {
+                if trimmed.starts_with(&marker.to_string().repeat(3)) {
+                    fence = match fence {
+                        Some(open) if open == marker => None,
+                        Some(open) => Some(open),
+                        None => Some(marker),
+                    };
+                    is_fence_line = true;
+                    break;
+                }
+            }
+        }
+        if fence.is_some() || is_fence_line {
+            out.push_str(line);
+        } else {
+            out.push_str(&rewrite_wikilinks_in_line(line, style));
+        }
+    }
+    out
+}
+
+fn rewrite_wikilinks_in_line(line: &str, style: WikilinkStyle) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    loop {
+        // Find the next wikilink or inline-code span, whichever first.
+        let code_at = rest.find('`');
+        let link_at = rest.find("[[");
+        match (code_at, link_at) {
+            (Some(code), Some(link)) if code < link => {
+                // Copy the code span verbatim (to its closing run).
+                let run = rest[code..].chars().take_while(|c| *c == '`').count();
+                let ticks = "`".repeat(run);
+                match rest[code + run..].find(&ticks) {
+                    Some(close) => {
+                        let end = code + run + close + run;
+                        out.push_str(&rest[..end]);
+                        rest = &rest[end..];
+                    }
+                    None => {
+                        out.push_str(rest);
+                        return out;
+                    }
+                }
+            }
+            (_, Some(link)) => {
+                let embed = link > 0 && rest.as_bytes()[link - 1] == b'!';
+                let start = if embed { link - 1 } else { link };
+                let Some(close) = rest[link + 2..].find("]]") else {
+                    out.push_str(rest);
+                    return out;
+                };
+                let inner = &rest[link + 2..link + 2 + close];
+                out.push_str(&rest[..start]);
+                out.push_str(&render_wikilink(inner, embed, style));
+                rest = &rest[link + 2 + close + 2..];
+            }
+            _ => {
+                out.push_str(rest);
+                return out;
+            }
+        }
+    }
+}
+
+fn render_wikilink(inner: &str, embed: bool, style: WikilinkStyle) -> String {
+    let (target, alias) = match inner.split_once('|') {
+        Some((target, alias)) => (target.trim(), Some(alias.trim())),
+        None => (inner.trim(), None),
+    };
+    let (note, fragment) = match target.split_once('#') {
+        Some((note, fragment)) => (note.trim(), Some(fragment.trim())),
+        None => (target, None),
+    };
+    let display = alias
+        .filter(|alias| !alias.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| match (note.is_empty(), fragment) {
+            (true, Some(fragment)) => fragment.to_string(),
+            _ => strip_md(note)
+                .rsplit('/')
+                .next()
+                .unwrap_or(note)
+                .to_string(),
+        });
+    let is_image = embed
+        && Path::new(note)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                matches!(
+                    ext.to_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp" | "bmp" | "avif"
+                )
+            });
+    if is_image {
+        return format!("![{}]({})", escape_link_text(&display), encode_dest(note));
+    }
+    match style {
+        WikilinkStyle::PlainText => display,
+        WikilinkStyle::HtmlLinks => {
+            let mut dest = if note.is_empty() {
+                String::new()
+            } else {
+                format!("{}.html", encode_dest(strip_md(note)))
+            };
+            if let Some(fragment) = fragment.filter(|fragment| !fragment.is_empty()) {
+                dest.push('#');
+                dest.push_str(&slugify(fragment.trim_start_matches('^')));
+            }
+            format!("[{}]({dest})", escape_link_text(&display))
+        }
+    }
+}
+
+fn escape_link_text(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+}
+
+/// Percent-encode the characters that would break a markdown link
+/// destination (spaces and parentheses are the common ones in note
+/// titles); leave path separators and other punctuation alone.
+fn encode_dest(dest: &str) -> String {
+    let mut out = String::with_capacity(dest.len());
+    for ch in dest.chars() {
+        match ch {
+            ' ' => out.push_str("%20"),
+            '(' => out.push_str("%28"),
+            ')' => out.push_str("%29"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn slugify(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last_dash = false;
+    for ch in text.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            out.extend(ch.to_lowercase());
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
+// ---- HTML rendering ------------------------------------------------------------
+//
+// pulldown-cmark (already a workspace dependency of the markdown
+// crate) parses; this renders its events to HTML directly, so no
+// extra dependency is needed for the `html` feature. Raw HTML in a
+// note passes through, as it does in Obsidian's reading view — it is
+// the vault owner's own markup.
+
+fn note_to_html(title: &str, source: &str) -> String {
+    let (_, body) = frontmatter::split(source);
+    let body = rewrite_wikilinks(&body, WikilinkStyle::HtmlLinks);
+    let mut html = String::with_capacity(body.len() + 1024);
+    html.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
+    html.push_str(&format!("<title>{}</title>\n", escape_html(title)));
+    html.push_str(HTML_STYLE);
+    html.push_str("</head>\n<body>\n<main>\n");
+    html.push_str(&markdown_to_html(&body));
+    html.push_str("</main>\n</body>\n</html>\n");
+    html
+}
+
+const HTML_STYLE: &str = "<style>\n\
+body { font-family: system-ui, -apple-system, sans-serif; line-height: 1.6; \
+margin: 2rem auto; max-width: 46rem; padding: 0 1rem; color: #1a1a1a; }\n\
+pre { background: #f4f4f4; padding: 1rem; overflow-x: auto; border-radius: 6px; }\n\
+code { background: #f4f4f4; padding: 0.1em 0.3em; border-radius: 4px; }\n\
+pre code { background: none; padding: 0; }\n\
+blockquote { border-left: 3px solid #ccc; margin-left: 0; padding-left: 1rem; color: #555; }\n\
+table { border-collapse: collapse; }\n\
+th, td { border: 1px solid #ccc; padding: 0.3rem 0.6rem; }\n\
+img { max-width: 100%; }\n\
+</style>\n";
+
+#[allow(clippy::wildcard_enum_match_arm)] // pulldown Tag/Event are wide; unhandled kinds render as their contents
+fn markdown_to_html(markdown: &str) -> String {
+    use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_MATH;
+    let mut out = String::with_capacity(markdown.len());
+    let mut table_alignments: Vec<Alignment> = Vec::new();
+    let mut table_cell = 0usize;
+    let mut in_table_head = false;
+    // While inside an image, text events are its alt text.
+    let mut image: Option<(String, String, String)> = None; // (src, title, alt)
+
+    for event in Parser::new_ext(markdown, options) {
+        match event {
+            Event::Start(tag) => match tag {
+                Tag::Paragraph => out.push_str("<p>"),
+                Tag::Heading { level, id, .. } => {
+                    out.push_str(&format!("<{level}"));
+                    if let Some(id) = id {
+                        out.push_str(&format!(" id=\"{}\"", escape_attr(&id)));
+                    }
+                    out.push('>');
+                }
+                Tag::BlockQuote(kind) => match kind {
+                    Some(kind) => {
+                        out.push_str(&format!(
+                            "<blockquote class=\"callout-{}\">",
+                            format!("{kind:?}").to_lowercase()
+                        ));
+                    }
+                    None => out.push_str("<blockquote>"),
+                },
+                Tag::CodeBlock(kind) => match kind {
+                    CodeBlockKind::Fenced(lang) if !lang.trim().is_empty() => {
+                        let lang = lang.split_whitespace().next().unwrap_or_default();
+                        out.push_str(&format!(
+                            "<pre><code class=\"language-{}\">",
+                            escape_attr(lang)
+                        ));
+                    }
+                    _ => out.push_str("<pre><code>"),
+                },
+                Tag::List(Some(start)) => {
+                    if start == 1 {
+                        out.push_str("<ol>");
+                    } else {
+                        out.push_str(&format!("<ol start=\"{start}\">"));
+                    }
+                }
+                Tag::List(None) => out.push_str("<ul>"),
+                Tag::Item => out.push_str("<li>"),
+                Tag::FootnoteDefinition(label) => {
+                    out.push_str(&format!(
+                        "<div class=\"footnote\" id=\"fn-{}\">",
+                        escape_attr(&slugify(&label))
+                    ));
+                }
+                Tag::Table(alignments) => {
+                    table_alignments = alignments;
+                    out.push_str("<table>");
+                }
+                Tag::TableHead => {
+                    in_table_head = true;
+                    table_cell = 0;
+                    out.push_str("<thead><tr>");
+                }
+                Tag::TableRow => {
+                    table_cell = 0;
+                    out.push_str("<tr>");
+                }
+                Tag::TableCell => {
+                    let tag = if in_table_head { "th" } else { "td" };
+                    let style = match table_alignments.get(table_cell) {
+                        Some(Alignment::Left) => " style=\"text-align:left\"",
+                        Some(Alignment::Center) => " style=\"text-align:center\"",
+                        Some(Alignment::Right) => " style=\"text-align:right\"",
+                        _ => "",
+                    };
+                    out.push_str(&format!("<{tag}{style}>"));
+                    table_cell += 1;
+                }
+                Tag::Emphasis => out.push_str("<em>"),
+                Tag::Strong => out.push_str("<strong>"),
+                Tag::Strikethrough => out.push_str("<del>"),
+                Tag::Link {
+                    dest_url, title, ..
+                } => {
+                    out.push_str(&format!(
+                        "<a href=\"{}\"",
+                        escape_attr(&html_dest(&dest_url))
+                    ));
+                    if !title.is_empty() {
+                        out.push_str(&format!(" title=\"{}\"", escape_attr(&title)));
+                    }
+                    out.push('>');
+                }
+                Tag::Image {
+                    dest_url, title, ..
+                } => {
+                    image = Some((dest_url.to_string(), title.to_string(), String::new()));
+                }
+                _ => {}
+            },
+            Event::End(end) => match end {
+                TagEnd::Paragraph => out.push_str("</p>\n"),
+                TagEnd::Heading(level) => out.push_str(&format!("</{level}>\n")),
+                TagEnd::BlockQuote(_) => out.push_str("</blockquote>\n"),
+                TagEnd::CodeBlock => out.push_str("</code></pre>\n"),
+                TagEnd::List(true) => out.push_str("</ol>\n"),
+                TagEnd::List(false) => out.push_str("</ul>\n"),
+                TagEnd::Item => out.push_str("</li>\n"),
+                TagEnd::FootnoteDefinition => out.push_str("</div>\n"),
+                TagEnd::Table => out.push_str("</tbody></table>\n"),
+                TagEnd::TableHead => {
+                    in_table_head = false;
+                    out.push_str("</tr></thead><tbody>");
+                }
+                TagEnd::TableRow => out.push_str("</tr>\n"),
+                TagEnd::TableCell => {
+                    out.push_str(if in_table_head { "</th>" } else { "</td>" });
+                }
+                TagEnd::Emphasis => out.push_str("</em>"),
+                TagEnd::Strong => out.push_str("</strong>"),
+                TagEnd::Strikethrough => out.push_str("</del>"),
+                TagEnd::Link => out.push_str("</a>"),
+                TagEnd::Image => {
+                    if let Some((src, title, alt)) = image.take() {
+                        out.push_str(&format!(
+                            "<img src=\"{}\" alt=\"{}\"",
+                            escape_attr(&src),
+                            escape_attr(&alt)
+                        ));
+                        if !title.is_empty() {
+                            out.push_str(&format!(" title=\"{}\"", escape_attr(&title)));
+                        }
+                        out.push('>');
+                    }
+                }
+                _ => {}
+            },
+            Event::Text(text) => match &mut image {
+                Some((_, _, alt)) => alt.push_str(&text),
+                None => out.push_str(&escape_html(&text)),
+            },
+            Event::Code(text) => match &mut image {
+                Some((_, _, alt)) => alt.push_str(&text),
+                None => {
+                    out.push_str(&format!("<code>{}</code>", escape_html(&text)));
+                }
+            },
+            Event::InlineMath(text) => {
+                out.push_str(&format!(
+                    "<span class=\"math\">\\({}\\)</span>",
+                    escape_html(&text)
+                ));
+            }
+            Event::DisplayMath(text) => {
+                out.push_str(&format!(
+                    "<div class=\"math\">\\[{}\\]</div>",
+                    escape_html(&text)
+                ));
+            }
+            Event::Html(html) | Event::InlineHtml(html) => out.push_str(&html),
+            Event::FootnoteReference(label) => {
+                out.push_str(&format!(
+                    "<sup><a href=\"#fn-{}\">{}</a></sup>",
+                    escape_attr(&slugify(&label)),
+                    escape_html(&label)
+                ));
+            }
+            Event::SoftBreak => out.push('\n'),
+            Event::HardBreak => out.push_str("<br>\n"),
+            Event::Rule => out.push_str("<hr>\n"),
+            Event::TaskListMarker(checked) => {
+                out.push_str(if checked {
+                    "<input type=\"checkbox\" disabled checked> "
+                } else {
+                    "<input type=\"checkbox\" disabled> "
+                });
+            }
+        }
+    }
+    out
+}
+
+/// A markdown link to another note (`Other.md`, `folder/Other.md#x`)
+/// becomes the exported page name; external and anchor links pass
+/// through unchanged.
+fn html_dest(dest: &str) -> String {
+    let (path, fragment) = match dest.split_once('#') {
+        Some((path, fragment)) => (path, Some(fragment)),
+        None => (dest, None),
+    };
+    if path.to_lowercase().ends_with(".md") && !path.contains("://") && !path.starts_with("mailto:")
+    {
+        let mut out = format!("{}.html", &path[..path.len() - 3]);
+        if let Some(fragment) = fragment {
+            out.push('#');
+            out.push_str(fragment);
+        }
+        out
+    } else {
+        dest.to_string()
+    }
+}
+
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn escape_attr(text: &str) -> String {
+    escape_html(text).replace('"', "&quot;")
+}
+
+// ---- help ----------------------------------------------------------------------
+
+const MAIN_HELP: &str = "\
+mindvault — headless command line for a MindVault vault
+
+USAGE:
+    mindvault [--vault <path>] [--json] <command> [options]
+
+COMMANDS:
+    search <query>       Full-text search (title, tags, headings, body)
+    create <title>       Create a note (title may contain folders: a/b)
+    daily                Create (if needed) and print today's daily note
+    capture <text>       Append text to today's daily note (or --note)
+    export <note>        Export a note as md, html or pdf
+    list                 List notes (optionally --tag <tag>)
+    tags                 List tags with note counts
+    backlinks <note>     List notes linking to a note
+    stats                Vault totals (notes, tags, links, words)
+
+GLOBAL OPTIONS:
+    --vault <path>       Vault directory (see VAULT RESOLUTION)
+    --json               Machine-readable JSON on stdout (where supported)
+    -h, --help           This help; 'mindvault <command> --help' for one command
+    -V, --version        Print version
+
+VAULT RESOLUTION:
+    --vault, then $MINDVAULT_VAULT, then the current directory when it
+    contains .mindvault/, then the last vault the app opened
+    (~/.config/mindvault/state.json), then the current directory.
+
+OUTPUT & EXIT CODES:
+    Note paths are printed vault-relative. Diagnostics go to stderr.
+    0 = success, 1 = runtime error (missing vault/note, note already
+    exists, search found nothing), 2 = usage error.
+
+EXAMPLES:
+    mindvault --vault ~/notes search release plan
+    mindvault create \"Projects/New idea\" --content \"# New idea\"
+    mindvault capture \"- [ ] call Sam\" --heading Inbox
+    mindvault daily --json
+    mindvault export \"Release plan\" --format html --output plan.html
+    mindvault list --tag project --json | jq -r '.[].path'
+";
+
+fn command_help(command: &str) -> &'static str {
+    match command {
+        "search" => {
+            "\
+mindvault search — full-text search over every note in the vault
+
+USAGE:
+    mindvault search <query...> [--limit <n>] [--json]
+
+The query is one case-insensitive phrase (unquoted words are joined).
+Title matches rank first, then aliases/tags/headings, frontmatter,
+then body. Each result prints its vault-relative path and the first
+matching body line. Exits 1 when nothing matches.
+
+OPTIONS:
+    --limit <n>    Maximum results (default 100; 0 = no limit)
+    --json         [{path, title, rank, snippet}]
+    --vault <path> Vault directory
+"
+        }
+        "create" => {
+            "\
+mindvault create — create a new note
+
+USAGE:
+    mindvault create <title...> [--content <text>] [--folder <path>] [--json]
+
+The title may contain folders (\"Projects/New idea\" creates
+Projects/New idea.md); a trailing .md is optional. Refuses to
+overwrite an existing note (exit 1). Without --content the note
+starts as a plain heading. Prints the new note's vault-relative path.
+
+OPTIONS:
+    --content <text>  Note body, verbatim ('-' reads stdin)
+    --folder <path>   Vault-relative folder to create the note in
+    --json            {path, title, created}
+    --vault <path>    Vault directory
+"
+        }
+        "daily" => {
+            "\
+mindvault daily — today's daily note
+
+USAGE:
+    mindvault daily [--date YYYY-MM-DD] [--json]
+
+Creates the daily note when it does not exist yet, honouring the
+vault's periodic-note configuration (.mindvault/state.json: folder,
+filename format, template) and the legacy Daily/ folder rule.
+Prints the note's vault-relative path.
+
+OPTIONS:
+    --date <date>  Daily note for another day (YYYY-MM-DD)
+    --json         {path, date, created}
+    --vault <path> Vault directory
+"
+        }
+        "capture" => {
+            "\
+mindvault capture — append text to a note
+
+USAGE:
+    mindvault capture <text...> [--heading <heading>] [--note <note>]
+                      [--prepend] [--json]
+
+Without --note the text goes to today's daily note (created when
+missing). With --note it goes to that note (title or path; created
+when missing). --heading files it under that heading, creating the
+heading at the end of the note when absent. Text '-' reads stdin.
+The write is atomic and preserves frontmatter. Prints the target
+note's vault-relative path.
+
+OPTIONS:
+    --heading <heading>  Heading to file under (e.g. Inbox or \"## Log\")
+    --note <note>        Target note instead of today's daily note
+    --prepend            Insert at the start (of the heading section)
+    --json               {path, heading, created}
+    --vault <path>       Vault directory
+"
+        }
+        "export" => {
+            "\
+mindvault export — export one note
+
+USAGE:
+    mindvault export <note...> [--format md|html|pdf]
+                     [--output <file>] [--force] [--json]
+
+The note is named by title, vault-relative path or alias. The format
+defaults to the --output extension, else md. Markdown and HTML go to
+stdout unless --output is given ('--output -' also means stdout);
+PDF is binary, so it writes ./<title>.pdf unless --output is given.
+Refuses to overwrite an existing output without --force.
+
+Markdown export is the file verbatim (frontmatter included). HTML
+is a standalone page (frontmatter dropped, [[wikilinks]] become
+links to <note>.html). PDF uses the same markdown2pdf engine as the
+app's export dialog with its default style.
+
+OPTIONS:
+    --format <fmt>   md, html or pdf
+    --output <file>  Output file ('-' = stdout, md/html only)
+    --force          Overwrite an existing output file
+    --json           {path, format, source} (file output only)
+    --vault <path>   Vault directory
+"
+        }
+        "list" => {
+            "\
+mindvault list — list notes in the vault
+
+USAGE:
+    mindvault list [--tag <tag>] [--json]
+
+Prints vault-relative paths, sorted. --tag filters to notes carrying
+the tag (body #tags and frontmatter tags; '#project' also matches
+nested '#project/sub').
+
+OPTIONS:
+    --tag <tag>    Only notes with this tag ('#' optional)
+    --json         [{path, title, tags}]
+    --vault <path> Vault directory
+"
+        }
+        "tags" => {
+            "\
+mindvault tags — every tag in the vault with its note count
+
+USAGE:
+    mindvault tags [--json]
+
+Sorted by count (descending), then name. Counts are notes carrying
+the tag, from body #tags and frontmatter tags combined.
+
+OPTIONS:
+    --json         [{tag, count}]
+    --vault <path> Vault directory
+"
+        }
+        "backlinks" => {
+            "\
+mindvault backlinks — notes linking to a note
+
+USAGE:
+    mindvault backlinks <note...> [--json]
+
+The note is named by title, vault-relative path or alias. Wikilinks
+and markdown links both count. Links to a note that does not exist
+yet are still reported (with a note on stderr); exit 1 when the
+note does not exist and nothing links to it.
+
+OPTIONS:
+    --json         [{path, title}]
+    --vault <path> Vault directory
+"
+        }
+        "stats" => {
+            "\
+mindvault stats — vault totals
+
+USAGE:
+    mindvault stats [--json]
+
+Notes, distinct tags, outgoing links and body words across the vault.
+
+OPTIONS:
+    --json         {vault, notes, tags, links, words}
+    --vault <path> Vault directory
+"
+        }
+        _ => MAIN_HELP,
+    }
+}
+
+// ---- tests ---------------------------------------------------------------------
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "mindvault-cli-test-{label}-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::SeqCst)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn write(&self, relative: &str, contents: &str) -> PathBuf {
+            let path = self.0.join(relative);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(&path, contents).unwrap();
+            path
+        }
+
+        fn read(&self, relative: &str) -> String {
+            std::fs::read_to_string(self.0.join(relative)).unwrap()
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn context(cwd: &Path) -> Context {
+        Context {
+            cwd: cwd.to_path_buf(),
+            home: None,
+            env_vault: None,
+            now: NaiveDate::from_ymd_opt(2026, 12, 21)
+                .unwrap()
+                .and_hms_opt(9, 30, 0)
+                .unwrap(),
+            stdin: None,
+        }
+    }
+
+    fn run_cli(context: &Context, args: &[&str]) -> (i32, String, String) {
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        let code = run_with(&args, context, &mut out, &mut err);
+        (
+            code,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+
+    /// A small seeded vault used by most tests.
+    fn seeded() -> TempDir {
+        let vault = TempDir::new("vault");
+        vault.write(
+            "Release plan.md",
+            "---\naliases: [Launch]\ntags: [project]\n---\n# Release plan\n\nShip the CLI. See [[Ideas]]. #project/cli\n",
+        );
+        vault.write(
+            "Ideas.md",
+            "# Ideas\n\n- A CLI for scripts\n- Links back to [[Release plan]]\n",
+        );
+        vault.write(
+            "Projects/Notes.md",
+            "# Notes\n\nUnrelated body about gardening. #hobby\n",
+        );
+        vault
+    }
+
+    #[test]
+    fn help_version_and_usage_errors() {
+        let dir = TempDir::new("help");
+        let ctx = context(&dir.0);
+        let (code, out, _) = run_cli(&ctx, &["--help"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("search <query>"), "{out}");
+        let (code, out, _) = run_cli(&ctx, &["search", "--help"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("--limit"), "{out}");
+        let (code, out, _) = run_cli(&ctx, &["help", "export"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("--format"), "{out}");
+        let (code, out, _) = run_cli(&ctx, &["--version"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.starts_with("mindvault "), "{out}");
+        assert_eq!(run_cli(&ctx, &[]).0, EXIT_USAGE);
+        assert_eq!(run_cli(&ctx, &["bogus"]).0, EXIT_USAGE);
+        assert_eq!(run_cli(&ctx, &["search"]).0, EXIT_USAGE);
+        assert_eq!(run_cli(&ctx, &["search", "x", "--bogus"]).0, EXIT_USAGE);
+        assert_eq!(run_cli(&ctx, &["--vault"]).0, EXIT_USAGE);
+    }
+
+    #[test]
+    fn search_ranks_and_reports_no_matches() {
+        let vault = seeded();
+        let ctx = context(&vault.0);
+        // Title match ranks ahead of the body match in Ideas.
+        let (code, out, _) = run_cli(&ctx, &["search", "release"]);
+        assert_eq!(code, EXIT_OK);
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(lines[0].starts_with("Release plan.md"), "{out}");
+        assert!(
+            lines.iter().any(|line| line.starts_with("Ideas.md:")),
+            "{out}"
+        );
+        // Multi-word query joins into one phrase; --json shape.
+        let (code, out, _) = run_cli(&ctx, &["--json", "search", "Ship", "the", "CLI"]);
+        assert_eq!(code, EXIT_OK);
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value[0]["path"], "Release plan.md");
+        assert_eq!(
+            value[0]["snippet"],
+            "Ship the CLI. See [[Ideas]]. #project/cli"
+        );
+        // Alias search finds the note.
+        let (code, out, _) = run_cli(&ctx, &["search", "Launch"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("Release plan.md"), "{out}");
+        // No matches: empty stdout, exit 1.
+        let (code, out, _) = run_cli(&ctx, &["search", "nonexistent-term"]);
+        assert_eq!(code, EXIT_ERROR);
+        assert!(out.is_empty(), "{out}");
+        // Limit truncates.
+        let (_, out, _) = run_cli(&ctx, &["search", "e", "--limit", "1"]);
+        assert_eq!(out.lines().count(), 1, "{out}");
+        assert_eq!(
+            run_cli(&ctx, &["search", "e", "--limit", "x"]).0,
+            EXIT_USAGE
+        );
+    }
+
+    #[test]
+    fn create_makes_notes_and_refuses_overwrite() {
+        let vault = seeded();
+        let ctx = context(&vault.0);
+        let (code, out, _) = run_cli(&ctx, &["create", "Projects/New idea"]);
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out.trim(), "Projects/New idea.md");
+        assert_eq!(vault.read("Projects/New idea.md"), "# New idea\n\n");
+        // Existing note: exit 1, file untouched.
+        let (code, _, err) = run_cli(&ctx, &["create", "Ideas", "--content", "clobber"]);
+        assert_eq!(code, EXIT_ERROR);
+        assert!(err.contains("already exists"), "{err}");
+        assert!(vault.read("Ideas.md").contains("A CLI for scripts"));
+        // Content verbatim, trailing newline added; --folder + .md suffix.
+        let (code, out, _) = run_cli(
+            &ctx,
+            &[
+                "create",
+                "Scratch.md",
+                "--folder",
+                "Inbox",
+                "--content",
+                "hello",
+            ],
+        );
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out.trim(), "Inbox/Scratch.md");
+        assert_eq!(vault.read("Inbox/Scratch.md"), "hello\n");
+        // stdin content, and a value that looks like a flag.
+        let mut ctx_stdin = context(&vault.0);
+        ctx_stdin.stdin = Some("from stdin\n".to_string());
+        let (code, _, _) = run_cli(&ctx_stdin, &["create", "Piped", "--content", "-"]);
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(vault.read("Piped.md"), "from stdin\n");
+        let (code, _, _) = run_cli(&ctx, &["create", "Flaggy", "--content", "--json"]);
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(vault.read("Flaggy.md"), "--json\n");
+        // Escaping the vault is a usage error.
+        assert_eq!(run_cli(&ctx, &["create", "../evil"]).0, EXIT_USAGE);
+        assert_eq!(run_cli(&ctx, &["create"]).0, EXIT_USAGE);
+    }
+
+    #[test]
+    fn daily_creates_once_and_honours_config_and_template() {
+        let vault = seeded();
+        let ctx = context(&vault.0);
+        // No Daily/ folder, no config: root, ISO name.
+        let (code, out, _) = run_cli(&ctx, &["daily", "--json"]);
+        assert_eq!(code, EXIT_OK);
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["path"], "2026-12-21.md");
+        assert_eq!(value["created"], true);
+        assert_eq!(vault.read("2026-12-21.md"), "# 2026-12-21\n\n");
+        let (_, out, _) = run_cli(&ctx, &["daily", "--json"]);
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["created"], false);
+        assert_eq!(
+            run_cli(&ctx, &["daily", "--date", "21-12-2026"]).0,
+            EXIT_USAGE
+        );
+
+        // Legacy Daily/ folder is preferred when it exists.
+        let vault = seeded();
+        std::fs::create_dir_all(vault.0.join("Daily")).unwrap();
+        let ctx = context(&vault.0);
+        let (_, out, _) = run_cli(&ctx, &["daily"]);
+        assert_eq!(out.trim(), "Daily/2026-12-21.md");
+
+        // Configured folder/format/template from .mindvault/state.json.
+        let vault = seeded();
+        vault.write(
+            ".mindvault/state.json",
+            r#"{"periodic":{"daily":{"enabled":true,"folder":"Journal","format":"YYYY/MM/YYYY-MM-DD","template":"Daily"}}}"#,
+        );
+        vault.write(
+            "Templates/Daily.md",
+            "# {{title}}\n\nDate: {{date}}\n\n## Log\n",
+        );
+        let ctx = context(&vault.0);
+        let (code, out, _) = run_cli(&ctx, &["daily"]);
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out.trim(), "Journal/2026/12/2026-12-21.md");
+        assert_eq!(
+            vault.read("Journal/2026/12/2026-12-21.md"),
+            "# 2026-12-21\n\nDate: 2026-12-21\n\n## Log\n"
+        );
+    }
+
+    #[test]
+    fn capture_files_under_headings_and_preserves_frontmatter() {
+        let vault = seeded();
+        let ctx = context(&vault.0);
+        // Default target: today's daily note, under a new heading.
+        let (code, out, _) = run_cli(&ctx, &["capture", "- [ ] call Sam", "--heading", "Inbox"]);
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out.trim(), "2026-12-21.md");
+        assert_eq!(
+            vault.read("2026-12-21.md"),
+            "# 2026-12-21\n\n## Inbox\n\n- [ ] call Sam\n"
+        );
+        // Second capture appends inside the same section.
+        run_cli(&ctx, &["capture", "second", "--heading", "Inbox"]);
+        assert_eq!(
+            vault.read("2026-12-21.md"),
+            "# 2026-12-21\n\n## Inbox\n\n- [ ] call Sam\n\nsecond\n"
+        );
+        // --note with frontmatter: properties survive byte-for-byte.
+        let (code, out, _) = run_cli(
+            &ctx,
+            &[
+                "capture",
+                "captured thought",
+                "--note",
+                "Launch",
+                "--prepend",
+            ],
+        );
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out.trim(), "Release plan.md");
+        let contents = vault.read("Release plan.md");
+        assert!(
+            contents.starts_with("---\naliases: [Launch]\ntags: [project]\n---\n"),
+            "{contents}"
+        );
+        assert!(contents.contains("captured thought"), "{contents}");
+        // --note that does not exist creates it.
+        let (code, out, _) = run_cli(&ctx, &["capture", "first entry", "--note", "Inbox"]);
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out.trim(), "Inbox.md");
+        assert_eq!(vault.read("Inbox.md"), "# Inbox\n\nfirst entry\n");
+        assert_eq!(run_cli(&ctx, &["capture"]).0, EXIT_USAGE);
+    }
+
+    #[test]
+    fn list_tags_backlinks_stats() {
+        let vault = seeded();
+        let ctx = context(&vault.0);
+        let (code, out, _) = run_cli(&ctx, &["list"]);
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(
+            out.lines().collect::<Vec<_>>(),
+            vec!["Ideas.md", "Projects/Notes.md", "Release plan.md"]
+        );
+        // Nested tag matches its parent filter.
+        let (_, out, _) = run_cli(&ctx, &["list", "--tag", "#project"]);
+        assert_eq!(out.trim(), "Release plan.md");
+        let (_, out, _) = run_cli(&ctx, &["list", "--tag", "hobby", "--json"]);
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value[0]["path"], "Projects/Notes.md");
+        assert_eq!(value[0]["tags"][0], "hobby");
+
+        let (_, out, _) = run_cli(&ctx, &["tags", "--json"]);
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        let tags: Vec<&str> = value
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["tag"].as_str().unwrap())
+            .collect();
+        assert!(tags.contains(&"project"), "{out}");
+        assert!(tags.contains(&"project/cli"), "{out}");
+        assert!(tags.contains(&"hobby"), "{out}");
+
+        let (code, out, _) = run_cli(&ctx, &["backlinks", "Release plan"]);
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out.trim(), "Ideas.md");
+        // Alias resolves to the same note.
+        let (_, out, _) = run_cli(&ctx, &["backlinks", "Launch"]);
+        assert_eq!(out.trim(), "Ideas.md");
+        // Unresolved target with links: reported, exit 0.
+        vault.write("Ref.md", "See [[Ghost note]].\n");
+        let (code, out, err) = run_cli(&ctx, &["backlinks", "Ghost note"]);
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out.trim(), "Ref.md");
+        assert!(err.contains("does not exist"), "{err}");
+        // Unresolved and unlinked: exit 1.
+        assert_eq!(run_cli(&ctx, &["backlinks", "Nothing"]).0, EXIT_ERROR);
+        // Ambiguous title: exit 1 listing candidates; path disambiguates.
+        vault.write("Other/Ideas.md", "# Other ideas\n");
+        let (code, _, err) = run_cli(&ctx, &["backlinks", "Ideas"]);
+        assert_eq!(code, EXIT_ERROR);
+        assert!(err.contains("Other/Ideas.md"), "{err}");
+        let (code, out, _) = run_cli(&ctx, &["backlinks", "Ideas.md"]);
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out.trim(), "Release plan.md");
+
+        let (_, out, _) = run_cli(&ctx, &["stats", "--json"]);
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["notes"], 5);
+        assert!(value["links"].as_u64().unwrap() >= 3, "{out}");
+    }
+
+    #[test]
+    fn export_md_html_pdf() {
+        let vault = seeded();
+        vault.write(
+            "Rich.md",
+            "---\ntitle: Rich\n---\n# Rich notes\n\nMath: 1 < 2 & 3 > 2. See [[Release plan|the plan]] and [[Ideas#Ideas]].\n\n- [x] done\n- [ ] todo\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\n[[not a link]]\n```\n\n![[pic.png]]\n",
+        );
+        let ctx = context(&vault.0);
+        // Markdown to stdout is verbatim, frontmatter included.
+        let (code, out, _) = run_cli(&ctx, &["export", "Rich"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.starts_with("---\ntitle: Rich\n---\n"), "{out}");
+        // HTML to stdout: standalone page, wikilinks rewritten, code
+        // samples literal, text escaped, task list + table rendered.
+        let (code, out, _) = run_cli(&ctx, &["export", "Rich", "--format", "html"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("<title>Rich</title>"), "{out}");
+        assert!(out.contains("1 &lt; 2 &amp; 3 &gt; 2"), "{out}");
+        assert!(out.contains("href=\"Release%20plan.html\""), "{out}");
+        assert!(out.contains("href=\"Ideas.html#ideas\""), "{out}");
+        assert!(out.contains("[[not a link]]"), "{out}");
+        assert!(out.contains("type=\"checkbox\" disabled checked"), "{out}");
+        assert!(out.contains("<table>"), "{out}");
+        assert!(out.contains("<img src=\"pic.png\""), "{out}");
+        assert!(!out.contains("title: Rich"), "frontmatter leaked: {out}");
+        // HTML to a file; overwrite needs --force; format from extension.
+        let (code, out, _) = run_cli(&ctx, &["export", "Rich", "--output", "out/rich.html"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("rich.html"), "{out}");
+        assert!(vault.read("out/rich.html").contains("<h1>Rich notes</h1>"));
+        assert_eq!(
+            run_cli(&ctx, &["export", "Rich", "--output", "out/rich.html"]).0,
+            EXIT_ERROR
+        );
+        assert_eq!(
+            run_cli(
+                &ctx,
+                &["export", "Rich", "--output", "out/rich.html", "--force"]
+            )
+            .0,
+            EXIT_OK
+        );
+        // PDF: default output ./<title>.pdf with real PDF bytes.
+        let (code, out, _) = run_cli(&ctx, &["export", "Ideas", "--format", "pdf"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        let bytes = std::fs::read(vault.0.join("Ideas.pdf")).unwrap();
+        assert!(
+            bytes.starts_with(b"%PDF"),
+            "not a PDF: {:?}",
+            &bytes[..8.min(bytes.len())]
+        );
+        // Errors: missing note, bad format, PDF to stdout, json+stdout.
+        assert_eq!(run_cli(&ctx, &["export", "Ghost"]).0, EXIT_ERROR);
+        assert_eq!(
+            run_cli(&ctx, &["export", "Rich", "--format", "docx"]).0,
+            EXIT_USAGE
+        );
+        assert_eq!(
+            run_cli(
+                &ctx,
+                &["export", "Rich", "--format", "pdf", "--output", "-"]
+            )
+            .0,
+            EXIT_USAGE
+        );
+        assert_eq!(run_cli(&ctx, &["export", "Rich", "--json"]).0, EXIT_USAGE);
+    }
+
+    #[test]
+    fn vault_resolution_order() {
+        let vault = seeded();
+        let elsewhere = TempDir::new("elsewhere");
+        let home = TempDir::new("home");
+        // Explicit --vault (relative to cwd) wins.
+        let mut ctx = context(&elsewhere.0);
+        let relative = pathdiff(&elsewhere.0, &vault.0);
+        let (code, out, _) = run_cli(&ctx, &["--vault", &relative, "list"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        assert!(out.contains("Ideas.md"), "{out}");
+        // --vault after the subcommand, =-form.
+        let (code, _, _) = run_cli(&ctx, &["list", &format!("--vault={}", vault.0.display())]);
+        assert_eq!(code, EXIT_OK);
+        // Missing explicit vault is an error, not a silent fallback.
+        assert_eq!(
+            run_cli(&ctx, &["--vault", "/no/such/vault", "list"]).0,
+            EXIT_ERROR
+        );
+        // $MINDVAULT_VAULT next.
+        ctx.env_vault = Some(vault.0.clone());
+        let (code, out, _) = run_cli(&ctx, &["list"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("Ideas.md"), "{out}");
+        // Last opened vault from the global state file.
+        ctx.env_vault = None;
+        ctx.home = Some(home.0.clone());
+        home.write(
+            ".config/mindvault/state.json",
+            &format!("{{\"vault_path\": {:?}}}", vault.0.display().to_string()),
+        );
+        let (code, out, _) = run_cli(&ctx, &["list"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("Ideas.md"), "{out}");
+        // A cwd containing .mindvault/ beats the last vault.
+        let local = seeded();
+        std::fs::create_dir_all(local.0.join(".mindvault")).unwrap();
+        local.write("Local only.md", "# Local\n");
+        let mut ctx = context(&local.0);
+        ctx.home = Some(home.0.clone());
+        let (code, out, _) = run_cli(&ctx, &["list"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("Local only.md"), "{out}");
+    }
+
+    /// `to` relative to `from` for sibling temp dirs (test helper).
+    fn pathdiff(_from: &Path, to: &Path) -> String {
+        // Both temp dirs are siblings under the system temp dir.
+        format!("../{}", to.file_name().unwrap().to_string_lossy())
+    }
+
+    #[test]
+    fn wikilink_rewriting() {
+        let source = "See [[Note|alias]], [[Folder/Note#Head Ing]], [[#Local]], ![[img.png]], `[[code]]`.\n\n```\n[[fenced]]\n```\n";
+        let html = rewrite_wikilinks(source, WikilinkStyle::HtmlLinks);
+        assert!(html.contains("[alias](Note.html)"), "{html}");
+        assert!(html.contains("[Note](Folder/Note.html#head-ing)"), "{html}");
+        assert!(html.contains("[Local](#local)"), "{html}");
+        assert!(html.contains("![img.png](img.png)"), "{html}");
+        assert!(html.contains("`[[code]]`"), "{html}");
+        assert!(html.contains("[[fenced]]"), "{html}");
+        let plain = rewrite_wikilinks(source, WikilinkStyle::PlainText);
+        assert!(plain.contains("See alias, Note, Local"), "{plain}");
+        assert!(plain.contains("![img.png](img.png)"), "{plain}");
+    }
+}
