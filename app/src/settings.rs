@@ -624,6 +624,7 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 cx.listener(|this, _, _, cx| this.toggle_readable_line_length(cx)),
             ),
         ))
+        .child(crate::quick_capture::settings_section(app, theme, cx))
         .into_any_element()
 }
 
@@ -644,6 +645,16 @@ pub(crate) fn shortcuts() -> Vec<(&'static str, &'static str, String)> {
     let modifier = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
     vec![
         ("New note", "Create a new note", format!("{modifier}+Shift+N")),
+        (
+            "Quick capture",
+            "Capture text into a daily/inbox/existing/new note",
+            format!("{modifier}+Shift+Q"),
+        ),
+        (
+            "New unique note",
+            "Create a timestamp-ID (Zettelkasten) note",
+            format!("{modifier}+Shift+U"),
+        ),
         ("Close note", "Close the current note", format!("{modifier}+W")),
         ("Quick switcher", "Search notes", format!("{modifier}+O")),
         ("Save", "Save the active note", format!("{modifier}+S")),
