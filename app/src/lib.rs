@@ -34,6 +34,7 @@ mod linter;
 mod math;
 pub mod mcp;
 mod note_id;
+mod organise;
 pub mod pdf_export;
 mod pdf_text;
 pub mod perf;
