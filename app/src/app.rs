@@ -236,12 +236,13 @@ fn fingerprint_usize(hash: u64, value: usize) -> u64 {
 /// Which view the left sidebar is showing. Obsidian's titlebar carries the
 /// switcher: the file explorer, search and bookmarks share one panel.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum LeftView {
+pub(crate) enum LeftView {
     Files,
     Search,
     Bookmarks,
     Tags,
     Calendar,
+    Git,
 }
 
 /// What a sidebar divider is being dragged by. Two markers, because the two
@@ -399,9 +400,9 @@ pub struct NotesApp {
     /// The notes visited, and where in them back/forward stands.
     history: Vec<usize>,
     history_at: usize,
-    left_open: bool,
+    pub(crate) left_open: bool,
     right_open: bool,
-    left_view: LeftView,
+    pub(crate) left_view: LeftView,
     right_tab: RightTab,
     left_width: f32,
     right_width: f32,
@@ -454,6 +455,8 @@ pub struct NotesApp {
     notice: Option<String>,
     help_open: bool,
     git_status: crate::git::GitStatusMap,
+    /// Source-control panel state (see `git_panel.rs`).
+    pub(crate) git_panel: crate::git_panel::GitPanelState,
     /// External-change watcher for the open vault (see `watcher.rs`).
     watcher: Option<crate::watcher::VaultWatcher>,
     /// Bumped on every vault switch so a stale drain loop exits.
@@ -928,6 +931,7 @@ impl NotesApp {
             notice: None,
             help_open: false,
             git_status: crate::git::GitStatusMap::default(),
+            git_panel: crate::git_panel::GitPanelState::new(cx),
             watcher: None,
             watcher_generation: 0,
             own_writes: crate::watcher::OwnWrites::default(),
@@ -1207,6 +1211,14 @@ impl NotesApp {
         // SHOT_TERMINAL=1 opens the terminal panel (spawning a shell
         // in the vault) without persisting the open state;
         // SHOT_TERMINAL_CMD is typed into it.
+        // SHOT_GIT=1 opens the Git panel (SHOT_GIT=commit also opens
+        // the commit dialog) against the seeded vault, like SHOT_MCP.
+        if let Ok(mode) = std::env::var("SHOT_GIT") {
+            this.show_git_panel(cx);
+            if mode == "commit" {
+                this.open_git_commit_dialog(cx);
+            }
+        }
         if std::env::var_os("SHOT_TERMINAL").is_some() {
             this.terminal.open = true;
             this.ensure_terminal_tab(cx);
@@ -1290,6 +1302,10 @@ impl NotesApp {
 
     pub(crate) fn settings(&self) -> &crate::settings::SettingsState {
         &self.settings
+    }
+
+    pub(crate) fn settings_mut(&mut self) -> &mut crate::settings::SettingsState {
+        &mut self.settings
     }
 
     pub(crate) fn theme_name(&self) -> &'static str {
@@ -1799,6 +1815,16 @@ impl NotesApp {
             "yearly-note" => {
                 self.open_period_note_current(crate::periodic::Period::Yearly, cx)
             }
+            "show-git-panel" => self.show_git_panel(cx),
+            "git-commit" => self.open_git_commit_dialog(cx),
+            "git-pull" => {
+                self.show_git_panel(cx);
+                self.git_pull(cx);
+            }
+            "git-push" => {
+                self.show_git_panel(cx);
+                self.git_push(cx);
+            }
             "toggle-git-integration" => {
                 self.toggle_git_integration(cx);
                 let state = if self.settings.git_integration_enabled {
@@ -2095,6 +2121,7 @@ impl NotesApp {
             LeftView::Bookmarks => "bookmarks",
             LeftView::Tags => "tags",
             LeftView::Calendar => "calendar",
+            LeftView::Git => "git",
         }
     }
 
@@ -2216,6 +2243,7 @@ impl NotesApp {
             Some("bookmarks") => LeftView::Bookmarks,
             Some("tags") => LeftView::Tags,
             Some("calendar") => LeftView::Calendar,
+            Some("git") => LeftView::Git,
             _ => LeftView::Files,
         };
         self.right_tab = match layout.right_tab.as_deref() {
@@ -2344,6 +2372,7 @@ impl NotesApp {
                     self.save_status = None;
                     self.save_error = None;
                     self.refresh_git_status();
+                    self.maybe_git_auto_commit_on_save(cx);
                 }
                 Err(error) => self.save_status = Some(error),
             }
@@ -4176,6 +4205,29 @@ impl NotesApp {
                             }),
                     ),
             )
+            .child(
+                gpui::div()
+                    .id("vh-restore-version")
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded(px(6.0))
+                    .text_size(px(11.0))
+                    .cursor_pointer()
+                    .bg(theme.surface_raised)
+                    .text_color(theme.text_muted)
+                    .hover(|s| s.bg(theme.element_hover))
+                    .tooltip(|window, cx| {
+                        Tooltip::text(
+                            "Restore this version (current text is snapshotted first)",
+                            window,
+                            cx,
+                        )
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.request_restore_history_version(cx)
+                    }))
+                    .child("Restore this version"),
+            )
             .child(commits_toggle)
             .child(
                 gpui::div()
@@ -4539,6 +4591,9 @@ impl NotesApp {
             self.cancel_delete(cx);
             return;
         }
+        if self.git_escape(cx) {
+            return;
+        }
         if self.snapshot_browser.is_some() {
             self.close_snapshot_browser(cx);
             return;
@@ -4847,7 +4902,7 @@ impl NotesApp {
         self.history_at = self.history.len() - 1;
     }
 
-    fn show(&mut self, note: usize, cx: &mut Context<Self>) {
+    pub(crate) fn show(&mut self, note: usize, cx: &mut Context<Self>) {
         if !self.leave_canvas(cx) {
             return;
         }
@@ -5031,6 +5086,7 @@ impl NotesApp {
         }
         if saved_any {
             self.refresh_git_status();
+            self.maybe_git_auto_commit_on_save(cx);
             if failures.is_empty() {
                 self.save_status = None;
             }
@@ -6449,7 +6505,7 @@ impl NotesApp {
         }
     }
 
-    fn note_index_for_path(&self, path: &Path) -> Option<usize> {
+    pub(crate) fn note_index_for_path(&self, path: &Path) -> Option<usize> {
         self.notes.iter().position(|n| n.path.as_deref() == Some(path))
     }
 
@@ -6905,6 +6961,7 @@ impl NotesApp {
                     },
                     graph: self.graph_settings.clone(),
                     file_icons: self.file_icons.clone(),
+                    git_auto_commit: self.settings.git_auto_commit.clone(),
                     terminal_open: self.terminal.open,
                     terminal_height: self.terminal.height,
                 },
@@ -7173,6 +7230,7 @@ impl NotesApp {
             // never carried over from a previously open vault.
             self.settings.mcp_enabled = false;
             self.settings.mcp_allow_write = false;
+            self.settings.git_auto_commit = crate::git::GitAutoCommitSettings::default();
             self.graph_settings = crate::graph::GraphSettings::default();
             self.restoring_state = false;
             self.persist_ready = true;
@@ -7184,6 +7242,7 @@ impl NotesApp {
             self.icon_target = None;
             self.terminal.open = false;
             self.refresh_git_status();
+            self.arm_git_auto_commit_timer(cx);
             return;
         };
         self.file_icons = state.file_icons.clone();
@@ -7202,6 +7261,7 @@ impl NotesApp {
         self.active_workspace = state.active_workspace.clone();
         self.settings.mcp_enabled = state.mcp.enabled;
         self.settings.mcp_allow_write = state.mcp.allow_write;
+        self.settings.git_auto_commit = state.git_auto_commit.clone().sanitized();
         self.left_open = state.left_open;
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.right_open = state.right_open;
@@ -7238,6 +7298,7 @@ impl NotesApp {
             Some("bookmarks") => LeftView::Bookmarks,
             Some("tags") => LeftView::Tags,
             Some("calendar") => LeftView::Calendar,
+            Some("git") => LeftView::Git,
             _ => LeftView::Files,
         };
         self.right_tab = match state.right_tab.as_deref() {
@@ -7320,6 +7381,10 @@ impl NotesApp {
         self.restoring_state = false;
         self.persist_ready = true;
         self.refresh_git_status();
+        self.arm_git_auto_commit_timer(cx);
+        if self.left_view == LeftView::Git {
+            self.refresh_git_panel(cx);
+        }
     }
 
     fn toggle_bookmark(&mut self, note: usize, cx: &mut Context<Self>) {
@@ -8615,11 +8680,15 @@ impl NotesApp {
     pub(crate) fn toggle_git_integration(&mut self, cx: &mut Context<Self>) {
         self.settings.git_integration_enabled = !self.settings.git_integration_enabled;
         self.refresh_git_status();
+        self.arm_git_auto_commit_timer(cx);
+        if self.left_view == LeftView::Git {
+            self.refresh_git_panel(cx);
+        }
         self.persist_state(cx);
         cx.notify();
     }
 
-    fn refresh_git_status(&mut self) {
+    pub(crate) fn refresh_git_status(&mut self) {
         if !self.settings.git_integration_enabled {
             self.git_status = crate::git::GitStatusMap::default();
             return;
@@ -8682,7 +8751,7 @@ impl NotesApp {
         state.display = diff_view::display_rows(&state.rows, state.mode);
     }
 
-    fn open_version_history_for_note(&mut self, note: usize, cx: &mut Context<Self>) {
+    pub(crate) fn open_version_history_for_note(&mut self, note: usize, cx: &mut Context<Self>) {
         let Some(path) = self.note_path(note) else {
             return;
         };
@@ -8752,7 +8821,18 @@ impl NotesApp {
                             .first()
                             .and_then(|c| crate::git::show_commit_diff(&path_bg2, &c.hash))
                             .unwrap_or_else(|| "No diff available for this file.".to_string());
-                        let parsed = diff_view::parse_unified_diff(&diff);
+                        let (diff, notice) = crate::git::cap_diff(&diff);
+                        let mut parsed = diff_view::parse_unified_diff(&diff);
+                        if let Some(notice) = notice {
+                            parsed.0.insert(0, DiffRow::Hunk { header: notice });
+                        } else if parsed.0.is_empty() && diff.contains("Binary files") {
+                            parsed.0.insert(
+                                0,
+                                DiffRow::Hunk {
+                                    header: "Binary file: no text diff.".to_string(),
+                                },
+                            );
+                        }
                         (commits, diff, parsed)
                     })
                 })
@@ -8824,7 +8904,18 @@ impl NotesApp {
                 .background_spawn(async move {
                     let diff = crate::git::show_commit_diff(&path_bg, &hash_bg)
                         .unwrap_or_else(|| "Could not load this diff from git.".to_string());
-                    let parsed = diff_view::parse_unified_diff(&diff);
+                    let (diff, notice) = crate::git::cap_diff(&diff);
+                    let mut parsed = diff_view::parse_unified_diff(&diff);
+                    if let Some(notice) = notice {
+                        parsed.0.insert(0, DiffRow::Hunk { header: notice });
+                    } else if parsed.0.is_empty() && diff.contains("Binary files") {
+                        parsed.0.insert(
+                            0,
+                            DiffRow::Hunk {
+                                header: "Binary file: no text diff.".to_string(),
+                            },
+                        );
+                    }
                     (diff, parsed)
                 })
                 .await;
@@ -8873,6 +8964,75 @@ impl NotesApp {
         }
         self.persist_state(cx);
         cx.notify();
+    }
+
+    /// The history pane's selected commit, for the Git panel's
+    /// restore confirmation: `(note, path, hash, short, title)`.
+    pub(crate) fn version_history_selection(
+        &self,
+    ) -> Option<(usize, PathBuf, String, String, String)> {
+        let state = self.version_history.as_ref()?;
+        let commit = state.commits.get(state.selected?)?;
+        Some((
+            state._note,
+            state.path.clone(),
+            commit.hash.clone(),
+            commit.short_hash.clone(),
+            state.title.clone(),
+        ))
+    }
+
+    /// Restore a note's content from a git commit, with the same
+    /// safety as snapshot restore: the current text (dirty buffer
+    /// included) is snapshotted first — if that fails, nothing is
+    /// restored — and the restored text lands through the normal
+    /// edit path as unsaved changes, never written straight to disk
+    /// behind the editor's back. The caller confirms first.
+    pub(crate) fn restore_history_version(
+        &mut self,
+        note: usize,
+        path: &Path,
+        hash: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.note_path(note).as_deref() != Some(path) {
+            return Err(
+                "This note changed while history was open; nothing was restored."
+                    .to_string(),
+            );
+        }
+        let content = crate::git::show_commit_file(path, hash).ok_or_else(|| {
+            "Could not read that version from git (the file may not exist in              that commit)."
+                .to_string()
+        })?;
+        self.commit(note, cx);
+        self.ensure_loaded(note);
+        let current = self.notes[note].full_source();
+        if current == content {
+            return Err("That version is identical to the current note; nothing changed.".into());
+        }
+        self.take_snapshot_for(
+            path,
+            &current,
+            crate::recovery::SnapshotKind::PreRestore,
+            true,
+        )
+        .map_err(|error| {
+            format!(
+                "Could not snapshot the current version first, so nothing was restored: {error}"
+            )
+        })?;
+        let (frontmatter, body) = frontmatter::split(&content);
+        self.notes[note].frontmatter = frontmatter;
+        self.notes[note].source = body;
+        self.drop_open(note, cx);
+        self.ensure_open(note, cx);
+        self.tabs.open(note);
+        self.pending_focus = Some(note);
+        self.version_history = None;
+        self.history_tab_active = false;
+        self.on_note_edited(note, cx);
+        Ok(())
     }
 
     /// The explorer's visible rows, in the order it paints them. Folders and
@@ -9133,7 +9293,7 @@ impl NotesApp {
     }
 
     /// Switch the left panel to one of its views, opening it if it was shut.
-    fn show_in_left(&mut self, view: LeftView, cx: &mut Context<Self>) {
+    pub(crate) fn show_in_left(&mut self, view: LeftView, cx: &mut Context<Self>) {
         self.left_open = true;
         self.left_view = view;
         self.persist_state(cx);
@@ -11854,6 +12014,14 @@ impl NotesApp {
                     cx.notify();
                 }),
             ))
+            .child(item(
+                "ribbon-git",
+                glyph::Merge,
+                self.left_open && self.left_view == LeftView::Git,
+                "Git panel",
+            ).on_click(
+                cx.listener(|this, _, _, cx| this.toggle_git_panel(cx)),
+            ))
             .child(shell::spacer())
             .child(
                 item(
@@ -12016,6 +12184,7 @@ impl NotesApp {
             LeftView::Bookmarks => self.bookmarks_panel(theme, cx),
             LeftView::Tags => self.tags_panel(theme, cx),
             LeftView::Calendar => crate::calendar_view::render(self, theme, cx),
+            LeftView::Git => self.render_git_panel(theme, cx),
         };
 
         shell::side_pane(theme)
@@ -12591,6 +12760,9 @@ impl NotesApp {
         }
         if self.graph.is_some() {
             return crate::graph_view::render(self, theme, window, cx);
+        }
+        if self.git_panel.diff.is_some() {
+            return self.render_git_diff(theme, cx);
         }
         if self.history_tab_active && self.version_history.is_some() {
             return self.render_version_history(theme, window, cx);
@@ -14839,6 +15011,7 @@ impl Render for NotesApp {
         if self.pending_delete.is_some() {
             frame = frame.child(self.render_delete_confirm(&theme, cx));
         }
+        frame = frame.child(self.render_git_overlays(&theme, cx));
         if self.snapshot_browser.is_some() {
             frame = frame.child(self.render_snapshot_browser(&theme, cx));
         }
