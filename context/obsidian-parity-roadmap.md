@@ -132,7 +132,7 @@
 - [x] **Pinned tabs** — pin tab so it can't be closed/replaced accidentally. _(S)_ — Wave 9: pin/unpin via tab menu, tabs dropdown, editor menu, command; pin indicator, no close button, close/close-all/close-others/close-to-right/close-pane refuse or skip pinned (close-all reports kept count), persisted per vault/workspace. Opening a note never replaces the front tab.
 - [x] **Tab groups / colour** _(verify Obsidian parity need)_ — optional. _(S)_ — Wave 9: named groups, 8 colours, strip chip (name/colour/count), collapse/expand (active tab always visible), rename/recolour/delete editor (colour write-through), assign via tab menu/command (slides next to members), chip drag moves group, persisted per vault/workspace. Gaps: dragging a member out doesn't ungroup; one group per tab.
 - [x] **Rebindable hotkeys** — settings UI to capture chords, conflict detection, persisted; hotkeys tab becomes real. _(M, needs command registry)_
-- [ ] **Quick switcher upgrades** — fuzzy ranking, headings (`#`), aliases, recent files, create-on-Enter for missing note. _(M)_
+- [x] **Quick switcher upgrades** — fuzzy ranking, headings (`#`), aliases, recent files, create-on-Enter for missing note. _(M)_ Wave 9: real Ctrl/Cmd+O modal (`switcher.rs`) — subsequence fuzzy ranking over title/aliases/path (not substring), `note#heading` + `#heading` rows that jump, frontmatter aliases searchable and shown, recents first on empty query (persisted per vault, write-through), create row + Shift+Enter create, Ctrl/Cmd+Enter new tab, Ctrl/Cmd+Alt+Enter split right, vault-relative paths, mixed types (.base/.canvas/.excalidraw.md/attachments). Entry snapshot on open from the vault index, capped ranking — no per-keystroke rescan.
 - [x] **Search operators** — Obsidian query syntax: `path:`, `file:`, `content:`, `tag:`, `line:`, `section:`, `task:`, `task-todo:`, `task-done:`, regex `/.../flags`, negation, OR, grouping, exact phrase, property search `[key:value]`/`[key]`/`[key:]`. Ranked results with highlighted snippets, ↑/↓+Enter, context/sort toggles persisted. See `docs/search.md`. (Wave 6)
 - [ ] **Search & replace across vault** — with preview + per-file confirm. _(M)_
 - [ ] **Bookmarks++** — bookmark headings, blocks, searches, folders, not just notes; bookmark groups. "Bookmark N tabs" menu item works. _(M)_
@@ -427,10 +427,10 @@ Appearance settings; pinned tabs ≠ pinned palette commands).
       group, Create note to the right, Decrease/Increase font size
       commands, popout-window variants of create commands, namespaced
       command naming audit. _(S, W9/W11; tab groups item exists above)_
-- [ ] **Quick switcher footer/recents parity** (reference #25) — recents
+- [x] **Quick switcher footer/recents parity** (reference #25) — recents
       on empty query, vault-relative paths, mixed file types, footer
       hints ctrl+Enter new tab / ctrl+alt+Enter right / shift+Enter
-      create. _(S, W9)_
+      create. _(S, W9)_ Done with the Wave 9 switcher upgrades above.
 - [ ] **Graph hover-dim + label fade parity** (reference #23/#24) —
       hover brightens neighbours/dims rest, label wrap/fade at scale,
       attachment/orphan toggles. _(S, W11; perf W6.5)_

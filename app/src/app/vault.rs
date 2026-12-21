@@ -295,7 +295,7 @@ impl NotesApp {
 
     /// A click on an attachment: images preview in the editor area,
     /// everything else opens in the system's default application.
-    pub(super) fn open_attachment(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(crate) fn open_attachment(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(attachment) = self.attachments.get(index) else {
             return;
         };
@@ -342,6 +342,33 @@ impl NotesApp {
 
     pub(crate) fn drawings_field(&self) -> Entity<TextField> {
         self.drawings_field.clone()
+    }
+
+    /// Paths for the quick switcher's recent list, most recent
+    /// first: this session's visit history (newest first), then the
+    /// open tabs. The switcher merges these behind its persisted
+    /// recent-files list.
+    pub(crate) fn switcher_recent_paths(&self) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = Vec::new();
+        let push = |paths: &mut Vec<PathBuf>, path: Option<PathBuf>| {
+            if let Some(path) = path
+                && !paths.contains(&path)
+            {
+                paths.push(path);
+            }
+        };
+        for id in self.history.iter().rev() {
+            let path = self
+                .note_index(*id)
+                .and_then(|note| self.notes.get(note))
+                .and_then(|note| note.path.clone());
+            push(&mut paths, path);
+        }
+        for note in self.all_tab_notes() {
+            let path = self.notes.get(note).and_then(|note| note.path.clone());
+            push(&mut paths, path);
+        }
+        paths
     }
 
     pub(super) fn visit(&mut self, note: usize) {

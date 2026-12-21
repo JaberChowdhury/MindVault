@@ -3234,7 +3234,7 @@ impl NotesApp {
                             .button("Quick switcher", ButtonStyle::Secondary, None)
                             .id("empty-quick-switch")
                             .on_click(
-                                cx.listener(|this, _, window, cx| this.focus_search(window, cx)),
+                                cx.listener(|this, _, window, cx| this.open_switcher(window, cx)),
                             ),
                     ),
             )

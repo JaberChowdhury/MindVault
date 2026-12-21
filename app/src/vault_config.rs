@@ -328,6 +328,11 @@ pub(crate) struct VaultState {
     /// ignoring a name in one vault never silences it in another.
     #[serde(default)]
     pub(crate) spellcheck_ignored: Vec<String>,
+    /// Files opened through the quick switcher, most recent first,
+    /// vault-relative. Written through on every switcher open; the
+    /// switcher's empty-query list leads with these.
+    #[serde(default)]
+    pub(crate) recent_files: Vec<String>,
 }
 
 impl Default for VaultState {
@@ -363,6 +368,7 @@ impl Default for VaultState {
             plugins: crate::plugins::PluginVaultSettings::default(),
             folds: crate::folding::FoldMap::new(),
             spellcheck_ignored: Vec::new(),
+            recent_files: Vec::new(),
         }
     }
 }
@@ -375,6 +381,7 @@ impl VaultState {
         self.expanded = self.expanded.iter().map(|p| relativize(p)).collect();
         self.bookmarked = self.bookmarked.iter().map(|p| relativize(p)).collect();
         self.open_tabs = self.open_tabs.iter().map(|p| relativize(p)).collect();
+        self.recent_files = self.recent_files.iter().map(|p| relativize(p)).collect();
         self.active_note = self.active_note.as_deref().map(relativize);
         let relativize_layout = |layout: &mut crate::layout::Layout| {
             for pane in std::iter::once(&mut layout.first).chain(layout.second.iter_mut()) {

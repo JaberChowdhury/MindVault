@@ -536,8 +536,8 @@ pub(crate) const COMMANDS: &[Command] = &[
         "quick-switcher",
         "Quick switcher",
         "Navigate",
-        "Search notes by title and text",
-        "open note search find",
+        "Find or create a note, jump to a heading",
+        "open note file heading alias create recent",
         Some("primary-o"),
         glyph::Search,
         CmdQuickSwitcher

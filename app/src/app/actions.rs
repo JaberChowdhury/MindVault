@@ -46,7 +46,7 @@ impl NotesApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.focus_search(window, cx);
+        self.toggle_switcher(window, cx);
     }
 
     pub(super) fn toggle_source_action(

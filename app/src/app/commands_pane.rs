@@ -185,7 +185,8 @@ impl NotesApp {
             }
             "open-vault" => self.open_vault_picker(window, cx),
             "switch-vault" => self.open_vault_switcher(cx),
-            "quick-switcher" | "show-search" => self.focus_search(window, cx),
+            "quick-switcher" => self.toggle_switcher(window, cx),
+            "show-search" => self.focus_search(window, cx),
             "show-files" => self.show_in_left(LeftView::Files, cx),
             "show-bookmarks" => self.show_in_left(LeftView::Bookmarks, cx),
             "show-tags" => self.show_in_left(LeftView::Tags, cx),
