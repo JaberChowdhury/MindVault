@@ -2287,6 +2287,8 @@ impl NotesApp {
         *self.backlinks_count_cache.borrow_mut() = None;
         self.snapshot_browser = None;
         self.bookmarked.clear();
+        self.bookmarks = crate::bookmarks::BookmarkStore::default();
+        self.bookmark_rename = None;
         self.history.clear();
         self.history_at = 0;
         self.filter.clear();
