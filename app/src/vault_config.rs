@@ -164,6 +164,19 @@ pub(crate) struct VaultState {
     /// (enabled, folder, filename format, template per period).
     #[serde(default)]
     pub(crate) periodic: crate::periodic::PeriodicConfig,
+    /// Auto-saved live layout: split panes (per-pane tabs, axis,
+    /// ratio, focus) plus sidebars. Written through on every layout
+    /// change; `open_tabs`/`active_note` above mirror the focused
+    /// pane for older builds. `None` in state files from before
+    /// split panes existed.
+    #[serde(default)]
+    pub(crate) layout: Option<crate::layout::Layout>,
+    /// Named workspaces saved in this vault (see `layout.rs`).
+    #[serde(default)]
+    pub(crate) workspaces: Vec<crate::layout::Workspace>,
+    /// The workspace last saved or loaded, if any.
+    #[serde(default)]
+    pub(crate) active_workspace: Option<String>,
 }
 
 impl Default for VaultState {
@@ -184,6 +197,9 @@ impl Default for VaultState {
             attachments_folder: None,
             templates_folder: None,
             periodic: crate::periodic::PeriodicConfig::default(),
+            layout: None,
+            workspaces: Vec::new(),
+            active_workspace: None,
         }
     }
 }
@@ -197,6 +213,18 @@ impl VaultState {
         self.bookmarked = self.bookmarked.iter().map(|p| relativize(p)).collect();
         self.open_tabs = self.open_tabs.iter().map(|p| relativize(p)).collect();
         self.active_note = self.active_note.as_deref().map(relativize);
+        let relativize_layout = |layout: &mut crate::layout::Layout| {
+            for pane in std::iter::once(&mut layout.first).chain(layout.second.iter_mut()) {
+                pane.tabs = pane.tabs.iter().map(|p| relativize(p)).collect();
+                pane.active = pane.active.as_deref().map(relativize);
+            }
+        };
+        if let Some(layout) = &mut self.layout {
+            relativize_layout(layout);
+        }
+        for workspace in &mut self.workspaces {
+            relativize_layout(&mut workspace.layout);
+        }
     }
 }
 
