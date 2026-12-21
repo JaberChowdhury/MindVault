@@ -99,6 +99,8 @@ actions!(
         CmdToggleRightSidebar,
         CmdToggleSource,
         CmdToggleReadableLength,
+        CmdToggleFocusMode,
+        CmdToggleLineNumbers,
         CmdToggleVimMode,
         CmdToggleSpellcheck,
         CmdGoBack,
@@ -696,6 +698,26 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::TextWrap,
         CmdToggleReadableLength
+    ),
+    command!(
+        "toggle-focus-mode",
+        "Toggle typewriter / focus mode",
+        "Editor",
+        "Keep the caret line centred and dim unfocused paragraphs",
+        "typewriter focus dim centre center writing",
+        Some("primary-shift-y"),
+        glyph::Focus,
+        CmdToggleFocusMode
+    ),
+    command!(
+        "toggle-line-numbers",
+        "Toggle line numbers",
+        "Editor",
+        "Show line numbers in source mode",
+        "line numbers gutter source",
+        None,
+        glyph::ListOrdered,
+        CmdToggleLineNumbers
     ),
     command!(
         "toggle-vim-mode",
@@ -1791,6 +1813,8 @@ where
     let root = on!(root, CmdToggleRightSidebar, "toggle-right-sidebar");
     let root = on!(root, CmdToggleSource, "toggle-source-mode");
     let root = on!(root, CmdToggleReadableLength, "toggle-readable-line-length");
+    let root = on!(root, CmdToggleFocusMode, "toggle-focus-mode");
+    let root = on!(root, CmdToggleLineNumbers, "toggle-line-numbers");
     let root = on!(root, CmdToggleVimMode, "toggle-vim-mode");
     let root = on!(root, CmdToggleSpellcheck, "toggle-spellcheck");
     let root = on!(root, CmdGoBack, "go-back");

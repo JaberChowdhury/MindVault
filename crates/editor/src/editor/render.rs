@@ -462,6 +462,8 @@ impl Render for Editor {
                                 scroll: self.scroll.as_ref(),
                                 typography: Some(self.resolved_typography(cx)),
                                 text_color: self.text_color,
+                                focus_line: self.focus_mode.then_some(reveal_line),
+                                line_numbers: Some(self.line_numbers),
                                 ..Default::default()
                             },
                             cx,
@@ -564,6 +566,10 @@ impl Render for Editor {
                                             .ok();
                                     })
                                 }),
+                                // Dimming follows the caret even unfocused:
+                                // the split pane nobody is typing in still
+                                // shows where its caret paragraph is.
+                                focus_block: self.focus_mode.then_some(self.selection.head.block),
                                 ..Default::default()
                             },
                             window,

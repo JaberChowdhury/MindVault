@@ -76,7 +76,7 @@ impl Editor {
             cx.emit(EditorEvent::FoldsChanged);
         }
         self.run.landed(EditKind::Structure, self.selection);
-        self.reveal = Some(Reveal::Nearest);
+        self.reveal = Some(self.caret_reveal());
         self.caret_moved();
         self.publish(Change::Replaced, cx);
         cx.emit(EditorEvent::ModeChanged(mode));

@@ -89,10 +89,10 @@ pub use parse::{
 pub use quote::Quote;
 #[cfg(feature = "gpui")]
 pub use render::{
-    Annotation, BlockLayouts, Caption, CopyButton, Editing, FenceHost, ImageOverlay,
-    ImageOverlayCorner, LeaveBlock, OnImage, OnImageMenu, OnJump, OnLeave, OnResize, OnRewrite,
-    OnToggle, PAINTED_CONTEXT, RevealMode, SourceText, SpanJob, Spans, Toggle, image_source,
-    markdown, render, render_source, render_with,
+    Annotation, BlockLayouts, Caption, CopyButton, Editing, FOCUS_DIM_OPACITY, FenceHost,
+    ImageOverlay, ImageOverlayCorner, LeaveBlock, OnImage, OnImageMenu, OnJump, OnLeave, OnResize,
+    OnRewrite, OnToggle, PAINTED_CONTEXT, RevealMode, SourceText, SpanJob, Spans, Toggle,
+    focus_opacity, focus_paragraph, image_source, markdown, render, render_source, render_with,
 };
 pub use select::{Affinity, Cursor, Selection};
 pub use serialize::{serialize, serialize_at, serialize_at_many, serialize_with};

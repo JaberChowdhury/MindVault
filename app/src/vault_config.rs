@@ -58,6 +58,14 @@ pub(crate) struct GlobalState {
     pub(crate) recent_vaults: Vec<String>,
     #[serde(default)]
     pub(crate) readable_line_length: bool,
+    /// Typewriter/focus mode: centred caret line, dim unfocused
+    /// paragraphs. Off by default; written through on toggle.
+    #[serde(default)]
+    pub(crate) focus_mode: bool,
+    /// Line numbers in source mode. On by default (the source view
+    /// has always painted them); written through on toggle.
+    #[serde(default = "default_true")]
+    pub(crate) line_numbers: bool,
     /// Typeset math instead of showing its TeX source. On by default.
     #[serde(default = "default_true")]
     pub(crate) render_math: bool,
@@ -134,6 +142,8 @@ impl Default for GlobalState {
             vault_path: None,
             recent_vaults: Vec::new(),
             readable_line_length: false,
+            focus_mode: false,
+            line_numbers: true,
             render_math: true,
             fold_heading: true,
             fold_indent: true,
@@ -1015,6 +1025,8 @@ mod tests {
             vault_path: Some("/vaults/notes".to_string()),
             recent_vaults: vec!["/vaults/notes".to_string()],
             readable_line_length: true,
+            focus_mode: true,
+            line_numbers: false,
             render_math: false,
             vim_enabled: true,
             glass_opacity: 42,
@@ -1052,6 +1064,8 @@ mod tests {
         assert_eq!(loaded.theme_name.as_deref(), Some("DBDelve Light Glass"));
         assert_eq!(loaded.glass_opacity, 42);
         assert!(loaded.readable_line_length);
+        assert!(loaded.focus_mode);
+        assert!(!loaded.line_numbers);
         assert!(!loaded.render_math);
         assert!(loaded.vim_enabled);
         assert!(!loaded.autosave_enabled);

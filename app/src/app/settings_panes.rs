@@ -247,10 +247,61 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// The one readable-line-length toggle: the editor menu, the
+    /// command palette and Settings -> Editor all land here, so the
+    /// three surfaces can never disagree. Written through at once.
     pub(crate) fn toggle_readable_line_length(&mut self, cx: &mut Context<Self>) {
         self.readable_line_length = !self.readable_line_length;
         self.persist_state(cx);
         cx.notify();
+    }
+
+    pub(crate) fn focus_mode(&self) -> bool {
+        self.settings.focus_mode
+    }
+
+    pub(crate) fn line_numbers(&self) -> bool {
+        self.settings.line_numbers
+    }
+
+    /// Flip typewriter/focus mode and write it through immediately.
+    /// Every open editor follows; turning it on centres each caret.
+    pub(crate) fn toggle_focus_mode(&mut self, cx: &mut Context<Self>) {
+        self.settings.focus_mode = !self.settings.focus_mode;
+        self.apply_editor_view_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Flip source-mode line numbers and write it through
+    /// immediately. Every open editor follows.
+    pub(crate) fn toggle_line_numbers(&mut self, cx: &mut Context<Self>) {
+        self.settings.line_numbers = !self.settings.line_numbers;
+        self.apply_editor_view_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Push focus mode + line numbers into every open editor (both
+    /// panes), like the fold settings.
+    pub(super) fn apply_editor_view_settings(&mut self, cx: &mut Context<Self>) {
+        let (focus_mode, line_numbers) = (self.settings.focus_mode, self.settings.line_numbers);
+        let editors: Vec<Entity<Editor>> = self
+            .open
+            .values()
+            .map(|open| open.editor.clone())
+            .chain(
+                self.split_editor
+                    .iter()
+                    .map(|(_, open)| open.editor.clone()),
+            )
+            .collect();
+        for editor in editors {
+            editor.update(cx, |editor, cx| {
+                editor.set_focus_mode(focus_mode, cx);
+                editor.set_line_numbers(line_numbers, cx);
+            });
+        }
     }
 
     /// The fold settings every editor paints with, from the Settings
