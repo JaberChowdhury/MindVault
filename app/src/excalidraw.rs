@@ -1484,6 +1484,7 @@ fn paint_board(pane: &DrawingPane, theme: &Theme) -> AnyElement {
         });
     }
     let accent = theme.accent;
+    let paint_camera = camera.clone();
     gpui::canvas(
         move |bounds, _, _| {
             bounds_cell.set(Some(bounds));
@@ -1499,7 +1500,7 @@ fn paint_board(pane: &DrawingPane, theme: &Theme) -> AnyElement {
             }
         },
         move |bounds, _, window, cx| {
-            let (pan_x, pan_y, zoom) = camera.get();
+            let (pan_x, pan_y, zoom) = paint_camera.get();
             let pan = (pan_x, pan_y);
             let origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
             window.paint_quad(gpui::quad(
