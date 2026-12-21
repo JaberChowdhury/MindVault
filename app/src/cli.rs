@@ -343,7 +343,7 @@ fn dispatch(
     }
     let vault = resolve_vault(context, parsed.vault.as_deref())?;
     match command.as_str() {
-        "search" => cmd_search(&vault, &parsed, out),
+        "search" => cmd_search(&vault, &parsed, out, err),
         "create" => cmd_create(&vault, context, &parsed, out),
         "daily" => cmd_daily(&vault, context, &parsed, out),
         "capture" => cmd_capture(&vault, context, &parsed, out, err),
@@ -572,7 +572,12 @@ fn create_note_file(path: &Path, contents: &str) -> CliResult<()> {
 
 // ---- search / list / tags / backlinks / stats -------------------------------
 
-fn cmd_search(vault: &Path, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i32> {
+fn cmd_search(
+    vault: &Path,
+    parsed: &Parsed,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> CliResult<i32> {
     let query = parsed.joined();
     let query = query.trim();
     if query.is_empty() {
@@ -586,9 +591,15 @@ fn cmd_search(vault: &Path, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i
     };
     // Ranked search with Obsidian operators (see `search.rs` /
     // docs/search.md): BM25 over notes + extracted PDF text. The
-    // persisted index the app maintains is reused when present; the
-    // CLI never writes it.
+    // persisted BM25 cache (`.mindvault/search-index.json`) is
+    // reused when present and written when cold, so repeat CLI
+    // searches do not re-tokenise the vault.
     let index = VaultIndex::build(vault);
+    if let Some(notice) = index.truncation_notice() {
+        // Stderr, so stdout stays pipeable; a capped index must not
+        // look like a complete search.
+        let _ = writeln!(err, "mindvault: warning: {notice}");
+    }
     let mut engine = crate::search::SearchEngine::default();
     let hits = crate::search::search_vault(
         &mut engine,

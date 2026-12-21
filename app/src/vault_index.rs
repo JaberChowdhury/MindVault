@@ -21,6 +21,7 @@
 //! is a case-insensitive substring scan (no inverted index yet); title
 //! matches rank ahead of body matches.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -161,6 +162,11 @@ impl IndexedNote {
 pub(crate) struct VaultIndex {
     root: Option<PathBuf>,
     entries: HashMap<PathBuf, IndexedNote>,
+    /// Eligible `.md` files the last full build skipped because
+    /// [`MAX_INDEXED_NOTES`] was reached. Non-zero means search,
+    /// backlinks, tags and the graph silently cover only part of the
+    /// vault unless the UI says so — see `truncation_notice`.
+    skipped_over_cap: usize,
     /// Bumped on every mutation, so a pane caching index-derived
     /// rows (the Links pane's mentions) can tell when they went stale
     /// without hashing the vault.
@@ -171,6 +177,44 @@ impl VaultIndex {
     #[allow(dead_code)] // foundation API: tests + future index-status UI
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// Notes whose indexed body was cut at [`MAX_INDEXED_BODY_BYTES`].
+    #[allow(dead_code)] // scale harness + tests; UI reads truncation_notice
+    pub(crate) fn truncated_count(&self) -> usize {
+        self.entries.values().filter(|e| e.truncated).count()
+    }
+
+    /// Eligible notes skipped by the last full build's cap.
+    #[allow(dead_code)] // scale harness + tests; UI reads truncation_notice
+    pub(crate) fn skipped_over_cap(&self) -> usize {
+        self.skipped_over_cap
+    }
+
+    /// User-facing notice when the index does not cover the whole
+    /// vault, or `None` when it does. Shown in the status bar and the
+    /// search panel so a capped vault never looks fully searched.
+    pub(crate) fn truncation_notice(&self) -> Option<String> {
+        let truncated = self.truncated_count();
+        if self.skipped_over_cap == 0 && truncated == 0 {
+            return None;
+        }
+        let mut parts = Vec::new();
+        if self.skipped_over_cap > 0 {
+            parts.push(format!(
+                "index capped at {} notes: {} more not searched, linked or graphed",
+                self.entries.len(),
+                self.skipped_over_cap
+            ));
+        }
+        if truncated > 0 {
+            parts.push(format!(
+                "{truncated} note{} over {} MiB indexed only in part",
+                if truncated == 1 { "" } else { "s" },
+                MAX_INDEXED_BODY_BYTES / (1024 * 1024)
+            ));
+        }
+        Some(parts.join("; "))
     }
 
     /// Mutation counter; see the field. Only ever compared for
@@ -204,42 +248,50 @@ impl VaultIndex {
         let mut index = Self {
             root: Some(root.to_path_buf()),
             entries: HashMap::new(),
+            skipped_over_cap: 0,
             revision: 0,
         };
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
-            if index.entries.len() >= MAX_INDEXED_NOTES {
-                break;
-            }
             let Ok(read_dir) = std::fs::read_dir(&dir) else {
                 continue;
             };
-            let mut paths: Vec<PathBuf> = read_dir
-                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            let mut paths: Vec<(PathBuf, Option<std::fs::FileType>)> = read_dir
+                .filter_map(|entry| {
+                    entry
+                        .ok()
+                        .map(|entry| (entry.path(), entry.file_type().ok()))
+                })
                 .collect();
-            paths.sort();
+            paths.sort_by(|a, b| a.0.cmp(&b.0));
             // Push subdirectories in reverse so traversal is in sorted
             // order (deterministic when the cap cuts the walk short).
             let mut subdirs = Vec::new();
-            for path in paths {
+            for (path, file_type) in paths {
                 let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                     continue;
                 };
                 if name.starts_with('.') {
                     continue;
                 }
-                let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                // DirEntry::file_type does not follow symlinks and
+                // needs no extra stat on Linux.
+                let Some(file_type) = file_type else {
                     continue;
                 };
-                if meta.file_type().is_dir() {
-                    if !meta.file_type().is_symlink() && !watcher::is_skipped_dir(name) {
+                if file_type.is_dir() {
+                    if !watcher::is_skipped_dir(name) {
                         subdirs.push(path);
                     }
-                } else if meta.file_type().is_file()
-                    && !watcher::is_ignored_path(root, &path)
-                    && index.entries.len() < MAX_INDEXED_NOTES
-                {
-                    index.index_file(&path);
+                } else if file_type.is_file() && !watcher::is_ignored_path(root, &path) {
+                    if index.entries.len() < MAX_INDEXED_NOTES {
+                        index.index_file(&path);
+                    } else {
+                        // Past the cap: keep walking (directory entries
+                        // only, no file reads) so the skipped count the
+                        // UI reports is exact, not "at least one".
+                        index.skipped_over_cap += 1;
+                    }
                 }
             }
             stack.extend(subdirs.into_iter().rev());
@@ -254,7 +306,10 @@ impl VaultIndex {
         self.revision += 1;
         match std::fs::read(path) {
             Ok(bytes) => {
-                let contents = String::from_utf8_lossy(&bytes);
+                let contents = match String::from_utf8(bytes) {
+                    Ok(text) => Cow::Owned(text),
+                    Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned().into(),
+                };
                 let title = title_for_path(path);
                 let entry = IndexedNote::parse(path.to_path_buf(), title, &contents);
                 self.entries.insert(path.to_path_buf(), entry);
@@ -328,16 +383,20 @@ impl VaultIndex {
         if needle.is_empty() {
             return Vec::new();
         }
-        let mut hits: Vec<(u8, String, PathBuf)> = self
+        let mut hits: Vec<(u8, &str, PathBuf)> = self
             .entries
             .values()
             .filter_map(|entry| {
                 entry
                     .search_rank(&needle)
-                    .map(|rank| (rank, entry.title.to_lowercase(), entry.path.clone()))
+                    .map(|rank| (rank, entry.title.as_str(), entry.path.clone()))
             })
             .collect();
-        hits.sort();
+        hits.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| cmp_lower(a.1, b.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
         hits.into_iter().map(|(_, _, path)| path).collect()
     }
 
@@ -431,28 +490,63 @@ fn truncate_body(body: &str) -> (String, bool) {
 /// needle. The ASCII fast path avoids lowercasing the (potentially
 /// large) haystack on every keystroke of a search.
 pub(crate) fn contains_lower(haystack: &str, needle_lower: &str) -> bool {
+    find_lower(haystack, needle_lower, 0).is_some()
+}
+
+/// Byte offset of the first case-insensitive match of the
+/// already-lowercased `needle_lower` at or after `from`, or `None`.
+/// The ASCII path scans for the needle's first byte (either case)
+/// and only compares full windows at candidate positions — no
+/// haystack copy, and no per-window iterator overhead, which is
+/// what made a 10k-note body scan cost hundreds of milliseconds.
+pub(crate) fn find_lower(haystack: &str, needle_lower: &str, from: usize) -> Option<usize> {
     if needle_lower.is_empty() {
-        return true;
+        return Some(from.min(haystack.len()));
     }
-    if needle_lower.is_ascii() {
-        let hay = haystack.as_bytes();
-        let needle = needle_lower.as_bytes();
-        if needle.len() > hay.len() {
-            return false;
+    if !needle_lower.is_ascii() {
+        // Rare (non-ASCII needle): fall back to a lowered copy.
+        return haystack[from.min(haystack.len())..]
+            .to_lowercase()
+            .find(needle_lower)
+            .map(|pos| from + pos);
+    }
+    let hay = haystack.as_bytes();
+    let needle = needle_lower.as_bytes();
+    if needle.len() > hay.len() || from > hay.len() - needle.len() {
+        return None;
+    }
+    let first = needle[0];
+    let first_upper = first.to_ascii_uppercase();
+    let last_start = hay.len() - needle.len();
+    let mut i = from;
+    while i <= last_start {
+        // Advance to the next candidate first byte.
+        while i <= last_start && hay[i] != first && hay[i] != first_upper {
+            i += 1;
         }
-        let first = needle[0];
-        hay.windows(needle.len()).any(|window| {
-            window[0].eq_ignore_ascii_case(&first) && window.eq_ignore_ascii_case(needle)
-        })
-    } else {
-        haystack.to_lowercase().contains(needle_lower)
+        if i > last_start {
+            return None;
+        }
+        if hay[i..i + needle.len()].eq_ignore_ascii_case(needle) {
+            return Some(i);
+        }
+        i += 1;
     }
+    None
+}
+
+/// Case-insensitive ordering without allocating lowercased copies
+/// (sort comparators run O(n log n) times).
+pub(crate) fn cmp_lower(a: &str, b: &str) -> std::cmp::Ordering {
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(b.chars().flat_map(char::to_lowercase))
 }
 
 /// Body lines with fenced code blocks removed and inline code spans
 /// blanked, so links/tags/headings are not harvested from code samples.
 /// Line structure is preserved (one entry per surviving line).
-fn prose_lines(body: &str) -> Vec<String> {
+fn prose_lines(body: &str) -> Vec<Cow<'_, str>> {
     let mut lines = Vec::new();
     let mut fence: Option<(char, usize)> = None;
     for line in body.lines() {
@@ -480,7 +574,14 @@ fn prose_lines(body: &str) -> Vec<String> {
                 }
             }
         }
-        lines.push(blank_inline_code(line));
+        // Borrow the line unless inline code must be blanked: the
+        // index parses every note at vault open, and copying every
+        // line of every note was pure allocation churn.
+        lines.push(if line.contains('`') {
+            Cow::Owned(blank_inline_code(line))
+        } else {
+            Cow::Borrowed(line)
+        });
     }
     lines
 }
@@ -553,9 +654,10 @@ fn find_backtick_run(text: &str, run: usize) -> Option<(usize, usize)> {
 
 /// ATX headings (`#` … `######`) from prose lines. Setext headings are
 /// not extracted (v1).
-pub(crate) fn extract_headings(lines: &[String]) -> Vec<(u8, String)> {
+pub(crate) fn extract_headings<S: AsRef<str>>(lines: &[S]) -> Vec<(u8, String)> {
     let mut headings = Vec::new();
     for line in lines {
+        let line = line.as_ref();
         let trimmed = line.trim_start();
         // Up to three leading spaces still count as a heading; four is
         // an indented code block.
@@ -582,10 +684,10 @@ pub(crate) fn extract_headings(lines: &[String]) -> Vec<(u8, String)> {
 /// paragraph, heading or list item, or a lone `^id` line anchoring the
 /// block before it. The same spelling [`markdown::Text::trailing_block_id`]
 /// recognises in a parsed document.
-pub(crate) fn extract_block_ids(lines: &[String]) -> Vec<String> {
+pub(crate) fn extract_block_ids<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
     let mut ids = Vec::new();
     for line in lines {
-        let line = line.trim_end();
+        let line = line.as_ref().trim_end();
         let Some((before, id)) = line.rsplit_once('^') else {
             continue;
         };
@@ -606,32 +708,35 @@ pub(crate) fn extract_block_ids(lines: &[String]) -> Vec<String> {
 pub(crate) fn extract_tags<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
     for line in lines {
-        let chars: Vec<char> = line.as_ref().chars().collect();
+        let line = line.as_ref();
+        let bytes = line.as_bytes();
         let mut i = 0;
-        while i < chars.len() {
-            if chars[i] != '#' {
+        while i < bytes.len() {
+            if bytes[i] != b'#' {
                 i += 1;
                 continue;
             }
-            let preceded_ok = i == 0 || matches!(chars[i - 1], ' ' | '\t' | '(' | '[' | '"' | '\'');
+            let preceded_ok =
+                i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'(' | b'[' | b'"' | b'\'');
             if !preceded_ok {
                 i += 1;
                 continue;
             }
             let start = i + 1;
             let mut end = start;
-            while end < chars.len()
-                && (chars[end].is_alphanumeric() || matches!(chars[end], '_' | '-' | '/'))
-            {
-                end += 1;
+            for (offset, c) in line[start..].char_indices() {
+                if c.is_alphanumeric() || matches!(c, '_' | '-' | '/') {
+                    end = start + offset + c.len_utf8();
+                } else {
+                    break;
+                }
             }
-            let raw: String = chars[start..end].iter().collect();
-            let tag = raw.trim_matches(['-', '/']).to_string();
+            let tag = line[start..end].trim_matches(['-', '/']);
             if !tag.is_empty()
                 && tag.chars().any(|c| c.is_alphabetic() || c == '_')
-                && !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag))
+                && !tags.iter().any(|t| t.eq_ignore_ascii_case(tag))
             {
-                tags.push(tag);
+                tags.push(tag.to_string());
             }
             i = end.max(i + 1);
         }
@@ -640,9 +745,10 @@ pub(crate) fn extract_tags<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
 }
 
 /// Wikilinks and markdown links from prose lines.
-pub(crate) fn extract_links(lines: &[String]) -> Vec<Link> {
+pub(crate) fn extract_links<S: AsRef<str>>(lines: &[S]) -> Vec<Link> {
     let mut links = Vec::new();
     for line in lines {
+        let line = line.as_ref();
         // Merge both kinds back into document order.
         let mut found: Vec<(usize, Link)> = Vec::new();
         extract_wikilinks(line, &mut found);
@@ -842,6 +948,25 @@ fn link_targets(
     if raw.contains("://") || raw.starts_with("mailto:") || raw.starts_with('#') {
         return false;
     }
+    // Fast path (the overwhelmingly common wikilink): no percent
+    // escapes or backslashes, so compare case-insensitively in
+    // place instead of allocating a normalised copy per link —
+    // backlinks() runs this over every link in the vault.
+    if raw.is_ascii() && !raw.contains(['%', '\\']) {
+        let trimmed =
+            strip_md_extension(raw.trim_start_matches(['/', '.']).trim_start_matches('/'));
+        if names.iter().any(|name| name.eq_ignore_ascii_case(trimmed)) {
+            return true;
+        }
+        let basename = trimmed.rsplit('/').next().unwrap_or_default();
+        if names.iter().any(|name| name.eq_ignore_ascii_case(basename)) {
+            return true;
+        }
+        if link.wikilink {
+            return false;
+        }
+        // Markdown relative-path resolution below still applies.
+    }
     let decoded = percent_decode(raw);
     let normalized = strip_md_extension(
         decoded
@@ -879,8 +1004,7 @@ fn link_targets(
 }
 
 fn strip_md_extension(value: &str) -> &str {
-    let lower = value.to_ascii_lowercase();
-    if lower.ends_with(".md") {
+    if value.len() >= 3 && value[value.len() - 3..].eq_ignore_ascii_case(".md") {
         &value[..value.len() - 3]
     } else {
         value
@@ -923,7 +1047,7 @@ fn hex_value(byte: u8) -> Option<u8> {
 mod tests {
     use super::*;
 
-    fn prose(body: &str) -> Vec<String> {
+    fn prose(body: &str) -> Vec<std::borrow::Cow<'_, str>> {
         prose_lines(body)
     }
 
@@ -1168,6 +1292,31 @@ mod tests {
         assert!(entry.truncated);
         assert_eq!(entry.body.len(), MAX_INDEXED_BODY_BYTES);
         assert_eq!(entry.search_rank("big"), Some(0));
+    }
+
+    #[test]
+    fn contains_lower_finds_case_insensitive_matches() {
+        assert!(contains_lower("Hello World", "world"));
+        assert!(contains_lower("Hello World", "hello"));
+        assert!(contains_lower("aaaa", "aa"));
+        assert!(!contains_lower("Hello", "worlds"));
+        assert!(!contains_lower("hi", "hello"));
+        assert!(contains_lower("anything", ""));
+        assert_eq!(find_lower("aXbXc", "x", 0), Some(1));
+        assert_eq!(find_lower("aXbXc", "x", 2), Some(3));
+        assert_eq!(find_lower("abc", "x", 0), None);
+    }
+
+    #[test]
+    fn truncation_notice_reports_caps() {
+        let vault = temp_vault("notice");
+        write(&vault.join("Alpha.md"), "body\n");
+        let mut index = VaultIndex::build(&vault);
+        assert_eq!(index.truncation_notice(), None);
+        index.skipped_over_cap = 30_000;
+        let notice = index.truncation_notice().expect("notice");
+        assert!(notice.contains("30000 more not searched"), "{notice}");
+        let _ = std::fs::remove_dir_all(&vault);
     }
 
     #[test]
