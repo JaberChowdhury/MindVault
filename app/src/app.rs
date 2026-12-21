@@ -729,6 +729,9 @@ pub struct NotesApp {
     /// Iconize assignments for this vault (see `iconize.rs`),
     /// persisted in `.mindvault/state.json`.
     pub(crate) file_icons: crate::iconize::IconMap,
+    /// Folded sections per note (vault-relative path -> roots),
+    /// persisted in `.mindvault/state.json`; see `folding.rs`.
+    note_folds: crate::folding::FoldMap,
     /// Bezel's icon picker entity + what it is editing, when the
     /// overlay is up.
     pub(crate) icon_picker: Entity<ui::icon_picker::IconPicker>,
@@ -1159,6 +1162,7 @@ impl NotesApp {
             tags_cache: std::cell::RefCell::new(None),
             status_counts: std::cell::RefCell::new(None),
             file_icons: crate::iconize::IconMap::new(),
+            note_folds: crate::folding::FoldMap::new(),
             icon_picker,
             icon_target: None,
             icon_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -1499,6 +1503,53 @@ impl NotesApp {
         if std::env::var_os("SHOT_SETTINGS").is_some() {
             this.settings.open = true;
         }
+        // SHOT_FOLDING=1 seeds an in-memory note with a folded heading
+        // section and a folded list, indent guides on, caret on the
+        // first heading so its chevron shows. In-memory only: the note
+        // has no path, so its folds persist nowhere.
+        if std::env::var_os("SHOT_FOLDING").is_some() {
+            let source = "# Project Atlas\n\nAn overview paragraph that stays visible.\n\n## Research\n\nHidden research notes under a folded heading.\n\n### Sources\n\nHidden sources too.\n\n## Plan\n\n- Kickoff\n  - Book the venue\n    - Compare three halls\n    - Check capacity\n  - Send invitations\n- Build\n  - Prototype\n    - Wireframe the editor\n    - Fold the long sections\n  - Review\n- Ship\n\n## Notes\n\nVisible closing notes.\n";
+            let note = this.notes.len();
+            this.notes.push(Note {
+                source: source.to_string(),
+                title: "Project Atlas".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter([note]);
+            this.ensure_open(note, cx);
+            this.pending_focus = Some(note);
+            if let Some(open) = this.open.get(&note) {
+                let editor = open.editor.clone();
+                editor.update(cx, |editor, cx| {
+                    // Fold "Research" (block 2) and "Build" (the list
+                    // item whose children carry the indent guides).
+                    let blocks = editor.doc().blocks.clone();
+                    let roots: Vec<usize> = blocks
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, block)| {
+                            block
+                                .text_at(markdown::Part::Body)
+                                .is_some_and(|text| {
+                                    text.text == "Research" || text.text == "Build"
+                                })
+                        })
+                        .map(|(ix, _)| ix)
+                        .collect();
+                    editor.set_folded_blocks(roots, cx);
+                    editor.select(
+                        markdown::Selection::at(markdown::Cursor::new(
+                            0,
+                            markdown::Part::Body,
+                            0,
+                        )),
+                        cx,
+                    );
+                });
+            }
+        }
         this
     }
 
@@ -1801,6 +1852,138 @@ impl NotesApp {
     pub(crate) fn toggle_readable_line_length(&mut self, cx: &mut Context<Self>) {
         self.readable_line_length = !self.readable_line_length;
         self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// The fold settings every editor paints with, from the Settings
+    /// toggles.
+    fn fold_settings(&self) -> editor::FoldSettings {
+        editor::FoldSettings {
+            options: markdown::FoldOptions {
+                heading: self.settings.fold_heading,
+                indent: self.settings.fold_indent,
+            },
+            indent_guides: self.settings.show_indent_guides,
+        }
+    }
+
+    /// Push the fold settings into every open editor (both panes).
+    fn apply_fold_settings(&mut self, cx: &mut Context<Self>) {
+        let settings = self.fold_settings();
+        let editors: Vec<Entity<Editor>> = self
+            .open
+            .values()
+            .map(|open| open.editor.clone())
+            .chain(
+                self.split_editor
+                    .iter()
+                    .map(|(_, open)| open.editor.clone()),
+            )
+            .collect();
+        for editor in editors {
+            editor.update(cx, |editor, cx| editor.set_fold_settings(settings, cx));
+        }
+    }
+
+    /// Settings → Editor "Fold heading", written through immediately
+    /// like every other toggle, and applied to open editors at once.
+    pub(crate) fn toggle_fold_heading(&mut self, cx: &mut Context<Self>) {
+        self.settings.fold_heading = !self.settings.fold_heading;
+        self.apply_fold_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Settings → Editor "Fold indent".
+    pub(crate) fn toggle_fold_indent(&mut self, cx: &mut Context<Self>) {
+        self.settings.fold_indent = !self.settings.fold_indent;
+        self.apply_fold_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Settings → Editor "Show indentation guides".
+    pub(crate) fn toggle_indent_guides(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_indent_guides = !self.settings.show_indent_guides;
+        self.apply_fold_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// A note's folds changed in its editor: capture them into the
+    /// per-note map and write through. Notes without a file have
+    /// nowhere to persist to; their folds live in the editor only.
+    fn note_folds_changed(
+        &mut self,
+        note: usize,
+        editor: &Entity<Editor>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.notes.get(note).and_then(|note| note.path.clone()) else {
+            return;
+        };
+        let folds = crate::folding::capture(editor.read(cx));
+        let key = match self.vault_path.as_deref() {
+            Some(vault) => crate::vault_config::relativize(vault, &path),
+            None => path.to_string_lossy().to_string(),
+        };
+        if folds.is_empty() {
+            self.note_folds.remove(&key);
+        } else {
+            self.note_folds.insert(key, folds);
+        }
+        self.persist_state(cx);
+    }
+
+    /// The persisted folds for a note, by vault-relative path (legacy
+    /// absolute keys still resolve).
+    fn persisted_folds(&self, note: usize) -> Vec<crate::folding::PersistedFold> {
+        let Some(path) = self.notes.get(note).and_then(|note| note.path.as_deref()) else {
+            return Vec::new();
+        };
+        let relative = match self.vault_path.as_deref() {
+            Some(vault) => crate::vault_config::relativize(vault, path),
+            None => path.to_string_lossy().to_string(),
+        };
+        self.note_folds
+            .get(&relative)
+            .or_else(|| self.note_folds.get(&path.to_string_lossy().to_string()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Follow a note/folder rename so its folds move with it.
+    fn folds_renamed(&mut self, from: &Path, to: &Path) {
+        let Some(vault) = self.vault_path.as_deref() else {
+            return;
+        };
+        let from = crate::vault_config::relativize(vault, from);
+        let to = crate::vault_config::relativize(vault, to);
+        crate::folding::rename_prefix(&mut self.note_folds, &from, &to);
+    }
+
+    /// Run a fold command on the active editor, Obsidian's five:
+    /// toggle / fold all / unfold all / fold more / fold less.
+    fn fold_command(&mut self, command: &str, cx: &mut Context<Self>) {
+        let Some(open) = self.active_open() else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let editor = open.editor.clone();
+        editor.update(cx, |editor, cx| match command {
+            "toggle-fold" => {
+                editor.toggle_fold(cx);
+            }
+            "fold-all" => editor.fold_all(cx),
+            "unfold-all" => editor.unfold_all(cx),
+            "fold-more" => {
+                editor.fold_more(cx);
+            }
+            "fold-less" => {
+                editor.fold_less(cx);
+            }
+            _ => {}
+        });
         cx.notify();
     }
 
@@ -2159,6 +2342,9 @@ impl NotesApp {
                 };
                 self.show_notice(state, cx);
             }
+            "toggle-fold" | "fold-all" | "unfold-all" | "fold-more" | "fold-less" => {
+                self.fold_command(id, cx)
+            }
             "find-in-note" => self.open_find(false, cx),
             "replace-in-note" => self.open_find(true, cx),
             "find-next" => self.find_step(1, cx),
@@ -2478,6 +2664,19 @@ impl NotesApp {
             }
         });
         self.register_editor_target(note, editor.entity_id(), cx);
+        let fold_settings = self.fold_settings();
+        let persisted = self.persisted_folds(note);
+        editor.update(cx, |editor, cx| {
+            editor.set_fold_settings(fold_settings, cx);
+            let roots = crate::folding::restore(&editor.doc().blocks, &persisted);
+            editor.set_folded_blocks(roots, cx);
+        });
+        cx.subscribe(&editor, move |this, editor, event: &editor::EditorEvent, cx| {
+            if matches!(event, editor::EditorEvent::FoldsChanged) {
+                this.note_folds_changed(note, &editor, cx);
+            }
+        })
+        .detach();
         self.split_editor = Some((
             note,
             OpenNote {
@@ -6127,6 +6326,21 @@ impl NotesApp {
             }
         });
         self.register_editor_target(note, editor.entity_id(), cx);
+        // Fold settings from Settings, and this note's folds from the
+        // last session, restored against the note as it stands.
+        let fold_settings = self.fold_settings();
+        let persisted = self.persisted_folds(note);
+        editor.update(cx, |editor, cx| {
+            editor.set_fold_settings(fold_settings, cx);
+            let roots = crate::folding::restore(&editor.doc().blocks, &persisted);
+            editor.set_folded_blocks(roots, cx);
+        });
+        cx.subscribe(&editor, move |this, editor, event: &editor::EditorEvent, cx| {
+            if matches!(event, editor::EditorEvent::FoldsChanged) {
+                this.note_folds_changed(note, &editor, cx);
+            }
+        })
+        .detach();
         cx.subscribe(
             &document,
             move |this, _document, event: &DocumentEvent, cx| {
@@ -8405,6 +8619,7 @@ impl NotesApp {
                 self.notes[note].path = Some(change.path.clone());
                 self.notes[note].folder = self.ensure_folder_for_path(&change.path);
                 self.refresh_editor_base(note, cx);
+                self.folds_renamed(from, &change.path);
                 self.missing.remove(&note);
                 self.index_rename_path(from, &change.path);
                 // A rename done outside the app gets the same link
@@ -8753,6 +8968,9 @@ impl NotesApp {
                 .map(|p| p.to_string_lossy().to_string())
                 .collect(),
             readable_line_length: self.readable_line_length,
+            fold_heading: self.settings.fold_heading,
+            fold_indent: self.settings.fold_indent,
+            show_indent_guides: self.settings.show_indent_guides,
             show_stats: self.settings.show_stats,
             search_show_context: self.settings.search_show_context,
             search_sort_title: self.settings.search_sort_title,
@@ -8807,6 +9025,7 @@ impl NotesApp {
                     terminal_height: self.terminal.height,
                     linter: self.linter.clone(),
                     plugins: self.plugin_settings.clone(),
+                    folds: self.note_folds.clone(),
                 },
             );
         }
@@ -9098,6 +9317,9 @@ impl NotesApp {
         self.restoring_state = true;
         // App-level preferences come from the global state file.
         self.readable_line_length = global.readable_line_length;
+        self.settings.fold_heading = global.fold_heading;
+        self.settings.fold_indent = global.fold_indent;
+        self.settings.show_indent_guides = global.show_indent_guides;
         self.settings.show_stats = global.show_stats;
         self.settings.search_show_context = global.search_show_context;
         self.settings.search_sort_title = global.search_sort_title;
@@ -9224,6 +9446,7 @@ impl NotesApp {
             self.workspaces.clear();
             self.active_workspace = None;
             self.file_icons.clear();
+            self.note_folds.clear();
             self.icon_target = None;
             self.terminal.open = false;
             // No vault state: plugin decisions never carry over from
@@ -9236,6 +9459,8 @@ impl NotesApp {
         };
         self.file_icons = state.file_icons.clone();
         crate::iconize::sanitize(&mut self.file_icons);
+        self.note_folds = state.folds.clone();
+        crate::folding::sanitize(&mut self.note_folds);
         self.icon_target = None;
         self.terminal.open = state.terminal_open;
         self.terminal.height = state.terminal_height.clamp(120.0, 720.0);
@@ -9942,6 +10167,7 @@ impl NotesApp {
         self.notes[note].folder = self.folder_for_path(&new_path);
         self.refresh_editor_base(note, cx);
         self.icon_renamed(&old_path, &new_path);
+        self.folds_renamed(&old_path, &new_path);
         self.index_rename_path(&old_path, &new_path);
         self.move_note_snapshots(&old_path, &new_path);
         self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);
@@ -10122,6 +10348,7 @@ impl NotesApp {
             .to_string();
         self.notes[note].folder = self.folder_for_path(&new_path);
         self.refresh_editor_base(note, cx);
+        self.folds_renamed(&old_path, &new_path);
         self.index_rename_path(&old_path, &new_path);
         self.move_note_snapshots(&old_path, &new_path);
         self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);

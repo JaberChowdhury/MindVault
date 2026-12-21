@@ -58,6 +58,15 @@ pub(crate) struct GlobalState {
     pub(crate) recent_vaults: Vec<String>,
     #[serde(default)]
     pub(crate) readable_line_length: bool,
+    /// Editor folding (Obsidian's "Fold heading"): on by default.
+    #[serde(default = "default_true")]
+    pub(crate) fold_heading: bool,
+    /// Editor folding (Obsidian's "Fold indent"): on by default.
+    #[serde(default = "default_true")]
+    pub(crate) fold_indent: bool,
+    /// Obsidian's "Show indentation guides": on by default.
+    #[serde(default = "default_true")]
+    pub(crate) show_indent_guides: bool,
     /// Developer performance overlay (FPS/CPU/GPU/MEM meter). Off by
     /// default; toggled from Settings or the command palette and
     /// written through immediately like every other preference.
@@ -111,6 +120,9 @@ impl Default for GlobalState {
             vault_path: None,
             recent_vaults: Vec::new(),
             readable_line_length: false,
+            fold_heading: true,
+            fold_indent: true,
+            show_indent_guides: true,
             show_stats: false,
             search_show_context: true,
             search_sort_title: false,
@@ -237,6 +249,10 @@ pub(crate) struct VaultState {
     /// written through immediately on every Settings → Plugins change.
     #[serde(default)]
     pub(crate) plugins: crate::plugins::PluginVaultSettings,
+    /// Folded sections per note, vault-relative path -> roots (see
+    /// `folding.rs`). Written through on every fold change.
+    #[serde(default)]
+    pub(crate) folds: crate::folding::FoldMap,
 }
 
 impl Default for VaultState {
@@ -270,6 +286,7 @@ impl Default for VaultState {
             terminal_height: default_terminal_height(),
             linter: crate::linter::LinterConfig::default(),
             plugins: crate::plugins::PluginVaultSettings::default(),
+            folds: crate::folding::FoldMap::new(),
         }
     }
 }
@@ -295,6 +312,10 @@ impl VaultState {
         for workspace in &mut self.workspaces {
             relativize_layout(&mut workspace.layout);
         }
+        self.folds = std::mem::take(&mut self.folds)
+            .into_iter()
+            .map(|(path, folds)| (relativize(&path), folds))
+            .collect();
     }
 }
 
@@ -559,11 +580,7 @@ fn load_global_from(path: &Path) -> GlobalState {
         state.pinned_commands.truncate(256);
         state.saved_themes.truncate(256);
         if state.hotkey_overrides.len() > 1024 {
-            state.hotkey_overrides = state
-                .hotkey_overrides
-                .into_iter()
-                .take(1024)
-                .collect();
+            state.hotkey_overrides = state.hotkey_overrides.into_iter().take(1024).collect();
         }
         return state;
     }
@@ -993,6 +1010,9 @@ mod tests {
             show_stats: true,
             search_show_context: false,
             search_sort_title: true,
+            fold_heading: false,
+            fold_indent: true,
+            show_indent_guides: false,
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
@@ -1015,6 +1035,9 @@ mod tests {
         assert_eq!(loaded.recent_vaults, vec!["/vaults/notes".to_string()]);
         assert!(!loaded.search_show_context);
         assert!(loaded.search_sort_title);
+        assert!(!loaded.fold_heading);
+        assert!(loaded.fold_indent);
+        assert!(!loaded.show_indent_guides);
 
         // The next change overwrites immediately; nothing stale stays.
         state.autosave_enabled = true;
@@ -1049,6 +1072,13 @@ mod tests {
             templates_folder: Some("tpl".to_string()),
             ..VaultState::default()
         };
+        state.folds.insert(
+            "a.md".to_string(),
+            vec![crate::folding::PersistedFold {
+                block: 2,
+                text: "Beta".to_string(),
+            }],
+        );
         state.periodic.daily.enabled = false;
         state.periodic.daily.folder = "Journal".to_string();
         state.periodic.daily.format = "YYYY/MM/DD".to_string();
@@ -1080,6 +1110,11 @@ mod tests {
         assert_eq!(loaded.periodic.daily.folder, "Journal");
         assert_eq!(loaded.periodic.daily.format, "YYYY/MM/DD");
         assert_eq!(loaded.periodic.daily.template, "daily-tpl");
+        assert_eq!(loaded.folds.get("a.md").map(|folds| folds.len()), Some(1));
+        assert_eq!(
+            loaded.folds["a.md"][0].text, "Beta",
+            "per-note folds round-trip"
+        );
 
         // A later toggle is likewise on disk at once.
         state.left_open = true;
@@ -1191,7 +1226,10 @@ mod tests {
             &global,
             &serde_json::json!({ "recent_vaults": recents }).to_string(),
         );
-        assert_eq!(load_global_from(&global).recent_vaults.len(), MAX_RECENT_VAULTS);
+        assert_eq!(
+            load_global_from(&global).recent_vaults.len(),
+            MAX_RECENT_VAULTS
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 

@@ -140,6 +140,11 @@ actions!(
         CmdSetIcon,
         CmdLintCurrentFile,
         CmdLintVault,
+        CmdToggleFold,
+        CmdFoldAll,
+        CmdUnfoldAll,
+        CmdFoldMore,
+        CmdFoldLess,
     ]
 );
 
@@ -867,6 +872,60 @@ pub(crate) const COMMANDS: &[Command] = &[
         Some("shift-f3"),
         glyph::ChevronUp,
         CmdFindPrevious
+    ),
+    // Folding, with Obsidian's command names. Obsidian ships all five
+    // unbound — folding is a mouse action there until the user assigns
+    // hotkeys — so the defaults are None and Settings -> Hotkeys is
+    // where they get chords.
+    command!(
+        "toggle-fold",
+        "Toggle fold on the current line",
+        "Editor",
+        "Fold or unfold the heading or list item at the caret",
+        "collapse expand section heading list",
+        None,
+        glyph::ChevronsDownUp,
+        CmdToggleFold
+    ),
+    command!(
+        "fold-all",
+        "Fold all headings and lists",
+        "Editor",
+        "Collapse every heading and list in the note",
+        "collapse all outline",
+        None,
+        glyph::ChevronRight,
+        CmdFoldAll
+    ),
+    command!(
+        "unfold-all",
+        "Unfold all headings and lists",
+        "Editor",
+        "Expand every folded heading and list in the note",
+        "expand all outline",
+        None,
+        glyph::ChevronDown,
+        CmdUnfoldAll
+    ),
+    command!(
+        "fold-more",
+        "Fold more",
+        "Editor",
+        "Fold the deepest unfolded section at the caret",
+        "collapse section progressive",
+        None,
+        glyph::ChevronUp,
+        CmdFoldMore
+    ),
+    command!(
+        "fold-less",
+        "Fold less",
+        "Editor",
+        "Unfold one level at the caret",
+        "expand section progressive",
+        None,
+        glyph::ChevronDown,
+        CmdFoldLess
     ),
     command!(
         "quick-capture",
@@ -1703,6 +1762,11 @@ where
     let root = on!(root, CmdReplaceInNote, "replace-in-note");
     let root = on!(root, CmdFindNext, "find-next");
     let root = on!(root, CmdFindPrevious, "find-previous");
+    let root = on!(root, CmdToggleFold, "toggle-fold");
+    let root = on!(root, CmdFoldAll, "fold-all");
+    let root = on!(root, CmdUnfoldAll, "unfold-all");
+    let root = on!(root, CmdFoldMore, "fold-more");
+    let root = on!(root, CmdFoldLess, "fold-less");
     let root = on!(root, CmdQuickCapture, "quick-capture");
     let root = on!(root, CmdNewUniqueNote, "new-unique-note");
     let root = on!(root, CmdInsertTemplate, "insert-template");
