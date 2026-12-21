@@ -49,6 +49,9 @@ actions!(bezel_notes, [
     CloseSettings,
     CommitProperty,
     CancelProperty,
+    QuickCapture,
+    NewUniqueNote,
+    SubmitCapture,
 ]);
 
 /// The text field's key context, so `enter` can mean "open the first match"
@@ -359,6 +362,8 @@ pub struct NotesApp {
     /// The graph header's filter field. Lives here because entities
     /// are created in `new`; the text mirrors `GraphState::query`.
     graph_filter: Entity<TextField>,
+    /// Quick capture dialog + per-vault choices (see `quick_capture.rs`).
+    capture: crate::quick_capture::CaptureState,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -405,6 +410,16 @@ impl NotesApp {
             }
         })
         .detach();
+        let capture = crate::quick_capture::CaptureState::new(cx);
+        // Unique-note settings fields write through on every change.
+        for field in [&capture.unique_format, &capture.unique_folder] {
+            cx.subscribe(field, |this, _, event, cx| {
+                if let FieldEvent::Changed(_) = event {
+                    this.unique_fields_changed(cx);
+                }
+            })
+            .detach();
+        }
         // Quit cannot be cancelled in GPUI, so this is a flush, not a guard:
         // every path-backed dirty note is written synchronously before the
         // app exits. Notes with no file yet (or whose write fails) cannot be
@@ -538,6 +553,7 @@ impl NotesApp {
             focus_prop_next: false,
             graph: None,
             graph_filter,
+            capture,
         };
         let handle = cx.entity().downgrade();
         let wikilink_handle = handle.clone();
@@ -583,6 +599,13 @@ impl NotesApp {
             // No vault: still restore any untitled buffers a previous
             // session left in the crash-recovery file.
             this.apply_recovery(cx);
+        }
+        // Headless screenshot hook, like SHOT_APPEARANCE: with
+        // MINDVAULT_OPEN_QUICK_CAPTURE=1 the capture dialog opens at
+        // startup, so `cargo run -p markdown-editor --example shot`
+        // can photograph it without a compositor.
+        if std::env::var_os("MINDVAULT_OPEN_QUICK_CAPTURE").is_some() {
+            this.open_quick_capture(cx);
         }
         this
     }
@@ -631,6 +654,26 @@ impl NotesApp {
             #[cfg(not(target_os = "macos"))]
             KeyBinding::new("ctrl-,", OpenSettings, None),
             KeyBinding::new("escape", CloseSettings, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-shift-q", QuickCapture, None),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-shift-q", QuickCapture, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-shift-u", NewUniqueNote, None),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-shift-u", NewUniqueNote, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new(
+                "cmd-enter",
+                SubmitCapture,
+                Some(crate::quick_capture::CAPTURE_CONTEXT),
+            ),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new(
+                "ctrl-enter",
+                SubmitCapture,
+                Some(crate::quick_capture::CAPTURE_CONTEXT),
+            ),
         ]);
     }
 
@@ -1616,8 +1659,12 @@ impl NotesApp {
     }
 
     fn on_close_settings(&mut self, _: &CloseSettings, _: &mut Window, cx: &mut Context<Self>) {
-        // Escape dismisses the topmost dialog: a pending delete first,
-        // then the file-recovery dialog.
+        // Escape dismisses the topmost dialog: quick capture first,
+        // then a pending delete, then the file-recovery dialog.
+        if self.capture.open {
+            self.close_quick_capture(cx);
+            return;
+        }
         if self.pending_delete.is_some() {
             self.cancel_delete(cx);
             return;
@@ -3308,6 +3355,7 @@ impl NotesApp {
             .collect();
         crate::vault_config::record_recent(&mut recents, &path);
         self.recent_vaults = recents.iter().map(PathBuf::from).collect();
+        self.load_quick_capture_config(&path, cx);
         self.start_watcher(path.clone(), cx);
         self.start_index_build(path, cx);
         self.refresh_git_status();
@@ -6022,6 +6070,711 @@ impl NotesApp {
         self.show(id, cx);
     }
 
+    // ---- quick capture / unique notes -----------------------------------
+    //
+    // The pure parts (config, format expansion, insertion, naming) live
+    // in `quick_capture.rs`; what lives here is everything that must
+    // respect note buffers. Capture into a target follows the same
+    // rule as link rewriting: a dirty target is captured into its
+    // buffer only (the next save/autosave carries it, unsaved edits
+    // are never silently saved or clobbered), a clean open target is
+    // written through atomically after the external-change check, and
+    // a closed target is read fresh from disk, inserted into, and
+    // written back atomically with the watcher told it was us.
+
+    pub(crate) fn capture_state(&self) -> &crate::quick_capture::CaptureState {
+        &self.capture
+    }
+
+    /// Every path-backed note as (path, title, vault-relative path),
+    /// title-sorted — the note picker's items.
+    fn capture_note_list(&self) -> Vec<(PathBuf, String, String)> {
+        let mut notes: Vec<(PathBuf, String, String)> = self
+            .notes
+            .iter()
+            .filter_map(|note| {
+                let path = note.path.clone()?;
+                let relative = match self.vault_path.as_deref() {
+                    Some(vault) => crate::vault_config::relativize(vault, &path),
+                    None => path.to_string_lossy().to_string(),
+                };
+                Some((path, note.title.clone(), relative))
+            })
+            .collect();
+        notes.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        notes
+    }
+
+    /// Load this vault's capture config (vault open/switch). Choices
+    /// are per-vault, so switching vaults swaps the whole config.
+    fn load_quick_capture_config(&mut self, vault: &Path, cx: &mut Context<Self>) {
+        self.capture.config = crate::quick_capture::load_config(vault);
+        self.capture.selected = 0;
+        self.capture.picked_note = None;
+        self.capture.error = None;
+        self.capture.open = false;
+        self.capture.settings_message = None;
+        self.capture.sync_unique_fields(cx);
+    }
+
+    /// Write the capture config through immediately — every settings
+    /// change calls this, never a deferred persist.
+    fn persist_capture_config(&self) -> Result<(), String> {
+        let Some(vault) = self.vault_path.as_deref() else {
+            return Err("Open a vault before configuring quick capture".to_string());
+        };
+        crate::quick_capture::save_config(vault, &self.capture.config)
+            .map_err(|error| format!("Could not save quick-capture config: {error}"))
+    }
+
+    pub(crate) fn open_quick_capture(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.show_notice("Open a vault before capturing", cx);
+            return;
+        }
+        // Default the picker to the active note: capturing into the
+        // note you are looking at is the common case.
+        if self.capture.picked_note.is_none()
+            && let Some(path) = self.active_note().and_then(|note| self.note_path(note))
+        {
+            self.capture.picked_note = Some(path);
+        }
+        self.rebuild_note_picker(cx);
+        self.capture.open = true;
+        self.capture.error = None;
+        self.capture.focus_next = true;
+        cx.notify();
+    }
+
+    /// Rebuild the Bezel combobox with the vault's current notes. Its
+    /// items are fixed at construction, so each dialog open builds a
+    /// fresh one (preselecting the picked note) and subscribes anew;
+    /// the old entity and its subscription are dropped with it.
+    fn rebuild_note_picker(&mut self, cx: &mut Context<Self>) {
+        let notes = self.capture_note_list();
+        let items: Vec<SharedString> = notes
+            .iter()
+            .map(|(_, title, relative)| {
+                if relative == &format!("{title}.md") {
+                    SharedString::from(title.clone())
+                } else {
+                    SharedString::from(format!("{title} \u{2014} {relative}"))
+                }
+            })
+            .collect();
+        let selected = self.capture.picked_note.as_ref().and_then(|picked| {
+            notes.iter().position(|(path, _, _)| path == picked)
+        });
+        self.capture.picker_paths = notes.into_iter().map(|(path, _, _)| path).collect();
+        let picker = cx.new(|cx| {
+            let combobox = ui::combobox::Combobox::new(items, "Pick a note\u{2026}", cx);
+            match selected {
+                Some(index) => combobox.with_selection(index),
+                None => combobox,
+            }
+        });
+        cx.subscribe(&picker, |this, _, event: &ui::combobox::ComboboxEvent, cx| {
+            let ui::combobox::ComboboxEvent::Selected(index) = event;
+            this.capture.picked_note = this.capture.picker_paths.get(*index).cloned();
+            this.capture.error = None;
+            cx.notify();
+        })
+        .detach();
+        self.capture.note_picker = picker;
+    }
+
+    pub(crate) fn close_quick_capture(&mut self, cx: &mut Context<Self>) {
+        if self.capture.open {
+            self.capture.open = false;
+            self.capture.error = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn select_capture_choice(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.capture.config.choices.len() {
+            self.capture.selected = index;
+            self.capture.error = None;
+            cx.notify();
+        }
+    }
+
+    fn on_quick_capture(&mut self, _: &QuickCapture, _: &mut Window, cx: &mut Context<Self>) {
+        if self.capture.open {
+            self.close_quick_capture(cx);
+        } else {
+            self.open_quick_capture(cx);
+        }
+    }
+
+    fn on_new_unique_note(&mut self, _: &NewUniqueNote, _: &mut Window, cx: &mut Context<Self>) {
+        match self.create_unique_note(None, cx) {
+            Ok(note) => {
+                let title = self.note_title(note);
+                self.show(note, cx);
+                self.show_notice(format!("Created unique note {title}"), cx);
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    fn on_submit_capture(&mut self, _: &SubmitCapture, _: &mut Window, cx: &mut Context<Self>) {
+        if self.capture.open {
+            self.submit_quick_capture(cx);
+        }
+    }
+
+    /// Run the dialog's selected choice over its text. Failure keeps
+    /// the dialog open with the text intact and the reason shown.
+    pub(crate) fn submit_quick_capture(&mut self, cx: &mut Context<Self>) {
+        use crate::quick_capture::{CaptureTarget, expand_format, resolve_note_path};
+        let Some(choice) = self.capture.selected_choice().cloned() else {
+            self.capture.error = Some("No capture choices configured".to_string());
+            cx.notify();
+            return;
+        };
+        let raw = self.capture.text.read(cx).content().to_string();
+        let text = raw.trim();
+        if text.is_empty() {
+            self.capture.error = Some("Type something to capture first".to_string());
+            cx.notify();
+            return;
+        }
+        let Some(vault) = self.vault_path.clone() else {
+            self.capture.error = Some("Open a vault before capturing".to_string());
+            cx.notify();
+            return;
+        };
+        let now = chrono::Local::now().naive_local();
+        let entry = expand_format(&choice.format, text, now);
+        let result = match choice.target {
+            CaptureTarget::DailyNote => {
+                let title = daily_note_title(now.date());
+                // An existing daily note wins wherever it lives (the
+                // same lookup open_daily_note does); otherwise the
+                // Daily/-or-root rule decides where it is created.
+                let path = self
+                    .find_note(&title)
+                    .and_then(|note| self.note_path(note))
+                    .unwrap_or_else(|| {
+                        daily_note_path(&vault, vault.join("Daily").is_dir(), &title)
+                    });
+                self.capture_into_path(&path, &title, &choice, &entry, cx)
+            }
+            CaptureTarget::InboxNote => {
+                let relative = choice.target_path.as_deref().unwrap_or("Inbox.md");
+                match resolve_note_path(&vault, relative) {
+                    Some(path) => {
+                        let title = path
+                            .file_stem()
+                            .and_then(|stem| stem.to_str())
+                            .unwrap_or("Inbox")
+                            .to_string();
+                        self.capture_into_path(&path, &title, &choice, &entry, cx)
+                    }
+                    None => Err(format!(
+                        "Inbox path \u{201c}{relative}\u{201d} is not a note inside the vault"
+                    )),
+                }
+            }
+            CaptureTarget::ExistingNote => {
+                let path = match choice.target_path.as_deref() {
+                    Some(relative) => resolve_note_path(&vault, relative),
+                    None => self.capture.picked_note.clone(),
+                };
+                match path {
+                    Some(path) => {
+                        let title = self
+                            .note_index_for_path(&path)
+                            .map(|note| self.note_title(note))
+                            .unwrap_or_else(|| {
+                                path.file_stem()
+                                    .and_then(|stem| stem.to_str())
+                                    .unwrap_or("Note")
+                                    .to_string()
+                            });
+                        self.capture_into_path(&path, &title, &choice, &entry, cx)
+                    }
+                    None => Err("Pick a note to capture into".to_string()),
+                }
+            }
+            CaptureTarget::NewNote => self
+                .create_note_from_capture(&choice, text, &entry, now, cx)
+                .map(|note| {
+                    let title = self.note_title(note);
+                    self.show(note, cx);
+                    format!("Captured to new note {title}")
+                }),
+        };
+        match result {
+            Ok(message) => {
+                self.capture.open = false;
+                self.capture.error = None;
+                self.capture
+                    .text
+                    .update(cx, |field, cx| field.set_content("", cx));
+                self.show_notice(message, cx);
+            }
+            Err(error) => {
+                self.capture.error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Insert `entry` into the note at `path`, creating it (and its
+    /// folders, and the configured heading) when missing. See the
+    /// section comment for the open/dirty/closed rules.
+    fn capture_into_path(
+        &mut self,
+        path: &Path,
+        title: &str,
+        choice: &crate::quick_capture::CaptureChoice,
+        entry: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        use crate::quick_capture::insert_capture;
+        let heading = choice.heading.as_deref();
+        if let Some(note) = self.note_index_for_path(path) {
+            let title = self.note_title(note);
+            self.commit(note, cx);
+            if self.dirty.contains(&note) {
+                // Buffer only: the capture rides the next save with
+                // the user's unsaved edits; nothing is written or
+                // clobbered now. Reloading the document resets that
+                // tab's undo history, as link rewriting does.
+                let new_body =
+                    insert_capture(&self.notes[note].source, entry, heading, choice.position);
+                self.notes[note].source = new_body.clone();
+                if self.open.contains_key(&note) {
+                    self.reload_open_document(note, &new_body, cx);
+                }
+                self.on_note_edited(note, cx);
+                return Ok(format!("Captured to {title}"));
+            }
+            if self.open.contains_key(&note) {
+                // Clean and open: write through, but never over an
+                // external edit made since the note was loaded.
+                let baseline = self.disk_hashes.get(path).copied();
+                let current = crate::watcher::disk_hash(path);
+                if crate::watcher::save_decision(baseline, current, false)
+                    == crate::watcher::SaveDecision::RefuseChangedOnDisk
+                {
+                    self.conflicts.insert(note);
+                    return Err(format!(
+                        "\u{201c}{title}\u{201d} changed on disk \u{2014} reload it before capturing"
+                    ));
+                }
+                let new_body =
+                    insert_capture(&self.notes[note].source, entry, heading, choice.position);
+                let full = frontmatter::join(self.notes[note].frontmatter.as_deref(), &new_body);
+                let previous = std::fs::read_to_string(path).ok();
+                self.write_capture_file(path, &full, previous.as_deref())?;
+                self.notes[note].source = new_body.clone();
+                self.reload_open_document(note, &new_body, cx);
+                self.conflicts.remove(&note);
+                self.missing.remove(&note);
+                self.index_note_content(note);
+                self.refresh_git_status();
+                return Ok(format!("Captured to {title}"));
+            }
+        }
+        // Closed (known or unknown to the explorer): read the file as
+        // it is now so an external edit is appended to, never lost.
+        let (frontmatter_block, body, previous) = match std::fs::read_to_string(path) {
+            Ok(raw) => {
+                let (block, body) = frontmatter::split(&raw);
+                (block, body, Some(raw))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                (None, format!("# {title}\n\n"), None)
+            }
+            Err(error) => {
+                return Err(format!("Could not read {}: {error}", path.display()));
+            }
+        };
+        let new_body = insert_capture(&body, entry, heading, choice.position);
+        let full = frontmatter::join(frontmatter_block.as_deref(), &new_body);
+        if let Some(parent) = path.parent()
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            return Err(format!("Could not create {}: {error}", parent.display()));
+        }
+        self.write_capture_file(path, &full, previous.as_deref())?;
+        match self.note_index_for_path(path) {
+            Some(note) => {
+                self.notes[note].frontmatter = frontmatter_block;
+                self.notes[note].source = new_body;
+                self.missing.remove(&note);
+                self.index_note_content(note);
+            }
+            None => {
+                self.register_note_at_path(path, title, new_body, frontmatter_block);
+                self.index_path_from_disk(path);
+            }
+        }
+        self.refresh_git_status();
+        Ok(format!("Captured to {title}"))
+    }
+
+    /// Atomically write a capture, recording the write so the watcher
+    /// does not report it back as an external change, snapshotting
+    /// the version it replaces, and updating the disk baseline.
+    fn write_capture_file(
+        &mut self,
+        path: &Path,
+        full_source: &str,
+        previous: Option<&str>,
+    ) -> Result<(), String> {
+        let hash = crate::watcher::content_hash(full_source.as_bytes());
+        self.own_writes.record_write(path, hash);
+        crate::save::atomic_write(path, full_source)
+            .map_err(|error| format!("Could not write {}: {error}", path.display()))?;
+        if let Some(previous) = previous.filter(|old| *old != full_source) {
+            self.snapshot_previous_version(path, previous);
+        }
+        self.disk_hashes.insert(path.to_path_buf(), hash);
+        Ok(())
+    }
+
+    /// Add a note the explorer has not seen yet (just created by a
+    /// capture), returning its index.
+    fn register_note_at_path(
+        &mut self,
+        path: &Path,
+        title: &str,
+        body: String,
+        frontmatter_block: Option<String>,
+    ) -> usize {
+        if let Some(note) = self.note_index_for_path(path) {
+            return note;
+        }
+        let folder = self.ensure_folder_for_path(path);
+        let id = self.notes.len();
+        self.notes.push(Note {
+            title: title.to_string(),
+            source: body,
+            frontmatter: frontmatter_block,
+            folder,
+            path: Some(path.to_path_buf()),
+        });
+        id
+    }
+
+    /// Create a note file that must not overwrite anything, trying
+    /// collision candidates until `create_new` succeeds. `candidate`
+    /// maps an attempt number to (stem, full contents).
+    fn create_note_file(
+        &mut self,
+        dir: &Path,
+        mut candidate: impl FnMut(usize) -> (String, String),
+    ) -> Result<(usize, String), String> {
+        if let Err(error) = std::fs::create_dir_all(dir) {
+            return Err(format!("Could not create {}: {error}", dir.display()));
+        }
+        for attempt in 0..1000 {
+            let (stem, contents) = candidate(attempt);
+            let path = dir.join(format!("{stem}.md"));
+            if self.note_index_for_path(&path).is_some() || path.exists() {
+                continue;
+            }
+            let hash = crate::watcher::content_hash(contents.as_bytes());
+            self.own_writes.record_write(&path, hash);
+            match crate::quick_capture::create_new_file(&path, &contents) {
+                Ok(()) => {
+                    self.disk_hashes.insert(path.clone(), hash);
+                    let note = self.register_note_at_path(&path, &stem, contents, None);
+                    self.index_path_from_disk(&path);
+                    self.refresh_git_status();
+                    return Ok((note, stem));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(format!("Could not create {}: {error}", path.display()));
+                }
+            }
+        }
+        Err("Could not find a free note name".to_string())
+    }
+
+    /// The dialog's Unique note button: create a timestamp-ID note,
+    /// carrying the capture text when there is any, and open it.
+    pub(crate) fn capture_unique_note(&mut self, cx: &mut Context<Self>) {
+        let raw = self.capture.text.read(cx).content().to_string();
+        let text = raw.trim();
+        let text = (!text.is_empty()).then(|| text.to_string());
+        match self.create_unique_note(text, cx) {
+            Ok(note) => {
+                let title = self.note_title(note);
+                self.capture.open = false;
+                self.capture.error = None;
+                self.capture
+                    .text
+                    .update(cx, |field, cx| field.set_content("", cx));
+                self.show(note, cx);
+                self.show_notice(format!("Created unique note {title}"), cx);
+            }
+            Err(error) => {
+                self.capture.error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    fn create_unique_note(
+        &mut self,
+        text: Option<String>,
+        _cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        use crate::quick_capture::{resolve_in_vault, unique_candidate, unique_stem};
+        let Some(vault) = self.vault_path.clone() else {
+            return Err("Open a vault before creating a unique note".to_string());
+        };
+        let dir = resolve_in_vault(&vault, &self.capture.config.unique.folder).ok_or_else(|| {
+            format!(
+                "Unique-note folder \u{201c}{}\u{201d} is outside the vault",
+                self.capture.config.unique.folder
+            )
+        })?;
+        let base = unique_stem(
+            &self.capture.config.unique.format,
+            chrono::Local::now().naive_local(),
+        );
+        let (note, _) = self.create_note_file(&dir, |attempt| {
+            let stem = unique_candidate(&base, attempt);
+            let contents = match &text {
+                Some(text) => format!("# {stem}\n\n{text}\n"),
+                None => format!("# {stem}\n\n"),
+            };
+            (stem, contents)
+        })?;
+        Ok(note)
+    }
+
+    /// A new note from capture text: first line is the title, the
+    /// rest (or the formatted entry, for a non-default format) the
+    /// body. Collision-safe like the unique creator.
+    fn create_note_from_capture(
+        &mut self,
+        choice: &crate::quick_capture::CaptureChoice,
+        text: &str,
+        entry: &str,
+        now: chrono::NaiveDateTime,
+        _cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        use crate::quick_capture::{resolve_in_vault, title_candidate, title_from_capture};
+        let Some(vault) = self.vault_path.clone() else {
+            return Err("Open a vault before capturing".to_string());
+        };
+        let folder = choice.target_path.as_deref().unwrap_or("");
+        let dir = resolve_in_vault(&vault, folder).ok_or_else(|| {
+            format!("New-note folder \u{201c}{folder}\u{201d} is outside the vault")
+        })?;
+        let base = title_from_capture(text)
+            .unwrap_or_else(|| format!("Capture {}", now.format("%Y-%m-%d")));
+        // With the plain `{{VALUE}}` format the title line is not
+        // repeated in the body; any other format's entry is the body
+        // under the title heading.
+        let rest: String = if choice.format.trim() == "{{VALUE}}" {
+            let mut lines = text.lines();
+            for line in lines.by_ref() {
+                if !line.trim().is_empty() {
+                    break;
+                }
+            }
+            lines.collect::<Vec<_>>().join("\n").trim().to_string()
+        } else {
+            entry.trim().to_string()
+        };
+        let (note, _) = self.create_note_file(&dir, |attempt| {
+            let stem = title_candidate(&base, attempt);
+            let contents = if rest.is_empty() {
+                format!("# {stem}\n\n")
+            } else {
+                format!("# {stem}\n\n{rest}\n")
+            };
+            (stem, contents)
+        })?;
+        Ok(note)
+    }
+
+    // ---- quick-capture settings -----------------------------------------
+    // Every change writes the config through immediately.
+
+    pub(crate) fn cycle_capture_add_kind(&mut self, cx: &mut Context<Self>) {
+        self.capture.add_kind = self.capture.add_kind.next();
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_capture_add_position(&mut self, cx: &mut Context<Self>) {
+        self.capture.add_position = self.capture.add_position.toggled();
+        cx.notify();
+    }
+
+    pub(crate) fn add_capture_choice(&mut self, cx: &mut Context<Self>) {
+        use crate::quick_capture::{CaptureChoice, CaptureTarget};
+        if self.vault_path.is_none() {
+            self.capture.settings_message =
+                Some("Open a vault before configuring quick capture.".to_string());
+            cx.notify();
+            return;
+        }
+        let name = self.capture.add_name.read(cx).content().trim().to_string();
+        if name.is_empty() {
+            self.capture.settings_message = Some("Give the choice a name first.".to_string());
+            cx.notify();
+            return;
+        }
+        let field = |entity: &Entity<TextField>| {
+            let value = entity.read(cx).content().trim().to_string();
+            (!value.is_empty()).then_some(value)
+        };
+        let target_path = field(&self.capture.add_target);
+        let heading = field(&self.capture.add_heading);
+        let format = field(&self.capture.add_format).unwrap_or_else(|| "{{VALUE}}".to_string());
+        let kind = self.capture.add_kind;
+        // Validate the target now, not at capture time.
+        if let (Some(vault), Some(target)) = (self.vault_path.as_deref(), target_path.as_deref()) {
+            let valid = match kind {
+                CaptureTarget::InboxNote | CaptureTarget::ExistingNote => {
+                    crate::quick_capture::resolve_note_path(vault, target).is_some()
+                }
+                CaptureTarget::NewNote => {
+                    crate::quick_capture::resolve_in_vault(vault, target).is_some()
+                }
+                CaptureTarget::DailyNote => true,
+            };
+            if !valid {
+                self.capture.settings_message = Some(format!(
+                    "Target \u{201c}{target}\u{201d} is not inside the vault."
+                ));
+                cx.notify();
+                return;
+            }
+        }
+        self.capture.config.choices.push(CaptureChoice {
+            name: name.clone(),
+            target: kind,
+            target_path,
+            heading,
+            format,
+            position: self.capture.add_position,
+        });
+        self.capture.settings_message = Some(match self.persist_capture_config() {
+            Ok(()) => format!("Added \u{201c}{name}\u{201d}."),
+            Err(error) => error,
+        });
+        for entity in [
+            &self.capture.add_name,
+            &self.capture.add_target,
+            &self.capture.add_heading,
+            &self.capture.add_format,
+        ] {
+            entity.update(cx, |field, cx| field.set_content("", cx));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn delete_capture_choice(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.capture.settings_message =
+                Some("Open a vault before configuring quick capture.".to_string());
+            cx.notify();
+            return;
+        }
+        if self.capture.config.choices.len() <= 1 {
+            self.capture.settings_message =
+                Some("Keep at least one capture choice.".to_string());
+            cx.notify();
+            return;
+        }
+        if index >= self.capture.config.choices.len() {
+            return;
+        }
+        let removed = self.capture.config.choices.remove(index);
+        if self.capture.selected >= self.capture.config.choices.len() {
+            self.capture.selected = self.capture.config.choices.len() - 1;
+        }
+        self.capture.settings_message = Some(match self.persist_capture_config() {
+            Ok(()) => format!("Deleted \u{201c}{}\u{201d}.", removed.name),
+            Err(error) => error,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn reset_capture_choices(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.capture.settings_message =
+                Some("Open a vault before configuring quick capture.".to_string());
+            cx.notify();
+            return;
+        }
+        self.capture.config.choices = crate::quick_capture::default_choices();
+        self.capture.selected = 0;
+        self.capture.settings_message = Some(match self.persist_capture_config() {
+            Ok(()) => "Capture choices reset to defaults.".to_string(),
+            Err(error) => error,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn save_unique_settings(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.capture.settings_message =
+                Some("Open a vault before configuring quick capture.".to_string());
+            cx.notify();
+            return;
+        }
+        let format = self.capture.unique_format.read(cx).content().trim().to_string();
+        let folder = self.capture.unique_folder.read(cx).content().trim().to_string();
+        if format.is_empty() {
+            self.capture.settings_message =
+                Some("The unique-note format cannot be empty.".to_string());
+            cx.notify();
+            return;
+        }
+        if let Some(vault) = self.vault_path.as_deref()
+            && crate::quick_capture::resolve_in_vault(vault, &folder).is_none()
+        {
+            self.capture.settings_message =
+                Some(format!("Folder \u{201c}{folder}\u{201d} is outside the vault."));
+            cx.notify();
+            return;
+        }
+        self.capture.config.unique.format = format;
+        self.capture.config.unique.folder = folder;
+        self.capture.settings_message = Some(match self.persist_capture_config() {
+            Ok(()) => "Unique-note settings saved.".to_string(),
+            Err(error) => error,
+        });
+        cx.notify();
+    }
+
+    /// Unique-note fields write through on every keystroke, like the
+    /// attachments-folder field; the Save button only validates and
+    /// confirms. The sync flag keeps a vault-switch field sync from
+    /// being read back as an edit.
+    fn unique_fields_changed(&mut self, cx: &mut Context<Self>) {
+        if self.capture.syncing_unique {
+            return;
+        }
+        let format = self.capture.unique_format.read(cx).content().to_string();
+        let folder = self.capture.unique_folder.read(cx).content().to_string();
+        if format == self.capture.config.unique.format
+            && folder == self.capture.config.unique.folder
+        {
+            return;
+        }
+        self.capture.config.unique.format = format;
+        self.capture.config.unique.folder = folder;
+        if self.vault_path.is_some()
+            && let Err(error) = self.persist_capture_config()
+        {
+            self.capture.settings_message = Some(error);
+            cx.notify();
+        }
+    }
+
     fn toggle_source(&mut self, cx: &mut Context<Self>) {
         let Some(note) = self.tabs.active().copied() else {
             return;
@@ -6608,6 +7361,19 @@ impl NotesApp {
             .child(item("ribbon-daily", glyph::CalendarDays, false, "Daily note").on_click(
                 cx.listener(|this, _, _, cx| this.open_daily_note(cx)),
             ))
+            .child(
+                item(
+                    "ribbon-quick-capture",
+                    glyph::Zap,
+                    self.capture.open,
+                    if cfg!(target_os = "macos") {
+                        "Quick capture (Cmd+Shift+Q)"
+                    } else {
+                        "Quick capture (Ctrl+Shift+Q)"
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_quick_capture(cx))),
+            )
             .child(
                 item("ribbon-command", glyph::Command, false, "Command palette (not yet implemented)")
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -8454,6 +9220,10 @@ impl Render for NotesApp {
                 edit.field.update(cx, |field, cx| field.select(0..end, cx));
             }
         }
+        if std::mem::take(&mut self.capture.focus_next) {
+            let handle = self.capture.text.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         if std::mem::take(&mut self.focus_search_next) {
             let handle = self.search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -8484,6 +9254,9 @@ impl Render for NotesApp {
             .on_action(cx.listener(Self::on_close_settings))
             .on_action(cx.listener(Self::commit_property_action))
             .on_action(cx.listener(Self::cancel_property_action))
+            .on_action(cx.listener(Self::on_quick_capture))
+            .on_action(cx.listener(Self::on_new_unique_note))
+            .on_action(cx.listener(Self::on_submit_capture))
             .child(self.title_bar(&theme, window, cx))
             .child(
                 stack::row()
@@ -8513,6 +9286,9 @@ impl Render for NotesApp {
         }
         if self.snapshot_browser.is_some() {
             frame = frame.child(self.render_snapshot_browser(&theme, cx));
+        }
+        if self.capture.open {
+            frame = frame.child(crate::quick_capture::render(self, &theme, cx));
         }
         frame
     }
@@ -8697,13 +9473,13 @@ fn snapshot_date_label(taken_at_ms: u64) -> String {
 }
 
 /// The daily note's title (and file stem) for a date: `YYYY-MM-DD`.
-fn daily_note_title(date: chrono::NaiveDate) -> String {
+pub(crate) fn daily_note_title(date: chrono::NaiveDate) -> String {
     date.format("%Y-%m-%d").to_string()
 }
 
 /// Where a daily note lives: in the vault's `Daily/` folder when the vault
 /// has one, otherwise at the vault root.
-fn daily_note_path(vault: &Path, has_daily_folder: bool, title: &str) -> PathBuf {
+pub(crate) fn daily_note_path(vault: &Path, has_daily_folder: bool, title: &str) -> PathBuf {
     let dir = if has_daily_folder {
         vault.join("Daily")
     } else {
