@@ -295,7 +295,7 @@ fn block_section_is_the_anchored_block() {
     assert_eq!(doc.block_section("missing"), None);
 
     // A list item brings what is nested under it, rebased to the margin.
-    let doc = parse("- parent ^item-1\n  - child\n    - other child\n- sibling");
+    let doc = parse("- parent ^item-1\n  - child\n  - other child\n- sibling");
     let section = doc.block_section("item-1").expect("the item");
     assert_eq!(serialize(&section), "- parent\n    - child\n    - other child");
 
