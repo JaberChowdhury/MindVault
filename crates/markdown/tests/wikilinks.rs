@@ -112,7 +112,7 @@ fn round_trip_preserves_the_spelling() {
 
 #[test]
 fn a_table_cell_escapes_the_alias_pipe() {
-    let source = "| a | b |\n| --- | --- |\n| [[Roadmap\\|plan]] | [[Notes]] |";
+    let source = "| a                 | b         |\n| ----------------- | --------- |\n| [[Roadmap\\|plan]] | [[Notes]] |";
     let doc = parse(source);
     assert_eq!(serialize(&doc), source);
     assert_eq!(parse(&serialize(&doc)), doc);
@@ -208,4 +208,139 @@ fn html_links_a_wikilink_by_its_destination() {
         html.contains("<a class=\"md-wikilink\" href=\"My%20Note\">the plan</a>"),
         "{html}"
     );
+}
+
+#[test]
+fn embed_spellings_round_trip_exactly() {
+    for source in [
+        "![[Roadmap]]",
+        "![[Roadmap#Next steps]]",
+        "![[Roadmap#^abc-1]]",
+        "![[Roadmap^abc]]",
+        "![[#Next steps]]",
+        "![[image.png]]",
+        "![[image.png|480]]",
+        "![[image.png|a caption]]",
+        "![[report.pdf]]",
+        "![[report.pdf#page=3]]",
+        "before ![[Roadmap]] after",
+        "- ![[Roadmap]]",
+        "> ![[Roadmap#Next steps]]",
+        "![[Roadmap|the plan]]",
+    ] {
+        assert_eq!(serialize(&parse(source)), source, "{source:?}");
+        let doc = parse(source);
+        assert_eq!(parse(&serialize(&doc)), doc, "{source:?}");
+    }
+    // An embed is distinct from a wikilink to the same target.
+    let embed = wikilinks(&paragraph("![[Roadmap]]"))[0].1.clone();
+    let link = wikilinks(&paragraph("[[Roadmap]]"))[0].1.clone();
+    assert!(embed.embed);
+    assert!(!link.embed);
+    assert_eq!(embed.destination, link.destination);
+}
+
+#[test]
+fn a_sole_embed_is_the_whole_block() {
+    let text = paragraph("![[Roadmap#Next steps]]");
+    let (link, display) = text.sole_embed().expect("a sole embed");
+    assert_eq!(link.destination, "Roadmap#Next steps");
+    assert_eq!(display, "Roadmap#Next steps");
+
+    let text = paragraph("![[pic.png|480]]");
+    let (link, display) = text.sole_embed().expect("a sole image embed");
+    assert_eq!(link.note(), "pic.png");
+    assert_eq!(display, "480");
+
+    // Among words, formatted, or not an embed at all: a link, not a
+    // transclusion.
+    for source in [
+        "see ![[Roadmap]] now",
+        "![[Roadmap]] and ![[Notes]]",
+        "**![[Roadmap]]**",
+        "[[Roadmap]]",
+        "plain text",
+    ] {
+        assert!(
+            paragraph(source).sole_embed().is_none(),
+            "{source:?} transcluded"
+        );
+    }
+}
+
+#[test]
+fn heading_section_is_the_heading_and_what_follows_it() {
+    let doc = parse(
+        "# Title\n\nintro\n\n## Next steps\n\nfirst ^step-1\n\n### Detail\n\ndeep\n\n## Later\n\nlast",
+    );
+    let section = doc.heading_section("Next steps").expect("the section");
+    assert_eq!(
+        serialize(&section),
+        "## Next steps\n\nfirst\n\n### Detail\n\ndeep"
+    );
+    // Matched as a wikilink matches: case-insensitively, or by slug.
+    assert_eq!(doc.heading_section("next STEPS"), Some(section.clone()));
+    assert_eq!(doc.heading_section("next-steps"), Some(section));
+    assert_eq!(doc.heading_section("Missing"), None);
+    // The last section runs to the end of the note.
+    let later = doc.heading_section("Later").expect("the last section");
+    assert_eq!(serialize(&later), "## Later\n\nlast");
+}
+
+#[test]
+fn block_section_is_the_anchored_block() {
+    let doc = parse("before\n\nthe anchored paragraph ^para-1\n\nafter");
+    let section = doc.block_section("para-1").expect("the block");
+    assert_eq!(serialize(&section), "the anchored paragraph");
+    assert_eq!(doc.block_section("missing"), None);
+
+    // A list item brings what is nested under it, rebased to the margin.
+    let doc = parse("- parent ^item-1\n  - child\n  - other child\n- sibling");
+    let section = doc.block_section("item-1").expect("the item");
+    assert_eq!(serialize(&section), "- parent\n    - child\n    - other child");
+
+    // A lone ^id anchors the block before it — a table, here — and is not
+    // itself shown.
+    let doc = parse("| a   | b   |\n| --- | --- |\n| 1   | 2   |\n\n^table-1\n\nafter");
+    let section = doc.block_section("table-1").expect("the table");
+    assert_eq!(serialize(&section), "| a   | b   |\n| --- | --- |\n| 1   | 2   |");
+    assert_eq!(doc.block_index_for_id("table-1"), Some(0));
+
+    // A heading's block id names its whole section.
+    let doc = parse("## Plan ^plan\n\nbody\n\n## Other\n\nx");
+    let section = doc.block_section("plan").expect("the heading section");
+    assert_eq!(serialize(&section), "## Plan\n\nbody");
+}
+
+#[test]
+fn block_ids_are_trailing_tokens() {
+    for (source, id) in [
+        ("words ^abc-1", Some("abc-1")),
+        ("- item ^a_b", Some("a_b")),
+        ("^standalone", Some("standalone")),
+        ("2^10", None),
+        ("words ^id and more", None),
+        ("words ^", None),
+        ("words ^- ", None),
+        ("see [[Note#^linked]]", None),
+        ("no anchor", None),
+    ] {
+        let doc = parse(source);
+        assert_eq!(doc.blocks[0].block_id(), id, "{source:?}");
+    }
+    assert!(markdown::is_block_id("abc-1"));
+    assert!(!markdown::is_block_id("-"));
+    assert!(!markdown::is_block_id("a b"));
+    assert!(!markdown::is_block_id(""));
+}
+
+#[test]
+fn a_whole_note_transclusion_strips_its_anchors() {
+    let doc = parse("# Title ^title\n\nbody ^para\n\n| a   |\n| --- |\n| 1   |\n\n^table\n\nend");
+    assert_eq!(
+        serialize(&doc.without_block_ids()),
+        "# Title\n\nbody\n\n| a   |\n| --- |\n| 1   |\n\nend"
+    );
+    // The document itself keeps them; only the showing strips.
+    assert!(serialize(&doc).contains("^para"));
 }

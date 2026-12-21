@@ -72,7 +72,7 @@
 - [x] **Settings → Editor tab is decorative** — readable line length / strict line breaks / line numbers are "(planned)" info rows, and readable-line-length state shown there is hardcoded "On" regardless of the real toggle. Wire real settings. _(M)_
 - [x] **Settings → General placeholders** — vault name hardcoded "Bezel vault", "Files & links: Default" placeholder. Show real vault name; implement the settings. _(S)_
 - [x] **Settings → About** says "Bezel Notes", not MindVault. Fix branding everywhere (also window title, actions namespace is internal-only, fine). _(S)_
-- [ ] **Hotkeys settings are display-only** — no rebinding, and list is hardcoded (can drift from real bindings). Make bindings data-driven + rebindable (P1). _(M)_
+- [x] **Hotkeys settings are display-only** — no rebinding, and list is hardcoded (can drift from real bindings). Make bindings data-driven + rebindable (P1). _(M)_
 
 ### Core workflows that are silently incomplete
 
@@ -95,11 +95,11 @@
 
 - [x] **Graph view** — global force-directed link graph (the ribbon button exists but is fake). Needs vault index. Filters: search query, tags, folders, orphans toggle, attachment toggle; node sizing by degree; hover highlight neighbours. _(L)_
 - [x] **Local graph** — graph centred on current note with depth control. _(M, after global graph)_
-- [ ] **Outgoing links pane** — links from current note, incl. unresolved (not-yet-created) targets. _(M, needs index)_
-- [ ] **Unlinked mentions** — plain-text mentions of the note title that could become links, with one-click linkify. _(M, needs index)_
+- [x] **Outgoing links pane** — links from current note, incl. unresolved (not-yet-created) targets. _(M, needs index)_
+- [x] **Unlinked mentions** — plain-text mentions of the note title that could become links, with one-click linkify. _(M, needs index)_
 - [ ] **Page preview / hover popover** — hover a wikilink to preview the target note (heading/block aware). _(M)_
-- [ ] **Embeds / transclusion** — `![[note]]`, `![[note#heading]]`, `![[image.png]]`, `![[file.pdf]]` rendered inline. _(L)_
-- [ ] **Block references** — `^block-id` anchors and `[[note#^id]]` links/embeds. _(M)_
+- [x] **Embeds / transclusion** — `![[note]]`, `![[note#heading]]`, `![[image.png]]`, `![[file.pdf]]` rendered inline. _(L)_
+- [x] **Block references** — `^block-id` anchors and `[[note#^id]]` links/embeds. _(M)_
 - [x] **Aliases** — frontmatter `aliases:` honoured by wikilink resolution, quick switcher, graph. _(S, after properties)_
 - [x] **Link autocomplete** — `[[` popup with fuzzy note search, create-new-note entry. _(M, with wikilinks)_
 - [x] **Create note from unresolved link** — clicking a dangling `[[link]]` creates the note. _(S)_
@@ -115,23 +115,23 @@
 
 ### Capture & daily workflow
 
-- [ ] **Daily notes (real)** — open/create today's note from ribbon/hotkey, configurable folder + date format + template; prev/next day navigation. _(M)_
-- [ ] **Templates** — insert template note with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` variables; template folder setting; insert-command + hotkey. _(M)_
-- [ ] **Unique note creator** — timestamped/Zettelkasten ID notes in a chosen folder. _(S)_
+- [x] **Daily notes (real)** — open/create today's note from ribbon/hotkey, configurable folder + date format + template; prev/next day navigation. _(M)_
+- [x] **Templates** — insert template note with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` variables; template folder setting; insert-command + hotkey. _(M)_
+- [x] **Unique note creator** — timestamped/Zettelkasten ID notes in a chosen folder. _(S)_
 - [ ] **Note composer** — extract selection to new note; merge notes (merge exists; add extract + heading-aware split). _(M)_
 - [ ] **Random note** — open a random note (command + ribbon). _(S)_
 - [ ] **Slash commands in editor** — slash menu exists in editor crate; ensure app exposes full set (callouts, templates, date/time, etc.) _(verify coverage)_. _(S)_
 
 ### Workspace & navigation
 
-- [ ] **Command palette (real)** — Ctrl/Cmd+P fuzzy command runner over a command registry; every action/menu item registered with name + hotkey. Ribbon button exists but is fake. _(M)_
-- [ ] **Command registry** — single source of truth for commands (palette, menus, hotkeys, ribbon all read from it). Prerequisite for palette + rebindable hotkeys + plugins. _(M)_
+- [x] **Command palette (real)** — Ctrl/Cmd+P fuzzy command runner over a command registry; every action/menu item registered with name + hotkey. Ribbon button exists but is fake. _(M)_
+- [x] **Command registry** — single source of truth for commands (palette, menus, hotkeys, ribbon all read from it). Prerequisite for palette + rebindable hotkeys + plugins. _(M)_
 - [ ] **Split panes** — split right/down (menu items exist, dead), drag tabs between panes, resize, per-pane tab strips. UI crate has docking primitives _(verify)_. _(L)_
 - [ ] **Stacked tabs** — Obsidian's sliding tab stacks (menu item exists, dead). _(M)_
 - [ ] **Workspaces** — save/restore named layouts (panes, tabs, sidebars); auto-save current. _(M, after splits)_
 - [ ] **Pinned tabs** — pin tab so it can't be closed/replaced accidentally. _(S)_
 - [ ] **Tab groups / colour** _(verify Obsidian parity need)_ — optional. _(S)_
-- [ ] **Rebindable hotkeys** — settings UI to capture chords, conflict detection, persisted; hotkeys tab becomes real. _(M, needs command registry)_
+- [x] **Rebindable hotkeys** — settings UI to capture chords, conflict detection, persisted; hotkeys tab becomes real. _(M, needs command registry)_
 - [ ] **Quick switcher upgrades** — fuzzy ranking, headings (`#`), aliases, recent files, create-on-Enter for missing note. _(M)_
 - [ ] **Search operators** — Obsidian query syntax: `path:`, `file:`, `tag:`, `line:`, `section:`, `task:`, `task-todo:`, regex `/.../`, negation, OR, exact phrase, property search `[key:value]`. _(L)_
 - [ ] **Search & replace across vault** — with preview + per-file confirm. _(M)_
@@ -156,7 +156,7 @@
 - [ ] **Find & replace in note** — "Find..." currently focuses vault search; "Replace..." is dead. In-document find bar with highlight, next/prev, replace/all. _(M)_
 - [ ] **Heading folding** — fold/unfold sections in editor; fold all/unfold all commands. _(M)_
 - [ ] **List folding + indent guides** — fold nested lists; show indent guides. _(M)_
-- [ ] **Table editor** — add/remove row/column, move row/column, sort by column, tab navigation, alignment controls. Tables render; editing depth _(verify)_. _(M)_
+- [x] **Table editor** — add/remove row/column, move row/column, sort by column, tab navigation, alignment controls. Tables render; editing depth _(verify)_. _(M)_
 - [ ] **Task management** — toggle checkbox hotkey, due dates/priorities syntax, global task query view (Obsidian Tasks parity is community, but core checkbox handling must be solid). _(M)_
 
 ---
@@ -197,7 +197,7 @@
 
 ### Organisation helpers
 
-- [ ] **Calendar view** — month view over daily notes, click to open/create. _(M)_
+- [x] **Calendar view** — month view over daily notes, click to open/create. _(M)_
 - [ ] **Kanban boards** — markdown-backed boards (or via Bases kanban view). _(M)_
 - [ ] **Outline upgrades** — click scrolls (verify), fold in outline, search outline, current-heading highlight. _(S)_
 - [ ] **Backlinks in document** — embedded backlinks section at note end (menu item currently just opens pane). _(M)_
@@ -292,3 +292,87 @@ Obsidian is Electron; MindVault is native Rust/GPUI. Win on speed, safety, and g
 6. **Settings completeness, search operators, find/replace, spellcheck, vim** — daily-driver polish.
 7. **CI, packaging, docs, plugin design** — make it shippable and extensible.
 8. **Differentiators** throughout: git, mermaid, performance, local AI.
+
+---
+
+## Built-in extension features (popular Obsidian plugins, native)
+
+Direction: top community plugins become built-in features, format-compatible
+with existing vaults. See notes/mindvault-extensions-gpui.md.
+
+### P1
+- [x] **Calendar pane + periodic notes** — month view, daily/weekly/monthly/quarterly/yearly notes with templates (Calendar + Periodic Notes parity). _(M)_
+- [x] **Advanced table editing** — cell nav, auto-format, row/column ops, sort, CSV (Advanced Tables parity). _(M)_
+- [x] **Quick capture** — capture to note/heading/template with prompts + hotkeys (QuickAdd parity). _(M, needs command registry)_
+- [ ] **Tasks** — emoji-format tasks (📅⏳🛫✅🔁), recurrence, ```tasks queries, global tasks view (Tasks parity). _(M-L, needs index)_
+- [ ] **Dynamic templates** — Templater-compatible `<% tp.* %>` subset, prompts, cursor placement; clean-room, no AGPL code. _(M)_
+- [ ] **Dataview DQL** — ```dataview LIST/TABLE/TASK/CALENDAR, inline fields, inline expressions over vault index. _(L, with Bases)_
+- [ ] **Kanban boards** — Kanban-plugin markdown format, drag cards/columns. _(M-L)_
+- [ ] **Git panel** — stage/commit/pull/push, auto-commit opt-in, branch switcher (Git plugin parity). _(M)_
+- [ ] **Ranked search** — fuzzy + BM25, PDF text; evaluate tantivy (Omnisearch parity). _(M)_
+
+### P2
+- [ ] **Commander** — pin commands to ribbon/titlebar/statusbar, macros. _(S-M, needs registry)_
+- [ ] **Formatting toolbar** — toggleable editor toolbar (Editing Toolbar parity). _(S)_
+- [ ] **Icons** — per-file/folder Lucide icons + colors (Iconize parity). _(S-M)_
+- [ ] **Linter** — format-on-save rules for YAML/headings/spacing. _(M)_
+- [ ] **Mind map view** — heading tree map, click-to-jump, export. _(M)_
+- [ ] **Chart blocks** — ```chart YAML → native charts; query-fed later. _(M)_
+- [ ] **Drawing (Excalidraw-compat)** — render/edit `.excalidraw.md` scenes, SVG/PNG export, embeds. _(L, after Canvas)_
+- [ ] **Theme settings UI** — theme-declared sliders/toggles/colors (Style Settings parity). _(M)_
+- [ ] **Navigator explorer mode** — folder tree + note list with previews. _(M)_
+
+### P3 / evaluate
+- [ ] **GPUI Kit migration spike** — official gpui 0.3 + gpui-component/base/shell vs bezel-gpui fork; measure breakage before Bases/dock work. _(M spike)_
+- [ ] **Extension system** — JS (QuickJS/gpui-shell) or WASM plugins, capability-gated; enables DataviewJS-class features. _(L)_
+- [ ] **AI panel (BYO key)** — chat over vault, local-first options. _(L, product decision)_
+- [ ] **Remote sync targets** — S3/WebDAV (Remotely Save parity), after recovery/watcher hardening. _(L)_
+
+---
+
+## Phase: platform, polish & performance (MD, 2026-12-21)
+
+Each feature below is tested one by one **visually** (screenshot per feature)
+before being ticked. Bezel-first: check Bezel docs/repo and vendored crates
+before building anything from scratch — reuse existing components.
+
+- [ ] **Theme configuration** — custom themes with CSS-like variables + Style Settings-style UI (sliders/toggles/color pickers declared by theme), persisted per vault. _(M)_
+- [ ] **MCP server for the app** — expose vault search/read/write/commands over Model Context Protocol, capability-gated, off by default. _(M-L)_
+- [ ] **App CLI** — `mindvault` CLI: open note/vault, search, create, daily, capture, export; scriptable, documented. _(M)_
+- [ ] **Iconic note graph + relations polish** — Obsidian-style graph: node sizing by links, tag/attachment nodes, filters, forces, hover highlight, local graph depth; relations (backlinks/outgoing/unlinked) polished. _(M)_
+- [ ] **Runtime memory-leak check + optimisation** — long-session RSS profiling, leak hunt (listeners, caches, images), idle footprint budget. _(M)_
+- [ ] **Rendering optimisation** — frame-time profiling, culling/virtualisation audit, large-note + large-vault smoothness budgets. _(M)_
+- [ ] **Persistent settings after every change** — audit ALL settings/config: every change writes through immediately and survives restart/crash; no apply-button-only state. _(S-M)_
+- [ ] **Obsidian-identical default keyboard bindings** — full default hotkey set matches Obsidian's; rebindable on top. _(S-M, with command registry)_
+
+---
+
+## Bezel reuse (check Bezel before building from scratch)
+
+Upstream: github.com/crabtalk/bezel · docs bezel.gallery (llms.txt) · MIT.
+Vendored 0.2.35 / bezel-gpui 0.3.34; upstream 0.3.2 / gpui 0.4.1 (2026-12-17).
+
+- [ ] Bezel sync wave: vendored 0.2.35 → upstream 0.3.x + bezel-gpui 0.4
+      (breaking: Doc::blocks Vec<SharedBlock>, editor History Rc<Doc>,
+      shortcut helpers take cx, blocks/chart crates gone); decide vendor
+      vs crates.io facade; upstream local markdown/editor changes if possible
+- [x] Command palette on ui::palette::CommandPalette (+ ui::search rows);
+      hotkey settings read truth via ui::keys, chords via ui::pending
+- [ ] Calendar pane on ui::date::Calendar; date properties use same picker
+- [ ] Split panes + dockable sidebars on ui::split + ui::docking + ui::drag
+- [ ] Bases/table view on ui::table; filters via ui::multi_select/combobox
+- [ ] Virtualize explorer/search/tags with ui::list; tree via ui::tree
+- [ ] Theme configuration: Brand/Tint sliders + ui::color::ColorPicker +
+      set_palette custom colors, persisted per vault/global, live preview
+- [ ] Wikilink hover preview via ui::hover_card; autocomplete via editor
+      MentionSource; slash items via editor set_slash_items
+- [ ] Dataview/Tasks/Kanban fences via markdown set_block_renderer
+- [ ] Canvas: adopt upstream bezel-canvas (JSON Canvas import/export,
+      tools, snap, minimap, mindmap) for Obsidian .canvas parity
+- [ ] Iconize built-in via upstream ui::icon_picker + Icon::named
+- [ ] Integrated terminal via upstream bezel-terminal (host PTY)
+- [ ] Perf phase instrumentation: ui::stats meter (fps/GPU/memory) +
+      floating overlay; adopt upstream editor/markdown perf changes
+- [ ] MCP/CLI visual testing via ui::automation accessibility tree
+- [ ] Web viewer: bezel-browser is macOS/Windows/web only, Linux disabled —
+      needs separate decision

@@ -451,37 +451,96 @@ fn write_table(
     rows: &[Vec<Text>],
     marks: &Marks,
 ) {
-    let columns = align.len().max(header.len());
-    let row_of = |cells: &[Text]| {
+    // Auto-format: every column pads to its widest cell (three at least, so
+    // the delimiter row always has its hyphens), aligned as the column is.
+    // This is the one point every save passes through, so a table is
+    // formatted on the way out however it was edited — and a ragged row
+    // wider than the header widens the table instead of losing its cells.
+    // Widths count characters of the serialized cell, escaped pipes
+    // included, which is what lines the pipes up in a monospace source.
+    let columns = crate::tables::width(align, header, rows);
+    let rendered: Vec<Vec<String>> = std::iter::once(header)
+        .chain(rows.iter().map(Vec::as_slice))
+        .map(|cells| {
+            (0..columns)
+                .map(|ix| {
+                    cells.get(ix).map_or_else(String::new, |cell| {
+                        // `escape_span` already escapes the pipes.
+                        inline_in(cell, marks, Lead::Line, true)
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    // Caret sentinels (serialize_at) ride inside cells but are stripped
+    // from the returned source, so they must not widen a column.
+    let visible = |cell: &str| {
+        cell.chars()
+            .filter(|c| sentinel_index(*c).is_none())
+            .count()
+    };
+    let widths: Vec<usize> = (0..columns)
+        .map(|ix| {
+            rendered
+                .iter()
+                .map(|cells| visible(&cells[ix]))
+                .max()
+                .unwrap_or(0)
+                .max(3)
+        })
+        .collect();
+    let alignment = |ix: usize| align.get(ix).copied().unwrap_or_default();
+    let row_of = |cells: &[String]| {
         let mut line = String::from("|");
-        for ix in 0..columns {
+        for (ix, cell) in cells.iter().enumerate() {
+            let slack = widths[ix] - visible(cell);
+            let (before, after) = match alignment(ix) {
+                Align::Left => (0, slack),
+                Align::Right => (slack, 0),
+                Align::Center => (slack / 2, slack - slack / 2),
+            };
             line.push(' ');
-            if let Some(cell) = cells.get(ix) {
-                // `escape_span` already escapes the pipes.
-                line.push_str(&inline_in(cell, marks, Lead::Line, true));
-            }
+            line.push_str(&" ".repeat(before));
+            line.push_str(cell);
+            line.push_str(&" ".repeat(after));
             line.push_str(" |");
         }
         line
     };
 
     out.push_str(pad);
-    out.push_str(&row_of(header));
+    out.push_str(&row_of(&rendered[0]));
     out.push('\n');
     out.push_str(pad);
     out.push('|');
     for ix in 0..columns {
-        out.push_str(match align.get(ix).copied().unwrap_or_default() {
-            Align::Left => " --- |",
-            Align::Center => " :-: |",
-            Align::Right => " ---: |",
-        });
+        let width = widths[ix];
+        line_delimiter(out, alignment(ix), width);
     }
-    for row in rows {
+    for cells in &rendered[1..] {
         out.push('\n');
         out.push_str(pad);
-        out.push_str(&row_of(row));
+        out.push_str(&row_of(cells));
     }
+}
+
+/// One delimiter cell, padded to its column: `---`, `:-:`, or `---:`
+/// stretched to width.
+fn line_delimiter(out: &mut String, align: Align, width: usize) {
+    out.push(' ');
+    match align {
+        Align::Left => out.push_str(&"-".repeat(width)),
+        Align::Center => {
+            out.push(':');
+            out.push_str(&"-".repeat(width - 2));
+            out.push(':');
+        }
+        Align::Right => {
+            out.push_str(&"-".repeat(width - 1));
+            out.push(':');
+        }
+    }
+    out.push_str(" |");
 }
 
 /// Render inline content with its marks. Marks are stored outermost first, so

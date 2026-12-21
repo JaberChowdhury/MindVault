@@ -72,6 +72,13 @@ pub(crate) struct GlobalState {
     pub(crate) diff_show_commits: bool,
     #[serde(default)]
     pub(crate) pdf: PersistedPdfState,
+    /// Hotkey overrides: command id -> canonical chord (`""` = unbound).
+    /// See `commands.rs`; missing entries use the registry default.
+    #[serde(default)]
+    pub(crate) hotkey_overrides: std::collections::BTreeMap<String, String>,
+    /// Command ids pinned to the ribbon, in ribbon order.
+    #[serde(default)]
+    pub(crate) pinned_commands: Vec<String>,
 }
 
 impl Default for GlobalState {
@@ -87,6 +94,8 @@ impl Default for GlobalState {
             diff_view_mode: default_diff_view_mode(),
             diff_show_commits: true,
             pdf: PersistedPdfState::default(),
+            hotkey_overrides: std::collections::BTreeMap::new(),
+            pinned_commands: Vec::new(),
         }
     }
 }
@@ -132,6 +141,14 @@ pub(crate) struct VaultState {
     /// the default `attachments/` inside the vault.
     #[serde(default)]
     pub(crate) attachments_folder: Option<String>,
+    /// Templates folder, vault-relative (or absolute). `None` means
+    /// the default `Templates/` inside the vault.
+    #[serde(default)]
+    pub(crate) templates_folder: Option<String>,
+    /// Daily/weekly/monthly/quarterly/yearly note configuration
+    /// (enabled, folder, filename format, template per period).
+    #[serde(default)]
+    pub(crate) periodic: crate::periodic::PeriodicConfig,
 }
 
 impl Default for VaultState {
@@ -150,6 +167,8 @@ impl Default for VaultState {
             right_tab: None,
             sort_alpha: false,
             attachments_folder: None,
+            templates_folder: None,
+            periodic: crate::periodic::PeriodicConfig::default(),
         }
     }
 }

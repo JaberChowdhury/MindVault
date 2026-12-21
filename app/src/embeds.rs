@@ -1,0 +1,764 @@
+//! Embeds and transclusion: what `![[note]]`, `![[note#heading]]`,
+//! `![[note#^block]]`, `![[image.png]]` and `![[file.pdf]]` paint when they
+//! stand alone in a block.
+//!
+//! The markdown crate recognises the spelling ([`markdown::Text::sole_embed`])
+//! and asks the app, through [`markdown::Links::embed`], what to paint; this
+//! module is the answer. A note embed paints the target — whole, one
+//! heading's section, or one anchored block — read-only, under a header that
+//! opens the source at the heading or block named. An image paints the
+//! picture; a PDF or other file paints a card that opens it, there being no
+//! viewer to embed yet. Anything unresolved paints an honest placeholder
+//! that says what is missing and, for a note, creates it on click — the
+//! same promise clicking a plain `[[wikilink]]` already makes.
+//!
+//! Transclusion is recursive — an embedded note may embed another — so a
+//! thread-local stack of the targets currently being painted bounds it:
+//! a target already on the stack is a loop, and [`MAX_DEPTH`] levels is
+//! deep enough for any note that is not trying to be a fractal. Rendering
+//! is synchronous element-building, so the stack only has to live for the
+//! duration of one paint.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+
+use gpui::{
+    AnyElement, App, CursorStyle, MouseButton, WeakEntity, Window, div, img, prelude::*, px,
+};
+use theme::Theme;
+
+use crate::app::NotesApp;
+
+/// How many levels of transclusion paint before the next one is a
+/// placeholder instead. Obsidian has no stated limit; a vault that nests
+/// embeds deeper than this is almost certainly looping through distinct
+/// fragments, which the cycle check alone cannot see.
+const MAX_DEPTH: usize = 4;
+
+thread_local! {
+    /// Targets whose transclusion is being painted right now, outermost
+    /// first. See the module docs.
+    static PAINTING: RefCell<Vec<(String, usize)>> = const { RefCell::new(Vec::new()) };
+    /// Extracted transclusions by target key, with the hash of the source
+    /// they were extracted from. Painting happens every frame (the caret
+    /// blinks), and re-parsing the target note each time is the one cost
+    /// worth not paying; the hash is what keeps the cache honest when the
+    /// target is edited.
+    static EXTRACTED: RefCell<HashMap<String, (u64, markdown::Doc)>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Why a transclusion is refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refusal {
+    /// The target is already being painted further out: `![[A]]` in A, or
+    /// A embedding B embedding A.
+    Cycle,
+    /// [`MAX_DEPTH`] levels are already painting.
+    TooDeep,
+}
+
+/// Whether painting `key` inside `stack` is refused, and why.
+fn refusal(stack: &[String], key: &str) -> Option<Refusal> {
+    if stack.iter().any(|painting| painting == key) {
+        Some(Refusal::Cycle)
+    } else if stack.len() >= MAX_DEPTH {
+        Some(Refusal::TooDeep)
+    } else {
+        None
+    }
+}
+
+/// One level of transclusion being painted; dropping it leaves the level.
+/// The note index rides along so a same-note embed (`![[#heading]]`)
+/// inside a transclusion resolves against the note being transcluded,
+/// not whichever tab happens to be active.
+struct Painting(String);
+
+impl Painting {
+    fn enter(key: String, note: usize) -> Result<Self, Refusal> {
+        PAINTING.with(|stack| {
+            let mut stack = stack.borrow_mut();
+            let keys: Vec<String> = stack.iter().map(|(key, _)| key.clone()).collect();
+            match refusal(&keys, &key) {
+                Some(refusal) => Err(refusal),
+                None => {
+                    stack.push((key.clone(), note));
+                    Ok(Self(key))
+                }
+            }
+        })
+    }
+
+    /// The note whose transclusion is innermost, if any is painting.
+    fn innermost_note() -> Option<usize> {
+        PAINTING.with(|stack| stack.borrow().last().map(|(_, note)| *note))
+    }
+}
+
+impl Drop for Painting {
+    fn drop(&mut self) {
+        PAINTING.with(|stack| {
+            let mut stack = stack.borrow_mut();
+            if let Some(at) = stack.iter().rposition(|(painting, _)| painting == &self.0) {
+                stack.remove(at);
+            }
+        });
+    }
+}
+
+/// What an embed target resolved to, cloned out of the app so the element
+/// can be built without holding the app borrowed — building it paints
+/// nested embeds, which ask the app again.
+enum Gathered {
+    Note {
+        /// Index into the app's notes, for nested same-note embeds.
+        index: usize,
+        title: String,
+        /// The note's markdown body, frontmatter already split off.
+        source: String,
+        /// The folder relative links inside the transclusion resolve
+        /// against: the target note's own folder.
+        dir: Option<PathBuf>,
+        /// Identity for the cycle check and the extraction cache: the
+        /// note (by path where it has one) plus the fragment named.
+        key: String,
+    },
+    Attachment {
+        path: PathBuf,
+    },
+    /// A note no candidate answers to; clicking the placeholder creates it.
+    MissingNote,
+    /// An attachment name no file in the vault answers to.
+    MissingAttachment,
+}
+
+/// Resolve `target` against the app's notes and attachments. `base` is the
+/// folder of the note the embed is written in.
+fn gather(app: &NotesApp, target: &markdown::Wikilink, base: Option<&Path>) -> Gathered {
+    let name = target.note();
+    if crate::wikilinks::is_attachment(name) {
+        return match find_attachment(app, name, base) {
+            Some(path) => Gathered::Attachment { path },
+            None => Gathered::MissingAttachment,
+        };
+    }
+    let found = if name.is_empty() {
+        // `![[#heading]]` transcludes this note's own section — the note
+        // being transcluded when nested, else the active tab's.
+        Painting::innermost_note().or_else(|| app.active_note())
+    } else {
+        crate::wikilinks::resolve(name, &app.wikilink_candidates())
+    };
+    let Some(found) = found else {
+        return Gathered::MissingNote;
+    };
+    let Some(note) = app.notes.get(found) else {
+        return Gathered::MissingNote;
+    };
+    // The live body of an open note, the index's copy of an unopened one
+    // (an unopened note's in-memory source is empty), and only then the
+    // file itself — the index is still building, or the note arrived by a
+    // path that never indexed it.
+    let source = if app.open.contains_key(&found) {
+        note.source.clone()
+    } else if let Some(entry) = note.path.as_deref().and_then(|path| app.index.get(path)) {
+        entry.body.clone()
+    } else if !note.source.is_empty() {
+        note.source.clone()
+    } else if let Some(path) = &note.path {
+        std::fs::read_to_string(path)
+            .map(|contents| crate::frontmatter::split(&contents).1)
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let identity = note
+        .path
+        .as_deref()
+        .map_or_else(|| note.title.clone(), |path| path.display().to_string());
+    Gathered::Note {
+        index: found,
+        title: note.title.clone(),
+        source,
+        dir: app.note_dir(found),
+        key: format!(
+            "{}#{}",
+            identity.to_lowercase(),
+            target.fragment().unwrap_or_default().to_lowercase()
+        ),
+    }
+}
+
+/// The vault file an attachment embed names: where the link says, relative
+/// to the linking note or the vault root, then by name anywhere in the
+/// vault — Obsidian resolves `![[pic.png]]` by name, and the attachments
+/// folder is exactly where such a name would otherwise not be found from.
+pub(crate) fn find_attachment(app: &NotesApp, name: &str, base: Option<&Path>) -> Option<PathBuf> {
+    let mut places = Vec::new();
+    if let Some(base) = base {
+        places.push(base.join(name));
+    }
+    if let Some(vault) = &app.vault_path {
+        places.push(vault.join(name));
+    }
+    if let Some(found) = places.into_iter().find(|path| path.is_file()) {
+        return Some(found);
+    }
+    let paths: Vec<PathBuf> = app
+        .attachments
+        .iter()
+        .map(|attachment| attachment.path.clone())
+        .collect();
+    pick_attachment(&paths, app.vault_path.as_deref(), name)
+}
+
+/// The attachment a name picks out of `paths`: an exact vault-relative
+/// match first, then a file whose name matches (the shortest path, so the
+/// answer is stable), both case-insensitive.
+fn pick_attachment(paths: &[PathBuf], vault: Option<&Path>, name: &str) -> Option<PathBuf> {
+    let wanted = name.trim().trim_start_matches('/').replace('\\', "/");
+    let wanted_lower = wanted.to_lowercase();
+    let basename = wanted_lower.rsplit('/').next().unwrap_or_default();
+    paths
+        .iter()
+        .filter_map(|path| {
+            let relative = vault
+                .and_then(|vault| path.strip_prefix(vault).ok())
+                .map(|relative| {
+                    relative
+                        .components()
+                        .filter_map(|component| component.as_os_str().to_str())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                        .to_lowercase()
+                });
+            let file_name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_lowercase);
+            let rank = if relative.as_deref() == Some(wanted_lower.as_str()) {
+                0
+            } else if relative
+                .as_deref()
+                .is_some_and(|relative| relative.ends_with(&format!("/{wanted_lower}")))
+            {
+                1
+            } else if file_name.as_deref() == Some(basename) {
+                2
+            } else {
+                return None;
+            };
+            Some((rank, path.components().count(), path.clone()))
+        })
+        .min()
+        .map(|(_, _, path)| path)
+}
+
+/// The section of `source` an embed names — whole note, heading section or
+/// anchored block — or `None` when the heading or block is not there.
+/// Cached by target key against the source's hash; see [`EXTRACTED`].
+fn extracted(
+    key: &str,
+    source: &str,
+    target: &markdown::Wikilink,
+    cx: &App,
+) -> Option<markdown::Doc> {
+    let mut hasher = DefaultHasher::new();
+    source.hash(&mut hasher);
+    let hash = hasher.finish();
+    let cached = EXTRACTED.with(|cache| {
+        cache
+            .borrow()
+            .get(key)
+            .filter(|(seen, _)| *seen == hash)
+            .map(|(_, doc)| doc.clone())
+    });
+    if let Some(doc) = cached {
+        return Some(doc);
+    }
+    use markdown::AppExt as _;
+    let doc = markdown::parse_with(source, &cx.marks());
+    let section = if let Some(id) = target.block_id() {
+        doc.block_section(id)
+    } else if let Some(heading) = target.heading() {
+        doc.heading_section(heading)
+    } else {
+        Some(doc.without_block_ids())
+    }?;
+    EXTRACTED.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        // Bounded crudely: a vault's worth of distinct embeds is not a
+        // working set worth keeping, and clearing costs one re-parse.
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(key.to_string(), (hash, section.clone()));
+    });
+    Some(section)
+}
+
+/// The width an image embed's display text states: `![[pic.png|480]]`, or
+/// `|480x320` of which the width is honoured and the height left to the
+/// picture's own ratio.
+fn image_width(display: &str) -> Option<u32> {
+    let (width, _) = display
+        .trim()
+        .split_once('x')
+        .unwrap_or((display.trim(), ""));
+    width
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|width| (16..=8192).contains(width))
+}
+
+/// What an embed paints. Called from [`markdown::Links::embed`] with the
+/// app's weak entity; `None` only when the app is gone, leaving the embed
+/// painted as its link text.
+pub(crate) fn element(
+    host: WeakEntity<NotesApp>,
+    target: markdown::Wikilink,
+    display: &str,
+    block: usize,
+    base: Option<PathBuf>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let gathered = host
+        .read_with(cx, |app, _| gather(app, &target, base.as_deref()))
+        .ok()?;
+    let theme = Theme::of(cx).clone();
+    Some(match gathered {
+        Gathered::Attachment { path } => {
+            attachment_element(&host, &target, display, block, &path, &theme)
+        }
+        Gathered::MissingAttachment => placeholder(
+            &host,
+            &target,
+            block,
+            &theme,
+            format!("No file in the vault matches ![[{}]]", target.note()),
+            "Click to look again",
+        ),
+        Gathered::MissingNote => placeholder(
+            &host,
+            &target,
+            block,
+            &theme,
+            format!("{} does not exist yet", target.note()),
+            "Click to create it and embed it",
+        ),
+        Gathered::Note {
+            index,
+            title,
+            source,
+            dir,
+            key,
+        } => note_element(
+            &host, &target, block, index, &title, &source, dir, &key, window, cx, &theme,
+        ),
+    })
+}
+
+/// A note transcluded: a header naming the source (clicking it opens the
+/// note at the heading or block named) over the extracted content,
+/// read-only.
+#[allow(clippy::too_many_arguments)]
+fn note_element(
+    host: &WeakEntity<NotesApp>,
+    target: &markdown::Wikilink,
+    block: usize,
+    index: usize,
+    title: &str,
+    source: &str,
+    dir: Option<PathBuf>,
+    key: &str,
+    window: &mut Window,
+    cx: &mut App,
+    theme: &Theme,
+) -> AnyElement {
+    let _painting = match Painting::enter(key.to_string(), index) {
+        Ok(painting) => painting,
+        Err(Refusal::Cycle) => {
+            return placeholder(
+                host,
+                target,
+                block,
+                theme,
+                format!("Embed loop: {title} is already shown above"),
+                "Click to open it instead",
+            );
+        }
+        Err(Refusal::TooDeep) => {
+            return placeholder(
+                host,
+                target,
+                block,
+                theme,
+                format!("{title} is embedded too deeply to show"),
+                "Click to open it instead",
+            );
+        }
+    };
+    let Some(doc) = extracted(key, source, target, cx) else {
+        let missing = match (target.heading(), target.block_id()) {
+            (_, Some(id)) => format!("No block ^{id} in {title}"),
+            (Some(heading), _) => format!("No heading \"{heading}\" in {title}"),
+            _ => format!("Nothing to embed from {title}"),
+        };
+        return placeholder(
+            host,
+            target,
+            block,
+            theme,
+            missing,
+            "Click to open the note",
+        );
+    };
+    let label = match (target.heading(), target.block_id()) {
+        (_, Some(id)) => format!("{title} › ^{id}"),
+        (Some(heading), _) => format!("{title} › {heading}"),
+        _ => title.to_string(),
+    };
+    let body: AnyElement = if doc.blocks.iter().all(|block| {
+        block
+            .text_at(markdown::Part::Body)
+            .is_none_or(|text| text.text.trim().is_empty())
+    }) {
+        div()
+            .text_color(theme.text_faint)
+            .child("(empty)")
+            .into_any_element()
+    } else {
+        markdown::render_with(
+            &doc,
+            markdown::Editing {
+                caption: markdown::Caption::Hidden,
+                copy: markdown::CopyButton::Hidden,
+                base: dir.as_deref(),
+                ..markdown::Editing::default()
+            },
+            window,
+            cx,
+        )
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .border_l(px(2.0))
+        .border_color(theme.accent)
+        .pl(px(12.0))
+        .py(px(4.0))
+        .child(header(host, target, block, theme, label))
+        .child(body)
+        .into_any_element()
+}
+
+/// The header over a transclusion, and the way back to its source.
+fn header(
+    host: &WeakEntity<NotesApp>,
+    target: &markdown::Wikilink,
+    block: usize,
+    theme: &Theme,
+    label: String,
+) -> AnyElement {
+    let host = host.clone();
+    let target = target.clone();
+    div()
+        .id(gpui::ElementId::Name(
+            format!("embed-header-{block}-{}", target.destination).into(),
+        ))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .cursor(CursorStyle::PointingHand)
+        .text_size(px(12.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(theme.text_muted)
+        .hover(|el| el.text_color(theme.accent))
+        // The press is the header's: stopped, so the editor does not also
+        // take it as a caret placed beside the embed.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| {
+            host.update(cx, |app, cx| app.open_wikilink(&target, window, cx))
+                .ok();
+        })
+        .child(div().truncate().child(label))
+        .child(
+            div()
+                .flex_none()
+                .text_color(theme.text_faint)
+                .child("Open ↗"),
+        )
+        .into_any_element()
+}
+
+/// An attachment embed: the picture itself for an image, a card that opens
+/// the file for everything else (a PDF has no viewer to embed yet, and
+/// saying so beats painting a broken frame).
+fn attachment_element(
+    host: &WeakEntity<NotesApp>,
+    target: &markdown::Wikilink,
+    display: &str,
+    block: usize,
+    path: &Path,
+    theme: &Theme,
+) -> AnyElement {
+    let kind = crate::attachments::classify(path);
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string();
+    if kind != crate::attachments::Kind::Image {
+        let page = target
+            .fragment()
+            .and_then(|fragment| fragment.strip_prefix("page="))
+            .map(|page| format!(" · page {page}"))
+            .unwrap_or_default();
+        return placeholder(
+            host,
+            target,
+            block,
+            theme,
+            format!("{} · {name}{page}", kind.label()),
+            "Click to open it in its app",
+        );
+    }
+    let width = image_width(display);
+    let caption = (width.is_none()
+        && !display.trim().is_empty()
+        && display.trim() != target.destination.trim())
+    .then(|| display.trim().to_string());
+    let host = host.clone();
+    let target = target.clone();
+    let picture = img(path.to_path_buf())
+        .max_w_full()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(theme.border)
+        .when_some(width, |el, width| el.w(px(width as f32)));
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .id(gpui::ElementId::Name(
+                    format!("embed-image-{block}-{}", target.destination).into(),
+                ))
+                .self_start()
+                .max_w_full()
+                .cursor(CursorStyle::PointingHand)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(move |_, window, cx| {
+                    host.update(cx, |app, cx| app.open_wikilink(&target, window, cx))
+                        .ok();
+                })
+                .child(picture),
+        )
+        .children(caption.map(|caption| {
+            div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(caption)
+        }))
+        .into_any_element()
+}
+
+/// An embed that cannot paint its target: what is missing, and what a
+/// click does about it. The click is the wikilink's own — create the note,
+/// open the file, jump to the fragment — so the placeholder is a promise
+/// the app already keeps elsewhere.
+fn placeholder(
+    host: &WeakEntity<NotesApp>,
+    target: &markdown::Wikilink,
+    block: usize,
+    theme: &Theme,
+    title: String,
+    hint: &'static str,
+) -> AnyElement {
+    let host = host.clone();
+    let target = target.clone();
+    div()
+        .id(gpui::ElementId::Name(
+            format!("embed-placeholder-{block}-{}", target.destination).into(),
+        ))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_dashed()
+        .border_color(theme.border_strong)
+        .bg(theme.surface_card)
+        .px(px(12.0))
+        .py(px(10.0))
+        .cursor(CursorStyle::PointingHand)
+        .hover(|el| el.bg(theme.element_hover))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| {
+            host.update(cx, |app, cx| app.open_wikilink(&target, window, cx))
+                .ok();
+        })
+        .child(div().text_color(theme.text).child(title))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(hint),
+        )
+        .into_any_element()
+}
+
+/// The hover preview for a wikilink: the target's title over the opening
+/// of what it names — the whole note, its heading section, or its anchored
+/// block — in Bezel's hover card. `None` for a link with nothing to say.
+pub(crate) fn hover(
+    host: WeakEntity<NotesApp>,
+    target: &markdown::Wikilink,
+    base: Option<PathBuf>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let gathered = host
+        .read_with(cx, |app, _| gather(app, target, base.as_deref()))
+        .ok()?;
+    let (title, body) = match gathered {
+        Gathered::Note {
+            title, source, key, ..
+        } => {
+            let body = extracted(&key, &source, target, cx)
+                .map(|doc| excerpt(&doc))
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| match (target.heading(), target.block_id()) {
+                    (_, Some(id)) => format!("No block ^{id} in this note."),
+                    (Some(heading), _) => format!("No heading \"{heading}\" in this note."),
+                    _ => "An empty note.".to_string(),
+                });
+            (title, body)
+        }
+        Gathered::Attachment { path } => {
+            let kind = crate::attachments::classify(&path);
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_string();
+            (name, format!("{} in the vault.", kind.label()))
+        }
+        Gathered::MissingNote => (
+            target.note().to_string(),
+            "Not created yet — click to create it.".to_string(),
+        ),
+        Gathered::MissingAttachment => (
+            target.note().to_string(),
+            "No file in the vault matches this name.".to_string(),
+        ),
+    };
+    Some(
+        div()
+            .child(ui::hover_card::HoverCard::summary(title, body, window, cx))
+            .into_any_element(),
+    )
+}
+
+/// A document's opening words, for a hover card: block texts in order,
+/// whitespace folded, cut at a word boundary.
+fn excerpt(doc: &markdown::Doc) -> String {
+    let mut text = String::new();
+    for block in &doc.blocks {
+        for part in block.parts() {
+            if let Some(part) = block.text_at(part) {
+                let trimmed = part.text.trim();
+                if !trimmed.is_empty() {
+                    if !text.is_empty() {
+                        text.push(' ');
+                    }
+                    text.push_str(trimmed);
+                }
+            }
+        }
+        if text.len() > 280 {
+            break;
+        }
+    }
+    let folded = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if folded.len() <= 280 {
+        return folded;
+    }
+    let mut end = 280;
+    while end > 0 && !folded.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = folded[..end]
+        .rsplit_once(' ')
+        .map_or(end, |(before, _)| before.len());
+    format!("{}…", &folded[..cut])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stack(keys: &[&str]) -> Vec<String> {
+        keys.iter().map(|key| key.to_string()).collect()
+    }
+
+    #[test]
+    fn a_target_already_painting_is_a_loop() {
+        assert_eq!(refusal(&stack(&["a#"]), "a#"), Some(Refusal::Cycle));
+        assert_eq!(refusal(&stack(&["a#", "b#"]), "a#"), Some(Refusal::Cycle));
+        // The same note under a different fragment is not yet a loop; the
+        // depth bound is what eventually stops fragment-hopping.
+        assert_eq!(refusal(&stack(&["a#one"]), "a#two"), None);
+        assert_eq!(refusal(&stack(&[]), "a#"), None);
+    }
+
+    #[test]
+    fn nesting_is_bounded() {
+        let deep = stack(&["a#", "b#", "c#", "d#"]);
+        assert_eq!(deep.len(), MAX_DEPTH);
+        assert_eq!(refusal(&deep, "e#"), Some(Refusal::TooDeep));
+        // A loop is reported as a loop even at the bound.
+        assert_eq!(refusal(&deep, "a#"), Some(Refusal::Cycle));
+    }
+
+    #[test]
+    fn attachments_resolve_by_path_then_by_name() {
+        let vault = Path::new("/vault");
+        let paths = vec![
+            PathBuf::from("/vault/attachments/pic.png"),
+            PathBuf::from("/vault/deep/nested/pic.png"),
+            PathBuf::from("/vault/attachments/report.pdf"),
+        ];
+        assert_eq!(
+            pick_attachment(&paths, Some(vault), "attachments/pic.png"),
+            Some(PathBuf::from("/vault/attachments/pic.png"))
+        );
+        // By bare name the shallower file wins, case-insensitively.
+        assert_eq!(
+            pick_attachment(&paths, Some(vault), "PIC.PNG"),
+            Some(PathBuf::from("/vault/attachments/pic.png"))
+        );
+        assert_eq!(
+            pick_attachment(&paths, Some(vault), "nested/pic.png"),
+            Some(PathBuf::from("/vault/deep/nested/pic.png"))
+        );
+        assert_eq!(pick_attachment(&paths, Some(vault), "missing.png"), None);
+    }
+
+    #[test]
+    fn image_widths_parse_from_the_display_text() {
+        assert_eq!(image_width("480"), Some(480));
+        assert_eq!(image_width("480x320"), Some(480));
+        assert_eq!(image_width("a caption"), None);
+        assert_eq!(image_width("pic.png"), None);
+        assert_eq!(image_width("0"), None);
+    }
+}

@@ -66,20 +66,18 @@ impl Editor {
         // `set_offset` clamps nothing, and past the ends the document would
         // scroll away from the caret it was asked to show.
         let y = y.clamp(-scroll.max_offset().y, gpui::px(0.0));
-        // Animate reveal scroll for a smoother jump (outline/heading navigation).
+        // Land in one step, not animated towards it: a reveal is owed to a
+        // caret that is off screen now — typing at the bottom edge, a host
+        // jumping to a heading pages away — and easing over a fraction of
+        // the distance each frame leaves it off screen for many frames
+        // (a far jump needs a dozen-plus), during which a press aimed at
+        // where the caret was sent still misses it. Left set after a
+        // scroll: a caret far off was placed at a guess, and the frame
+        // that builds what lies between can move it again, so the next
+        // frame re-checks and only then clears the reveal.
         if y != offset.y {
-            let diff = y - offset.y;
-            let step = if diff.abs() < gpui::px(1.0) { diff } else { diff * 0.22 };
-            let mut next = offset.y + step;
-            if (next - y).abs() < gpui::px(0.5) {
-                next = y;
-            }
-            scroll.set_offset(gpui::point(offset.x, next));
-            if next == y {
-                self.reveal = None;
-            } else {
-                window.request_animation_frame();
-            }
+            scroll.set_offset(gpui::point(offset.x, y));
+            window.request_animation_frame();
         } else {
             self.reveal = None;
         }
@@ -215,6 +213,7 @@ impl Editor {
             this.track_slash("", Vec::new());
             this.track_mention(None);
             this.track_wikilink("", None);
+            this.track_tag("", None);
             vec![Delta::Spliced(splice)]
         });
     }
@@ -333,6 +332,10 @@ impl Editor {
         }
         if let Some(wikilink) = &mut self.wikilink {
             wikilink.step(delta);
+            return cx.notify();
+        }
+        if let Some(tag) = &mut self.tag {
+            tag.step(delta);
             return cx.notify();
         }
         if self.dropdown_step(delta, cx) {
