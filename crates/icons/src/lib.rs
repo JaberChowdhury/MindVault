@@ -90,6 +90,23 @@ impl Icon {
         }
     }
 
+    /// The glyph Lucide names `name` (`"rocket"`), among the enabled
+    /// categories: what an app stores for a mark someone picked. Nothing for a
+    /// name no enabled category files. It reads [`CATEGORIES`], so it links
+    /// every enabled glyph into the binary.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::named_in(CATEGORIES, name)
+    }
+
+    /// The glyph named `name` in `set`, sections of named glyphs as
+    /// [`CATEGORIES`] is. Links only the glyphs `set` holds.
+    pub fn named_in(set: &[(&str, Icons)], name: &str) -> Option<Self> {
+        set.iter()
+            .flat_map(|(_, icons)| icons.iter())
+            .find(|(at, _)| *at == name)
+            .map(|(_, glyph)| Self::glyph(glyph))
+    }
+
     /// Art of the app's own, out of the `AssetSource` it registered. The set
     /// cannot cover a product's marks, and a library that took only its own
     /// would be one an app cannot put its logo in.
@@ -130,6 +147,15 @@ impl Icon {
             false => glyph,
             true => filled(glyph),
         })
+    }
+
+    /// What `Window::paint_svg` keys a glyph's raster by: its document itself,
+    /// so two glyphs share a raster exactly when they draw the same thing.
+    /// `None` for art, and for a document that is not UTF-8.
+    pub fn key(&self) -> Option<SharedString> {
+        Some(SharedString::new_static(
+            std::str::from_utf8(self.data()?).ok()?,
+        ))
     }
 }
 

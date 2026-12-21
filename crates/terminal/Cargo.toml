@@ -1,0 +1,37 @@
+[package]
+name = "bezel-terminal"
+
+description = "An alacritty-backed terminal emulator and grid view for gpui — bytes in, cells out"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "terminal"
+
+[lints]
+workspace = true
+
+[dependencies]
+alacritty_terminal.workspace = true
+theme.workspace = true
+ui.workspace = true
+gpui.workspace = true
+# Decodes a kitty graphics payload into the BGRA frame gpui paints. The same
+# crate gpui decodes its own images with, so the pinned version is shared.
+image = { workspace = true, features = ["default"] }
+# Inflates `o=z` graphics payloads. Already in the tree under `png`.
+miniz_oxide = "0.8"
+
+[target.'cfg(unix)'.dependencies]
+# `shm_open` and `mmap`, for kitty graphics sent through shared memory.
+libc = "0.2"
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

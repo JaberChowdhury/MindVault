@@ -23,8 +23,9 @@
 //! `wasm32-unknown-unknown`.
 //!
 //! An image at an `http` URL — a picture, a favicon, a bookmark's cover —
-//! needs an http client on the app, which `gpui_platform::application` installs
-//! and a hand-built [`gpui::Application`] does not. gpui's own default is a
+//! needs an http client the app supplies, through
+//! [`gpui::Application::with_http_client`] or `cx.set_http_client`.
+//! `gpui_platform::application` installs none; gpui's default is a
 //! `NullHttpClient`, and the failure is silent: the element paints the same
 //! fallback it would show while a fetch was still in flight.
 
@@ -59,8 +60,8 @@ pub use app::{
     typography::Typography,
 };
 pub use doc::{
-    Align, Block, BlockKind, Doc, Form, Mark, MarkSpan, Part, QuoteKind, Quoted, Text, Wikilink,
-    is_block_id,
+    Align, Block, BlockKind, Doc, Form, Mark, MarkSpan, Part, QuoteKind, Quoted, SharedBlock, Text,
+    Wikilink, is_block_id,
 };
 pub use edit::{Shortcut, Splice, shortcut};
 #[cfg(feature = "gpui")]

@@ -1,15 +1,10 @@
-//! Table — for rows that are *tuples*.
+//! Table — for rows that are *tuples*, whose columns line up.
 //!
-//! Most lists of things in this library are records, and a record reads better
-//! as a card: [`group_box`](crate::widgets::Scaffolding::group_box) + `card_row` + `row_title` +
-//! `meta_line` already does that, and does it better than a table would. Reach
-//! for this one only when the third column of every row has to line up, because
-//! reading *down* it is the point.
+//! A list of records is a card list instead:
+//! [`group_box`](crate::widgets::Scaffolding::group_box) + `card_row` +
+//! `row_title` + `meta_line`.
 //!
-//! Which is also the failure this component exists to prevent. A header and a
-//! body that size their own cells drift apart the moment either changes, and
-//! nothing catches it — both halves look right on their own. So the columns are
-//! declared once and shared:
+//! The columns are declared once and shared by the header and every row:
 //!
 //! ```ignore
 //! const COLUMNS: &[Column] = ..;                     // one declaration
@@ -30,7 +25,7 @@
 //!
 //! Sorting is the caller's: [`next_sort`] says what a click on a heading means,
 //! the caller sorts its own rows, and this module paints the arrow. Nothing here
-//! holds data, so nothing here can hold it out of date.
+//! holds data.
 
 use gpui::{AnyElement, Pixels, SharedString, div, prelude::*, px, relative};
 
@@ -47,9 +42,6 @@ pub enum Width {
 }
 
 /// Which edge a cell's content sits against.
-///
-/// There is no `Center`, deliberately: in a column of data it is almost always
-/// the wrong answer, and offering it is how tables end up with one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
     Start,
@@ -62,6 +54,8 @@ pub struct Column {
     pub label: SharedString,
     pub width: Width,
     pub align: Align,
+    /// The mark the header draws before the label: what the column holds.
+    pub icon: Option<icons::Icon>,
 }
 
 impl Column {
@@ -70,11 +64,17 @@ impl Column {
             label: label.into(),
             width,
             align: Align::Start,
+            icon: None,
         }
     }
 
-    /// Right-align this column — what a number wants, so its digits line up by
-    /// place value rather than by however wide the last one was.
+    /// Draw `icon` before the header's label.
+    pub fn with_icon(mut self, icon: impl Into<icons::Icon>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    /// Right-align this column, so a number's digits line up by place value.
     pub fn align_end(mut self) -> Self {
         self.align = Align::End;
         self
@@ -90,10 +90,6 @@ pub struct Sort {
 
 /// What a click on `column`'s heading means: the sorted column reverses, any
 /// other column starts ascending.
-///
-/// Starting fresh rather than inheriting the previous column's direction is the
-/// part worth being deliberate about — carrying it over means clicking a new
-/// heading can sort it descending, which reads as the table ignoring the click.
 pub fn next_sort(current: Option<Sort>, column: usize) -> Sort {
     match current {
         Some(sort) if sort.column == column => Sort {
@@ -107,9 +103,10 @@ pub fn next_sort(current: Option<Sort>, column: usize) -> Sort {
     }
 }
 
-/// Horizontal padding on every cell, header and body alike — the one number
-/// that has to agree for columns to line up.
-const CELL_X: f32 = 12.0;
+/// Horizontal padding on every cell, header and body alike.
+pub const CELL_X: f32 = 12.0;
+/// Vertical padding on every body cell.
+pub const CELL_Y: f32 = 9.0;
 
 /// The frame. Clipped, so a row's hover wash cannot square off the corners.
 pub fn table(theme: &Theme) -> gpui::Div {
@@ -138,8 +135,7 @@ pub fn header(theme: &Theme) -> gpui::Div {
 /// One heading. `sorted` carries the direction when this is the sorted column,
 /// and `None` when it is not.
 ///
-/// Returns a plain `Div` like the rest of this crate: a table that does not sort
-/// simply never adds the `.id`/`.on_click` that would make it.
+/// A sortable heading is this `Div` given an `.id` and an `.on_click`.
 pub fn header_cell(theme: &Theme, column: &Column, sorted: Option<bool>) -> gpui::Div {
     cell_frame(column)
         .truncate()
@@ -153,6 +149,14 @@ pub fn header_cell(theme: &Theme, column: &Column, sorted: Option<bool>) -> gpui
             theme.text_muted
         })
         .cursor_pointer()
+        .when_some(column.icon.clone(), |cell, icon| {
+            cell.child(
+                icons::icon(icon)
+                    .size(px(12.0))
+                    .flex_none()
+                    .text_color(theme.text_faint),
+            )
+        })
         .child(div().min_w_0().child(column.label.clone()))
         .when_some(sorted, |cell, ascending| {
             cell.child(
@@ -191,13 +195,43 @@ pub fn row_with_wrapping(
     cells: Vec<AnyElement>,
     wraps: impl Fn(&Column) -> bool,
 ) -> gpui::Div {
+    let row = div();
+    let row = if let Some(fill) = selected.fill(theme) {
+        row.bg(fill)
+    } else {
+        // The same wash `card_row` uses, so a table and a card list read as one
+        // system rather than two.
+        row.hover(|s| s.bg(theme.element_hover))
+    };
+    body_row(row, theme, columns, first, cells, wraps)
+}
+
+/// One body row of a sheet: [`row_with_wrapping`] with no fill and no hover
+/// wash.
+pub fn sheet_row(
+    theme: &Theme,
+    columns: &[Column],
+    first: bool,
+    cells: Vec<AnyElement>,
+    wraps: impl Fn(&Column) -> bool,
+) -> gpui::Div {
+    body_row(div(), theme, columns, first, cells, wraps)
+}
+
+fn body_row(
+    row: gpui::Div,
+    theme: &Theme,
+    columns: &[Column],
+    first: bool,
+    cells: Vec<AnyElement>,
+    wraps: impl Fn(&Column) -> bool,
+) -> gpui::Div {
     debug_assert_eq!(
         cells.len(),
         columns.len(),
         "a table row must have one cell per column"
     );
-    let mut row = div()
-        .flex()
+    row.flex()
         .flex_row()
         .items_center()
         .w_full()
@@ -205,28 +239,44 @@ pub fn row_with_wrapping(
             row.border_t_1().border_color(theme.border.opacity(0.6))
         })
         .text_style(TextStyle::Callout)
-        .text_color(theme.text);
-    row = if let Some(fill) = selected.fill(theme) {
-        row.bg(fill)
-    } else {
-        // The same wash `card_row` uses, so a table and a card list read as one
-        // system rather than two.
-        row.hover(|s| s.bg(theme.element_hover))
-    };
-    row.children(columns.iter().zip(cells).map(|(column, content)| {
-        let wrap = wraps(column);
-        cell_frame(column)
-            .when(wrap, |cell| cell.overflow_hidden().whitespace_normal())
-            .when(!wrap, |cell| cell.truncate())
-            .py(px(9.0))
-            .child(
-                div()
-                    .min_w_0()
-                    .w_full()
-                    .when(column.align == Align::End, |cell| cell.text_right())
-                    .child(content),
-            )
-    }))
+        .text_color(theme.text)
+        .children(columns.iter().zip(cells).map(|(column, content)| {
+            let wrap = wraps(column);
+            cell_frame(column)
+                .when(wrap, |cell| cell.overflow_hidden().whitespace_normal())
+                .when(!wrap, |cell| cell.truncate())
+                .py(px(CELL_Y))
+                .child(
+                    div()
+                        .min_w_0()
+                        .w_full()
+                        .when(column.align == Align::End, |cell| cell.text_right())
+                        .child(content),
+                )
+        }))
+}
+
+/// One cell of a sheet's index: a column's letter over it, or a row's number
+/// beside it. `selected` while the selection reaches its column or row.
+pub fn index_cell(theme: &Theme, label: impl Into<SharedString>, selected: bool) -> gpui::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .bg(if selected {
+            theme.accent.opacity(0.14)
+        } else {
+            ink(0.03)
+        })
+        .text_style(TextStyle::Caption)
+        .text_color(if selected {
+            theme.accent
+        } else {
+            theme.text_faint
+        })
+        .child(label.into())
 }
 
 fn cell_frame(column: &Column) -> gpui::Div {

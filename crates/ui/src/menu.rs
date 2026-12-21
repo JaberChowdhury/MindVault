@@ -16,7 +16,7 @@ use crate::{
     input::{FieldEvent, TextField},
     keys, popover, scroll,
     surface::Control,
-    tooltip::Tooltip,
+    tooltip::{Tooltip, TooltipExt as _},
 };
 use gpui::{
     Action, App, Axis, Context, Entity, Focusable as _, Global, KeyBinding, MouseDownEvent, Pixels,
@@ -170,20 +170,14 @@ pub fn init(cx: &mut App) {
 }
 
 /// A row in a menu.
-///
-/// Deliberately not a struct with an `is_separator` flag: a separator has no
-/// label, no accelerator and nothing to enable, and every one of those fields
-/// would have to be answered anyway.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Action {
         label: SharedString,
         /// A second line under the label, for a row whose name does not say
         /// enough on its own — what a command will do, which file it will act
-        /// on. `None` keeps the row one line tall; nothing reserves space for
-        /// a description the way the glyph gutter reserves space for an icon,
-        /// because a row's two lines read as one block and a blank second line
-        /// would read as a gap.
+        /// on. `None` keeps the row one line tall; no space is reserved for a
+        /// description.
         description: Option<SharedString>,
         /// The description stands after the label, on the label's line, and
         /// takes the width the label leaves — see
@@ -208,6 +202,9 @@ pub enum Item {
         checked: bool,
         enabled: bool,
         danger: bool,
+        /// Stays on show, first, whatever a searchable panel's query is — see
+        /// [`Item::pinned`].
+        pinned: bool,
     },
     /// A row that drops a menu of its own, the way a SwiftUI `Menu` nests
     /// inside a `Menu`. It carries no accelerator and nothing to check: the
@@ -269,6 +266,7 @@ impl Item {
             checked: false,
             enabled: true,
             danger: false,
+            pinned: false,
         }
     }
 
@@ -386,8 +384,7 @@ impl Item {
 
     /// The accelerator read off the keymap instead of typed in — the same slot
     /// [`Item::with_keystroke`] fills, filled with what would actually fire.
-    /// An action with nothing bound to it leaves the row bare, because a menu
-    /// that prints a chord it no longer owns is documenting a lie.
+    /// An action with nothing bound to it leaves the row bare.
     ///
     /// Still nothing to dispatch: the row's click stays the caller's, and the
     /// action passed here is read, never run.
@@ -413,6 +410,20 @@ impl Item {
             Some(keystroke) => self.with_keystroke(keystroke),
             None => self,
         }
+    }
+
+    /// Keep the row on show, ahead of the matches, whatever a searchable
+    /// panel's query is: an action that stands apart from the rows being
+    /// searched. No-ops on anything but an action row.
+    pub fn pinned(mut self) -> Self {
+        if let Item::Action { pinned, .. } = &mut self {
+            *pinned = true;
+        }
+        self
+    }
+
+    fn is_pinned(&self) -> bool {
+        matches!(self, Item::Action { pinned: true, .. })
     }
 
     /// Takes the flag, because what a menu is on is decided per render. No-ops
@@ -836,6 +847,23 @@ pub fn card<V: 'static>(
     cx: &mut Context<V>,
     on: impl Fn(&mut V, Hit, &mut Window, &mut Context<V>) + 'static,
 ) -> gpui::Div {
+    searchable_card(theme, id, items, cursor, None, closing, window, cx, on)
+}
+
+/// [`card`] whose root panel opens with a query field showing `search` as its
+/// placeholder, as a [`Item::searchable`] submenu does. `None` is [`card`].
+#[allow(clippy::too_many_arguments)]
+pub fn searchable_card<V: 'static>(
+    theme: &Theme,
+    id: impl Into<SharedString>,
+    items: &[Item],
+    cursor: &Cursor,
+    search: Option<&SharedString>,
+    closing: Option<web_time::Instant>,
+    window: &mut Window,
+    cx: &mut Context<V>,
+    on: impl Fn(&mut V, Hit, &mut Window, &mut Context<V>) + 'static,
+) -> gpui::Div {
     let tree = Tree {
         id: id.into(),
         closing,
@@ -844,7 +872,7 @@ pub fn card<V: 'static>(
         chain: popover::Chain::default(),
         on: Rc::new(on),
     };
-    tree.panel(theme, items, cursor, &[], None, window, cx)
+    tree.panel(theme, items, cursor, &[], search, window, cx)
 }
 
 /// A searchable panel's query: its field, and whether it has been focused
@@ -914,10 +942,11 @@ impl<V: 'static> Tree<V> {
             (0..items.len()).collect()
         } else {
             let words: Vec<String> = items.iter().map(Item::keywords).collect();
-            popover::filter_indices(&text, &words)
+            let pinned = (0..items.len()).filter(|&row| items[row].is_pinned());
+            let found = popover::filter_indices(&text, &words)
                 .into_iter()
-                .filter(|&row| items[row].selectable())
-                .collect()
+                .filter(|&row| items[row].selectable() && !items[row].is_pinned());
+            pinned.chain(found).collect()
         };
         // Only a change of live row or of the viewport's size scrolls: a wheel
         // that carried the live row out of view is left where it put it. gpui
@@ -1012,13 +1041,12 @@ impl<V: 'static> Tree<V> {
                 } else {
                     disabled_row(theme).id(id.clone())
                 };
-                let selector = format!("{}/{label}", self.id);
                 let row = row
                     .role(gpui::Role::MenuItem)
                     .aria_label(label.clone())
-                    .debug_selector(move || selector);
+                    .debug_selector(|| format!("{}/{label}", self.id));
                 let row = row.when_some(hint, |row, hint| {
-                    row.tooltip(move |window, cx| Tooltip::text(hint.clone(), window, cx))
+                    row.with_tooltip(move |window, cx| Tooltip::text(hint.clone(), window, cx))
                 });
                 row.when(indent > 0, |row| {
                     row.pl(px(popover::MENU_ROW_INSET) + step * indent as f32)
@@ -1383,9 +1411,8 @@ pub fn glyph_slot(theme: &Theme, icon: Option<Icon>, enabled: bool, danger: bool
 /// would be counting characters against a proportional font at a width only
 /// the panel knows. [`Item::with_tooltip`] is where the rest of it goes.
 ///
-/// It sets its own colour rather than inheriting the row's, because the row's
-/// is the *label's* — a lit row paints that at full contrast, and a
-/// description that followed it there would stop reading as the quieter half.
+/// It sets its own colour: a lit row paints the label's at full contrast, and
+/// the description stays muted.
 fn description_line(theme: &Theme, description: SharedString, enabled: bool) -> gpui::Div {
     div()
         .mt(px(2.0))
@@ -1402,8 +1429,7 @@ fn description_line(theme: &Theme, description: SharedString, enabled: bool) -> 
 }
 
 /// A row that cannot be chosen: [`popover::menu_row`]'s metrics without its
-/// hover fade or its click, because a disabled row that lit under the pointer
-/// would be inviting a press that does nothing.
+/// hover fade or its click.
 fn disabled_row(theme: &Theme) -> gpui::Div {
     div()
         .flex()

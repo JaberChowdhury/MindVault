@@ -51,11 +51,14 @@ fn center_alignment_pads_both_sides() {
 #[test]
 fn a_row_wider_than_the_header_keeps_its_cells() {
     let doc = Doc {
-        blocks: vec![Block::new(BlockKind::Table {
-            align: vec![Align::Left],
-            header: vec![Text::plain("A")],
-            rows: vec![vec![Text::plain("1"), Text::plain("2"), Text::plain("3")]],
-        })],
+        blocks: vec![
+            Block::new(BlockKind::Table {
+                align: vec![Align::Left],
+                header: vec![Text::plain("A")],
+                rows: vec![vec![Text::plain("1"), Text::plain("2"), Text::plain("3")]],
+            })
+            .into(),
+        ],
     };
     let written = serialize(&doc);
     assert!(written.contains("| 1   | 2   | 3   |"), "{written}");

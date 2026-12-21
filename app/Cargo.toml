@@ -39,8 +39,7 @@ syntax = { workspace = true, features = [
 # text shaper and the wgpu headless renderer, so the frame that lands in the
 # PNG is the frame the window would present.
 gpui = { workspace = true, features = ["test-support"] }
-gpui_platform = { workspace = true, features = ["wayland", "x11", "test-support"] }
-gpui_wgpu = { package = "bezel-gpui-wgpu", version = "0.3.34", features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["wayland", "x11", "test-support", "text-system"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [lints.rust]

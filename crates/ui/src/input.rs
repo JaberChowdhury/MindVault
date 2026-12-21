@@ -17,10 +17,10 @@
 //! // …then render it: .child(field.clone())
 //! ```
 
-use std::{borrow::Cow, ops::Range, time::Duration};
+use std::{borrow::Cow, ops::Range, rc::Rc, time::Duration};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementId,
+    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Global,
     GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, SharedString, Style, Task, TextRun, UTF16Selection,
@@ -28,7 +28,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use theme::{HighlightKind, Metrics, SyntaxPalette, TextStyle, Theme};
+use theme::{ControlSize, HighlightKind, Metrics, SyntaxPalette, TextStyle, Theme};
 
 pub mod caret;
 mod chip;
@@ -136,6 +136,11 @@ impl Edit {
         }
     }
 
+    /// Whether the edit leaves the text as it was.
+    pub fn is_empty(self) -> bool {
+        self.start == self.old_end && self.start == self.new_end
+    }
+
     /// Where `range` of the text before lands in the text after. A range
     /// wholly before the edit stays, one wholly after moves by the length the
     /// edit added or took, one the edit falls inside grows or shrinks with it,
@@ -163,14 +168,70 @@ impl Edit {
 /// Half the caret's blink period — the 500ms on, 500ms off macOS itself uses.
 const BLINK: Duration = Duration::from_millis(500);
 
+/// A caret's blink: which half of the beat it is in, and the task flipping it.
+pub struct Blink {
+    /// Whether the caret is on its lit half.
+    pub on: bool,
+    task: Option<Task<()>>,
+}
+
+impl Default for Blink {
+    fn default() -> Self {
+        Self {
+            on: true,
+            task: None,
+        }
+    }
+}
+
+impl Blink {
+    /// Drop the running blink, so the next [`Self::run`] starts a fresh one
+    /// on its lit half.
+    pub fn restart(&mut self) {
+        self.task = None;
+    }
+
+    /// Blink while `focused` and carets blink ([`crate::AppExt::caret_blink`]),
+    /// and hold the caret lit otherwise. Called on every render of the view
+    /// holding it; `of` reaches this blink inside that view.
+    pub fn run<T: 'static>(
+        &mut self,
+        focused: bool,
+        of: fn(&mut T) -> &mut Blink,
+        cx: &mut Context<T>,
+    ) {
+        if !focused || !caret_blink(cx) {
+            self.task = None;
+            self.on = true;
+            return;
+        }
+        if self.task.is_some() {
+            return;
+        }
+        self.on = true;
+        self.task = Some(cx.spawn(async move |view, cx| {
+            loop {
+                cx.background_executor().timer(BLINK).await;
+                let flipped = view.update(cx, |view, cx| {
+                    let blink = of(view);
+                    blink.on = !blink.on;
+                    cx.notify();
+                });
+                if flipped.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+}
+
 /// Whether carets blink. Absent means they do — a global nobody installed is
 /// the default, not the opposite of it.
 struct CaretBlink(bool);
 
 impl Global for CaretBlink {}
 
-/// Whether a caret blinks or is held solid. Read where a blink would start:
-/// [`TextField`] here, and the editor's own caret.
+/// Whether a caret blinks or is held solid. Read by [`Blink::run`].
 pub(crate) fn caret_blink(cx: &App) -> bool {
     cx.try_global::<CaretBlink>().is_none_or(|blink| blink.0)
 }
@@ -185,6 +246,12 @@ pub(crate) fn set_caret_blink(blink: bool, cx: &mut App) {
 /// Width of the caret. Named because horizontal scrolling has to keep the caret
 /// itself on screen, not merely the character before it.
 const CARET_WIDTH: Pixels = px(2.);
+
+/// A framed field's padding inside its 1pt border. Measured on macOS 26,
+/// 2026-12-08, off a regular `NSTextField`: 24pt tall around its 16pt line box,
+/// its first glyph drawn 6pt in from its edge.
+const FRAME_PAD_X: f32 = 5.0;
+const FRAME_PAD_Y: f32 = ControlSize::Regular.pad_y() - 1.0;
 
 /// The key context the field claims; bindings from [`init`] are scoped to it.
 pub const KEY_CONTEXT: &str = "TextField";
@@ -385,6 +452,8 @@ pub struct TextField {
     shape: Shape,
     /// The case every edit is put through — see [`Case`].
     case: Case,
+    /// See [`Self::with_secure`].
+    secure: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     /// The IME composition range (underlined while composing).
@@ -427,11 +496,7 @@ pub struct TextField {
     /// What the text is set in. Its leading is a multiple of the painted size,
     /// so the whole line box follows [`theme::AppExt::set_base_text_size`].
     metrics: Metrics,
-    mono: bool,
-    /// Which half of the blink the caret is in. Flipped by [`Self::start_blink`].
-    caret_on: bool,
-    /// The blink, alive only while the field holds focus.
-    blink: Option<Task<()>>,
+    blink: Blink,
     /// Set by anything that moves the caret, cleared once a frame has scrolled
     /// it back into view.
     ///
@@ -449,7 +514,12 @@ pub struct TextField {
     chips: Vec<Chip>,
     /// The right-click menu.
     menu: crate::context_menu::ContextMenu<Self>,
+    /// See [`Self::set_trailing`].
+    trailing: Option<Trailing>,
 }
+
+/// What a field draws at its trailing edge, built each time it draws.
+pub type Trailing = Rc<dyn Fn(&TextField, &mut Window, &mut App) -> AnyElement>;
 
 impl EventEmitter<FieldEvent> for TextField {}
 
@@ -466,6 +536,7 @@ impl TextField {
             label: None,
             shape: Shape::Line,
             case: Case::default(),
+            secure: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -479,15 +550,14 @@ impl TextField {
             last_edit: None,
             key_context: None,
             metrics: TextStyle::Body.into(),
-            mono: false,
-            caret_on: true,
-            blink: None,
+            blink: Blink::default(),
             follow_caret: false,
             last_caret_shape: CaretShape::Bar,
             spans: Vec::new(),
             matches: Vec::new(),
             chips: Vec::new(),
             menu: Default::default(),
+            trailing: None,
         }
     }
 
@@ -497,12 +567,6 @@ impl TextField {
     /// anything behavioural parked in it.
     pub fn with_undo_limit(mut self, limit: usize) -> Self {
         self.history.set_limit(limit);
-        self
-    }
-
-    /// Use the current theme's monospace family for text and placeholder.
-    pub fn with_mono(mut self) -> Self {
-        self.mono = true;
         self
     }
 
@@ -574,6 +638,45 @@ impl TextField {
     pub fn with_shape(mut self, shape: Shape) -> Self {
         self.shape = shape;
         self
+    }
+
+    /// Take a secret, as `NSSecureTextField` does: each character painted as a
+    /// bullet, copy and cut refused, no undo history, and input-method
+    /// composition not taken, so only what an input method commits is
+    /// inserted. Assistive technology is told the field is a password field
+    /// and is not given its value. [`Self::content`] is the text typed.
+    ///
+    /// Word motion and a double-click take the whole line.
+    pub fn with_secure(mut self, secure: bool) -> Self {
+        self.secure = secure;
+        self
+    }
+
+    /// [`Self::with_secure`] from here on. Turning it on drops the undo
+    /// history and any composition under way.
+    pub fn set_secure(&mut self, secure: bool, cx: &mut Context<Self>) {
+        if self.secure == secure {
+            return;
+        }
+        self.secure = secure;
+        if secure {
+            self.history.clear();
+            self.last_edit = None;
+            self.marked_range = None;
+        }
+        cx.notify();
+    }
+
+    pub fn secure(&self) -> bool {
+        self.secure
+    }
+
+    /// Draw `trailing` inside the field's frame at its trailing edge, after
+    /// the text: an accessory such as a button that reveals a secret. It is
+    /// handed the field as it draws.
+    pub fn set_trailing(&mut self, trailing: Option<Trailing>, cx: &mut Context<Self>) {
+        self.trailing = trailing;
+        cx.notify();
     }
 
     pub fn with_case(mut self, case: Case) -> Self {
@@ -742,24 +845,7 @@ impl TextField {
     /// through your own typing, which reads as a dropped keystroke.
     fn caret_moved(&mut self) {
         self.follow_caret = true;
-        self.blink = None;
-    }
-
-    /// Blink the caret for as long as the field holds focus.
-    fn start_blink(&mut self, cx: &mut Context<Self>) {
-        self.caret_on = true;
-        self.blink = Some(cx.spawn(async move |field, cx| {
-            loop {
-                cx.background_executor().timer(BLINK).await;
-                let flipped = field.update(cx, |field, cx| {
-                    field.caret_on = !field.caret_on;
-                    cx.notify();
-                });
-                if flipped.is_err() {
-                    break;
-                }
-            }
-        }));
+        self.blink.restart();
     }
 
     /// Where the caret is, as a byte offset into [`Self::content`].
@@ -938,6 +1024,22 @@ impl TextField {
 
     fn next_boundary(&self, offset: usize) -> usize {
         next_boundary(&self.content, offset)
+    }
+
+    /// Where option-left from `offset` lands.
+    fn word_before(&self, offset: usize) -> usize {
+        match self.secure {
+            true => line_start(&self.content, offset),
+            false => previous_word_boundary(&self.content, offset),
+        }
+    }
+
+    /// Where option-right from `offset` lands.
+    fn word_after(&self, offset: usize) -> usize {
+        match self.secure {
+            true => line_end(&self.content, offset),
+            false => next_word_boundary(&self.content, offset),
+        }
     }
 }
 

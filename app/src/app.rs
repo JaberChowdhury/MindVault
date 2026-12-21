@@ -4988,7 +4988,7 @@ impl NotesApp {
                 view
             },
         )
-        .ok();
+        .detach_and_log_err(cx);
     }
 
     fn copy_note_path(&mut self, note: usize, cx: &mut Context<Self>) {

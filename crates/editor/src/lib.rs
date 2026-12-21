@@ -29,7 +29,7 @@ mod wikilink;
 
 pub use anchor::{Anchor, AnchorId, SourceAnchor, SourceRanges};
 pub use block_menu::defaults as block_menu_defaults;
-pub use document::{Document, DocumentEvent};
+pub use document::{ApplyError, Document, DocumentEvent, SourceEdit};
 #[doc(hidden)]
 pub use editor::menu::{BLOCK_HANDLE, BLOCK_MENU, SLASH_MENU, TAG_MENU, WIKILINK_MENU};
 pub use editor::{
@@ -40,7 +40,7 @@ pub use editor::{
 pub use handles::Handles;
 pub use history::{DEFAULT_UNDO_LIMIT, EditKind, History, Run, Step};
 pub use layout::Layout;
-pub use mention::{Mention, MentionSource};
+pub use mention::{Mention, MentionInsertion, MentionSource};
 pub use paste::{PasteContent, PasteContext, PasteHandler};
 pub use slash::{SlashAction, SlashAt, SlashItem, SlashRow, SlashRun, defaults as slash_defaults};
 pub use tag::{TagMenu, TagSource, TagSuggestion};

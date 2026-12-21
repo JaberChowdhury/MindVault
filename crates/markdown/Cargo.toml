@@ -22,18 +22,21 @@ workspace = true
 # shows one never compiles the parser.
 [features]
 default = ["gpui"]
-# A ```mermaid fence painted as its diagram.
-mermaid = ["gpui", "dep:mermaid"]
 # Everything that paints. Without it the crate is the document model alone.
 gpui = [
     "dep:gpui",
     "dep:theme",
     "dep:ui",
+    "dep:web-time",
+]
+# A ```mermaid fence painted as its diagram.
+mermaid = [
+    "gpui",
+    "dep:mermaid",
     "dep:usvg",
     "dep:resvg",
     "dep:image",
     "dep:rustybuzz",
-    "dep:web-time",
 ]
 
 [dependencies]

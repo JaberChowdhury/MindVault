@@ -1,0 +1,35 @@
+[package]
+name = "bezel"
+description = "A SwiftUI-flavored component library for gpui — tokens, motion, and components in one dependency"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+geist-sans = ["ui/geist-sans"]
+geist-mono = ["ui/geist-mono"]
+geist-weights = ["ui/geist-weights"]
+# The platform backend, off by default: a wasm consumer picks the browser's
+# for itself, and a library consumer opens no window at all.
+platform = ["dep:gpui_platform"]
+
+[dependencies]
+agent.workspace = true
+# Every category, because this is the batteries-included path. An app paying
+# for only the icons it paints depends on `bezel-icons` directly and names them.
+icons = { workspace = true, features = ["full"] }
+motion.workspace = true
+theme.workspace = true
+ui.workspace = true
+gpui.workspace = true
+gpui_platform = { workspace = true, optional = true }

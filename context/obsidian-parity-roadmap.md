@@ -350,12 +350,14 @@ before building anything from scratch — reuse existing components.
 ## Bezel reuse (check Bezel before building from scratch)
 
 Upstream: github.com/crabtalk/bezel · docs bezel.gallery (llms.txt) · MIT.
-Vendored 0.2.35 / bezel-gpui 0.3.34; upstream 0.3.2 / gpui 0.4.1 (2026-12-17).
+Vendored 0.3.2 / bezel-gpui =0.4.1 (synced 2026-12-21, upstream 61a31d7;
+see context/bezel-sync-notes.md).
 
-- [ ] Bezel sync wave: vendored 0.2.35 → upstream 0.3.x + bezel-gpui 0.4
-      (breaking: Doc::blocks Vec<SharedBlock>, editor History Rc<Doc>,
-      shortcut helpers take cx, blocks/chart crates gone); decide vendor
-      vs crates.io facade; upstream local markdown/editor changes if possible
+- [x] Bezel sync wave: vendored 0.2.35 → upstream 0.3.2 + bezel-gpui =0.4.1
+      (Doc::blocks Vec<SharedBlock>, editor History Rc<Doc>); decision: keep
+      vendoring (local wikilink/tag/table changes stay local); canvas,
+      terminal, agent, facade vendored, browser skipped (Linux-disabled).
+      Notes: context/bezel-sync-notes.md
 - [x] Command palette on ui::palette::CommandPalette (+ ui::search rows);
       hotkey settings read truth via ui::keys, chords via ui::pending
 - [ ] Calendar pane on ui::date::Calendar; date properties use same picker

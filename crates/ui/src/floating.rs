@@ -23,33 +23,29 @@ use std::{cell::Cell, rc::Rc};
 use std::time::Duration;
 
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, SharedString, Styled as _,
-    Window, div,
+    AnyElement, AnyView, App, AppContext as _, Context, ElementId, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, Point, Render, SharedString, Styled as _, Window, div,
 };
 use motion::Painter;
 
 /// Redraw rate while a panel is being dragged, beside [`motion`]'s 30 for
-/// spinners and 60 for hover fades.
-///
-/// The rate is the point of the exercise: gpui's own drag redraws the whole
-/// window once per *pointer sample*, and a pointer reports far faster than a
-/// window can paint.
+/// spinners and 60 for hover fades. gpui's own drag redraws the whole window
+/// once per pointer sample, and a pointer reports faster than a window paints.
 const DRAG_FPS: f32 = 60.0;
 
 /// How long a claim outlives the move that took it. A pointer holding still
 /// has nothing to paint, so the clock parks and the next move claims again.
 const DRAG_LEASE: Duration = Duration::from_millis(200);
 
-/// How far the pointer travels before a press becomes a drag — gpui's own
-/// `DRAG_THRESHOLD`, which this gesture no longer goes through.
+/// How far the pointer travels before a press becomes a drag: the value of
+/// gpui's `DRAG_THRESHOLD`.
 const THRESHOLD: f64 = 2.0;
 
 /// Where a panel sits, and where inside it the pointer took hold. A field of
-/// the view that mounts the panel, like [`crate::scroll::ScrollbarState`] —
-/// and, for the same reason, carrying its own [`Painter`]: a drag runs in
-/// event-dispatch context, where the window cannot resolve which view is
-/// asking to be redrawn.
+/// the view that mounts the panel, like [`crate::scroll::ScrollbarState`]. It
+/// carries its own [`Painter`]: a drag runs in event-dispatch context, where
+/// the window cannot resolve which view is asking to be redrawn.
 #[derive(Clone)]
 pub struct Floating {
     /// `None` until the first drag: the panel opens at the `home` its host
@@ -138,10 +134,8 @@ impl Floating {
 /// a wheel over a box that scrolls moves the page as well. Only a hitbox that
 /// blocks the mouse (gpui's `occlude`) ends the walk.
 ///
-/// That is what this is: `absolute` and occluding, for a control the app floats
-/// over its own content — a composer band, a heading held over a list, the
-/// scrim a dialog is asked over. [`crate::popover`]'s layers do the same for
-/// menus, and [`panel`] is this plus a drag.
+/// Every bezel layer over a page blocks the mouse in its bounds, including
+/// [`crate::popover`], [`crate::hover_card`] and [`crate::tooltip`].
 ///
 /// ```ignore
 /// floating::layer("composer").bottom(px(16.0)).left_0().right_0().child(composer)
@@ -152,6 +146,29 @@ impl Floating {
 /// put the layer around each card rather than around the group.
 pub fn layer(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
     div().id(id).absolute().occlude()
+}
+
+type HoverContent = dyn Fn(&mut Window, &mut App) -> Option<AnyElement>;
+
+pub(crate) struct HoverLayer(Box<HoverContent>);
+
+impl HoverLayer {
+    pub(crate) fn with_view(view: AnyView, cx: &mut App) -> AnyView {
+        Self::with_content(move |_, _| Some(view.clone().into_any_element()), cx)
+    }
+
+    pub(crate) fn with_content(
+        render: impl Fn(&mut Window, &mut App) -> Option<AnyElement> + 'static,
+        cx: &mut App,
+    ) -> AnyView {
+        cx.new(|_| Self(Box::new(render))).into()
+    }
+}
+
+impl Render for HoverLayer {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().occlude().children((self.0)(window, cx))
+    }
 }
 
 /// The panel: `child` floating where `state` left it, or at `home` until it is

@@ -5,7 +5,7 @@
 //! app's chords, and a client-decorated window the app paints the frame of.
 
 use gpui::{
-    App, AppContext as _, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    App, AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
     WindowDecorations, WindowOptions, point, px, size,
 };
 use markdown_editor::app::NotesApp;
@@ -31,7 +31,7 @@ fn main() {
         // asked for, so the app may as well own its own chrome on all of them.
         // `ui::window::frame` reads back what was granted.
         let client_frame = cfg!(any(target_os = "linux", target_os = "freebsd"));
-        let window_result = cx.open_window(
+        cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_decorations: client_frame.then_some(WindowDecorations::Client),
@@ -51,7 +51,7 @@ fn main() {
                 },
                 ..Default::default()
             },
-            |window, cx| {
+            move |window, cx| {
                 appearance::observe_window(window, cx).detach();
                 window.request_a11y_tree(true);
                 let view = cx.new(NotesApp::new);
@@ -67,11 +67,8 @@ fn main() {
                 window.set_background_blur(theme.window_blur.into());
                 view
             },
-        );
-        if window_result.is_err() {
-            cx.quit();
-            return;
-        }
+        )
+        .detach_and_log_err(cx);
         cx.activate(true);
     });
 }

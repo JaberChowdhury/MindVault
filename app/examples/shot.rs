@@ -14,7 +14,6 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{AppContext as _, HeadlessAppContext, px, size};
-use gpui_wgpu::CosmicTextSystem;
 use markdown_editor::app::NotesApp;
 use theme::appearance::AppearanceMode;
 
@@ -25,7 +24,7 @@ fn main() {
         .unwrap_or_else(|| PathBuf::from("/tmp/notes.png"));
 
     let mut cx = HeadlessAppContext::with_platform(
-        Arc::new(CosmicTextSystem::new("")),
+        gpui_platform::current_text_system(),
         Arc::new(()),
         || gpui_platform::current_headless_renderer(),
     );
