@@ -117,6 +117,46 @@ Workers (7):
 **Exit:** CI green on all three OSes; example plugin loads sandboxed;
 drawing round-trips an Obsidian-made `.excalidraw.md`.
 
+## Wave 6.5 — Dedicated stress wave (MD addition 2026-12-21)
+
+**Theme:** measure and harden under load before deeper editor changes.
+Wave 6 scenario audit (`context/scenario-audit.md`, tab-overflow +
+diff/history + all-surface stress) feeds its defect list. Harness then
+re-run as a gate in W11 (UI), W13 (perf budgets), W14 (release).
+Full plan: `~/workspace/notes/mindvault-stress-wave.md` (VM notes).
+
+**Levels (seeded vault generator, deterministic):**
+- **L0 Baseline**: 100 notes, 5 tabs; cold start, idle RSS/CPU.
+- **L1 Power user**: 2k notes, 20 tabs, graph/search/tags, 200 attachments.
+- **L2 Heavy**: 10k notes, 60 tabs, splits 2x2, 1MB note, 100x20 table,
+  500 wikilinks, canvas 500 cards, kanban 1k, bases 5k rows, dataview 10k.
+- **L3 Extreme**: 50k notes, 100 tabs, 5MB/50k-line note, 10k-line diff,
+  5k-commit history, deep explorer, graph cap, terminal flood, MCP/CLI bulk.
+- **L4 Hostile**: corrupted state/frontmatter, read-only vault, symlink
+  loops, huge binaries, unicode/RTL/emoji, watcher storm 1k changes/min,
+  disk-full save, kill -9 during save (recovery), clock skew.
+- **L5 Soak/leak**: 2h+ scripted open/close/edit/search/graph/canvas/
+  terminal loop; RSS slope, retained source, fds, undo/snapshot growth;
+  plateau vs start (extends Wave 4 harness).
+
+**Metrics:** cold/warm start, index time, search p50/p95,
+keystroke-to-paint, scroll fps, tab switch, graph layout, diff render,
+PDF export, idle CPU, peak/steady RSS, memory/1k notes, disk writes,
+crash/hang count, data-loss hash check. VM + laptop CPU, release build.
+
+**Budgets (initial):** idle CPU ~0; L1 RSS <400MiB; search p95 <100ms
+at L2; keystroke <16ms; no RSS growth trend L5; zero data loss L4;
+graceful caps (graph/diff/table) with honest UI, never hang/OOM.
+
+Workers (7): harness+generator (script/stress, CI smoke L0/L1);
+memory/leak; editor/render perf; index/search/graph scale;
+diff/history/git scale; data-safety hostile; fix crew (top defects,
+re-run, before/after numbers).
+
+**Exit:** `context/stress-report.md` per-level table, budgets pass/fail,
+L2/L3 screenshots (tabs overflow, graph cap, diff), defects fixed vs
+deferred with owner wave; harness committed, L0/L1 in CI.
+
 ## Wave 7 — Editor core depth + architecture hardening
 
 **Theme:** markdown correctness (nothing silently dropped) + the two
