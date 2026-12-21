@@ -205,3 +205,55 @@ fn changing_the_base_updates_open_text_and_preserves_zoom(cx: &mut TestAppContex
     assert_eq!(adjustment(&mut cx), 0.0);
     assert_eq!(cx.update(|_, cx| editor.read(cx).text_size()), Some(18.0));
 }
+
+/// A host's code size is absolute at the document's base size and
+/// rides the zoom in proportion to the prose, so `cmd-+` moves
+/// code and body together and `cmd-0` returns both exactly. The
+/// prose family override is the host's to set and clear per editor.
+#[gpui::test]
+fn code_size_and_family_follow_the_host(cx: &mut TestAppContext) {
+    let (editor, mut cx) = open_at(None, Some(16.0), cx);
+    cx.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_code_text_size(Some(12.0), cx);
+            editor.set_font_family(Some("Geist Mono".into()), cx);
+        })
+    });
+    let sizes = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let typography = editor.read(cx).resolved_typography(cx);
+            (typography.body.size(), typography.code.size())
+        })
+    };
+    let (body, code) = sizes(&mut cx);
+    assert!((body - 16.0).abs() < 0.01, "body {body}");
+    assert!((code - 12.0).abs() < 0.01, "code {code}");
+    assert_eq!(
+        cx.update(|_, cx| editor.read(cx).font_family().cloned()),
+        Some("Geist Mono".into())
+    );
+
+    cx.simulate_keystrokes(&format!("{PRIMARY}-= {PRIMARY}-= {PRIMARY}-= {PRIMARY}-="));
+    cx.run_until_parked();
+    let (body, code) = sizes(&mut cx);
+    assert!((body - 20.0).abs() < 0.01, "zoomed body {body}");
+    assert!((code - 15.0).abs() < 0.01, "code keeps its ratio: {code}");
+
+    cx.simulate_keystrokes(&format!("{PRIMARY}-0"));
+    cx.run_until_parked();
+    let (body, code) = sizes(&mut cx);
+    assert!((body - 16.0).abs() < 0.01, "reset body {body}");
+    assert!((code - 12.0).abs() < 0.01, "reset code {code}");
+
+    cx.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_code_text_size(None, cx);
+            editor.set_font_family(None, cx);
+        })
+    });
+    assert_eq!(cx.update(|_, cx| editor.read(cx).code_text_size()), None);
+    assert_eq!(
+        cx.update(|_, cx| editor.read(cx).font_family().cloned()),
+        None
+    );
+}

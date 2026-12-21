@@ -14,7 +14,11 @@ portable-pty = "0.9"
 markdown = { workspace = true, features = ["mermaid"] }
 motion.workspace = true
 theme.workspace = true
-ui.workspace = true
+# Bundled Geist/Geist Mono, registered at startup so the font
+# settings picker can offer them on machines without either face
+# installed (registering does not select them; the theme still
+# names the system faces until the user picks otherwise).
+ui = { workspace = true, features = ["geist-sans", "geist-mono", "geist-weights"] }
 # The shell paints Lucide glyphs across several categories (files, navigation,
 # layout, weather-style appearance toggles); `full` keeps the names stable.
 icons = { workspace = true, features = ["full"] }

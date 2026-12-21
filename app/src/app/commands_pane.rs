@@ -171,6 +171,9 @@ impl NotesApp {
                 cx.notify();
             }
             "toggle-source-mode" => self.toggle_source(cx),
+            "zoom-in" => self.step_zoom(1.0, cx),
+            "zoom-out" => self.step_zoom(-1.0, cx),
+            "zoom-reset" => self.reset_zoom(cx),
             "toggle-readable-line-length" => self.toggle_readable_line_length(cx),
             "toggle-focus-mode" => {
                 self.toggle_focus_mode(cx);
