@@ -17,16 +17,18 @@ pub enum SettingsTab {
     Editor,
     Appearance,
     Templates,
+    Linter,
     Hotkeys,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Editor,
         Self::Appearance,
         Self::Templates,
+        Self::Linter,
         Self::Hotkeys,
         Self::About,
     ];
@@ -37,6 +39,7 @@ impl SettingsTab {
             Self::Editor => "Editor",
             Self::Appearance => "Appearance",
             Self::Templates => "Templates",
+            Self::Linter => "Linter",
             Self::Hotkeys => "Hotkeys",
             Self::About => "About",
         }
@@ -48,6 +51,7 @@ impl SettingsTab {
             Self::Editor => glyph::SquarePen,
             Self::Appearance => glyph::Palette,
             Self::Templates => glyph::CopyPlus,
+            Self::Linter => glyph::Sparkles,
             Self::Hotkeys => glyph::Command,
             Self::About => glyph::Info,
         }
@@ -59,6 +63,7 @@ impl SettingsTab {
             Self::Editor => "Configure how notes are edited and displayed.",
             Self::Appearance => "Choose themes and visual preferences.",
             Self::Templates => "Templates folder and periodic (daily/weekly/…) notes.",
+            Self::Linter => "Format-on-save and per-rule formatting for this vault.",
             Self::Hotkeys => "Keyboard shortcuts.",
             Self::About => "Version and app information.",
         }
@@ -247,6 +252,7 @@ fn content_body(app: &NotesApp, theme: &Theme, tab: SettingsTab, window: &Window
         SettingsTab::General => general_tab(app, theme, cx),
         SettingsTab::Editor => editor_tab(app, theme, cx),
         SettingsTab::Templates => templates_tab(app, theme, cx),
+        SettingsTab::Linter => crate::linter::settings_section(app, theme, cx),
         SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
         SettingsTab::About => about_tab(theme),
     };

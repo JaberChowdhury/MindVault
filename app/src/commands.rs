@@ -130,6 +130,8 @@ actions!(
         CmdNewTab,
         CmdReopenClosedTab,
         CmdSetIcon,
+        CmdLintCurrentFile,
+        CmdLintVault,
     ]
 );
 
@@ -971,6 +973,26 @@ pub(crate) const COMMANDS: &[Command] = &[
         CmdSetIcon
     ),
     command!(
+        "lint-current-file",
+        "Lint current file",
+        "Editor",
+        "Apply the enabled Linter rules to the active note",
+        "linter format fix style",
+        None,
+        glyph::Sparkles,
+        CmdLintCurrentFile
+    ),
+    command!(
+        "lint-vault",
+        "Lint whole vault",
+        "Editor",
+        "Apply the enabled Linter rules to every note in the vault",
+        "linter format fix style all",
+        None,
+        glyph::Sparkles,
+        CmdLintVault
+    ),
+    command!(
         "manage-workspaces",
         "Manage workspace layouts",
         "View",
@@ -1557,6 +1579,8 @@ where
     let root = on!(root, CmdNewTab, "new-tab");
     let root = on!(root, CmdReopenClosedTab, "reopen-closed-tab");
     let root = on!(root, CmdSetIcon, "set-icon");
+    let root = on!(root, CmdLintCurrentFile, "lint-current-file");
+    let root = on!(root, CmdLintVault, "lint-vault");
     on!(root, CmdToggleStats, "toggle-performance-overlay")
 }
 
