@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use gpui::{
     AnimationExt, AnyElement, Context, ElementId, Entity, SharedString, Window, prelude::*, px,
 };
-use markdown::fence::mermaid::png as mermaid_png;
+use markdown::fence::mermaid::{png as mermaid_png, svg as mermaid_svg};
 use markdown2pdf::config::{ConfigSource, load_config_strict_with_overrides};
-use markdown2pdf::fonts::FontConfig;
+use markdown2pdf::fonts::{FontConfig, FontSource};
 use theme::{Appearance, Theme};
 use ui::input::{FieldEvent, TextField};
 use ui::scroll;
@@ -193,7 +193,7 @@ impl PdfExportState {
             orientation: Orientation::Portrait,
             align: Align::Left,
             toc: false,
-            body_font: "DejaVu Sans".to_string(),
+            body_font: "Noto Sans".to_string(),
             code_font: "DejaVu Sans Mono".to_string(),
             status: None,
             error: None,
@@ -224,6 +224,9 @@ fn load_system_fonts() -> Vec<String> {
     if let Ok(families) = source.all_families() {
         names = families;
     }
+    // Bundled faces are always available to the exporter (see font_config).
+    names.push("Geist".to_string());
+    names.push("Geist Mono".to_string());
     names.sort();
     names.dedup();
     if names.is_empty() {
@@ -243,9 +246,15 @@ fn parse_f32(value: &str, default: f32) -> f32 {
     value.trim().parse::<f32>().unwrap_or(default)
 }
 
-/// The PDF backend places every raster image at 300 DPI, so a code block is
-/// rendered at that resolution: one font-size point is `DPI / 72` pixels.
-const PDF_IMAGE_DPI: f32 = 300.0;
+/// Raster fences (highlighted code, diagram fallback) render at 600 DPI and
+/// are swapped into the finished PDF losslessly by [`post_process_pdf`]:
+/// the backend places images at 300 DPI and re-encodes colour rasters as
+/// JPEG (printpdf `ImageCompression::Auto` -> DCTDecode q85), which is what
+/// made diagram/code text look pixelated. Mermaid diagrams normally skip
+/// raster entirely and embed as vector Form XObjects.
+const PDF_IMAGE_DPI: f32 = 400.0;
+/// DPI the backend assumes when sizing an image from its pixel dimensions.
+const PDF_PLACE_DPI: f32 = 300.0;
 /// Code-line leading, as a multiple of the font size.
 const PDF_CODE_LINE_HEIGHT: f32 = 1.45;
 
@@ -752,7 +761,7 @@ fn encode_png(img: &image::DynamicImage) -> Option<Vec<u8>> {
     let mut buf = std::io::Cursor::new(Vec::new());
     let encoder = image::codecs::png::PngEncoder::new_with_quality(
         &mut buf,
-        image::codecs::png::CompressionType::Best,
+        image::codecs::png::CompressionType::Fast,
         image::codecs::png::FilterType::Adaptive,
     );
     img.write_with_encoder(encoder).ok()?;
@@ -800,11 +809,506 @@ fn fit_diagram_pngs(png: Vec<u8>, max_width_pt: f32, max_height_pt: f32) -> Vec<
     if out.is_empty() { vec![png] } else { out }
 }
 
-/// Rasterize one fenced block for the PDF page.
+/// What replaces a tagged placeholder image in the finished PDF.
 ///
-/// A PDF is paper: light in every appearance. Mermaid and highlighted code are
-/// baked to PNGs here because `markdown2pdf` rasterizes SVG text with an empty
-/// font database and draws code without token colors.
+/// The backend (`markdown2pdf` -> printpdf) only accepts raster images and
+/// re-encodes colour ones as JPEG, so fences are emitted as tiny grayscale
+/// placeholders (lossless in printpdf, layout-sized) carrying a tag in their
+/// first row; [`post_process_pdf`] swaps each tagged XObject for the real
+/// content: a vector Form XObject for mermaid, a lossless 400-DPI raster
+/// for highlighted code.
+enum Replacement {
+    Vector {
+        /// svg2pdf output for the whole diagram (converted once, at render
+        /// time, so an unconvertible diagram can fall back to raster).
+        svg_pdf: Vec<u8>,
+        /// Diagram size in points.
+        size_pt: (f32, f32),
+        /// Slice of the diagram this placeholder covers, as fractions of
+        /// its height from the top (tall diagrams slice across pages).
+        y0: f32,
+        y1: f32,
+    },
+    Raster {
+        png: Vec<u8>,
+    },
+}
+
+struct FenceImage {
+    placeholder: Vec<u8>,
+    replacement: Replacement,
+}
+
+/// Grayscale placeholder of `w`x`h` pixels (sized for 300-DPI placement)
+/// whose first row encodes `index` into the replacements list.
+fn tagged_placeholder(w: u32, h: u32, index: usize) -> Vec<u8> {
+    // Tag as 32 black/white blocks across the top edge: the backend may
+    // resample an oversized placeholder to fit the page, which destroys
+    // single-pixel tags but leaves block centres readable.
+    let w = w.max(320);
+    let h = h.max(48);
+    let mut img = image::GrayImage::from_pixel(w, h, image::Luma([255]));
+    let bits = tag_bits(index);
+    for (i, bit) in bits.iter().enumerate() {
+        let v = if *bit { 0 } else { 255 };
+        // Proportional boundaries: integer block width would drift against
+        // the reader's relative sampling when w is not divisible by 32.
+        let x0 = (i as u32 * w) / 32;
+        let x1 = ((i as u32 + 1) * w) / 32;
+        for x in x0..x1 {
+            for y in 0..24 {
+                img.put_pixel(x, y, image::Luma([v]));
+            }
+        }
+    }
+    encode_png(&image::DynamicImage::ImageLuma8(img)).unwrap_or_default()
+}
+
+/// Magic (8) + index (16) + checksum (8) as tag bits.
+fn tag_bits(index: usize) -> [bool; 32] {
+    let idx = (index as u16).to_be_bytes();
+    let bytes = [0x4D, idx[0], idx[1], 0x4D ^ idx[0] ^ idx[1]];
+    let mut bits = [false; 32];
+    for (i, byte) in bytes.iter().enumerate() {
+        for b in 0..8 {
+            bits[i * 8 + b] = byte & (0x80 >> b) != 0;
+        }
+    }
+    bits
+}
+
+/// Read a block tag from grayscale pixels of width `w`, if present.
+fn read_tag(pixels: &[u8], w: usize) -> Option<usize> {
+    if w < 64 || pixels.len() < w * 4 {
+        return None;
+    }
+    let y = 8usize;
+    let mut bytes = [0u8; 4];
+    for i in 0..32 {
+        let x = ((2 * i + 1) * w) / 64;
+        if pixels[y * w + x] < 128 {
+            bytes[i / 8] |= 0x80 >> (i % 8);
+        }
+    }
+    if bytes[0] == 0x4D && bytes[3] == (0x4D ^ bytes[1] ^ bytes[2]) {
+        Some(usize::from(u16::from_be_bytes([bytes[1], bytes[2]])))
+    } else {
+        None
+    }
+}
+
+fn placeholder_for_raster(png: &[u8], index: usize) -> Vec<u8> {
+    // PNG IHDR width/height; the raster is rendered at PDF_IMAGE_DPI but
+    // placed at PDF_PLACE_DPI, so the placeholder is proportionally smaller.
+    let dim = |at: usize| -> u32 {
+        png.get(at..at + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+            .unwrap_or(300)
+    };
+    let ratio = PDF_PLACE_DPI / PDF_IMAGE_DPI;
+    tagged_placeholder(
+        ((dim(16) as f32 * ratio).round() as u32).max(16),
+        ((dim(20) as f32 * ratio).round() as u32).max(2),
+        index,
+    )
+}
+
+/// Lay a mermaid diagram out as vector slices: placed size in points
+/// (upscale narrow, cap at column, slice taller than a page), one tagged
+/// placeholder per slice.
+fn mermaid_vector_images(
+    svg_pdf: Vec<u8>,
+    size_pt: (f32, f32),
+    svg_w: f32,
+    svg_h: f32,
+    max_width_pt: f32,
+    max_height_pt: f32,
+    base_index: usize,
+) -> Vec<FenceImage> {
+    // SVG units are 96-DPI pixels.
+    let mut w = svg_w * 72.0 / 96.0;
+    let mut h = svg_h * 72.0 / 96.0;
+    if w > 0.0 && w < max_width_pt * 0.6 {
+        let s = (max_width_pt / w).min(1.5);
+        w *= s;
+        h *= s;
+    }
+    if w > max_width_pt && w > 0.0 {
+        let s = max_width_pt / w;
+        w *= s;
+        h *= s;
+    }
+    if h > max_height_pt && h <= max_height_pt * 1.6 && h > 0.0 {
+        let s = max_height_pt / h;
+        w *= s;
+        h *= s;
+    }
+    let slices = if h <= max_height_pt || h <= 0.0 {
+        vec![(0.0, 1.0, h)]
+    } else {
+        let mut out = Vec::new();
+        let mut y = 0.0;
+        while y < h {
+            let sh = max_height_pt.min(h - y);
+            out.push((y / h, (y + sh) / h, sh));
+            y += sh;
+        }
+        out
+    };
+    slices
+        .into_iter()
+        .enumerate()
+        .map(|(i, (y0, y1, slice_h))| FenceImage {
+            placeholder: tagged_placeholder(
+                (w * PDF_PLACE_DPI / 72.0).round() as u32,
+                (slice_h * PDF_PLACE_DPI / 72.0).round() as u32,
+                base_index + i,
+            ),
+            replacement: Replacement::Vector {
+                svg_pdf: svg_pdf.clone(),
+                size_pt,
+                y0,
+                y1,
+            },
+        })
+        .collect()
+}
+
+/// Copy an object graph from `src` into `dst`, remapping references.
+fn copy_pdf_object(
+    src: &lopdf::Document,
+    obj: &lopdf::Object,
+    dst: &mut lopdf::Document,
+    map: &mut std::collections::HashMap<lopdf::ObjectId, lopdf::ObjectId>,
+) -> lopdf::Object {
+    use lopdf::Object;
+    match obj {
+        Object::Reference(id) => {
+            if let Some(new) = map.get(id) {
+                return Object::Reference(*new);
+            }
+            let new_id = dst.add_object(Object::Null);
+            map.insert(*id, new_id);
+            let copied = src
+                .get_object(*id)
+                .map(|o| copy_pdf_object(src, o, dst, map))
+                .unwrap_or(Object::Null);
+            dst.objects.insert(new_id, copied);
+            Object::Reference(new_id)
+        }
+        Object::Array(items) => Object::Array(
+            items
+                .iter()
+                .map(|o| copy_pdf_object(src, o, dst, map))
+                .collect(),
+        ),
+        Object::Dictionary(dict) => {
+            let mut out = lopdf::Dictionary::new();
+            for (k, v) in dict.iter() {
+                out.set(k.clone(), copy_pdf_object(src, v, dst, map));
+            }
+            Object::Dictionary(out)
+        }
+        Object::Stream(stream) => {
+            let mut dict = lopdf::Dictionary::new();
+            for (k, v) in stream.dict.iter() {
+                if k != b"Length" {
+                    dict.set(k.clone(), copy_pdf_object(src, v, dst, map));
+                }
+            }
+            // Content is already filtered as its dict describes.
+            Object::Stream(lopdf::Stream::new(dict, stream.content.clone()).with_compression(false))
+        }
+        other @ (Object::Null
+        | Object::Boolean(_)
+        | Object::Integer(_)
+        | Object::Real(_)
+        | Object::Name(_)
+        | Object::String(..)) => other.clone(),
+    }
+}
+
+/// Convert one mermaid SVG to PDF form content + resources transplanted
+/// into `dst`, returning (content, resources, width_pt, height_pt).
+fn convert_svg(svg: &str, font: &str, mono_font: &str) -> Option<(Vec<u8>, f32, f32)> {
+    let mut options = svg2pdf::usvg::Options::default();
+    // Loading system fonts per diagram dominated export time; cache once.
+    static FONTDB: std::sync::OnceLock<svg2pdf::usvg::fontdb::Database> =
+        std::sync::OnceLock::new();
+    *options.fontdb_mut() = FONTDB
+        .get_or_init(|| {
+            let mut db = svg2pdf::usvg::fontdb::Database::new();
+            db.load_system_fonts();
+            db
+        })
+        .clone();
+    options.fontdb_mut().set_sans_serif_family(font);
+    options.fontdb_mut().set_serif_family("DejaVu Serif");
+    options.fontdb_mut().set_monospace_family(mono_font);
+    options.font_family = font.to_string();
+    options.font_size = 14.0;
+    // Bundled faces (OFL) so Geist/Geist Mono labels embed anywhere.
+    for bytes in [
+        &include_bytes!("../../crates/ui/assets/fonts/Geist.ttf")[..],
+        &include_bytes!("../../crates/ui/assets/fonts/Geist-Bold.ttf")[..],
+        &include_bytes!("../../crates/ui/assets/fonts/GeistMono.ttf")[..],
+    ] {
+        options.fontdb_mut().load_font_data(bytes.to_vec());
+    }
+    let tree = match svg2pdf::usvg::Tree::from_str(svg, &options) {
+        Ok(tree) => tree,
+        Err(_) => return None,
+    };
+    let conversion = svg2pdf::ConversionOptions {
+        compress: true,
+        embed_text: true,
+        ..Default::default()
+    };
+    let pdf = svg2pdf::to_pdf(&tree, conversion, svg2pdf::PageOptions { dpi: 96.0 }).ok()?;
+    Some((
+        pdf,
+        tree.size().width() * 72.0 / 96.0,
+        tree.size().height() * 72.0 / 96.0,
+    ))
+}
+
+/// Transplant a converted diagram PDF's page into `dst` as form parts.
+fn svg_form_parts(
+    pdf: &[u8],
+    w: f32,
+    h: f32,
+    dst: &mut lopdf::Document,
+) -> Option<(Vec<u8>, lopdf::Object, f32, f32)> {
+    let src = lopdf::Document::load_mem(pdf).ok()?;
+    let page_id = *src.get_pages().values().next()?;
+    let content = src.get_page_content(page_id);
+    let resources = match src.get_page_resources(page_id) {
+        Ok((Some(dict), _)) => {
+            let mut map = std::collections::HashMap::new();
+            copy_pdf_object(
+                &src,
+                &lopdf::Object::Dictionary(dict.clone()),
+                dst,
+                &mut map,
+            )
+        }
+        _ => lopdf::Object::Dictionary(lopdf::Dictionary::new()),
+    };
+    Some((content, resources, w, h))
+}
+
+/// Backend metadata defaults are wrong ("markdown2pdf" title, epoch dates,
+/// empty producer); correct them in the Info dictionary.
+fn fix_metadata(doc: &mut lopdf::Document) {
+    let info_id = match doc.trailer.get(b"Info") {
+        Ok(lopdf::Object::Reference(id)) => Some(*id),
+        _ => None,
+    };
+    let Some(info_id) = info_id else { return };
+    let now = chrono::Utc::now().format("D:%Y%m%d%H%M%SZ").to_string();
+    if let Ok(lopdf::Object::Dictionary(info)) = doc.get_object_mut(info_id) {
+        let backend_title = matches!(
+            info.get(b"Title"),
+            Ok(lopdf::Object::String(s, _))
+                if s.iter().copied().filter(|b| b.is_ascii_alphanumeric()).collect::<Vec<_>>()
+                    == b"markdown2pdf"
+        );
+        if backend_title {
+            info.remove(b"Title");
+        }
+        info.set(
+            "Producer",
+            lopdf::Object::String(b"MindVault".to_vec(), lopdf::StringFormat::Literal),
+        );
+        info.set(
+            "Creator",
+            lopdf::Object::String(b"MindVault".to_vec(), lopdf::StringFormat::Literal),
+        );
+        for key in ["CreationDate", "ModDate"] {
+            info.set(
+                key,
+                lopdf::Object::String(now.clone().into_bytes(), lopdf::StringFormat::Literal),
+            );
+        }
+    }
+}
+
+/// Swap every tagged placeholder XObject for its real content. On any
+/// failure the original bytes are returned: a JPEG diagram beats no PDF.
+fn post_process_pdf(bytes: Vec<u8>, replacements: &[Replacement]) -> Vec<u8> {
+    let Ok(mut doc) = lopdf::Document::load_mem(&bytes) else {
+        return bytes;
+    };
+    fix_metadata(&mut doc);
+    // Find tagged placeholders first (immutable pass), then replace.
+    let mut tagged: Vec<(lopdf::ObjectId, usize)> = Vec::new();
+    for (id, obj) in doc.objects.iter() {
+        let lopdf::Object::Stream(stream) = obj else {
+            continue;
+        };
+        if stream
+            .dict
+            .get(b"Subtype")
+            .ok()
+            .and_then(|o| o.as_name().ok())
+            != Some(b"Image".as_slice())
+        {
+            continue;
+        }
+        let Ok(pixels) = stream.decompressed_content() else {
+            continue;
+        };
+        let width = match stream.dict.get(b"Width") {
+            Ok(lopdf::Object::Integer(v)) => *v as usize,
+            _ => continue,
+        };
+        if let Some(index) = read_tag(&pixels, width) {
+            if index < replacements.len() {
+                tagged.push((*id, index));
+            }
+        }
+    }
+    if tagged.is_empty() {
+        let mut out = Vec::new();
+        return if doc.save_to(&mut out).is_ok() && out.starts_with(b"%PDF") {
+            out
+        } else {
+            bytes
+        };
+    }
+    // Convert each distinct SVG once; slices share content/resources.
+    // Slices of one diagram share the same converted PDF; transplant once
+    // per distinct diagram (keyed by a cheap hash of its bytes).
+    let mut forms: std::collections::HashMap<u64, Option<(Vec<u8>, lopdf::Object, f32, f32)>> =
+        std::collections::HashMap::new();
+    for (_, index) in &tagged {
+        if let Replacement::Vector {
+            svg_pdf, size_pt, ..
+        } = &replacements[*index]
+        {
+            let key = {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                svg_pdf.hash(&mut hasher);
+                hasher.finish()
+            };
+            if let std::collections::hash_map::Entry::Vacant(entry) = forms.entry(key) {
+                let parts = svg_form_parts(svg_pdf, size_pt.0, size_pt.1, &mut doc);
+                entry.insert(parts);
+            }
+        }
+    }
+    for (id, index) in tagged {
+        let replacement = &replacements[index];
+        let new_obj = match replacement {
+            Replacement::Vector {
+                svg_pdf, y0, y1, ..
+            } => {
+                let key = {
+                    use std::hash::{Hash, Hasher};
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    svg_pdf.hash(&mut hasher);
+                    hasher.finish()
+                };
+                let Some(Some((content, resources, w, h))) = forms.get(&key) else {
+                    continue;
+                };
+                let (w, h) = (*w, *h);
+                if w <= 0.0 || h <= 0.0 {
+                    continue;
+                }
+                let delta = (y1 - y0).max(0.001);
+                let mut dict = lopdf::Dictionary::new();
+                dict.set("Type", lopdf::Object::Name(b"XObject".to_vec()));
+                dict.set("Subtype", lopdf::Object::Name(b"Form".to_vec()));
+                dict.set(
+                    "BBox",
+                    lopdf::Object::Array(vec![
+                        lopdf::Object::Real(0.0),
+                        lopdf::Object::Real(h * (1.0 - y1)),
+                        lopdf::Object::Real(w),
+                        lopdf::Object::Real(h * (1.0 - y0)),
+                    ]),
+                );
+                // Map the slice region onto the unit square the image
+                // placement matrix already scales to the placed rectangle.
+                dict.set(
+                    "Matrix",
+                    lopdf::Object::Array(vec![
+                        lopdf::Object::Real(1.0 / w),
+                        lopdf::Object::Real(0.0),
+                        lopdf::Object::Real(0.0),
+                        lopdf::Object::Real(1.0 / (h * delta)),
+                        lopdf::Object::Real(0.0),
+                        lopdf::Object::Real(-(1.0 - y1) / delta),
+                    ]),
+                );
+                dict.set("Resources", resources.clone());
+                lopdf::Object::Stream(
+                    lopdf::Stream::new(dict, content.clone()).with_compression(false),
+                )
+            }
+            Replacement::Raster { png } => {
+                let Ok(img) = image::load_from_memory(png) else {
+                    continue;
+                };
+                let rgb = img.to_rgb8();
+                let (w, h) = (rgb.width(), rgb.height());
+                let mut encoder =
+                    flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+                use std::io::Write as _;
+                // PNG Sub predictor rows: flat code backgrounds compress
+                // far better than raw RGB (11 MB -> ~2 MB on the showcase).
+                let row = (w * 3) as usize;
+                let mut filtered = Vec::with_capacity((row + 1) * h as usize);
+                for y in 0..h as usize {
+                    filtered.push(1);
+                    let line = &rgb.as_raw()[y * row..(y + 1) * row];
+                    for (i, byte) in line.iter().enumerate() {
+                        let left = if i >= 3 { line[i - 3] } else { 0 };
+                        filtered.push(byte.wrapping_sub(left));
+                    }
+                }
+                if encoder.write_all(&filtered).is_err() {
+                    continue;
+                }
+                let Ok(data) = encoder.finish() else {
+                    continue;
+                };
+                let mut dict = lopdf::Dictionary::new();
+                dict.set("Type", lopdf::Object::Name(b"XObject".to_vec()));
+                dict.set("Subtype", lopdf::Object::Name(b"Image".to_vec()));
+                dict.set("Width", lopdf::Object::Integer(i64::from(w)));
+                dict.set("Height", lopdf::Object::Integer(i64::from(h)));
+                dict.set("BitsPerComponent", lopdf::Object::Integer(8));
+                dict.set("ColorSpace", lopdf::Object::Name(b"DeviceRGB".to_vec()));
+                dict.set("Filter", lopdf::Object::Name(b"FlateDecode".to_vec()));
+                let mut parms = lopdf::Dictionary::new();
+                parms.set("Predictor", lopdf::Object::Integer(15));
+                parms.set("Colors", lopdf::Object::Integer(3));
+                parms.set("BitsPerComponent", lopdf::Object::Integer(8));
+                parms.set("Columns", lopdf::Object::Integer(i64::from(w)));
+                dict.set("DecodeParms", lopdf::Object::Dictionary(parms));
+                lopdf::Object::Stream(lopdf::Stream::new(dict, data).with_compression(false))
+            }
+        };
+        doc.objects.insert(id, new_obj);
+    }
+    let mut out = Vec::new();
+    if doc.save_to(&mut out).is_ok() && out.starts_with(b"%PDF") {
+        out
+    } else {
+        bytes
+    }
+}
+
+/// Render one fenced block for the PDF page as tagged placeholders plus
+/// their replacements (vector mermaid, lossless highlighted code).
+///
+/// A PDF is paper: light in every appearance. The placeholders exist because
+/// `markdown2pdf` rasterizes SVG text with an empty font database, draws
+/// code without token colors, and JPEG-compresses colour images; the real
+/// content is swapped in by [`post_process_pdf`].
 fn render_fence(
     indent: usize,
     lang: &str,
@@ -813,29 +1317,64 @@ fn render_fence(
     font_size: f32,
     max_code_height_pt: f32,
     max_code_width_pt: f32,
-) -> Option<Vec<Vec<u8>>> {
+    base_index: usize,
+) -> Option<Vec<FenceImage>> {
     if lang.is_empty() {
         return None;
     }
     if lang == "mermaid" {
         let label_px = (font_size * 96.0 / 72.0).max(10.0);
-        let png = mermaid_png(code, label_px, theme, 300.0 / 96.0)?;
-        return Some(fit_diagram_pngs(png, max_code_width_pt, max_code_height_pt));
+        if let Some((svg, w, h)) = mermaid_svg(code, label_px, theme)
+            && let Some((svg_pdf, svg_w_pt, svg_h_pt)) =
+                convert_svg(&svg, &theme.font_sans, &theme.font_mono)
+        {
+            return Some(mermaid_vector_images(
+                svg_pdf,
+                (svg_w_pt, svg_h_pt),
+                w,
+                h,
+                max_code_width_pt,
+                max_code_height_pt,
+                base_index,
+            ));
+        }
+        // Vector failed: lossless 400-DPI raster fallback.
+        let png = mermaid_png(code, label_px, theme, PDF_IMAGE_DPI / 96.0)?;
+        return Some(
+            fit_diagram_pngs(png, max_code_width_pt, max_code_height_pt)
+                .into_iter()
+                .enumerate()
+                .map(|(i, png)| FenceImage {
+                    placeholder: placeholder_for_raster(&png, base_index + i),
+                    replacement: Replacement::Raster { png },
+                })
+                .collect(),
+        );
     }
     let width = max_code_width_pt - indent as f32 * font_size * 0.6;
-    highlighted_code_pngs(
-        code,
-        lang,
-        theme,
-        font_size,
-        max_code_height_pt,
-        width.max(160.0),
+    Some(
+        highlighted_code_pngs(
+            code,
+            lang,
+            theme,
+            font_size,
+            max_code_height_pt,
+            width.max(160.0),
+        )?
+        .into_iter()
+        .enumerate()
+        .map(|(i, png)| FenceImage {
+            placeholder: placeholder_for_raster(&png, base_index + i),
+            replacement: Replacement::Raster { png },
+        })
+        .collect(),
     )
 }
 
-/// Rasterize one fenced block and write its images to temp files, named from
-/// `first` on. `None` when the block cannot be drawn: the caller keeps the
-/// source fence then.
+/// Render one fenced block, write its placeholders to temp files named from
+/// `first` on, and return the paths plus replacements (tagged from
+/// `base_index`). `None` when the block cannot be drawn.
+#[allow(clippy::too_many_arguments)]
 fn render_fence_files(
     indent: usize,
     lang: &str,
@@ -845,7 +1384,8 @@ fn render_fence_files(
     max_code_height_pt: f32,
     max_code_width_pt: f32,
     first: usize,
-) -> Option<Vec<PathBuf>> {
+    base_index: usize,
+) -> Option<(Vec<PathBuf>, Vec<Replacement>)> {
     let images = render_fence(
         indent,
         lang,
@@ -854,21 +1394,24 @@ fn render_fence_files(
         font_size,
         max_code_height_pt,
         max_code_width_pt,
+        base_index,
     )?;
     let mut paths = Vec::with_capacity(images.len());
+    let mut replacements = Vec::with_capacity(images.len());
     for (offset, image) in images.into_iter().enumerate() {
         let tmp = std::env::temp_dir().join(format!(
             "mindvault-pdf-{}-{}.png",
             std::process::id(),
             first + offset
         ));
-        std::fs::write(&tmp, image).ok()?;
+        std::fs::write(&tmp, image.placeholder).ok()?;
         paths.push(tmp);
+        replacements.push(image.replacement);
     }
     if paths.is_empty() {
         return None;
     }
-    Some(paths)
+    Some((paths, replacements))
 }
 
 /// Append `paths` to `out` as markdown images at the fence's indentation.
@@ -1376,7 +1919,7 @@ impl Default for PdfExportOptions {
             orientation: Orientation::Portrait,
             align: Align::Left,
             toc: false,
-            body_font: "DejaVu Sans".to_string(),
+            body_font: "Noto Sans".to_string(),
             code_font: "DejaVu Sans Mono".to_string(),
             title: String::new(),
             author: String::new(),
@@ -1386,6 +1929,37 @@ impl Default for PdfExportOptions {
             margins_mm: (22.6, 22.6, 22.6, 22.6),
             base_dir: None,
         }
+    }
+}
+
+/// Font selection for the backend. Geist/Geist Mono are bundled with the
+/// app (OFL) so they embed even where the system lacks them; every other
+/// family resolves from system fonts with a coverage fallback chain.
+fn font_config(body_font: &str, code_font: &str) -> FontConfig {
+    let mut fonts = FontConfig::new().with_fallback_fonts([
+        "Noto Sans",
+        "DejaVu Sans",
+        "Noto Serif",
+        "Symbola",
+        "DejaVu Sans Mono",
+    ]);
+    fonts = if body_font.eq_ignore_ascii_case("Geist") {
+        fonts
+            .with_default_font_source(FontSource::bytes(include_bytes!(
+                "../../crates/ui/assets/fonts/Geist.ttf"
+            )))
+            .add_fallback_font_source(FontSource::bytes(include_bytes!(
+                "../../crates/ui/assets/fonts/Geist-Bold.ttf"
+            )))
+    } else {
+        fonts.with_default_font(body_font)
+    };
+    if code_font.eq_ignore_ascii_case("Geist Mono") {
+        fonts.with_code_font_source(FontSource::bytes(include_bytes!(
+            "../../crates/ui/assets/fonts/GeistMono.ttf"
+        )))
+    } else {
+        fonts.with_code_font(code_font)
     }
 }
 
@@ -1434,6 +2008,7 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
 
     let mut out = String::with_capacity(markdown.len());
     let mut temps: Vec<PathBuf> = Vec::new();
+    let mut replacements: Vec<Replacement> = Vec::new();
     let mut idx = 0usize;
     for block in split_blocks(markdown) {
         match block {
@@ -1458,8 +2033,12 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
                     max_code_height_pt,
                     max_code_width_pt,
                     idx,
+                    replacements.len(),
                 ) {
-                    Some(paths) => emit_images(&mut out, &mut temps, &mut idx, paths, indent, alt),
+                    Some((paths, mut reps)) => {
+                        replacements.append(&mut reps);
+                        emit_images(&mut out, &mut temps, &mut idx, paths, indent, alt)
+                    }
                     None => out.push_str(&raw),
                 }
             }
@@ -1470,17 +2049,14 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
         let style =
             load_config_strict_with_overrides(ConfigSource::Default, Some(opts.theme), Some(&toml))
                 .map_err(|e| e.to_string())?;
-        let fonts = FontConfig::new()
-            .with_default_font(&opts.body_font)
-            .with_code_font(&opts.code_font)
-            .with_fallback_fonts(["DejaVu Sans", "Noto Sans", "Symbola", "DejaVu Sans Mono"]);
+        let fonts = font_config(&opts.body_font, &opts.code_font);
         markdown2pdf::parse_into_bytes_with_style(out, style, Some(&fonts))
             .map_err(|e| e.to_string())
     })();
     for temp in temps {
         let _ = std::fs::remove_file(temp);
     }
-    result
+    result.map(|bytes| post_process_pdf(bytes, &replacements))
 }
 
 pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Context<NotesApp>) {
@@ -1625,6 +2201,7 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
         let mut code_done = 0usize;
         let mut out = String::with_capacity(markdown.len());
         let mut temps: Vec<PathBuf> = Vec::new();
+        let mut replacements: Vec<Replacement> = Vec::new();
         let mut idx = 0usize;
 
         for block in blocks {
@@ -1639,6 +2216,7 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                     let is_mermaid = lang == "mermaid";
                     let rasterizable = !lang.is_empty();
                     let theme = paper_theme.clone();
+                    let base_index = replacements.len();
                     let paths = cx
                         .background_executor()
                         .spawn(async move {
@@ -1651,6 +2229,7 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                                 max_code_height_pt,
                                 max_code_width_pt,
                                 idx,
+                                base_index,
                             )
                         })
                         .await;
@@ -1660,7 +2239,8 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                         "Code block"
                     };
                     match paths {
-                        Some(paths) => {
+                        Some((paths, mut reps)) => {
+                            replacements.append(&mut reps);
                             emit_images(&mut out, &mut temps, &mut idx, paths, indent, alt)
                         }
                         None => out.push_str(&raw),
@@ -1710,17 +2290,10 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                         Some(&toml),
                     )
                     .map_err(|e| e.to_string())?;
-                    let fonts = FontConfig::new()
-                        .with_default_font(&body_font)
-                        .with_code_font(&code_font)
-                        .with_fallback_fonts([
-                            "DejaVu Sans",
-                            "Noto Sans",
-                            "Symbola",
-                            "DejaVu Sans Mono",
-                        ]);
+                    let fonts = font_config(&body_font, &code_font);
                     markdown2pdf::parse_into_bytes_with_style(markdown, style, Some(&fonts))
                         .map_err(|e| e.to_string())
+                        .map(|bytes| post_process_pdf(bytes, &replacements))
                 })();
                 // Temp diagram files are no longer needed after parsing.
                 for temp in temps {
@@ -2785,6 +3358,31 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mermaid_exports_as_vector_and_code_losslessly() {
+        let md = "# T\n\n```mermaid\nflowchart TD\n A[Alpha] --> B[Beta]\n```\n\n```rust\nfn main() {}\n```\n";
+        let bytes = export_markdown_to_pdf(md, &PdfExportOptions::default()).expect("export");
+        assert!(bytes.starts_with(b"%PDF"));
+        // No JPEG anywhere (the pixelation bug).
+        assert!(!bytes.windows(9).any(|w| w == b"DCTDecode"));
+        let doc = lopdf::Document::load_mem(&bytes).expect("parse pdf");
+        // Vector diagram form present.
+        assert!(doc.objects.values().any(|obj| matches!(
+            obj,
+            lopdf::Object::Stream(s)
+                if s.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok())
+                    == Some(b"Form".as_slice())
+        )));
+        // Backend metadata defaults corrected (Info dict, not XMP).
+        let info = doc
+            .trailer
+            .get(b"Info")
+            .and_then(|o| o.as_reference())
+            .and_then(|id| doc.get_dictionary(id))
+            .expect("info dict");
+        assert!(info.get(b"Title").is_err());
+    }
 
     #[test]
     fn fence_open_accepts_nested_fences_only() {
