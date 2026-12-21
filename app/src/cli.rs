@@ -463,8 +463,11 @@ fn resolve_note(index: &VaultIndex, vault: &Path, query: &str) -> Resolution {
     let mut by_path = Vec::new();
     let mut by_title = Vec::new();
     let mut by_alias = Vec::new();
+    // A bare title (no slash, no .md) resolves by title so duplicate
+    // titles stay Ambiguous; only path-like queries use the path tier.
+    let path_like = query.contains('/') || query.to_lowercase().ends_with(".md");
     for note in index.entries() {
-        if strip_md(&relative(vault, &note.path)).to_lowercase() == wanted_path {
+        if path_like && strip_md(&relative(vault, &note.path)).to_lowercase() == wanted_path {
             by_path.push(note);
         } else if note.title.to_lowercase() == wanted_name {
             by_title.push(note);

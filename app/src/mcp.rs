@@ -664,7 +664,10 @@ impl McpServer {
                 .components()
                 .filter_map(|component| match component {
                     Component::Normal(name) => name.to_str(),
-                    _ => None,
+                    Component::Prefix(_)
+                    | Component::RootDir
+                    | Component::CurDir
+                    | Component::ParentDir => None,
                 })
                 .collect::<Vec<_>>()
                 .join("/"),
