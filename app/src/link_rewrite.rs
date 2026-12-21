@@ -606,7 +606,7 @@ fn rewrite_reference_definition(line: &str, ctx: &Ctx<'_>) -> Option<(String, us
     {
         return None;
     }
-    let new_destination = rewrite_destination(destination.clone(), angle, ctx)?;
+    let new_destination = rewrite_destination(destination, angle, ctx)?;
     let (range_start, range_end) = if angle {
         (dest_start + 1, destination_end - 1)
     } else {
@@ -851,7 +851,9 @@ fn normalize_path(path: &Path) -> PathBuf {
                     out.push("..");
                 }
             }
-            other => out.push(other.as_os_str()),
+            other @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {
+                out.push(other.as_os_str());
+            }
         }
     }
     out

@@ -89,7 +89,9 @@ pub fn sanitize_folder(setting: &str) -> Option<PathBuf> {
             Component::Normal(part) => folder.push(part),
             Component::CurDir => {}
             // Root, prefix, or parent: outside the vault.
-            _ => return None,
+            Component::Prefix(_) | Component::RootDir | Component::ParentDir => {
+                return None;
+            }
         }
     }
     Some(folder)

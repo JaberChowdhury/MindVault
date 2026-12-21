@@ -7821,7 +7821,12 @@ impl NotesApp {
                             ))
                             .into_any_element()
                     }
-                    value => {
+                    value @ (crate::properties::PropValue::Text(_)
+                    | crate::properties::PropValue::Number(_)
+                    | crate::properties::PropValue::Date(_)
+                    | crate::properties::PropValue::List(_)
+                    | crate::properties::PropValue::Tags(_)
+                    | crate::properties::PropValue::Empty) => {
                         let display = value.display();
                         let empty = display.is_empty();
                         shell::item(theme, ("prop-value", index))
@@ -7856,7 +7861,7 @@ impl NotesApp {
                             .child(shell::text(
                                 TextStyle::Callout,
                                 theme.text_muted,
-                                prop.key.clone(),
+                                prop.key,
                             )),
                     )
                     .child(value)

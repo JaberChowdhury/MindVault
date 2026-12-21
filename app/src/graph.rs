@@ -199,8 +199,8 @@ impl Graph {
                 continue;
             }
             for &next in self.neighbours(node) {
-                if !distance.contains_key(&next) {
-                    distance.insert(next, d + 1);
+                if let std::collections::hash_map::Entry::Vacant(e) = distance.entry(next) {
+                    e.insert(d + 1);
                     queue.push_back(next);
                 }
             }
@@ -418,7 +418,9 @@ fn normalize_path(path: &Path) -> PathBuf {
             Component::ParentDir => {
                 out.pop();
             }
-            other => out.push(other.as_os_str()),
+            other @ (Component::Prefix(_) | Component::RootDir | Component::Normal(_)) => {
+                out.push(other.as_os_str());
+            }
         }
     }
     out

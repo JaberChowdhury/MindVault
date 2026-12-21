@@ -100,7 +100,12 @@ impl PropValue {
     pub(crate) fn edit_text(&self) -> String {
         match self {
             PropValue::List(items) | PropValue::Tags(items) => items.join(", "),
-            _ => self.display(),
+            PropValue::Text(_)
+            | PropValue::Number(_)
+            | PropValue::Bool(_)
+            | PropValue::Date(_)
+            | PropValue::Empty
+            | PropValue::Raw(_) => self.display(),
         }
     }
 
