@@ -419,28 +419,66 @@ pub(super) fn flatten_with_math(
             }
         }
 
-        runs.push(TextRun {
-            len: piece.len(),
-            font: face,
-            // Links stay monochrome and underlined; the accent is reserved for
-            // primary actions. A wikilink is the exception: it names a note
-            // in this vault, and the accent is how Obsidian tells it from a
-            // web link at a glance.
-            color: match (comment, mono, custom.color) {
-                (true, _, _) => theme.text_faint,
-                (_, _, Some(color)) => color,
-                (_, true, None) => theme.code_text,
-                (_, false, None) if wikilink || footnote => theme.accent,
-                (_, false, None) => theme.text,
-            },
-            background_color: None,
-            underline: ((link.is_some() && !footnote) || custom.underline || underline_mark)
-                .then_some(underline),
-            strikethrough: strike.then_some(StrikethroughStyle {
-                thickness: px(1.0),
-                color: Some(theme.text_muted),
-            }),
-        });
+        // Inline `#tags` paint in the accent and click through as
+        // `tag:` links — the same scanner the vault index counts
+        // with, so what paints is what is indexed. Not inside a
+        // link, inline code or a comment: there the `#` is
+        // machinery or an example. The piece is judged by the
+        // character ahead of it, since a mark boundary may have
+        // cut it out of a longer word.
+        let tags = if link.is_none() && !mono && !comment && piece.contains('#') {
+            let before = text.text[..start].chars().next_back();
+            crate::tags::inline_tags(&piece, before)
+        } else {
+            Vec::new()
+        };
+        for tag in &tags {
+            links.push((
+                from + tag.range.start..from + tag.range.end,
+                format!("tag:{}", tag.name),
+            ));
+        }
+
+        // The piece as runs: plain stretches and tags, one face.
+        let mut segments: Vec<(Range<usize>, bool)> = Vec::new();
+        let mut at = 0;
+        for tag in &tags {
+            if tag.range.start > at {
+                segments.push((at..tag.range.start, false));
+            }
+            segments.push((tag.range.clone(), true));
+            at = tag.range.end;
+        }
+        if at < piece.len() || segments.is_empty() {
+            segments.push((at..piece.len(), false));
+        }
+        for (segment, is_tag) in segments {
+            if segment.is_empty() {
+                continue;
+            }
+            runs.push(TextRun {
+                len: segment.len(),
+                font: face.clone(),
+                // Links stay monochrome and underlined; the accent is reserved for
+                // primary actions. A wikilink is the exception: it names a note
+                // in this vault, and the accent is how Obsidian tells it from a
+                // web link at a glance. A tag is the same kind of exception.
+                color: match (comment, mono, custom.color) {
+                    (true, _, _) => theme.text_faint,
+                    (_, _, Some(color)) => color,
+                    (_, true, None) => theme.code_text,
+                    (_, false, None) if wikilink || footnote || is_tag => theme.accent,
+                    (_, false, None) => theme.text,
+                },
+                background_color: None,
+                underline: ((link.is_some() && !footnote) || custom.underline || underline_mark)
+                    .then_some(underline),
+                strikethrough: strike.then_some(StrikethroughStyle {
+                    thickness: px(1.0),
+                    color: Some(theme.text_muted),
+                }),
+            });
+        }
     }
 
     while empty_at < empty_math.len() {
@@ -737,23 +775,35 @@ pub(super) fn painted_text(
     let link_ranges: Vec<Range<usize>> =
         flat.links.iter().map(|(range, _)| range.clone()).collect();
     let press_layout = layout.clone();
-    let painted: AnyElement =
-        if flat.links.is_empty() {
-            styled.into_any_element()
-        } else {
-            let hovered = flat.links.clone();
-            let (ranges, urls): (Vec<_>, Vec<_>) = flat.links.into_iter().unzip();
-            let jump = overlay.jump.cloned();
-            let base = overlay.base.map(Path::to_path_buf);
-            let hover_base = base.clone();
-            let trigger = InteractiveText::new(ElementId::named_usize("md-text", ix), styled)
-                .on_click(ranges, move |clicked, window, cx| {
-                    if let Some(url) = urls.get(clicked) {
-                        let link = crate::Link::new(url, base.as_deref());
-                        crate::app::link::follow(link, jump.as_ref(), window, cx);
-                    }
-                });
-            HoverCard::attach_text(trigger, move |at, _, _| {
+    let painted: AnyElement = if flat.links.is_empty() {
+        styled.into_any_element()
+    } else {
+        let hovered = flat.links.clone();
+        let (ranges, urls): (Vec<_>, Vec<_>) = flat.links.into_iter().unzip();
+        let jump = overlay.jump.cloned();
+        let base = overlay.base.map(Path::to_path_buf);
+        let hover_base = base.clone();
+        let delay_base = base.clone();
+        let trigger = InteractiveText::new(ElementId::named_usize("md-text", ix), styled).on_click(
+            ranges,
+            move |clicked, window, cx| {
+                if let Some(url) = urls.get(clicked) {
+                    let link = crate::Link::new(url, base.as_deref());
+                    crate::app::link::follow(link, jump.as_ref(), window, cx);
+                }
+            },
+        );
+        let delayed = hovered.clone();
+        HoverCard::attach_text_delayed(
+            trigger,
+            move |at, cx| {
+                let Some((_, url)) = delayed.iter().find(|(range, _)| range.contains(&at)) else {
+                    return std::time::Duration::ZERO;
+                };
+                let link = crate::Link::new(url, delay_base.as_deref());
+                crate::app::link::hover_delay(link, cx)
+            },
+            move |at, _, _| {
                 let (_, url) = hovered.iter().find(|(range, _)| range.contains(&at))?;
                 let url = url.clone();
                 let base = hover_base.clone();
@@ -761,9 +811,10 @@ pub(super) fn painted_text(
                     let link = crate::Link::new(&url, base.as_deref());
                     crate::app::link::hover(link, window, cx)
                 })
-            })
-            .into_any_element()
-        };
+            },
+        )
+        .into_any_element()
+    };
 
     // The wash is painted before the text — an earlier sibling is underneath —
     // reading glyph geometry from the text's own layout handle. Pure paint,

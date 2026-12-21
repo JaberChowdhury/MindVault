@@ -522,6 +522,10 @@ impl NotesApp {
             indent_tab_width: self.settings.indent_tab_width,
             auto_pair: self.settings.auto_pair,
             strict_line_breaks: self.settings.strict_line_breaks,
+            page_preview_enabled: self.settings.page_preview_enabled,
+            page_preview_require_ctrl: self.settings.page_preview_require_ctrl,
+            page_preview_delay_ms: self.settings.page_preview_delay_ms,
+            backlinks_in_document: self.settings.backlinks_in_document,
             spellcheck_enabled: self.settings.spellcheck_enabled,
             spellcheck_dictionary: self.settings.spellcheck_dictionary.id().to_string(),
             word_goal: self.settings.word_goal,
@@ -676,7 +680,9 @@ impl NotesApp {
                 .with_icon(glyph::ListOrdered)
                 .checked(self.settings.line_numbers),
             menu::Item::Separator,
-            menu::Item::action("Backlinks in document").with_icon(glyph::Link2),
+            menu::Item::action("Backlinks in document")
+                .with_icon(glyph::Link2)
+                .checked(self.settings.backlinks_in_document),
             menu::Item::action("Add file property").with_icon(glyph::Plus),
             menu::Item::action("Reading view")
                 .with_icon(glyph::BookOpen)
@@ -737,9 +743,7 @@ impl NotesApp {
             0 => self.toggle_readable_line_length(cx),
             1 => self.toggle_focus_mode(cx),
             2 => self.toggle_line_numbers(cx),
-            4 => {
-                self.show_in_right(RightTab::Backlinks, cx);
-            }
+            4 => self.toggle_backlinks_in_document(cx),
             5 => {
                 self.start_add_property(cx);
             }
@@ -906,6 +910,11 @@ impl NotesApp {
         self.settings.indent_tab_width = global.indent_tab_width.clamp(1, 8);
         self.settings.auto_pair = global.auto_pair;
         self.settings.strict_line_breaks = global.strict_line_breaks;
+        self.settings.page_preview_enabled = global.page_preview_enabled;
+        self.settings.page_preview_require_ctrl = global.page_preview_require_ctrl;
+        self.settings.page_preview_delay_ms =
+            crate::link_intel::preview_delay_choice(global.page_preview_delay_ms);
+        self.settings.backlinks_in_document = global.backlinks_in_document;
         <App as markdown::AppExt>::set_parse_options(
             cx,
             markdown::ParseOptions {

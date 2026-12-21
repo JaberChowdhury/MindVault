@@ -495,6 +495,19 @@ pub struct NotesApp {
     right_open: bool,
     pub(crate) left_view: LeftView,
     right_tab: RightTab,
+    /// Outline pane (Wave 9): its search field, and the headings
+    /// folded in the outline — by block index, for one note at a
+    /// time (`outline_folded_note` says whose; another note's
+    /// outline starts unfolded). View state, not persisted:
+    /// Obsidian keeps outline folds in the pane, not the note.
+    outline_filter: Entity<TextField>,
+    outline_folded: HashSet<usize>,
+    outline_folded_note: Option<usize>,
+    /// Backlinks-in-document section collapse (Wave 9): the whole
+    /// section and its linked/unlinked halves. View state.
+    backlinks_doc_collapsed: bool,
+    backlinks_doc_linked_collapsed: bool,
+    backlinks_doc_unlinked_collapsed: bool,
     left_width: f32,
     right_width: f32,
     search: Entity<TextField>,
@@ -843,6 +856,13 @@ impl NotesApp {
         .detach();
         let workspace_name_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Workspace name…"));
+        let outline_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Search outline…"));
+        cx.subscribe(&outline_filter, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
         let graph_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter notes…"));
         cx.subscribe(&graph_filter, |this, field, event, cx| {
             if let FieldEvent::Changed(_) = event {
@@ -1147,6 +1167,12 @@ impl NotesApp {
             right_open: true,
             left_view: LeftView::Files,
             right_tab: RightTab::Outline,
+            outline_filter,
+            outline_folded: HashSet::new(),
+            outline_folded_note: None,
+            backlinks_doc_collapsed: false,
+            backlinks_doc_linked_collapsed: false,
+            backlinks_doc_unlinked_collapsed: false,
             left_width: 342.0,
             right_width: 250.0,
             search,
@@ -1711,6 +1737,116 @@ impl NotesApp {
                         cx,
                     );
                 });
+            }
+        }
+        // SHOT_LINKINTEL=hover|backlinks|outline seeds a small
+        // linked vault in memory for the Wave 9 shots: page preview
+        // (with SHOT_HOVER over the wikilink), backlinks in
+        // document, and the outline's fold/filter/current states.
+        // In-memory only: nothing persists (temp HOME regardless).
+        if let Ok(mode) = std::env::var("SHOT_LINKINTEL") {
+            let atlas = concat!(
+                "# Atlas\n\n",
+                "The project atlas: one note that maps the whole effort, ",
+                "tagged #project/alpha for the Tags pane.\n\n",
+                "## Research\n\n",
+                "Interviews with twelve archivists say the same thing: ",
+                "finding a note again matters more than filing it perfectly. ",
+                "Search beats hierarchy, and links beat folders.\n\n",
+                "### Sources\n\n",
+                "- Interview transcripts, March\n",
+                "- The 2024 vault survey\n",
+                "- Support tickets tagged #research\n\n",
+                "### Methods\n\n",
+                "Coded transcripts, then a second pass for contradictions.\n\n",
+                "## Plan\n\n",
+                "Ship the outline, the preview and the backlinks section ",
+                "as one wave, then measure.\n\n",
+                "### Milestones\n\n",
+                "- Wave 9: link intelligence\n",
+                "- Wave 10: viewers and import\n\n",
+                "## Appendix\n\n",
+                "Loose ends live here until they earn a section.\n",
+            )
+            .to_string();
+            let seeds: [(&str, String); 4] = [
+                ("Atlas", atlas.clone()),
+                (
+                    "Field notes",
+                    concat!(
+                        "# Field notes\n\n",
+                        "Today I re-read [[Atlas#Research]] and the archivists ",
+                        "are right: nobody files anything twice. The plan in ",
+                        "[[Atlas]] holds up. #fieldwork\n\n",
+                        "Tomorrow: check the [[Roadmap]] against reality.\n",
+                    )
+                    .to_string(),
+                ),
+                (
+                    "Journal",
+                    concat!(
+                        "# Journal\n\n",
+                        "Atlas came up in standup again. Someone should link ",
+                        "this properly instead of just naming it.\n",
+                    )
+                    .to_string(),
+                ),
+                (
+                    "Roadmap",
+                    "# Roadmap\n\nThe quarter at a glance. Details live in [[Atlas|the atlas]].\n"
+                        .to_string(),
+                ),
+            ];
+            let first = this.notes.len();
+            for (title, source) in seeds {
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    source,
+                    title: title.to_string(),
+                    frontmatter: None,
+                    folder: None,
+                    path: None,
+                });
+            }
+            let (atlas_ix, field_ix) = (first, first + 1);
+            let active = if mode == "hover" { field_ix } else { atlas_ix };
+            this.tabs = Strip::from_iter(this.note_id(active));
+            if let Some(id) = this.note_id(active) {
+                this.tabs.activate(&id);
+            }
+            this.left_open = false;
+            this.ensure_open(active, cx);
+            this.pending_focus = this.note_id(active);
+            match mode.as_str() {
+                "backlinks" => {
+                    this.right_open = false;
+                    this.settings.backlinks_in_document = true;
+                }
+                "outline" => {
+                    this.right_open = true;
+                    this.right_tab = RightTab::Outline;
+                    this.right_width = 300.0;
+                    // Fold Research in the outline; park the caret
+                    // under Plan so its row wears the current mark.
+                    if let Some(open) = this.open.get(&atlas_ix) {
+                        let editor = open.editor.clone();
+                        let research = editor.read(cx).doc().blocks.iter().position(|block| {
+                            block
+                                .text_at(markdown::Part::Body)
+                                .is_some_and(|text| text.text == "Research")
+                        });
+                        if let Some(block) = research {
+                            this.outline_folded.insert(block);
+                            this.outline_folded_note = Some(atlas_ix);
+                        }
+                    }
+                    if let Some(offset) = atlas.find("Ship the outline") {
+                        this.place_caret(atlas_ix, &atlas, offset, cx);
+                    }
+                }
+                _ => {
+                    this.right_open = false;
+                }
             }
         }
         // SHOT_FOCUS=1 seeds an in-memory note of many paragraphs

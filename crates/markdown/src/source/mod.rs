@@ -132,6 +132,11 @@ pub fn spans(source: &str) -> Vec<(Range<usize>, HighlightKind)> {
         }
         at += rest.chars().next().map_or(1, char::len_utf8);
     }
+    // Inline `#tags` colour as labels, the source spelling of the
+    // accent they wear in live preview. Code and HTML keep theirs.
+    for tag in crate::tags::inline_tags(source, None) {
+        paint_unless_code(&mut map, tag.range, HighlightKind::Label);
+    }
     for (ix, line) in source.split('\n').scan(0usize, |at, line| {
         let start = *at;
         *at += line.len() + 1;
