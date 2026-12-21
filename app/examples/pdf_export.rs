@@ -1,7 +1,9 @@
 //! Headless PDF export: `cargo run -p markdown-editor --example pdf_export -- in.md out.pdf`
 #![allow(clippy::expect_used, clippy::print_stdout, clippy::print_stderr)] // example binary
 
-use markdown_editor::pdf_export::{PdfExportOptions, export_markdown_to_pdf};
+use markdown_editor::pdf_export::{
+    Align, Orientation, PageSize, PdfExportOptions, export_markdown_to_pdf,
+};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -11,6 +13,58 @@ fn main() {
     };
     let markdown = std::fs::read_to_string(input).expect("read input");
     let mut opts = PdfExportOptions::default();
+    // Env overrides for parameter audits / font comparisons.
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    if let Some(v) = env("PDF_THEME") {
+        opts.theme = Box::leak(v.into_boxed_str());
+    }
+    if let Some(v) = env("PDF_PAGE") {
+        opts.page_size = match v.as_str() {
+            "Letter" => PageSize::Letter,
+            "A3" => PageSize::A3,
+            "Legal" => PageSize::Legal,
+            _ => PageSize::A4,
+        };
+    }
+    if env("PDF_ORIENTATION").as_deref() == Some("landscape") {
+        opts.orientation = Orientation::Landscape;
+    }
+    if let Some(v) = env("PDF_ALIGN") {
+        opts.align = match v.as_str() {
+            "center" => Align::Center,
+            "right" => Align::Right,
+            "justify" => Align::Justify,
+            _ => Align::Left,
+        };
+    }
+    opts.toc = env("PDF_TOC").as_deref() == Some("1");
+    if let Some(v) = env("PDF_BODY_FONT") {
+        opts.body_font = v;
+    }
+    if let Some(v) = env("PDF_CODE_FONT") {
+        opts.code_font = v;
+    }
+    if let Some(v) = env("PDF_TITLE") {
+        opts.title = v;
+    }
+    if let Some(v) = env("PDF_AUTHOR") {
+        opts.author = v;
+    }
+    if let Some(v) = env("PDF_SUBJECT") {
+        opts.subject = v;
+    }
+    if let Some(v) = env("PDF_FONT_SIZE").and_then(|v| v.parse().ok()) {
+        opts.font_size = v;
+    }
+    if let Some(v) = env("PDF_LINE_HEIGHT").and_then(|v| v.parse().ok()) {
+        opts.line_height = v;
+    }
+    if let Some(v) = env("PDF_MARGINS") {
+        let m: Vec<f32> = v.split(',').filter_map(|s| s.parse().ok()).collect();
+        if m.len() == 4 {
+            opts.margins_mm = (m[0], m[1], m[2], m[3]);
+        }
+    }
     opts.base_dir = std::path::Path::new(input)
         .parent()
         .map(|p| p.to_path_buf());
