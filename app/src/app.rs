@@ -3616,8 +3616,8 @@ impl NotesApp {
             generation: 0,
             tool: crate::excalidraw::Tool::Select,
             selected: None,
-            pan: (0.0, 0.0),
-            zoom: 1.0,
+            camera: std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0, 1.0))),
+            fitted: std::rc::Rc::new(std::cell::Cell::new(false)),
             drag: None,
             bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             focus: cx.focus_handle(),
@@ -3914,7 +3914,7 @@ impl NotesApp {
     /// Topmost live element under a scene point, if any.
     fn drawing_hit(&self, point: (f32, f32)) -> Option<String> {
         let pane = self.drawing_pane.as_ref()?;
-        let slack = 6.0 / pane.zoom;
+        let slack = 6.0 / pane.camera.get().2;
         pane.drawing
             .elements()
             .iter()
@@ -4081,8 +4081,12 @@ impl NotesApp {
         match drag {
             Drag::Pan { last } => {
                 let now = (f32::from(event.position.x), f32::from(event.position.y));
-                pane.pan.0 -= (now.0 - last.0) / pane.zoom;
-                pane.pan.1 -= (now.1 - last.1) / pane.zoom;
+                let (pan_x, pan_y, zoom) = pane.camera.get();
+                pane.camera.set((
+                    pan_x - (now.0 - last.0) / zoom,
+                    pan_y - (now.1 - last.1) / zoom,
+                    zoom,
+                ));
                 pane.drag = Some(Drag::Pan { last: now });
                 cx.notify();
             }
@@ -4187,10 +4191,16 @@ impl NotesApp {
         // Zoom about the pointer: the scene point under it stays put.
         let before = pane.to_scene(event.position);
         let factor = if y > 0.0 { 1.1 } else { 1.0 / 1.1 };
-        pane.zoom = (pane.zoom * factor).clamp(0.05, 8.0);
+        let (pan_x, pan_y, zoom) = pane.camera.get();
+        pane.camera
+            .set((pan_x, pan_y, (zoom * factor).clamp(0.05, 8.0)));
         let after = pane.to_scene(event.position);
-        pane.pan.0 += before.0 - after.0;
-        pane.pan.1 += before.1 - after.1;
+        let (pan_x, pan_y, zoom) = pane.camera.get();
+        pane.camera.set((
+            pan_x + before.0 - after.0,
+            pan_y + before.1 - after.1,
+            zoom,
+        ));
         cx.notify();
     }
 

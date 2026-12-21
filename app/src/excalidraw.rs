@@ -774,9 +774,12 @@ pub(crate) struct DrawingPane {
     pub(crate) generation: u64,
     pub(crate) tool: Tool,
     pub(crate) selected: Option<String>,
-    /// Camera: scene units at the pane's top-left, and zoom.
-    pub(crate) pan: (f32, f32),
-    pub(crate) zoom: f32,
+    /// Camera: (pan x, pan y, zoom) — scene units at the pane's
+    /// top-left. A cell because the first fit happens in the paint
+    /// closure, the first place the pane's real size is known.
+    pub(crate) camera: Rc<Cell<(f32, f32, f32)>>,
+    /// Whether the initial fit-to-scene has happened.
+    pub(crate) fitted: Rc<Cell<bool>>,
     pub(crate) drag: Option<Drag>,
     /// The pane's box as last laid out (for fit + pointer maths).
     pub(crate) bounds: Rc<Cell<Option<Bounds<gpui::Pixels>>>>,
@@ -809,35 +812,27 @@ impl DrawingPane {
             .bounds
             .get()
             .map_or((0.0, 0.0), |b| (f32::from(b.origin.x), f32::from(b.origin.y)));
+        let (pan_x, pan_y, zoom) = self.camera.get();
         (
-            self.pan.0 + (f32::from(position.x) - origin.0) / self.zoom,
-            self.pan.1 + (f32::from(position.y) - origin.1) / self.zoom,
+            pan_x + (f32::from(position.x) - origin.0) / zoom,
+            pan_y + (f32::from(position.y) - origin.1) / zoom,
         )
     }
 
     /// Fit the whole scene in the pane (or centre the origin when
-    /// empty).
+    /// empty). Without a laid-out size yet, arm the paint-time fit.
     pub(crate) fn fit(&mut self) {
-        let Some(bounds) = self.bounds.get() else {
-            return;
-        };
-        let (view_w, view_h) = (
-            f32::from(bounds.size.width).max(1.0),
-            f32::from(bounds.size.height).max(1.0),
-        );
-        match scene_bounds(&self.drawing.scene) {
-            Some((x0, y0, x1, y1)) => {
-                let (w, h) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
-                self.zoom = (view_w / (w + 80.0)).min(view_h / (h + 80.0)).clamp(0.05, 2.0);
-                self.pan = (
-                    x0 - (view_w / self.zoom - w) / 2.0,
-                    y0 - (view_h / self.zoom - h) / 2.0,
+        match self.bounds.get() {
+            Some(bounds) => {
+                let camera = fit_camera(
+                    &self.drawing.scene,
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height),
                 );
+                self.camera.set(camera);
+                self.fitted.set(true);
             }
-            None => {
-                self.zoom = 1.0;
-                self.pan = (-view_w / 2.0, -view_h / 2.0);
-            }
+            None => self.fitted.set(false),
         }
     }
 
@@ -1053,7 +1048,7 @@ pub(crate) fn render(
         );
 
     // Bottom-left: hamburger + undo/redo, then zoom% + fit.
-    let zoom_label = format!("{}%", (pane.zoom * 100.0).round() as i32);
+    let zoom_label = format!("{}%", (pane.camera.get().2 * 100.0).round() as i32);
     let bottom_left = div()
         .absolute()
         .left(px(12.0))
@@ -1388,9 +1383,27 @@ struct PaintEl {
     selected: bool,
 }
 
+/// The camera that fits `scene` in a `view_w`×`view_h` pane.
+fn fit_camera(scene: &Value, view_w: f32, view_h: f32) -> (f32, f32, f32) {
+    let (view_w, view_h) = (view_w.max(1.0), view_h.max(1.0));
+    match scene_bounds(scene) {
+        Some((x0, y0, x1, y1)) => {
+            let (w, h) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
+            let zoom = (view_w / (w + 80.0)).min(view_h / (h + 80.0)).clamp(0.05, 2.0);
+            (
+                x0 - (view_w / zoom - w) / 2.0,
+                y0 - (view_h / zoom - h) / 2.0,
+                zoom,
+            )
+        }
+        None => (-view_w / 2.0, -view_h / 2.0, 1.0),
+    }
+}
+
 fn paint_board(pane: &DrawingPane, theme: &Theme) -> AnyElement {
-    let zoom = pane.zoom;
-    let pan = pane.pan;
+    let camera = pane.camera.clone();
+    let fitted = pane.fitted.clone();
+    let scene_for_fit = pane.drawing.scene.clone();
     let bounds_cell = pane.bounds.clone();
     let background = pane
         .drawing
@@ -1472,8 +1485,22 @@ fn paint_board(pane: &DrawingPane, theme: &Theme) -> AnyElement {
     }
     let accent = theme.accent;
     gpui::canvas(
-        move |bounds, _, _| bounds_cell.set(Some(bounds)),
+        move |bounds, _, _| {
+            bounds_cell.set(Some(bounds));
+            if !fitted.get() {
+                // First real size: fit the scene (opening a drawing
+                // shows the whole drawing, like Excalidraw).
+                camera.set(fit_camera(
+                    &scene_for_fit,
+                    f32::from(bounds.size.width),
+                    f32::from(bounds.size.height),
+                ));
+                fitted.set(true);
+            }
+        },
         move |bounds, _, window, cx| {
+            let (pan_x, pan_y, zoom) = camera.get();
+            let pan = (pan_x, pan_y);
             let origin = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
             window.paint_quad(gpui::quad(
                 bounds,
