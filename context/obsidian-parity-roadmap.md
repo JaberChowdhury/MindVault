@@ -379,3 +379,39 @@ see context/bezel-sync-notes.md).
 - [ ] MCP/CLI visual testing via ui::automation accessibility tree
 - [ ] Web viewer: bezel-browser is macOS/Windows/web only, Linux disabled —
       needs separate decision
+
+---
+
+## Obsidian reference gaps (2026-12-21, from MD's reference screenshots)
+
+Catalogue: ~/workspace/notes/obsidian-reference/INDEX.md (20 shots,
+Obsidian 1.15.1, settings-heavy). W11 uses INDEX.md side-by-side.
+Verified not duplicates of items above (native menus already in
+Appearance settings; pinned tabs ≠ pinned palette commands).
+
+- [ ] **Keychain / secrets store** — OS-keychain-backed store for plugin/
+      MCP/AI API keys, never plaintext in vault; settings page + plugin
+      API access capability-gated. _(M, W6 plugin runtime / W12)_
+- [ ] **Slow-startup diagnostic + hardware-acceleration toggle** —
+      notify + breakdown when startup is slow; GPU accel on/off setting
+      with warning. _(S-M, W6.5/W13)_
+- [ ] **Custom app icon / native menus / window frame style / settings
+      in own window** — platform chrome settings. _(S-M, W11/W12; native
+      menus already listed under Appearance settings)_
+- [ ] **Inline title + properties-in-document modes** — editable inline
+      title toggle; properties visible/source/hidden; editing mode in
+      status bar. _(S-M, W8/W11)_
+- [ ] **Files/links behaviour toggles** — confirm-before-delete,
+      delete-attachments policy (ask/always/never), always-focus-new-tabs,
+      default-file-to-open. _(S, W9/W11)_
+- [ ] **Backlinks footer toggle** — show backlinks at bottom of notes
+      (in-document), menu checkmark. _(S, W9/W11)_
+- [ ] **Canvas behaviour settings** — default location, mouse-wheel pan,
+      Ctrl+drag action, card names, snap grid/objects, zoom threshold
+      hiding card content. _(S, W11; zoom threshold perf W6.5)_
+- [ ] **Pinned palette commands** — pin/manage commands in command
+      palette (separate from ribbon pins). _(S, W9/W11)_
+- [ ] **Copy path variants** — as app URL, from vault folder, from
+      system root; submenu in note/explorer menus. _(S, W11/W12 URI)_
+- [ ] **Hotkey conflicts + filter chips** — conflicts count, All/
+      Assigned/Assigned-by-me/Unassigned filters, Blank pills. _(S, W11)_
