@@ -54,6 +54,8 @@ syntax = { workspace = true, features = [
     "c", "cpp", "asm", "mermaid",
     "yaml", "html", "css", "xml", "java", "csharp", "lua", "ruby", "php",
 ] }
+svg2pdf = "0.13"
+lopdf = "0.44"
 
 [dev-dependencies]
 # The shell renders offscreen for `examples/shot.rs`: a test platform, a real

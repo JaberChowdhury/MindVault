@@ -315,6 +315,30 @@ pub fn colors(theme: &Theme) -> Colors {
 /// label would be dropped. `size` is the label size in SVG pixels, and
 /// `scale` the raster pixels per SVG unit. The result is flattened onto
 /// white: it is meant for a page, not for compositing over app chrome.
+/// The diagram as SVG text plus its size in SVG units (96 dpi pixels), for
+/// consumers that embed vector graphics (PDF export). Text stays as `<text>`
+/// naming `theme`'s fonts; the consumer must supply those fonts.
+pub fn svg(code: &str, size: f32, theme: &Theme) -> Option<(String, f32, f32)> {
+    let fonts = ui::fonts::database();
+    let families = Families::resolve(&theme.font_sans, &theme.font_mono, &fonts);
+    let parsing = usvg::Options {
+        font_family: families.sans.clone(),
+        fontdb: fonts.fonts.clone(),
+        ..usvg::Options::default()
+    };
+    let options = Options {
+        font_family: Some(families.sans.clone()),
+        font_family_mono: Some(families.mono.clone()),
+        font_size: f64::from(size),
+        colors: Some(colors(theme)),
+        ..Options::default()
+    };
+    let shaper = Shaper { families, fonts };
+    let drawing = ::mermaid::render(code, &options, &shaper).ok()?;
+    let tree = usvg::Tree::from_data(drawing.svg.as_bytes(), &parsing).ok()?;
+    Some((drawing.svg, tree.size().width(), tree.size().height()))
+}
+
 pub fn png(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<Vec<u8>> {
     let fonts = ui::fonts::database();
     let families = Families::resolve(&theme.font_sans, &theme.font_mono, &fonts);
