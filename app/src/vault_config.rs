@@ -79,6 +79,18 @@ pub(crate) struct GlobalState {
     /// Command ids pinned to the ribbon, in ribbon order.
     #[serde(default)]
     pub(crate) pinned_commands: Vec<String>,
+    /// Live custom-theme overrides on top of `theme_name` (see
+    /// `themes.rs`). Global like the theme itself, so a saved theme
+    /// is available in every vault.
+    #[serde(default)]
+    pub(crate) custom_theme: crate::themes::CustomTheme,
+    /// Named saved themes, in save order.
+    #[serde(default)]
+    pub(crate) saved_themes: Vec<crate::themes::CustomTheme>,
+    /// Name of the saved theme the live overrides came from, if any.
+    /// Editing any control clears it (the overrides no longer match).
+    #[serde(default)]
+    pub(crate) active_custom_theme: Option<String>,
 }
 
 impl Default for GlobalState {
@@ -96,6 +108,9 @@ impl Default for GlobalState {
             pdf: PersistedPdfState::default(),
             hotkey_overrides: std::collections::BTreeMap::new(),
             pinned_commands: Vec::new(),
+            custom_theme: crate::themes::CustomTheme::default(),
+            saved_themes: Vec::new(),
+            active_custom_theme: None,
         }
     }
 }
