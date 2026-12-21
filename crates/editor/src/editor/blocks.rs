@@ -412,11 +412,45 @@ impl Editor {
 
     /// Tab and Shift-Tab in a table: the next or previous cell, with Tab in
     /// the last one adding a row. `false` when the caret is not in a cell.
+    /// The coordinate arithmetic is `markdown::tables::next_cell`; a ragged
+    /// row's missing cell has no caret to hold, so a step that lands on one
+    /// falls back to stepping over the parts that exist.
     pub(super) fn step_cell(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
         let at = self.cursor();
-        let Part::Cell { row, .. } = at.part else {
+        let Part::Cell { row, column } = at.part else {
             return false;
         };
+        let stepped = match self.kind_at(at.block) {
+            Some(BlockKind::Table {
+                align,
+                header,
+                rows,
+            }) => markdown::tables::next_cell(
+                align,
+                header,
+                rows,
+                markdown::CellPos::new(row, column),
+                forward,
+            ),
+            _ => None,
+        };
+        if let Some(pos) = stepped
+            && self.doc.blocks[at.block].text_at(pos.part()).is_some()
+        {
+            let end = Cursor::new(at.block, pos.part(), usize::MAX).clamp(&self.doc);
+            self.head_to(end, false);
+            cx.notify();
+            return true;
+        }
+        if stepped.is_none() && forward {
+            // Past the rectangle's last cell — unless the table is ragged
+            // and a later part exists outside the rectangle's last row.
+            let parts = self.doc.blocks[at.block].parts();
+            if parts.last() == Some(&at.part) {
+                self.add_row(at.block, row + 1, cx);
+                return true;
+            }
+        }
         let parts = self.doc.blocks[at.block].parts();
         let Some(here) = parts.iter().position(|part| *part == at.part) else {
             return false;
@@ -444,10 +478,17 @@ impl Editor {
         let Part::Cell { row, column } = at.part else {
             return false;
         };
-        let below = Part::Cell {
+        let below = match self.kind_at(at.block) {
+            Some(BlockKind::Table { rows, .. }) => {
+                markdown::tables::cell_below(rows, markdown::CellPos::new(row, column))
+                    .map(markdown::CellPos::part)
+            }
+            _ => None,
+        }
+        .unwrap_or(Part::Cell {
             row: row + 1,
             column,
-        };
+        });
         if self.doc.blocks[at.block].text_at(below).is_none() {
             self.add_row(at.block, row + 1, cx);
             if column > 0 {
