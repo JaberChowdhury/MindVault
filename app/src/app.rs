@@ -422,6 +422,12 @@ pub struct NotesApp {
     attachments_field: Entity<TextField>,
     /// Settings text field for the drawings folder.
     drawings_field: Entity<TextField>,
+    /// Settings text fields for the writing aids (word goal and the
+    /// insert date/time formats; see `writing.rs`).
+    word_goal_field: Entity<TextField>,
+    date_format_field: Entity<TextField>,
+    time_format_field: Entity<TextField>,
+    datetime_format_field: Entity<TextField>,
     pub(crate) vault_path: Option<PathBuf>,
     vault_name: String,
     /// Recently opened vaults, most recent first (global state; see
@@ -751,6 +757,8 @@ pub struct NotesApp {
     /// Status-bar word/char counts for `(note, document revision)`,
     /// so painting never clones the whole document to count it.
     status_counts: std::cell::RefCell<Option<(usize, u64, usize, usize)>>,
+    /// Status-bar selection counts for `(note, revision, selection)`.
+    status_selection_counts: std::cell::RefCell<Option<(usize, u64, Selection, usize, usize)>>,
     /// Iconize assignments for this vault (see `iconize.rs`),
     /// persisted in `.mindvault/state.json`.
     pub(crate) file_icons: crate::iconize::IconMap,
@@ -939,6 +947,71 @@ impl NotesApp {
         })
         .detach();
 
+        // Writing-aids settings fields, same write-through pattern:
+        // restore sets the setting before the field, so an equal
+        // value is the restore echoing back, not a user edit.
+        let word_goal_field = cx.new(|cx| TextField::new(cx).with_placeholder("Off"));
+        cx.subscribe(&word_goal_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                let goal = value.trim().parse::<u32>().unwrap_or(0);
+                if goal != this.settings.word_goal {
+                    this.settings.word_goal = goal;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let date_format_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder(crate::writing::DEFAULT_DATE_FORMAT));
+        date_format_field.update(cx, |field, cx| {
+            field.set_content(crate::writing::DEFAULT_DATE_FORMAT, cx)
+        });
+        cx.subscribe(&date_format_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.date_format {
+                    this.settings.date_format = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let time_format_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder(crate::writing::DEFAULT_TIME_FORMAT));
+        time_format_field.update(cx, |field, cx| {
+            field.set_content(crate::writing::DEFAULT_TIME_FORMAT, cx)
+        });
+        cx.subscribe(&time_format_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.time_format {
+                    this.settings.time_format = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let datetime_format_field = cx
+            .new(|cx| TextField::new(cx).with_placeholder(crate::writing::DEFAULT_DATETIME_FORMAT));
+        datetime_format_field.update(cx, |field, cx| {
+            field.set_content(crate::writing::DEFAULT_DATETIME_FORMAT, cx)
+        });
+        cx.subscribe(&datetime_format_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.datetime_format {
+                    this.settings.datetime_format = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+
         // Templates folder + periodic-note settings fields. Editing any
         // of them writes through to the per-vault config immediately
         // (persist_state); restore sets the config before the field
@@ -1038,6 +1111,10 @@ impl NotesApp {
             attachment_preview: None,
             attachments_field,
             drawings_field,
+            word_goal_field,
+            date_format_field,
+            time_format_field,
+            datetime_format_field,
             vault_path: None,
             vault_name: "No vault opened".into(),
             recent_vaults: Vec::new(),
@@ -1202,6 +1279,7 @@ impl NotesApp {
             tree_cache: std::cell::RefCell::new(None),
             tags_cache: std::cell::RefCell::new(None),
             status_counts: std::cell::RefCell::new(None),
+            status_selection_counts: std::cell::RefCell::new(None),
             file_icons: crate::iconize::IconMap::new(),
             note_folds: crate::folding::FoldMap::new(),
             icon_picker,
@@ -1250,6 +1328,8 @@ impl NotesApp {
         // other languages paint as code.
         crate::tasks::install(wikilink_handle.clone(), cx);
         crate::wikilinks::install(wikilink_handle.clone(), cx);
+        // The `:` emoji picker and the app's slash rows.
+        crate::writing::install(wikilink_handle.clone(), cx);
         // Spellcheck suggestions/ignore reach this app through here.
         crate::spellcheck::install(wikilink_handle, cx);
         // While Settings → Hotkeys is capturing a chord, keystrokes are
@@ -1811,6 +1891,72 @@ impl NotesApp {
             }
             this.ensure_open(note, cx);
             this.pending_focus = this.note_id(note);
+        }
+        // SHOT_WRITING=stats|emoji|slash seeds the writing aids
+        // (Wave 8): stats = a note with a word-goal frontmatter, a
+        // live selection, reading time and goal progress in the
+        // status bar; emoji = the `:` shortcode picker open on
+        // `:roc`; slash = the slash menu with its Insert section.
+        // In-memory only: nothing persists.
+        if let Ok(mode) = std::env::var("SHOT_WRITING") {
+            let body = match mode.as_str() {
+                "emoji" => "# Ship it\n\nThe release is ready — ",
+                "slash" => "",
+                _ => concat!(
+                    "# The long draft\n\n",
+                    "This chapter is the one the whole book turns on, and it has to ",
+                    "earn its length. Every scene here was rewritten at least twice, ",
+                    "and the middle still sags where the argument repeats itself.\n\n",
+                    "The goal in the frontmatter keeps the session honest: write ",
+                    "toward the number, then stop and read it back cold tomorrow.\n",
+                ),
+            };
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                title: "Writing".to_string(),
+                source: body.to_string(),
+                frontmatter: Some("---\nword-goal: 120\n---\n".to_string()),
+                folder: None,
+                path: None,
+            });
+            if let Some(id) = this.note_id(note) {
+                this.tabs.open(id);
+            }
+            this.ensure_open(note, cx);
+            this.pending_focus = this.note_id(note);
+            this.left_open = false;
+            this.right_open = false;
+            if let Some(open) = this.open.get(&note) {
+                let editor = open.editor.clone();
+                editor.update(cx, |editor, cx| {
+                    let end = editor.doc().blocks.len().saturating_sub(1);
+                    editor.select(Selection::at(Cursor::new(end, Part::Body, usize::MAX)), cx);
+                    match mode.as_str() {
+                        // Typed, not spliced, so the menus open the
+                        // way a keystroke opens them.
+                        "emoji" => {
+                            editor.insert_text(":", cx);
+                            editor.insert_text("roc", cx);
+                        }
+                        "slash" => {
+                            editor.insert_text("/", cx);
+                            editor.insert_text("insert", cx);
+                        }
+                        _ => {
+                            // A selection across the first sentence, for
+                            // the selection stats in the status bar.
+                            editor.select(
+                                Selection::new(
+                                    Cursor::new(1, Part::Body, 0),
+                                    Cursor::new(1, Part::Body, 52),
+                                ),
+                                cx,
+                            );
+                        }
+                    }
+                });
+            }
         }
         this
     }

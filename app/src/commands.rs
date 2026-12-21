@@ -155,6 +155,17 @@ actions!(
         CmdZoomIn,
         CmdZoomOut,
         CmdZoomReset,
+        CmdInsertDate,
+        CmdInsertTime,
+        CmdInsertDatetime,
+        CmdInsertEmoji,
+        CmdInsertFootnote,
+        CmdInsertWikilink,
+        CmdInsertEmbed,
+        CmdInsertMermaid,
+        CmdInsertDataviewQuery,
+        CmdInsertTasksQuery,
+        CmdShowWordCount,
     ]
 );
 
@@ -1073,6 +1084,116 @@ pub(crate) const COMMANDS: &[Command] = &[
         CmdInsertInlineMath
     ),
     command!(
+        "insert-date",
+        "Insert date",
+        "Editor",
+        "Insert today's date at the cursor",
+        "today calendar timestamp",
+        None,
+        glyph::CalendarDays,
+        CmdInsertDate
+    ),
+    command!(
+        "insert-time",
+        "Insert time",
+        "Editor",
+        "Insert the current time at the cursor",
+        "now clock timestamp",
+        None,
+        glyph::Clock,
+        CmdInsertTime
+    ),
+    command!(
+        "insert-datetime",
+        "Insert date and time",
+        "Editor",
+        "Insert the current date and time at the cursor",
+        "now today timestamp",
+        None,
+        glyph::Clock,
+        CmdInsertDatetime
+    ),
+    command!(
+        "insert-emoji",
+        "Insert emoji",
+        "Editor",
+        "Open the :shortcode: emoji picker at the cursor",
+        "emoticon smiley picker",
+        None,
+        glyph::Sparkles,
+        CmdInsertEmoji
+    ),
+    command!(
+        "insert-footnote",
+        "Insert footnote",
+        "Editor",
+        "Insert a footnote reference at the cursor",
+        "reference note citation",
+        None,
+        glyph::BookOpen,
+        CmdInsertFootnote
+    ),
+    command!(
+        "insert-wikilink",
+        "Insert wikilink",
+        "Editor",
+        "Start a [[wikilink]] at the cursor",
+        "link internal note",
+        None,
+        glyph::Link2,
+        CmdInsertWikilink
+    ),
+    command!(
+        "insert-embed",
+        "Insert embed",
+        "Editor",
+        "Start an ![[embed]] at the cursor",
+        "transclude image note",
+        None,
+        glyph::Image,
+        CmdInsertEmbed
+    ),
+    command!(
+        "insert-mermaid",
+        "Insert Mermaid diagram",
+        "Editor",
+        "Insert a ```mermaid fence at the cursor",
+        "diagram flowchart graph chart",
+        None,
+        glyph::GitGraph,
+        CmdInsertMermaid
+    ),
+    command!(
+        "insert-dataview-query",
+        "Insert Dataview query",
+        "Editor",
+        "Insert a ```dataview fence at the cursor",
+        "query list table dql",
+        None,
+        glyph::Table,
+        CmdInsertDataviewQuery
+    ),
+    command!(
+        "insert-tasks-query",
+        "Insert Tasks query",
+        "Editor",
+        "Insert a ```tasks fence at the cursor",
+        "query todo checklist",
+        None,
+        glyph::ListTodo,
+        CmdInsertTasksQuery
+    ),
+    command!(
+        "show-word-count",
+        "Show word count",
+        "Editor",
+        "Words, characters, reading time, goal and selection stats",
+        "count goal reading time selection statistics",
+        None,
+        glyph::Type,
+        CmdShowWordCount
+    ),
+    command!(
         "create-note-from-template",
         "Create new note from template",
         "Templates",
@@ -1914,6 +2035,17 @@ where
     let root = on!(root, CmdInsertTemplate, "insert-template");
     let root = on!(root, CmdInsertMathBlock, "insert-math-block");
     let root = on!(root, CmdInsertInlineMath, "insert-inline-math");
+    let root = on!(root, CmdInsertDate, "insert-date");
+    let root = on!(root, CmdInsertTime, "insert-time");
+    let root = on!(root, CmdInsertDatetime, "insert-datetime");
+    let root = on!(root, CmdInsertEmoji, "insert-emoji");
+    let root = on!(root, CmdInsertFootnote, "insert-footnote");
+    let root = on!(root, CmdInsertWikilink, "insert-wikilink");
+    let root = on!(root, CmdInsertEmbed, "insert-embed");
+    let root = on!(root, CmdInsertMermaid, "insert-mermaid");
+    let root = on!(root, CmdInsertDataviewQuery, "insert-dataview-query");
+    let root = on!(root, CmdInsertTasksQuery, "insert-tasks-query");
+    let root = on!(root, CmdShowWordCount, "show-word-count");
     let root = on!(root, CmdCreateNoteFromTemplate, "create-note-from-template");
     let root = on!(root, CmdShowCalendar, "show-calendar");
     let root = on!(root, CmdWeeklyNote, "weekly-note");

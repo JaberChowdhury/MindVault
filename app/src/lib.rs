@@ -57,3 +57,4 @@ mod vault_config;
 mod vault_index;
 mod watcher;
 mod wikilinks;
+mod writing;

@@ -331,7 +331,9 @@ impl Editor {
             slash.step(delta);
             return cx.notify();
         }
-        if let Some(mention) = &mut self.mention {
+        if let Some(mention) = &mut self.mention
+            && mention.has_rows()
+        {
             mention.step(delta);
             return cx.notify();
         }

@@ -221,7 +221,12 @@ impl NotesApp {
             let document = document.clone();
             let scroll = scroll.clone();
             move |cx| {
-                let editor = Editor::for_document(document, cx).with_scroll(scroll);
+                let editor = Editor::for_document(document, cx)
+                    .with_scroll(scroll)
+                    .with_chrome(editor::Chrome {
+                        mention: true,
+                        ..editor::Chrome::default()
+                    });
                 match base {
                     Some(base) => editor.with_base(base),
                     None => editor,
