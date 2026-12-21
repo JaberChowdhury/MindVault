@@ -297,6 +297,14 @@ impl<T> Dropped<T> {
     }
 }
 
+/// The text menu as it opened: every row, plus the spellcheck half
+/// where the press landed on a misspelled word, so a chosen row can
+/// be read back against the layout that painted it.
+pub(crate) struct TextMenu {
+    pub(crate) items: Vec<ui::menu::Item>,
+    pub(crate) spell: Option<crate::spellcheck::SpellMenu>,
+}
+
 /// The row, column, or cell whose table menu is open.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TableTarget {
@@ -396,8 +404,9 @@ pub struct Editor {
     table_dragged: bool,
     table_menu: MenuPopup<(usize, TableTarget)>,
     /// The right-click menu on text, with its rows as they stood when it
-    /// opened.
-    text_menu: MenuPopup<Vec<ui::menu::Item>>,
+    /// opened — spellcheck rows first where the press landed on a
+    /// misspelled word.
+    text_menu: MenuPopup<TextMenu>,
     /// The right-click menu on a picture.
     image_menu: MenuPopup<markdown::PictureMenu>,
     /// A block being dragged by its handle, and where it would land.

@@ -435,7 +435,7 @@ pub struct NotesApp {
     /// document, own editor/scroll, so the two panes do not fight
     /// over one editor entity. `(note, open)`, created lazily by
     /// `ensure_split_editor`.
-    split_editor: Option<(usize, OpenNote)>,
+    pub(crate) split_editor: Option<(usize, OpenNote)>,
     /// Two-step discard guard for closing a pane with dirty notes
     /// that exist only in that pane (mirrors the tab close guard).
     pane_close_guard_armed: bool,
@@ -525,6 +525,12 @@ pub struct NotesApp {
     /// `.mindvault/state.json`; every Settings → Linter control
     /// writes through immediately.
     linter: crate::linter::LinterConfig,
+    /// Loaded spellcheck dictionary, parsed lazily on first use
+    /// and dropped when spellcheck is turned off or the dictionary
+    /// changes (see `spellcheck.rs`).
+    pub(crate) spellcheck: Option<crate::spellcheck::Checker>,
+    /// Words ignored in this vault (per-vault state), sorted.
+    pub(crate) spellcheck_ignored: Vec<String>,
     /// Notes whose next document edit is the linter formatting on
     /// save (or a vault lint about to save): the edit syncs the
     /// buffer but must not re-mark the note dirty.
@@ -1118,6 +1124,8 @@ impl NotesApp {
             graph: None,
             graph_settings: crate::graph::GraphSettings::default(),
             linter: crate::linter::LinterConfig::default(),
+            spellcheck: None,
+            spellcheck_ignored: Vec::new(),
             lint_suppressed: HashSet::new(),
             base_pane: None,
             canvas_pane: None,
@@ -1204,7 +1212,9 @@ impl NotesApp {
         // block-renderer slot and chains dataview to dataview.rs;
         // other languages paint as code.
         crate::tasks::install(wikilink_handle.clone(), cx);
-        crate::wikilinks::install(wikilink_handle, cx);
+        crate::wikilinks::install(wikilink_handle.clone(), cx);
+        // Spellcheck suggestions/ignore reach this app through here.
+        crate::spellcheck::install(wikilink_handle, cx);
         // While Settings → Hotkeys is capturing a chord, keystrokes are
         // intercepted before any binding can fire them (rebinding Ctrl+S
         // must not save). Inert the rest of the time.
@@ -1498,6 +1508,38 @@ impl NotesApp {
         }
         if std::env::var_os("SHOT_SETTINGS").is_some() {
             this.settings.open = true;
+        }
+        // SHOT_SPELLCHECK=1 seeds an in-memory note whose prose
+        // misspellings underline while its code, URL and wikilink
+        // do not, for the spellcheck screenshot. In-memory only:
+        // spellcheck is forced on with en_US and one ignored word,
+        // none of it persisted.
+        if std::env::var_os("SHOT_SPELLCHECK").is_some() {
+            this.settings.spellcheck_enabled = true;
+            this.settings.spellcheck_dictionary = crate::spellcheck::DictionaryKind::EnUs;
+            this.spellcheck = None;
+            this.spellcheck_ignored = vec!["MindVault".to_string()];
+            let note = this.notes.len();
+            this.notes.push(Note {
+                title: "Spellcheck".to_string(),
+                source: "# Spellcheck\n\n\
+                    Please recieve teh adress before tommorow. The colour \
+                    of the seperate folders is definately wrong, and this \
+                    sentance has a mispelling or two.\n\n\
+                    MindVault is ignored in this vault, so it stays clean. \
+                    Inline `teh` code, https://example.com/teh and \
+                    [[Teh Note]] are never checked.\n\n\
+                    ```rust\nlet teh = recieve();\n```\n\n\
+                    - [ ] Fix teh adress list\n\
+                    - Correct words stay unmarked\n"
+                    .to_string(),
+                frontmatter: Some("---\ntitle: teh frontmatter\n---\n".to_string()),
+                folder: None,
+                path: None,
+            });
+            this.tabs.open(note);
+            this.ensure_open(note, cx);
+            this.pending_focus = Some(note);
         }
         this
     }
@@ -2119,6 +2161,15 @@ impl NotesApp {
             }
             "toggle-source-mode" => self.toggle_source(cx),
             "toggle-readable-line-length" => self.toggle_readable_line_length(cx),
+            "toggle-spellcheck" => {
+                self.toggle_spellcheck(cx);
+                let state = if self.settings.spellcheck_enabled {
+                    "Spellcheck on"
+                } else {
+                    "Spellcheck off"
+                };
+                self.show_notice(state, cx);
+            }
             "go-back" => self.back(cx),
             "go-forward" => self.forward(cx),
             "open-settings" => self.open_settings(cx),
@@ -2482,10 +2533,11 @@ impl NotesApp {
             note,
             OpenNote {
                 document,
-                editor,
+                editor: editor.clone(),
                 scroll,
             },
         ));
+        self.refresh_spellcheck_editor(&editor, cx);
     }
 
     fn left_view_name(&self) -> &'static str {
@@ -6142,10 +6194,12 @@ impl NotesApp {
                     // is synced above, but the save that follows (or
                     // just landed) owns the dirty flag.
                     this.find_note_edited(note, cx);
+                    this.refresh_spellcheck(note, cx);
                     return;
                 }
                 this.on_note_edited(note, cx);
                 this.find_note_edited(note, cx);
+                this.refresh_spellcheck(note, cx);
                 // A checkbox flip stamps (or un-stamps) the Tasks done
                 // date. Deferred: applying inside the document's own
                 // event would re-enter it, and the recompute against the
@@ -6179,6 +6233,14 @@ impl NotesApp {
             },
         )
         .detach();
+        // Source mode is not spellchecked; switching forms
+        // repaints (or clears) the underlines.
+        cx.subscribe(&editor, |this, editor, event: &editor::EditorEvent, cx| {
+            if matches!(event, editor::EditorEvent::ModeChanged(_)) {
+                this.refresh_spellcheck_editor(&editor, cx);
+            }
+        })
+        .detach();
         self.open.insert(
             note,
             OpenNote {
@@ -6187,6 +6249,7 @@ impl NotesApp {
                 scroll,
             },
         );
+        self.refresh_spellcheck(note, cx);
     }
 
     /// The folder relative links in `note` resolve against: the note's
@@ -8111,6 +8174,7 @@ impl NotesApp {
             document.update(cx, |document, cx| document.reload(body, cx));
         }
         self.find_note_edited(note, cx);
+        self.refresh_spellcheck(note, cx);
     }
 
     fn load_vault_from_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -8756,6 +8820,8 @@ impl NotesApp {
             show_stats: self.settings.show_stats,
             search_show_context: self.settings.search_show_context,
             search_sort_title: self.settings.search_sort_title,
+            spellcheck_enabled: self.settings.spellcheck_enabled,
+            spellcheck_dictionary: self.settings.spellcheck_dictionary.id().to_string(),
             glass_opacity: self.settings.glass_opacity,
             theme_name: Some(self.theme_name.to_string()),
             autosave_enabled: self.settings.autosave_enabled,
@@ -8807,6 +8873,7 @@ impl NotesApp {
                     terminal_height: self.terminal.height,
                     linter: self.linter.clone(),
                     plugins: self.plugin_settings.clone(),
+                    spellcheck_ignored: self.spellcheck_ignored.clone(),
                 },
             );
         }
@@ -9101,6 +9168,10 @@ impl NotesApp {
         self.settings.show_stats = global.show_stats;
         self.settings.search_show_context = global.search_show_context;
         self.settings.search_sort_title = global.search_sort_title;
+        self.settings.spellcheck_enabled = global.spellcheck_enabled;
+        self.settings.spellcheck_dictionary =
+            crate::spellcheck::DictionaryKind::from_id(&global.spellcheck_dictionary);
+        self.spellcheck = None;
         self.settings.glass_opacity = global.glass_opacity.clamp(0, 100);
         self.settings.autosave_enabled = global.autosave_enabled;
         self.autosave.set_enabled(global.autosave_enabled);
@@ -9215,6 +9286,8 @@ impl NotesApp {
             self.settings.mcp_enabled = false;
             self.settings.mcp_allow_write = false;
             self.linter = crate::linter::LinterConfig::default();
+            // No vault: its ignore list never carries over.
+            self.spellcheck_ignored.clear();
             self.settings.git_auto_commit = crate::git::GitAutoCommitSettings::default();
             self.graph_settings = crate::graph::GraphSettings::default();
             self.restoring_state = false;
@@ -9252,6 +9325,7 @@ impl NotesApp {
         self.settings.mcp_allow_write = state.mcp.allow_write;
         self.linter = state.linter.clone();
         self.linter.sanitize();
+        self.spellcheck_ignored = crate::spellcheck::sanitize_ignored(&state.spellcheck_ignored);
         self.settings.git_auto_commit = state.git_auto_commit.clone().sanitized();
         self.plugin_settings = state.plugins.clone();
         self.left_open = state.left_open;

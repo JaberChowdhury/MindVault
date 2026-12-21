@@ -263,8 +263,12 @@ impl RowPaint {
             font: theme.font_mono.clone(),
             layers: {
                 let mut layers = Layers::new();
-                for (range, color) in overlay.annotated(code.len(), theme) {
-                    layers = layers.wash(range, color, ());
+                for (range, paint) in overlay.annotated(code.len(), theme) {
+                    // Misspellings paint no wash here: code is excluded
+                    // from spellcheck, and a wash would read as a find hit.
+                    if let AnnotationPaint::Wash(color) = paint {
+                        layers = layers.wash(range, color, ());
+                    }
                 }
                 if let Some(range) = overlay.selected(code.len()) {
                     layers = layers.select(range, theme.selection, ());
