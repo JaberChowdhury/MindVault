@@ -1048,6 +1048,17 @@ impl NotesApp {
             this.settings.open = true;
             this.settings.tab = crate::settings::SettingsTab::Hotkeys;
         }
+        // SHOT_MCP=1: Settings → General with the MCP toggles seeded
+        // on, so the capability switches photograph without a
+        // compositor. Seeded in memory after restore; run the shot
+        // against a seeded/temp vault (a later write-through would
+        // otherwise persist the seeded toggles).
+        if std::env::var_os("SHOT_MCP").is_some() {
+            this.settings.open = true;
+            this.settings.tab = crate::settings::SettingsTab::General;
+            this.settings.mcp_enabled = true;
+            this.settings.mcp_allow_write = true;
+        }
         // SHOT_THEMES=1: Settings → Appearance with a seeded custom
         // theme (violet accent, slate tint, rounder corners) so the
         // theme editor photographs without a compositor. In-memory
@@ -6128,6 +6139,10 @@ impl NotesApp {
                     layout: Some(self.capture_layout(&relativize)),
                     workspaces: self.workspaces.clone(),
                     active_workspace: self.active_workspace.clone(),
+                    mcp: crate::vault_config::McpSettings {
+                        enabled: self.settings.mcp_enabled,
+                        allow_write: self.settings.mcp_allow_write,
+                    },
                 },
             );
         }
@@ -6390,6 +6405,10 @@ impl NotesApp {
         // global file on first open, same-vault only). Stored paths
         // are vault-relative; legacy absolute paths still resolve.
         let Some(state) = vault_state else {
+            // No vault (or no vault state): MCP capabilities are off,
+            // never carried over from a previously open vault.
+            self.settings.mcp_enabled = false;
+            self.settings.mcp_allow_write = false;
             self.restoring_state = false;
             self.persist_ready = true;
             self.split = None;
@@ -6408,6 +6427,8 @@ impl NotesApp {
             })
             .collect();
         self.active_workspace = state.active_workspace.clone();
+        self.settings.mcp_enabled = state.mcp.enabled;
+        self.settings.mcp_allow_write = state.mcp.allow_write;
         self.left_open = state.left_open;
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.right_open = state.right_open;
@@ -7721,6 +7742,24 @@ impl NotesApp {
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(card)
             .into_any_element()
+    }
+
+    /// MCP master switch for the open vault. Written through to
+    /// `<vault>/.mindvault/state.json` immediately; a running
+    /// `mindvault-mcp` re-reads it on every request, so turning this
+    /// off revokes connected clients without a restart.
+    pub(crate) fn toggle_mcp_enabled(&mut self, cx: &mut Context<Self>) {
+        self.settings.mcp_enabled = !self.settings.mcp_enabled;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// MCP write capability for the open vault (see
+    /// `toggle_mcp_enabled`); write-through like every setting.
+    pub(crate) fn toggle_mcp_allow_write(&mut self, cx: &mut Context<Self>) {
+        self.settings.mcp_allow_write = !self.settings.mcp_allow_write;
+        self.persist_state(cx);
+        cx.notify();
     }
 
     pub(crate) fn toggle_git_integration(&mut self, cx: &mut Context<Self>) {
