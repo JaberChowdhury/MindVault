@@ -1,0 +1,1071 @@
+//! Vault-wide index: every markdown file in the vault, parsed once, so
+//! full-text search and backlinks cover notes that have never been opened.
+//!
+//! Notes are lazy-loaded (an unopened note's in-memory `source` is empty),
+//! so scanning `Note::source` — what search and backlinks used to do —
+//! silently missed most of the vault. This index is the fix: it is built
+//! over all vault `.md` files on a background thread when a vault opens
+//! (see `NotesApp::start_index_build`), then kept current incrementally:
+//! saves, renames/moves, deletes, creations and watcher-reported external
+//! changes upsert or remove single entries. Unsaved edits are *not*
+//! re-indexed per keystroke; search/backlinks also scan the in-memory
+//! source of open notes, which covers live edits until the next save.
+//!
+//! Memory: each entry keeps the note's body text (frontmatter split off)
+//! plus its parsed links/tags/headings, i.e. roughly the vault's markdown
+//! size in RAM — the same trade Obsidian makes. To bound pathological
+//! cases, a single note's indexed body is capped at
+//! [`MAX_INDEXED_BODY_BYTES`] (truncated on a char boundary, flagged in
+//! [`IndexedNote::truncated`]) and the index holds at most
+//! [`MAX_INDEXED_NOTES`] entries, mirroring the vault scan's cap. Search
+//! is a case-insensitive substring scan (no inverted index yet); title
+//! matches rank ahead of body matches.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use crate::frontmatter;
+use crate::watcher;
+
+/// Mirrors the vault scan's `MAX_NOTES` cap in `app.rs`.
+pub(crate) const MAX_INDEXED_NOTES: usize = 20_000;
+/// Per-note cap on indexed body text. Notes larger than this are still
+/// listed and title-searchable; only body search/links past the cap are
+/// missed.
+pub(crate) const MAX_INDEXED_BODY_BYTES: usize = 1024 * 1024;
+
+/// One outgoing link from a note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Link {
+    /// The link target as written, with any `|alias`, `#heading` and
+    /// `^block` parts split off (wikilinks) or the raw destination
+    /// (markdown links).
+    pub(crate) target: String,
+    /// Display text after `|` for wikilinks; `None` otherwise.
+    pub(crate) alias: Option<String>,
+    /// Heading (`#…`) or block (`^…`) fragment, without the marker.
+    pub(crate) fragment: Option<String>,
+    /// True for `[[wikilinks]]` (including `![[embeds]]`), false for
+    /// `[text](destination)` markdown links.
+    pub(crate) wikilink: bool,
+}
+
+/// Everything the index keeps for one note.
+#[derive(Clone, Debug)]
+pub(crate) struct IndexedNote {
+    pub(crate) path: PathBuf,
+    /// File stem, as shown in the explorer.
+    pub(crate) title: String,
+    /// Markdown body with frontmatter split off (possibly truncated, see
+    /// [`MAX_INDEXED_BODY_BYTES`]).
+    pub(crate) body: String,
+    /// Raw frontmatter block (fences included), indexed for search.
+    pub(crate) frontmatter: Option<String>,
+    /// Frontmatter `aliases:` / `alias:` values.
+    pub(crate) aliases: Vec<String>,
+    /// `#tags` from the body plus frontmatter `tags:` (no leading `#`).
+    pub(crate) tags: Vec<String>,
+    /// ATX headings as `(level, text)`.
+    pub(crate) headings: Vec<(u8, String)>,
+    pub(crate) links: Vec<Link>,
+    /// Body hit [`MAX_INDEXED_BODY_BYTES`] and was cut short.
+    #[allow(dead_code)] // surfaced by tests; a future index-status UI reads it
+    pub(crate) truncated: bool,
+}
+
+impl IndexedNote {
+    /// Parse one note's full file contents.
+    pub(crate) fn parse(path: PathBuf, title: String, contents: &str) -> Self {
+        let (frontmatter, body) = frontmatter::split(contents);
+        Self::from_parts(path, title, frontmatter, &body)
+    }
+
+    /// Build an entry from already-split frontmatter and body (the save
+    /// path, where the app holds both).
+    pub(crate) fn from_parts(
+        path: PathBuf,
+        title: String,
+        frontmatter: Option<String>,
+        body: &str,
+    ) -> Self {
+        let (body, truncated) = truncate_body(body);
+        let prose = prose_lines(&body);
+        let (mut tags, aliases) = frontmatter
+            .as_deref()
+            .map(parse_frontmatter_fields)
+            .unwrap_or_default();
+        for tag in extract_tags(&prose) {
+            if !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+                tags.push(tag);
+            }
+        }
+        Self {
+            path,
+            title,
+            headings: extract_headings(&prose),
+            links: extract_links(&prose),
+            body,
+            frontmatter,
+            aliases,
+            tags,
+            truncated,
+        }
+    }
+
+    /// Search rank for an already-lowercased needle: lower is better,
+    /// `None` is no match. Title first, then aliases/tags/headings, then
+    /// frontmatter, then body text.
+    pub(crate) fn search_rank(&self, needle_lower: &str) -> Option<u8> {
+        if needle_lower.is_empty() || contains_lower(&self.title, needle_lower) {
+            return Some(0);
+        }
+        if self
+            .aliases
+            .iter()
+            .chain(self.tags.iter())
+            .any(|value| contains_lower(value, needle_lower))
+            || self
+                .headings
+                .iter()
+                .any(|(_, text)| contains_lower(text, needle_lower))
+        {
+            return Some(1);
+        }
+        if self
+            .frontmatter
+            .as_deref()
+            .is_some_and(|raw| contains_lower(raw, needle_lower))
+        {
+            return Some(2);
+        }
+        if contains_lower(&self.body, needle_lower) {
+            return Some(3);
+        }
+        None
+    }
+}
+
+/// The whole vault index, keyed by file path. Paths (not note indices)
+/// are the key because note indices shift as notes are added/removed,
+/// while paths are what the watcher and save paths already speak.
+#[derive(Default)]
+pub(crate) struct VaultIndex {
+    root: Option<PathBuf>,
+    entries: HashMap<PathBuf, IndexedNote>,
+}
+
+impl VaultIndex {
+    #[allow(dead_code)] // foundation API: tests + future index-status UI
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[allow(dead_code)] // foundation API: tests + future tags/outline panes
+    pub(crate) fn get(&self, path: &Path) -> Option<&IndexedNote> {
+        self.entries.get(path)
+    }
+
+    /// Build the index for `root` from disk. Blocking file IO — callers
+    /// run this on a background thread. Respects the same skip-list and
+    /// caps as the vault scan: hidden entries, skipped directory names
+    /// and symlinked directories are not descended into, only `.md`
+    /// files are indexed, at most [`MAX_INDEXED_NOTES`] of them.
+    pub(crate) fn build(root: &Path) -> Self {
+        let mut index = Self {
+            root: Some(root.to_path_buf()),
+            entries: HashMap::new(),
+        };
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            if index.entries.len() >= MAX_INDEXED_NOTES {
+                break;
+            }
+            let Ok(read_dir) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            let mut paths: Vec<PathBuf> = read_dir
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .collect();
+            paths.sort();
+            // Push subdirectories in reverse so traversal is in sorted
+            // order (deterministic when the cap cuts the walk short).
+            let mut subdirs = Vec::new();
+            for path in paths {
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') {
+                    continue;
+                }
+                let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                if meta.file_type().is_dir() {
+                    if !meta.file_type().is_symlink() && !watcher::is_skipped_dir(name) {
+                        subdirs.push(path);
+                    }
+                } else if meta.file_type().is_file()
+                    && !watcher::is_ignored_path(root, &path)
+                    && index.entries.len() < MAX_INDEXED_NOTES
+                {
+                    index.index_file(&path);
+                }
+            }
+            stack.extend(subdirs.into_iter().rev());
+        }
+        index
+    }
+
+    /// Read and index one file from disk, replacing any existing entry.
+    /// Returns false (and drops any stale entry) when the file cannot be
+    /// read, so a vanished note never lingers in search results.
+    pub(crate) fn index_file(&mut self, path: &Path) -> bool {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let contents = String::from_utf8_lossy(&bytes);
+                let title = title_for_path(path);
+                let entry = IndexedNote::parse(path.to_path_buf(), title, &contents);
+                self.entries.insert(path.to_path_buf(), entry);
+                true
+            }
+            Err(_) => {
+                self.entries.remove(path);
+                false
+            }
+        }
+    }
+
+    /// Index content the app already holds in memory (the save path),
+    /// avoiding a re-read of the file just written.
+    pub(crate) fn upsert_content(
+        &mut self,
+        path: &Path,
+        title: &str,
+        frontmatter: Option<&str>,
+        body: &str,
+    ) {
+        let entry = IndexedNote::from_parts(
+            path.to_path_buf(),
+            title.to_string(),
+            frontmatter.map(str::to_string),
+            body,
+        );
+        self.entries.insert(path.to_path_buf(), entry);
+    }
+
+    pub(crate) fn remove(&mut self, path: &Path) {
+        self.entries.remove(path);
+    }
+
+    /// Drop every entry under `dir` (a deleted folder).
+    pub(crate) fn remove_prefix(&mut self, dir: &Path) {
+        self.entries.retain(|path, _| !path.starts_with(dir));
+    }
+
+    /// Re-key an entry after a rename/move, keeping its parsed content
+    /// (the file's bytes did not change). Falls back to reading the new
+    /// path when there was no entry to move.
+    pub(crate) fn rename(&mut self, from: &Path, to: &Path) {
+        match self.entries.remove(from) {
+            Some(mut entry) => {
+                entry.path = to.to_path_buf();
+                entry.title = title_for_path(to);
+                self.entries.insert(to.to_path_buf(), entry);
+            }
+            None => {
+                self.index_file(to);
+            }
+        }
+    }
+
+    /// Paths of notes matching `needle`, best rank first, then title.
+    /// Covers every indexed note whether or not it has been opened.
+    #[allow(dead_code)] // the app ranks via rank_path; this is the plain API
+    pub(crate) fn search(&self, needle: &str) -> Vec<PathBuf> {
+        let needle = needle.trim().to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let mut hits: Vec<(u8, String, PathBuf)> = self
+            .entries
+            .values()
+            .filter_map(|entry| {
+                entry
+                    .search_rank(&needle)
+                    .map(|rank| (rank, entry.title.to_lowercase(), entry.path.clone()))
+            })
+            .collect();
+        hits.sort();
+        hits.into_iter().map(|(_, _, path)| path).collect()
+    }
+
+    /// Whether the entry at `path` matches an already-lowercased needle.
+    pub(crate) fn matches_path(&self, path: &Path, needle_lower: &str) -> bool {
+        self.entries
+            .get(path)
+            .is_some_and(|entry| entry.search_rank(needle_lower).is_some())
+    }
+
+    /// Rank of the entry at `path` for an already-lowercased needle.
+    pub(crate) fn rank_path(&self, path: &Path, needle_lower: &str) -> Option<u8> {
+        self.entries
+            .get(path)
+            .and_then(|entry| entry.search_rank(needle_lower))
+    }
+
+    /// Paths of indexed notes linking to the note identified by
+    /// `title`/`path`. Wikilink targets match the title, file stem,
+    /// frontmatter aliases, or vault-relative path (all
+    /// case-insensitive, `.md` suffix optional); markdown links also
+    /// resolve relative to the linking note's folder. The target note
+    /// itself is excluded.
+    pub(crate) fn backlinks(&self, title: &str, path: Option<&Path>) -> Vec<PathBuf> {
+        let mut names: Vec<String> = vec![title.to_lowercase()];
+        if let Some(path) = path {
+            names.push(title_for_path(path).to_lowercase());
+            if let Some(entry) = self.entries.get(path) {
+                names.extend(entry.aliases.iter().map(|alias| alias.to_lowercase()));
+            }
+            if let Some(root) = &self.root
+                && let Ok(relative) = path.strip_prefix(root)
+            {
+                names.push(strip_md_extension(&relative.to_string_lossy()).to_lowercase());
+            }
+        }
+        names.sort();
+        names.dedup();
+
+        let mut out: Vec<PathBuf> = self
+            .entries
+            .values()
+            .filter(|entry| Some(entry.path.as_path()) != path)
+            .filter(|entry| {
+                entry
+                    .links
+                    .iter()
+                    .any(|link| link_targets(link, &entry.path, &names, path))
+            })
+            .map(|entry| entry.path.clone())
+            .collect();
+        out.sort();
+        out
+    }
+}
+
+fn title_for_path(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("Untitled")
+        .to_string()
+}
+
+fn truncate_body(body: &str) -> (String, bool) {
+    if body.len() <= MAX_INDEXED_BODY_BYTES {
+        return (body.to_string(), false);
+    }
+    let mut end = MAX_INDEXED_BODY_BYTES;
+    while end > 0 && !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    (body[..end].to_string(), true)
+}
+
+/// Case-insensitive substring check against an already-lowercased
+/// needle. The ASCII fast path avoids lowercasing the (potentially
+/// large) haystack on every keystroke of a search.
+pub(crate) fn contains_lower(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if needle_lower.is_ascii() {
+        let hay = haystack.as_bytes();
+        let needle = needle_lower.as_bytes();
+        if needle.len() > hay.len() {
+            return false;
+        }
+        let first = needle[0];
+        hay.windows(needle.len()).any(|window| {
+            window[0].eq_ignore_ascii_case(&first) && window.eq_ignore_ascii_case(needle)
+        })
+    } else {
+        haystack.to_lowercase().contains(needle_lower)
+    }
+}
+
+/// Body lines with fenced code blocks removed and inline code spans
+/// blanked, so links/tags/headings are not harvested from code samples.
+/// Line structure is preserved (one entry per surviving line).
+fn prose_lines(body: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        let fence_run = trimmed
+            .chars()
+            .next()
+            .filter(|c| *c == '`' || *c == '~')
+            .map(|c| (c, trimmed.chars().take_while(|ch| *ch == c).count()))
+            .filter(|(_, count)| *count >= 3);
+        match fence {
+            Some((marker, len)) => {
+                if let Some((c, count)) = fence_run
+                    && c == marker
+                    && count >= len
+                {
+                    fence = None;
+                }
+                continue;
+            }
+            None => {
+                if let Some(run) = fence_run {
+                    fence = Some(run);
+                    continue;
+                }
+            }
+        }
+        lines.push(blank_inline_code(line));
+    }
+    lines
+}
+
+/// Replace inline code spans (backtick runs) with spaces.
+fn blank_inline_code(line: &str) -> String {
+    if !line.contains('`') {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '`' {
+            out.push(c);
+            continue;
+        }
+        let mut run = 1;
+        while chars.peek() == Some(&'`') {
+            chars.next();
+            run += 1;
+        }
+        // Collect until a closing run of the same length; an unclosed
+        // run is literal text, kept as-is.
+        let rest: String = chars.clone().collect();
+        match find_backtick_run(&rest, run) {
+            Some((start, end)) => {
+                for _ in 0..run {
+                    out.push(' ');
+                }
+                for _ in rest[..start].chars() {
+                    out.push(' ');
+                }
+                for _ in 0..run {
+                    out.push(' ');
+                }
+                for _ in 0..rest[..end].chars().count() {
+                    chars.next();
+                }
+            }
+            None => {
+                for _ in 0..run {
+                    out.push('`');
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Byte range of the first run of exactly `run` backticks in `text`
+/// (a longer run contains a closing run of `run` at its start).
+fn find_backtick_run(text: &str, run: usize) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            if i - start >= run {
+                return Some((start, start + run));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    None
+}
+
+/// ATX headings (`#` … `######`) from prose lines. Setext headings are
+/// not extracted (v1).
+pub(crate) fn extract_headings(lines: &[String]) -> Vec<(u8, String)> {
+    let mut headings = Vec::new();
+    for line in lines {
+        let trimmed = line.trim_start();
+        // Up to three leading spaces still count as a heading; four is
+        // an indented code block.
+        if line.len() - trimmed.len() > 3 {
+            continue;
+        }
+        let level = trimmed.chars().take_while(|c| *c == '#').count();
+        if level == 0 || level > 6 {
+            continue;
+        }
+        let rest = &trimmed[level..];
+        if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
+            continue;
+        }
+        let text = rest.trim().trim_end_matches('#').trim();
+        if !text.is_empty() {
+            headings.push((level as u8, text.to_string()));
+        }
+    }
+    headings
+}
+
+/// `#tags` from prose lines: a `#` at the start of a line or after
+/// whitespace/`(`/`[`, followed by tag characters and containing at
+/// least one letter or underscore (so `# Heading`, `##x`, URL fragments
+/// and `#123` are not tags). Nested tags keep their `/`.
+pub(crate) fn extract_tags(lines: &[String]) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    for line in lines {
+        let chars: Vec<char> = line.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            if chars[i] != '#' {
+                i += 1;
+                continue;
+            }
+            let preceded_ok = i == 0 || matches!(chars[i - 1], ' ' | '\t' | '(' | '[' | '"' | '\'');
+            if !preceded_ok {
+                i += 1;
+                continue;
+            }
+            let start = i + 1;
+            let mut end = start;
+            while end < chars.len()
+                && (chars[end].is_alphanumeric() || matches!(chars[end], '_' | '-' | '/'))
+            {
+                end += 1;
+            }
+            let raw: String = chars[start..end].iter().collect();
+            let tag = raw.trim_matches(['-', '/']).to_string();
+            if !tag.is_empty()
+                && tag.chars().any(|c| c.is_alphabetic() || c == '_')
+                && !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag))
+            {
+                tags.push(tag);
+            }
+            i = end.max(i + 1);
+        }
+    }
+    tags
+}
+
+/// Wikilinks and markdown links from prose lines.
+pub(crate) fn extract_links(lines: &[String]) -> Vec<Link> {
+    let mut links = Vec::new();
+    for line in lines {
+        // Merge both kinds back into document order.
+        let mut found: Vec<(usize, Link)> = Vec::new();
+        extract_wikilinks(line, &mut found);
+        extract_markdown_links(line, &mut found);
+        found.sort_by_key(|(pos, _)| *pos);
+        links.extend(found.into_iter().map(|(_, link)| link));
+    }
+    links
+}
+
+fn extract_wikilinks(line: &str, links: &mut Vec<(usize, Link)>) {
+    let mut offset = 0;
+    let mut rest = line;
+    while let Some(open) = rest.find("[[") {
+        let after = &rest[open + 2..];
+        let Some(close) = after.find("]]") else {
+            break;
+        };
+        let inner = &after[..close];
+        // A nested `[[` before the close means the first was literal.
+        if !inner.contains("[[") && !inner.contains('\n') {
+            let (target_part, alias) = match inner.split_once('|') {
+                Some((target, alias)) => (target, Some(alias.trim().to_string())),
+                None => (inner, None),
+            };
+            let (target, fragment) = split_fragment(target_part.trim());
+            if !target.is_empty() || fragment.is_some() {
+                links.push((
+                    offset + open,
+                    Link {
+                        target,
+                        alias: alias.filter(|a| !a.is_empty()),
+                        fragment,
+                        wikilink: true,
+                    },
+                ));
+            }
+        }
+        offset += open + 2 + close + 2;
+        rest = &after[close + 2..];
+    }
+}
+
+/// Split `Target#Heading` / `Target^block` into target and fragment.
+fn split_fragment(target: &str) -> (String, Option<String>) {
+    for marker in ['#', '^'] {
+        if let Some((before, after)) = target.split_once(marker) {
+            let fragment = after.trim();
+            return (
+                before.trim().to_string(),
+                (!fragment.is_empty()).then(|| fragment.to_string()),
+            );
+        }
+    }
+    (target.to_string(), None)
+}
+
+fn extract_markdown_links(line: &str, links: &mut Vec<(usize, Link)>) {
+    let mut offset = 0;
+    let mut rest = line;
+    while let Some(open) = rest.find("](") {
+        // Must be a `[...](...)`: a `[` somewhere before on this line,
+        // and not the second half of a wikilink.
+        let before = &rest[..open];
+        let after = &rest[open + 2..];
+        let Some(close) = after.find(')') else {
+            break;
+        };
+        let destination = after[..close].trim();
+        if before.contains('[') && !before.ends_with('[') {
+            let target = parse_link_destination(destination);
+            if !target.is_empty() {
+                let (target, fragment) = split_fragment(&target);
+                links.push((
+                    offset + open,
+                    Link {
+                        target,
+                        alias: None,
+                        fragment,
+                        wikilink: false,
+                    },
+                ));
+            }
+        }
+        offset += open + 2 + close + 1;
+        rest = &after[close + 1..];
+    }
+}
+
+/// `[text](<target with spaces> "title")` / `[text](target "title")`.
+fn parse_link_destination(destination: &str) -> String {
+    if let Some(stripped) = destination.strip_prefix('<')
+        && let Some(end) = stripped.find('>')
+    {
+        return stripped[..end].trim().to_string();
+    }
+    destination
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Frontmatter `tags:` and `aliases:`/`alias:` values, parsed with a
+/// deliberately small YAML subset: inline lists (`tags: [a, b]`),
+/// scalars (`tags: a`), and block lists (`- item` lines under the key).
+/// This is indexing only — the raw block is preserved verbatim elsewhere
+/// and never rewritten from these values.
+pub(crate) fn parse_frontmatter_fields(raw: &str) -> (Vec<String>, Vec<String>) {
+    let mut tags = Vec::new();
+    let mut aliases = Vec::new();
+    let mut current: Option<&str> = None;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed == "---" || trimmed == "..." || trimmed.is_empty() {
+            continue;
+        }
+        if let Some(item) = trimmed.strip_prefix("- ") {
+            match current {
+                Some("tags") => push_field(&mut tags, item),
+                Some("aliases") => push_field(&mut aliases, item),
+                _ => {}
+            }
+            continue;
+        }
+        // A top-level `key: value` (no leading indentation).
+        if !line.starts_with([' ', '\t'])
+            && let Some((key, value)) = line.split_once(':')
+        {
+            let key = key.trim().to_ascii_lowercase();
+            current = match key.as_str() {
+                "tags" | "tag" => Some("tags"),
+                "aliases" | "alias" => Some("aliases"),
+                _ => None,
+            };
+            let value = value.trim();
+            if value.is_empty() {
+                continue;
+            }
+            let values: Vec<&str> = match value.strip_prefix('[').and_then(|v| v.strip_suffix(']'))
+            {
+                Some(inner) => inner.split(',').collect(),
+                None => vec![value],
+            };
+            for value in values {
+                match current {
+                    Some("tags") => push_field(&mut tags, value),
+                    Some("aliases") => push_field(&mut aliases, value),
+                    _ => {}
+                }
+            }
+        }
+    }
+    (tags, aliases)
+}
+
+fn push_field(out: &mut Vec<String>, value: &str) {
+    let value = value
+        .trim()
+        .trim_matches(['"', '\''])
+        .trim()
+        .trim_start_matches('#')
+        .trim();
+    if !value.is_empty() && !out.iter().any(|v| v.eq_ignore_ascii_case(value)) {
+        out.push(value.to_string());
+    }
+}
+
+/// Whether `link` (found in the note at `source_path`) points at the
+/// note whose lowercase names are `names` / whose file is `target_path`.
+fn link_targets(
+    link: &Link,
+    source_path: &Path,
+    names: &[String],
+    target_path: Option<&Path>,
+) -> bool {
+    let raw = link.target.trim();
+    if raw.is_empty() {
+        return false;
+    }
+    // External destinations never point at a vault note.
+    if raw.contains("://") || raw.starts_with("mailto:") || raw.starts_with('#') {
+        return false;
+    }
+    let decoded = percent_decode(raw);
+    let normalized = strip_md_extension(
+        decoded
+            .trim_start_matches(['/', '.'])
+            .trim_start_matches('/'),
+    )
+    .replace('\\', "/")
+    .to_lowercase();
+    if names.iter().any(|name| name == &normalized) {
+        return true;
+    }
+    // A bare name matches by title/stem/alias even when written with a
+    // folder prefix that no longer matches (Obsidian resolves wikilinks
+    // by name); duplicate titles can therefore both collect the
+    // backlink, which is the documented v1 behaviour.
+    let basename = normalized.rsplit('/').next().unwrap_or_default();
+    if names.iter().any(|name| name == basename) {
+        return true;
+    }
+    // Markdown links are usually relative paths: resolve against the
+    // linking note's folder and compare files directly.
+    if !link.wikilink
+        && let Some(target_path) = target_path
+        && let Some(dir) = source_path.parent()
+    {
+        let mut resolved = dir.join(&decoded);
+        if resolved.extension().is_none() {
+            resolved.set_extension("md");
+        }
+        if resolved == target_path {
+            return true;
+        }
+    }
+    false
+}
+
+fn strip_md_extension(value: &str) -> &str {
+    let lower = value.to_ascii_lowercase();
+    if lower.ends_with(".md") {
+        &value[..value.len() - 3]
+    } else {
+        value
+    }
+}
+
+/// Minimal `%XX` decoding for link destinations (`My%20Note.md`).
+fn percent_decode(value: &str) -> String {
+    if !value.contains('%') {
+        return value.to_string();
+    }
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2]))
+        {
+            out.push(hi * 16 + lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn prose(body: &str) -> Vec<String> {
+        prose_lines(body)
+    }
+
+    fn temp_vault(name: &str) -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let unique = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "mindvault-index-test-{name}-{}-{unique}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp vault");
+        dir
+    }
+
+    fn write(path: &Path, contents: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("create parent");
+        }
+        std::fs::write(path, contents).expect("write note");
+    }
+
+    #[test]
+    fn wikilinks_parse_alias_heading_block_and_embed() {
+        let links = extract_links(&prose(
+            "See [[Target Note]], [[Target|display]], [[Target#Section]], \
+             [[Target^block1]], ![[Image Note]] and [[folder/Deep]].",
+        ));
+        let targets: Vec<&str> = links.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(
+            targets,
+            [
+                "Target Note",
+                "Target",
+                "Target",
+                "Target",
+                "Image Note",
+                "folder/Deep"
+            ]
+        );
+        assert_eq!(links[1].alias.as_deref(), Some("display"));
+        assert_eq!(links[2].fragment.as_deref(), Some("Section"));
+        assert_eq!(links[3].fragment.as_deref(), Some("block1"));
+        assert!(links.iter().all(|l| l.wikilink));
+    }
+
+    #[test]
+    fn markdown_links_parse_and_skip_wikilinks() {
+        let links = extract_links(&prose(
+            "[a](Other%20Note.md) [b](<folder/Spaced Note.md> \"title\") \
+             ![img](pic.png) [web](https://example.com) [[Wiki]]",
+        ));
+        let targets: Vec<&str> = links.iter().map(|l| l.target.as_str()).collect();
+        assert_eq!(
+            targets,
+            [
+                "Other%20Note.md",
+                "folder/Spaced Note.md",
+                "pic.png",
+                "https://example.com",
+                "Wiki"
+            ]
+        );
+        assert!(!links[0].wikilink);
+        assert!(links[4].wikilink);
+    }
+
+    #[test]
+    fn links_and_tags_skip_code() {
+        let body =
+            "Real [[Kept]] #kept\n\n```\n[[Fenced]] #fenced\n```\n\n`[[Inline]] #inline` done\n";
+        let lines = prose(body);
+        let links = extract_links(&lines);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].target, "Kept");
+        assert_eq!(extract_tags(&lines), ["kept"]);
+    }
+
+    #[test]
+    fn tags_avoid_headings_numbers_and_urls() {
+        let tags = extract_tags(&prose(
+            "# Heading\n##Sub\nText #project/alpha and #done-2026, (#paren) \
+             not #123 or http://x.test/#fragment or a#b.",
+        ));
+        assert_eq!(tags, ["project/alpha", "done-2026", "paren"]);
+    }
+
+    #[test]
+    fn headings_extract_levels_and_strip_closing_hashes() {
+        let headings = extract_headings(&prose(
+            "# One\n\n### Three ##\nnot # a heading\n    # indented code\n####### too deep\n",
+        ));
+        assert_eq!(headings, [(1, "One".to_string()), (3, "Three".to_string())]);
+    }
+
+    #[test]
+    fn frontmatter_tags_and_aliases_parse() {
+        let (tags, aliases) = parse_frontmatter_fields(
+            "---\ntitle: Hi\ntags: [alpha, \"beta\"]\naliases:\n  - First Alias\n  - second\n---\n",
+        );
+        assert_eq!(tags, ["alpha", "beta"]);
+        assert_eq!(aliases, ["First Alias", "second"]);
+
+        let (tags, aliases) = parse_frontmatter_fields("---\ntag: solo\nalias: One\n---\n");
+        assert_eq!(tags, ["solo"]);
+        assert_eq!(aliases, ["One"]);
+    }
+
+    #[test]
+    fn build_indexes_unopened_notes_and_respects_skip_list() {
+        let vault = temp_vault("build");
+        write(&vault.join("Alpha.md"), "# Alpha\n\nquixotic body text\n");
+        write(&vault.join("sub/Beta.md"), "Links [[Alpha]] #beta\n");
+        write(&vault.join("node_modules/Skip.md"), "quixotic skipped\n");
+        write(&vault.join(".hidden/Skip.md"), "quixotic hidden\n");
+        write(&vault.join(".dotfile.md"), "quixotic dotfile\n");
+        write(&vault.join("notes.txt"), "quixotic text\n");
+
+        let index = VaultIndex::build(&vault);
+        assert_eq!(index.len(), 2);
+        // Full-text search finds content of a note never opened.
+        assert_eq!(index.search("quixotic"), [vault.join("Alpha.md")]);
+        assert_eq!(index.search("beta"), [vault.join("sub/Beta.md")]);
+        // Backlinks find the unopened linking note.
+        assert_eq!(
+            index.backlinks("Alpha", Some(&vault.join("Alpha.md"))),
+            [vault.join("sub/Beta.md")]
+        );
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn search_ranks_title_before_body() {
+        let vault = temp_vault("rank");
+        write(&vault.join("Zebra.md"), "nothing here\n");
+        write(&vault.join("Apple.md"), "mentions zebra in the body\n");
+        let index = VaultIndex::build(&vault);
+        assert_eq!(
+            index.search("zebra"),
+            [vault.join("Zebra.md"), vault.join("Apple.md")]
+        );
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn backlinks_match_alias_heading_and_relative_markdown_links() {
+        let vault = temp_vault("backlinks");
+        write(
+            &vault.join("Target.md"),
+            "---\naliases: [The Target]\n---\n# Target\n",
+        );
+        write(&vault.join("ByAlias.md"), "See [[the target]]\n");
+        write(&vault.join("ByHeading.md"), "See [[Target#Part]]\n");
+        write(&vault.join("sub/ByPath.md"), "See [t](../Target.md)\n");
+        write(&vault.join("Unrelated.md"), "See [[Elsewhere]]\n");
+        let index = VaultIndex::build(&vault);
+        let mut links = index.backlinks("Target", Some(&vault.join("Target.md")));
+        links.sort();
+        assert_eq!(
+            links,
+            [
+                vault.join("ByAlias.md"),
+                vault.join("ByHeading.md"),
+                vault.join("sub/ByPath.md"),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn update_remove_and_rename_entries() {
+        let vault = temp_vault("update");
+        let alpha = vault.join("Alpha.md");
+        write(&alpha, "first version\n");
+        let mut index = VaultIndex::build(&vault);
+        assert_eq!(index.search("first"), [alpha.clone()]);
+
+        // Save path: upsert in-memory content.
+        index.upsert_content(&alpha, "Alpha", None, "second version [[Beta]]\n");
+        assert!(index.search("first").is_empty());
+        assert_eq!(index.search("second"), [alpha.clone()]);
+        assert_eq!(index.backlinks("Beta", None), [alpha.clone()]);
+
+        // Rename re-keys and retitles.
+        let renamed = vault.join("Renamed.md");
+        index.rename(&alpha, &renamed);
+        assert!(index.get(&alpha).is_none());
+        assert_eq!(
+            index.get(&renamed).map(|e| e.title.as_str()),
+            Some("Renamed")
+        );
+
+        // External edit re-read from disk; deletion drops the entry.
+        write(&renamed, "third version\n");
+        assert!(index.index_file(&renamed));
+        assert_eq!(index.search("third"), [renamed.clone()]);
+        index.remove(&renamed);
+        assert_eq!(index.len(), 0);
+        assert!(!index.index_file(&vault.join("Missing.md")));
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn remove_prefix_drops_folder_entries() {
+        let vault = temp_vault("prefix");
+        write(&vault.join("keep/A.md"), "a\n");
+        write(&vault.join("drop/B.md"), "b\n");
+        write(&vault.join("drop/nested/C.md"), "c\n");
+        let mut index = VaultIndex::build(&vault);
+        index.remove_prefix(&vault.join("drop"));
+        assert_eq!(index.len(), 1);
+        assert!(index.get(&vault.join("keep/A.md")).is_some());
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn oversized_body_is_truncated_not_dropped() {
+        let body = "x".repeat(MAX_INDEXED_BODY_BYTES + 10);
+        let entry = IndexedNote::from_parts(PathBuf::from("/v/Big.md"), "Big".into(), None, &body);
+        assert!(entry.truncated);
+        assert_eq!(entry.body.len(), MAX_INDEXED_BODY_BYTES);
+        assert_eq!(entry.search_rank("big"), Some(0));
+    }
+
+    #[test]
+    fn frontmatter_is_searchable_and_split_from_body() {
+        let entry = IndexedNote::parse(
+            PathBuf::from("/v/Note.md"),
+            "Note".into(),
+            "---\nstatus: quixotic\ntags: [alpha]\n---\nBody text.\n",
+        );
+        assert_eq!(entry.body, "Body text.\n");
+        assert_eq!(entry.tags, ["alpha"]);
+        assert_eq!(entry.search_rank("quixotic"), Some(2));
+        assert_eq!(entry.search_rank("alpha"), Some(1));
+    }
+}

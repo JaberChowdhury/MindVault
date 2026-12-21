@@ -249,6 +249,17 @@ pub struct NotesApp {
     history_tab_active: bool,
     /// The delete awaiting confirmation, if the dialog is up.
     pending_delete: Option<PendingDelete>,
+    /// Vault-wide index over every `.md` file (see `vault_index.rs`), so
+    /// search and backlinks cover notes that were never opened. Built on
+    /// a background thread per vault, then updated incrementally.
+    index: crate::vault_index::VaultIndex,
+    /// Bumped on every vault switch so a stale background build is dropped.
+    index_generation: u64,
+    /// True while the background build for the current vault is running.
+    index_building: bool,
+    /// Paths changed while a build was running; reconciled from disk
+    /// when the build lands so its snapshot cannot clobber them.
+    index_pending: HashSet<PathBuf>,
     /// Transient status-bar message: `(text, is_error)`. Click dismisses it.
     status_message: Option<(String, bool)>,
 }
@@ -375,6 +386,10 @@ impl NotesApp {
             version_history: None,
             history_tab_active: false,
             pending_delete: None,
+            index: crate::vault_index::VaultIndex::default(),
+            index_generation: 0,
+            index_building: false,
+            index_pending: HashSet::new(),
             status_message: None,
         };
         let handle = cx.entity().downgrade();
@@ -1327,6 +1342,7 @@ impl NotesApp {
         self.missing.remove(&note);
         self.dirty.remove(&note);
         self.autosave.cancel(note);
+        self.index_note_content(note);
         if self.close_guard_armed == Some(note) {
             self.close_guard_armed = None;
         }
@@ -1474,6 +1490,7 @@ impl NotesApp {
             self.disk_hashes.insert(path.clone(), hash);
             self.dirty.remove(&note);
             self.autosave.cancel(note);
+            self.index_note_content(note);
         }
         saved
     }
@@ -1535,6 +1552,87 @@ impl NotesApp {
             this.update(cx, |this, cx| this.load_vault_from_path(path, cx)).ok();
         })
         .detach();
+    }
+
+    // ---- vault index -----------------------------------------------------
+
+    /// (Re)build the vault index for `root` on a background thread: a
+    /// large vault must not block first paint. Until the build lands,
+    /// search/backlinks fall back to in-memory sources (the old
+    /// behaviour); incremental updates made meanwhile are recorded in
+    /// `index_pending` and reconciled from disk on install.
+    fn start_index_build(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.index_generation += 1;
+        let generation = self.index_generation;
+        self.index = crate::vault_index::VaultIndex::default();
+        self.index_pending.clear();
+        self.index_building = true;
+        cx.spawn(async move |this, cx| {
+            let build_root = root.clone();
+            let built = cx
+                .background_spawn(async move { crate::vault_index::VaultIndex::build(&build_root) })
+                .await;
+            this.update(cx, |this, cx| {
+                if this.index_generation != generation
+                    || this.vault_path.as_deref() != Some(root.as_path())
+                {
+                    return;
+                }
+                this.index = built;
+                this.index_building = false;
+                // Reconcile anything saved/renamed/deleted/externally
+                // changed while the build was running.
+                let pending: Vec<PathBuf> = this.index_pending.drain().collect();
+                for path in pending {
+                    this.index.index_file(&path);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Index a note from the content the app already holds (save path).
+    fn index_note_content(&mut self, note: usize) {
+        let Some(entry) = self.notes.get(note) else { return };
+        let Some(path) = entry.path.clone() else { return };
+        if self.index_building {
+            self.index_pending.insert(path);
+            return;
+        }
+        let (title, frontmatter, body) = (
+            entry.title.clone(),
+            entry.frontmatter.clone(),
+            entry.source.clone(),
+        );
+        self.index
+            .upsert_content(&path, &title, frontmatter.as_deref(), &body);
+    }
+
+    /// Index one file from disk (external change / creation).
+    fn index_path_from_disk(&mut self, path: &Path) {
+        if self.index_building {
+            self.index_pending.insert(path.to_path_buf());
+            return;
+        }
+        self.index.index_file(path);
+    }
+
+    fn index_remove_path(&mut self, path: &Path) {
+        if self.index_building {
+            self.index_pending.insert(path.to_path_buf());
+        }
+        self.index.remove(path);
+    }
+
+    fn index_rename_path(&mut self, from: &Path, to: &Path) {
+        if self.index_building {
+            self.index_pending.insert(from.to_path_buf());
+            self.index_pending.insert(to.to_path_buf());
+            return;
+        }
+        self.index.rename(from, to);
     }
 
     fn load_vault_from_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -1603,7 +1701,8 @@ impl NotesApp {
         }
         // Replace any watcher for the previous vault; the generation bump
         // stops its drain loop.
-        self.start_watcher(path, cx);
+        self.start_watcher(path.clone(), cx);
+        self.start_index_build(path, cx);
         self.refresh_git_status();
         self.persist_state(cx);
         cx.notify();
@@ -1732,6 +1831,7 @@ impl NotesApp {
                 self.notes[note].path = Some(change.path.clone());
                 self.notes[note].folder = self.ensure_folder_for_path(&change.path);
                 self.missing.remove(&note);
+                self.index_rename_path(from, &change.path);
                 return true;
             }
         }
@@ -1755,6 +1855,10 @@ impl NotesApp {
                     return false;
                 }
                 self.conflicts.insert(note);
+                // The index tracks what is on disk; the unsaved buffer is
+                // covered by the in-memory search/backlink fallback, and
+                // keeping mine re-indexes on save.
+                self.index_path_from_disk(&change.path);
                 self.watcher_status = Some(format!(
                     "\u{201c}{}\u{201d} changed on disk; your unsaved edits are kept.",
                     self.notes[note].title
@@ -1765,6 +1869,7 @@ impl NotesApp {
                 let Some(note) = note else { return false };
                 self.conflicts.remove(&note);
                 self.missing.insert(note);
+                self.index_remove_path(&change.path);
                 self.watcher_status = Some(format!(
                     "\u{201c}{}\u{201d} was deleted or moved on disk; your buffer is kept.",
                     self.notes[note].title
@@ -1785,6 +1890,7 @@ impl NotesApp {
                 if let Some(hash) = crate::watcher::disk_hash(&change.path) {
                     self.disk_hashes.insert(change.path.clone(), hash);
                 }
+                self.index_path_from_disk(&change.path);
                 self.notes.push(Note {
                     title: change
                         .path
@@ -1823,6 +1929,7 @@ impl NotesApp {
         if !discard_dirty && self.disk_hashes.get(&path) == Some(&hash) {
             return self.missing.remove(&note);
         }
+        self.index_path_from_disk(&path);
         self.disk_hashes.insert(path, hash);
         let (frontmatter, body) = frontmatter::split(&raw);
         self.notes[note].frontmatter = frontmatter;
@@ -1869,6 +1976,7 @@ impl NotesApp {
                 self.disk_hashes.insert(path, hash);
                 self.dirty.remove(&note);
                 self.autosave.cancel(note);
+                self.index_note_content(note);
                 self.conflicts.remove(&note);
                 self.missing.remove(&note);
                 self.save_error = None;
@@ -2595,6 +2703,7 @@ impl NotesApp {
             folder,
             path: new_path,
         });
+        self.index_note_content(id);
         self.show(id, cx);
     }
 
@@ -2649,6 +2758,7 @@ impl NotesApp {
             .to_string();
         // Re-map folder if destination is inside a known vault folder.
         self.notes[note].folder = self.folder_for_path(&new_path);
+        self.index_rename_path(&old_path, &new_path);
         self.refresh_git_status();
         self.persist_state(cx);
         cx.notify();
@@ -2701,6 +2811,7 @@ impl NotesApp {
                         let (merged_frontmatter, merged_body) = frontmatter::split(&merged);
                         this.notes[i].frontmatter = merged_frontmatter;
                         this.notes[i].source = merged_body;
+                        this.index_note_content(i);
                         if this.open.contains_key(&i) {
                             // Recreate the open document/editor to reflect merged content.
                             this.open.remove(&i);
@@ -2721,6 +2832,7 @@ impl NotesApp {
                             folder,
                             path: Some(target),
                         });
+                        this.index_note_content(id);
                         this.show(id, cx);
                     }
                 }
@@ -2788,6 +2900,7 @@ impl NotesApp {
             .unwrap_or(&self.notes[note].title)
             .to_string();
         self.notes[note].folder = self.folder_for_path(&new_path);
+        self.index_rename_path(&old_path, &new_path);
         self.refresh_git_status();
         self.persist_state(cx);
         cx.notify();
@@ -2930,6 +3043,9 @@ impl NotesApp {
                 cx.notify();
                 return;
             }
+        }
+        if let Some(path) = path.as_ref() {
+            self.index_remove_path(path);
         }
         // Remove from tabs/open/history/bookmarks/dirty.
         self.tabs.close(&note);
@@ -3091,6 +3207,16 @@ impl NotesApp {
             }
             self.own_writes.record_removal(path);
             self.disk_hashes.retain(|p, _| !p.starts_with(path));
+            if self.index_building {
+                // Reconciled from disk when the build lands (the files
+                // will be gone, so their entries drop out).
+                for &note in &removed_notes {
+                    if let Some(note_path) = self.note_path(note) {
+                        self.index_pending.insert(note_path);
+                    }
+                }
+            }
+            self.index.remove_prefix(path);
             if let Err(error) = crate::trash::move_to_trash(path) {
                 self.set_status(
                     format!("Could not move folder \u{201c}{name}\u{201d} to the trash: {error}"),
@@ -3819,6 +3945,7 @@ impl NotesApp {
         }
         let folder = self.folder_for_path(&path);
         let id = self.notes.len();
+        self.index_path_from_disk(&path);
         self.notes.push(Note {
             title,
             // An existing file is read lazily by `ensure_open`.
@@ -3959,48 +4086,98 @@ impl NotesApp {
         }
     }
 
+    /// Whether a note matches the (already lowercased) search needle.
+    /// The in-memory title/source covers open and unsaved notes; the
+    /// vault index covers every note on disk, opened or not — an
+    /// unopened note's `source` is empty, so without the index its body
+    /// could never match.
     fn matches(&self, note: &Note, needle: &str) -> bool {
         needle.is_empty()
-            || note.title.to_lowercase().contains(needle)
-            || note.source.to_lowercase().contains(needle)
+            || crate::vault_index::contains_lower(&note.title, needle)
+            || crate::vault_index::contains_lower(&note.source, needle)
+            || note
+                .path
+                .as_deref()
+                .is_some_and(|path| self.index.matches_path(path, needle))
     }
 
-    /// Notes matching the search field, in the order the tree paints them.
+    /// Notes matching the search field, best match first: title matches
+    /// ahead of alias/tag/heading, frontmatter and body matches (see
+    /// `IndexedNote::search_rank`), ties in explorer order. Enter opens
+    /// the first, so the best match is what it lands on.
     fn matching_notes(&self) -> Vec<usize> {
-        let needle = self.filter.to_lowercase();
-        let mut out = Vec::new();
+        let needle = self.filter.trim().to_lowercase();
+        let mut ranked: Vec<(u8, usize)> = Vec::new();
+        let mut consider = |index: usize, note: &Note| {
+            if !self.matches(note, &needle) {
+                return;
+            }
+            let rank = if needle.is_empty()
+                || crate::vault_index::contains_lower(&note.title, &needle)
+            {
+                0
+            } else if let Some(rank) = note
+                .path
+                .as_deref()
+                .and_then(|path| self.index.rank_path(path, &needle))
+            {
+                rank
+            } else {
+                // Matched only via unsaved in-memory source.
+                3
+            };
+            ranked.push((rank, index));
+        };
         for folder in 0..self.folders.len() {
-            out.extend(
-                self.notes
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, note)| note.folder == Some(folder) && self.matches(note, &needle))
-                    .map(|(index, _)| index),
-            );
+            for (index, note) in self.notes.iter().enumerate() {
+                if note.folder == Some(folder) {
+                    consider(index, note);
+                }
+            }
         }
-        out.extend(
-            self.notes
-                .iter()
-                .enumerate()
-                .filter(|(_, note)| note.folder.is_none() && self.matches(note, &needle))
-                .map(|(index, _)| index),
-        );
-        out
+        for (index, note) in self.notes.iter().enumerate() {
+            if note.folder.is_none() {
+                consider(index, note);
+            }
+        }
+        // Stable sort keeps explorer order within a rank.
+        ranked.sort_by_key(|(rank, _)| *rank);
+        ranked.into_iter().map(|(_, index)| index).collect()
     }
 
+    /// Notes linking to `note`. The vault index resolves wikilink and
+    /// markdown-link targets (title, stem, frontmatter alias, or
+    /// vault-relative path, case-insensitive) across every note on
+    /// disk, opened or not; the in-memory scan remains as a fallback
+    /// for unsaved edits and notes with no file yet.
     fn backlinks(&self, note: usize) -> Vec<usize> {
-        let title = &self.notes[note].title;
-        let plain = format!("[[{title}]]");
-        let aliased = format!("[[{title}|");
-        self.notes
+        let Some(target) = self.notes.get(note) else {
+            return Vec::new();
+        };
+        let mut found: HashSet<usize> = self
+            .index
+            .backlinks(&target.title, target.path.as_deref())
             .iter()
-            .enumerate()
-            .filter(|(index, other)| {
-                *index != note
-                    && (other.source.contains(&plain) || other.source.contains(&aliased))
-            })
-            .map(|(index, _)| index)
-            .collect()
+            .filter_map(|path| self.note_index_for_path(path))
+            .filter(|index| *index != note)
+            .collect();
+        let title = &target.title;
+        let markers = [
+            format!("[[{title}]]"),
+            format!("[[{title}|"),
+            format!("[[{title}#"),
+            format!("[[{title}^"),
+        ];
+        for (index, other) in self.notes.iter().enumerate() {
+            if index != note
+                && markers.iter().any(|marker| other.source.contains(marker))
+            {
+                found.insert(index);
+            }
+        }
+        let mut out: Vec<usize> = found.into_iter().collect();
+        out.sort_unstable();
+        out
     }
 
     fn outline(&self, note: usize, cx: &App) -> Vec<(usize, u8, String)> {

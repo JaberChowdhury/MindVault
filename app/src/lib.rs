@@ -11,4 +11,5 @@ mod pdf_export;
 mod save;
 mod themes;
 mod trash;
+mod vault_index;
 mod watcher;
