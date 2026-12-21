@@ -118,6 +118,11 @@ actions!(
         CmdLoadWorkspace,
         CmdManageWorkspaces,
         CmdToggleStats,
+        CmdToggleTerminal,
+        CmdNewTerminal,
+        CmdNewTab,
+        CmdReopenClosedTab,
+        CmdSetIcon,
     ]
 );
 
@@ -252,7 +257,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Navigate",
         "Switch to the next open tab",
         "cycle",
-        Some("primary-pagedown"),
+        Some("ctrl-tab"),
         glyph::ChevronRight,
         CmdNextTab
     ),
@@ -262,7 +267,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Navigate",
         "Switch to the previous open tab",
         "cycle",
-        Some("primary-pageup"),
+        Some("ctrl-shift-tab"),
         glyph::ChevronLeft,
         CmdPreviousTab
     ),
@@ -302,7 +307,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "File",
         "Bookmark or unbookmark the active note",
         "star favorite",
-        Some("primary-d"),
+        None,
         glyph::Bookmark,
         CmdToggleBookmark
     ),
@@ -442,7 +447,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "View",
         "Show the tags panel",
         "labels",
-        Some("primary-shift-t"),
+        None,
         glyph::Tag,
         CmdShowTags
     ),
@@ -839,6 +844,56 @@ pub(crate) const COMMANDS: &[Command] = &[
         CmdLoadWorkspace
     ),
     command!(
+        "toggle-terminal",
+        "Toggle terminal",
+        "View",
+        "Show or hide the integrated terminal panel",
+        "shell console pty",
+        Some("primary-`"),
+        glyph::SquareTerminal,
+        CmdToggleTerminal
+    ),
+    command!(
+        "new-terminal",
+        "New terminal",
+        "View",
+        "Open a new shell tab in the terminal panel",
+        "shell console pty tab",
+        None,
+        glyph::SquareTerminal,
+        CmdNewTerminal
+    ),
+    command!(
+        "new-tab",
+        "New tab",
+        "File",
+        "Open a new tab with an untitled note",
+        "untitled create",
+        Some("primary-t"),
+        glyph::Plus,
+        CmdNewTab
+    ),
+    command!(
+        "reopen-closed-tab",
+        "Reopen closed tab",
+        "File",
+        "Reopen the most recently closed tab",
+        "restore undo close",
+        Some("primary-shift-t"),
+        glyph::RotateCcw,
+        CmdReopenClosedTab
+    ),
+    command!(
+        "set-icon",
+        "Set icon for active note",
+        "File",
+        "Give the active note a custom explorer icon and colour",
+        "iconize glyph color colour",
+        None,
+        glyph::Sparkles,
+        CmdSetIcon
+    ),
+    command!(
         "manage-workspaces",
         "Manage workspace layouts",
         "View",
@@ -1190,6 +1245,7 @@ fn display_key(key: &str) -> String {
         "backspace" => "Backspace".to_string(),
         "delete" => "Delete".to_string(),
         "tab" => "Tab".to_string(),
+        "`" => "`".to_string(),
         "pageup" => "PageUp".to_string(),
         "pagedown" => "PageDown".to_string(),
         "home" => "Home".to_string(),
@@ -1412,6 +1468,11 @@ where
     let root = on!(root, CmdSaveWorkspace, "save-workspace-layout");
     let root = on!(root, CmdLoadWorkspace, "load-workspace-layout");
     let root = on!(root, CmdManageWorkspaces, "manage-workspaces");
+    let root = on!(root, CmdToggleTerminal, "toggle-terminal");
+    let root = on!(root, CmdNewTerminal, "new-terminal");
+    let root = on!(root, CmdNewTab, "new-tab");
+    let root = on!(root, CmdReopenClosedTab, "reopen-closed-tab");
+    let root = on!(root, CmdSetIcon, "set-icon");
     on!(root, CmdToggleStats, "toggle-performance-overlay")
 }
 

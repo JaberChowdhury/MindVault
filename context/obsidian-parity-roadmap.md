@@ -314,7 +314,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 ### P2
 - [ ] **Commander** — pin commands to ribbon/titlebar/statusbar, macros. _(S-M, needs registry)_
 - [ ] **Formatting toolbar** — toggleable editor toolbar (Editing Toolbar parity). _(S)_
-- [ ] **Icons** — per-file/folder Lucide icons + colors (Iconize parity). _(S-M)_
+- [x] **Icons** — per-file/folder Lucide icons + colors (Iconize parity). _(S-M)_ Wave 5: ui::icon_picker overlay from explorer context menus (notes/folders/attachments), colour swatches, folder inherit-to-contents, persisted per-vault in .mindvault/state.json, rename follows.
 - [ ] **Linter** — format-on-save rules for YAML/headings/spacing. _(M)_
 - [ ] **Mind map view** — heading tree map, click-to-jump, export. _(M)_
 - [ ] **Chart blocks** — ```chart YAML → native charts; query-fed later. _(M)_
@@ -343,7 +343,7 @@ before building anything from scratch — reuse existing components.
 - [x] **Runtime memory-leak check + optimisation** — long-session RSS profiling, leak hunt (listeners, caches, images), idle footprint budget. _(M)_
 - [x] **Rendering optimisation** — frame-time profiling, culling/virtualisation audit, large-note + large-vault smoothness budgets. _(M)_
 - [x] **Persistent settings after every change** — audit ALL settings/config: every change writes through immediately and survives restart/crash; no apply-button-only state. _(S-M)_
-- [ ] **Obsidian-identical default keyboard bindings** — full default hotkey set matches Obsidian's; rebindable on top. _(S-M, with command registry)_
+- [ ] **Obsidian-identical default keyboard bindings** — full default hotkey set matches Obsidian's; rebindable on top. _(S-M, with command registry)_ Wave 5 audit: context/bindings-audit.md — Ctrl+Tab/Shift+Tab, Ctrl+T new tab, Ctrl+Shift+T reopen closed tab fixed; source toggle deliberately kept Ctrl+Shift+E (editor claims Ctrl+E for ToggleCode); editor-level chords (Ctrl+K, Ctrl+/, Ctrl+;, Ctrl+Enter checkbox) still missing.
 
 ---
 
@@ -372,8 +372,8 @@ see context/bezel-sync-notes.md).
 - [x] Canvas: adopt upstream bezel-canvas (JSON Canvas import/export,
       tools, snap, minimap, mindmap) for Obsidian .canvas parity — Wave 4
       (FREE layout, not mindmap; see Canvas item above)
-- [ ] Iconize built-in via upstream ui::icon_picker + Icon::named
-- [ ] Integrated terminal via upstream bezel-terminal (host PTY)
+- [x] Iconize built-in via upstream ui::icon_picker + Icon::named (Wave 5)
+- [x] Integrated terminal via upstream bezel-terminal (host PTY) (Wave 5: portable-pty host, tabs, Ctrl+backtick toggle, cwd=vault, open/height persisted per vault)
 - [x] Perf phase instrumentation: ui::stats meter (fps/GPU/memory) +
       floating overlay; adopt upstream editor/markdown perf changes
 - [ ] MCP/CLI visual testing via ui::automation accessibility tree

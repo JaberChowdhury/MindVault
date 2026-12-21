@@ -34,3 +34,5 @@ mod vault_index;
 mod watcher;
 mod embeds;
 mod wikilinks;
+mod iconize;
+mod terminal_panel;
