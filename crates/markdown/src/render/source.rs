@@ -320,6 +320,8 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         jump: None,
         activate: None,
         embed_capped: false,
+        callout_toggle: None,
+        folded: false,
     };
     let style = cx.source_style();
     let count = source.ranges.len();

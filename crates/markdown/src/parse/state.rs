@@ -31,7 +31,7 @@ pub(super) struct TableBuild {
 
 /// An open blockquote, and how many blocks had been pushed when it opened.
 pub(super) struct OpenQuote {
-    kind: Option<QuoteKind>,
+    kind: Option<Callout>,
     at: usize,
 }
 
@@ -63,6 +63,8 @@ pub(super) struct ParseState {
     pending_marker: Option<(Marker, Option<Quoted>)>,
     heading: Option<u8>,
     code: Option<(Option<String>, Option<u32>, String)>,
+    /// A raw HTML block accumulating, exactly as written.
+    html_block: Option<String>,
     table: Option<TableBuild>,
     /// The event being handled. What a block that owns no inline run — an
     /// empty marker, a rule — is placed from.
@@ -100,7 +102,9 @@ impl ParseState {
     /// The quote a block opened now sits in. Nested blockquotes are one quote,
     /// with the innermost one's alert.
     pub(super) fn quoted(&self) -> Option<Quoted> {
-        self.quotes.last().map(|open| Quoted { alert: open.kind })
+        self.quotes.last().map(|open| Quoted {
+            alert: open.kind.clone(),
+        })
     }
 
     /// Append a block in the open quote — see [`Self::push_in`].
@@ -249,7 +253,7 @@ impl ParseState {
 
         // A quote opened inside the item holds the text, and the marker stays
         // outside it as an empty block of its own.
-        if let Some((marker, quote)) = self.pending_marker
+        if let Some((marker, quote)) = self.pending_marker.clone()
             && quote == self.quoted()
         {
             self.pending_marker = None;
@@ -302,18 +306,22 @@ impl ParseState {
                     } else {
                         &t
                     };
-                    self.builder.text.push_str(text);
+                    self.builder.push_text(text);
                 }
             },
             Event::Code(t) => self.builder.wrap(Mark::Code, &t),
-            // Raw HTML is content, not structure: this model has no HTML node,
-            // so it survives as the literal text the author typed.
-            Event::Html(t) | Event::InlineHtml(t) => self.builder.text.push_str(&t),
+            // Raw HTML: a block accumulates verbatim; inline, it is read
+            // through the safe subset (see `TextBuilder::html`).
+            Event::Html(t) => match &mut self.html_block {
+                Some(raw) => raw.push_str(&t),
+                None => self.builder.html(&t),
+            },
+            Event::InlineHtml(t) => self.builder.html(&t),
             // Soft and hard breaks are both just a line break in a block —
             // the distinction has no meaning in this model, or in Notion.
             Event::SoftBreak | Event::HardBreak => match &mut self.code {
                 Some((_, _, code)) => code.push('\n'),
-                None => self.builder.text.push('\n'),
+                None => self.builder.push_text("\n"),
             },
             Event::Rule => {
                 self.flush_inline();
@@ -337,6 +345,11 @@ impl ParseState {
 
     pub(super) fn start(&mut self, tag: Tag<'_>) {
         match tag {
+            Tag::HtmlBlock => {
+                self.flush_inline();
+                self.flush_marker();
+                self.html_block = Some(String::new());
+            }
             Tag::Heading { level, .. } => {
                 self.flush_inline();
                 self.heading = Some(level as u8);
@@ -345,7 +358,7 @@ impl ParseState {
                 self.flush_inline();
                 let at = self.pushed;
                 self.quotes.push(OpenQuote {
-                    kind: kind.map(QuoteKind::from),
+                    kind: kind.map(Callout::from),
                     at,
                 });
             }
@@ -508,7 +521,16 @@ impl ParseState {
 
     pub(super) fn end(&mut self, tag: TagEnd) {
         match tag {
-            TagEnd::Paragraph | TagEnd::HtmlBlock => self.flush_inline(),
+            TagEnd::Paragraph => self.flush_inline(),
+            TagEnd::HtmlBlock => {
+                if let Some(raw) = self.html_block.take() {
+                    let raw = raw.trim_matches('\n').to_string();
+                    if !raw.trim().is_empty() {
+                        let indent = self.indent();
+                        self.push(BlockKind::Html(raw), indent);
+                    }
+                }
+            }
             TagEnd::Heading(_) => {
                 self.flush_marker();
                 let level = self.heading.take().unwrap_or(1);

@@ -373,7 +373,7 @@ impl Editor {
                 .edit_at(at, |text| text.remove(at.offset..caret.offset));
             match &action {
                 SlashAction::Block(kind) => this.doc.edit().set_kind(at.block, kind.clone()),
-                SlashAction::Quote(alert) => this.doc.edit().toggle_quote(at.block, *alert),
+                SlashAction::Quote(alert) => this.doc.edit().toggle_quote(at.block, alert.clone()),
                 SlashAction::Run(_) => {}
             }
             this.selection =
@@ -550,8 +550,8 @@ impl Editor {
         Some(Self::taken(at, 0..len))
     }
 
-    /// Promote a quote whose block opens with a GFM alert marker into the
-    /// alert the parser would have produced from the same markdown.
+    /// Promote a quote whose block opens with a callout marker into the
+    /// callout the parser would have produced from the same markdown.
     ///
     /// The marker line goes the way a block shortcut's prefix does, so what was
     /// written under it stays as the alert's body.
@@ -561,7 +561,11 @@ impl Editor {
             return None;
         }
         let block = self.doc.blocks.get(at.block)?;
-        if block.quote.is_none_or(|quote| quote.alert.is_some()) {
+        if block
+            .quote
+            .as_ref()
+            .is_none_or(|quote| quote.alert.is_some())
+        {
             return None;
         }
         let text = &block.text_at(Part::Body)?.text;
@@ -593,16 +597,8 @@ impl Editor {
         self.delete_back(cx);
     }
 
-    pub(super) fn quote_marker(text: &str) -> Option<markdown::QuoteKind> {
-        [
-            markdown::QuoteKind::Note,
-            markdown::QuoteKind::Tip,
-            markdown::QuoteKind::Important,
-            markdown::QuoteKind::Warning,
-            markdown::QuoteKind::Caution,
-        ]
-        .into_iter()
-        .find(|kind| text.eq_ignore_ascii_case(kind.marker()))
+    pub(super) fn quote_marker(text: &str) -> Option<markdown::Callout> {
+        markdown::Callout::parse_marker(text)
     }
 
     /// Delete backwards: the selection if there is one, otherwise the character

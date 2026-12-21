@@ -383,7 +383,7 @@ fn right_opens_the_quote_group_and_enter_picks_inside_it(cx: &mut TestAppContext
 fn enter_on_the_quote_group_opens_it(cx: &mut TestAppContext) {
     let (editor, _window, mut cx) = open_with("", cx);
     cx.simulate_input("/");
-    cx.simulate_keystrokes(&format!("{TO_QUOTE} enter down down enter"));
+    cx.simulate_keystrokes(&format!("{TO_QUOTE} enter down down down down down enter"));
     assert_eq!(source(&editor, &mut cx), "> [!TIP]");
 }
 

@@ -108,9 +108,13 @@ impl Text {
                     mark: span.mark.clone(),
                 });
             }
-            if span.range.end > at {
+            if span.range.end > at
+                || (span.range.is_empty()
+                    && span.range.start == at
+                    && matches!(span.mark, Mark::Html(_) | Mark::Comment))
+            {
                 tail.marks.push(MarkSpan {
-                    range: span.range.start.saturating_sub(at)..span.range.end - at,
+                    range: span.range.start.saturating_sub(at)..span.range.end.saturating_sub(at),
                     mark: span.mark,
                 });
             }
@@ -174,6 +178,7 @@ impl Text {
                     || matches!(
                         span.mark,
                         Mark::Image(_) | Mark::Wikilink(_) | Mark::Link(_) | Mark::FootnoteRef(_)
+                        | Mark::Html(_) | Mark::Comment
                     ))
         });
 
@@ -272,6 +277,8 @@ impl Text {
                             | Mark::Mention { .. }
                             | Mark::Wikilink(_)
                             | Mark::FootnoteRef(_)
+                            | Mark::Html(_)
+                            | Mark::Comment
                     )
                     && !matches!(&a.mark, Mark::Link(target) if target.reference.is_some())
                 {

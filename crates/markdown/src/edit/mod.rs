@@ -32,8 +32,8 @@ pub use shortcut::*;
 
 use crate::{
     doc::{
-        Block, BlockKind, Doc, Mark, MarkSpan, Part, QuoteKind, Quoted, Run, Runs, SharedBlock,
-        Text, quote_runs,
+        Block, BlockKind, Callout, Doc, Mark, MarkSpan, Part, Quoted, Run, Runs, SharedBlock, Text,
+        quote_runs,
     },
     select::{Cursor, Selection},
 };
@@ -68,7 +68,7 @@ impl Doc {
         if ix >= self.blocks.len() {
             return ix;
         }
-        let (indent, quote) = (self.blocks[ix].indent, self.blocks[ix].quote);
+        let (indent, quote) = (self.blocks[ix].indent, self.blocks[ix].quote.clone());
         if at == 0
             && self.blocks[ix]
                 .text_at(Part::Body)
@@ -178,18 +178,22 @@ impl Doc {
     /// What picking a quote does to block `ix`: one it is already in with this
     /// alert takes it out, a quote with another alert takes this one across
     /// the whole blockquote, and a block outside a quote goes in.
-    pub fn toggle_quote(&mut self, ix: usize, alert: Option<QuoteKind>) {
-        match self.blocks.get(ix).and_then(|block| block.quote) {
+    pub fn toggle_quote(&mut self, ix: usize, alert: Option<Callout>) {
+        match self.blocks.get(ix).and_then(|block| block.quote.clone()) {
             Some(quote) if quote.alert == alert => self.set_quote(ix, None),
             Some(_) => self.set_alert(ix, alert),
             None => self.set_quote(ix, Some(Quoted { alert })),
         }
     }
 
-    /// Give the whole blockquote block `ix` sits in the alert `alert`. Nothing
-    /// for a block outside a quote.
-    pub fn set_alert(&mut self, ix: usize, alert: Option<QuoteKind>) {
-        let runs = quote_runs(self.blocks.iter().map(|block| (block.quote, block.indent)));
+    /// Give the whole blockquote block `ix` sits in the callout `alert`.
+    /// Nothing for a block outside a quote.
+    pub fn set_alert(&mut self, ix: usize, alert: Option<Callout>) {
+        let runs = quote_runs(
+            self.blocks
+                .iter()
+                .map(|block| (block.quote.clone(), block.indent)),
+        );
         let Some(Some(_)) = runs.get(ix) else {
             return;
         };
@@ -201,7 +205,9 @@ impl Doc {
             .find(|&at| runs[at].is_none_or(|run| run.first))
             .unwrap_or(runs.len());
         for block in &mut self.blocks[start..end] {
-            block.quote = Some(Quoted { alert });
+            block.quote = Some(Quoted {
+                alert: alert.clone(),
+            });
         }
         self.repair();
     }
@@ -601,7 +607,10 @@ impl Doc {
         // is where the fence goes.
         let at = self.replace(selection, Text::default()).caret;
         let tail = self.split(at.block, at.offset);
-        let (indent, quote) = (self.blocks[at.block].indent, self.blocks[at.block].quote);
+        let (indent, quote) = (
+            self.blocks[at.block].indent,
+            self.blocks[at.block].quote.clone(),
+        );
         self.blocks.insert(
             tail,
             Block {
@@ -652,13 +661,13 @@ impl Doc {
             let BlockKind::Code { code, .. } = &self.blocks[ix].kind else {
                 continue;
             };
-            let (indent, quote) = (self.blocks[ix].indent, self.blocks[ix].quote);
+            let (indent, quote) = (self.blocks[ix].indent, self.blocks[ix].quote.clone());
             let paragraphs: Vec<SharedBlock> = code
                 .text
                 .split('\n')
                 .map(|line| {
                     Block {
-                        quote,
+                        quote: quote.clone(),
                         ..Block::at(BlockKind::Paragraph(Text::plain(line)), indent)
                     }
                     .into()
@@ -825,7 +834,7 @@ impl Doc {
         let caret = self.replace(selection, Text::default()).caret;
         let (base, quote) = (
             self.blocks[caret.block].indent,
-            self.blocks[caret.block].quote,
+            self.blocks[caret.block].quote.clone(),
         );
         // Split so what followed the caret follows the paste too. An empty
         // remainder is the blank block a paste at the end would leave behind.
@@ -838,7 +847,7 @@ impl Doc {
         for mut block in blocks {
             at += 1;
             block.indent = base.saturating_add(block.indent);
-            block.quote = block.quote.or(quote);
+            block.quote = block.quote.take().or(quote.clone());
             self.blocks.insert(at, block);
         }
         if empty_tail {
@@ -957,7 +966,7 @@ impl Doc {
 
         let (indent, quote) = (
             self.blocks[start.block].indent,
-            self.blocks[start.block].quote,
+            self.blocks[start.block].quote.clone(),
         );
         let first = if head_keeps {
             start.block + 1
@@ -1083,7 +1092,7 @@ impl Doc {
         let runs = quote_runs(
             self.blocks[..ix]
                 .iter()
-                .map(|block| (block.quote, block.indent)),
+                .map(|block| (block.quote.clone(), block.indent)),
         );
         self.ceiling_after(ix, ix.checked_sub(1).and_then(|previous| runs[previous]))
     }
@@ -1101,7 +1110,10 @@ impl Doc {
             previous.indent
         };
         match above {
-            Some(run) if self.blocks.get(ix).map(|block| block.quote) != Some(previous.quote) => {
+            Some(run)
+                if self.blocks.get(ix).and_then(|block| block.quote.as_ref())
+                    != previous.quote.as_ref() =>
+            {
                 ceiling.min(run.level)
             }
             _ => ceiling,
@@ -1124,7 +1136,7 @@ impl Doc {
                 self.blocks[ix].indent = ceiling;
             }
             let block = &self.blocks[ix];
-            above = runs.next(block.quote, block.indent);
+            above = runs.next(block.quote.clone(), block.indent);
         }
         self.renumber();
     }
@@ -1189,7 +1201,8 @@ impl Block {
             BlockKind::Code { .. }
             | BlockKind::Bookmark { .. }
             | BlockKind::LinkDefinition { .. }
-            | BlockKind::Rule => {}
+            | BlockKind::Rule
+            | BlockKind::Html(_) => {}
         }
     }
 }

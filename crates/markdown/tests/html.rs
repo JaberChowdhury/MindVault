@@ -46,7 +46,7 @@ fn quotes_and_alerts() {
     );
     assert_eq!(
         render("> [!TIP]\n> try it"),
-        "<blockquote class=\"md-alert md-alert-tip\"><p class=\"md-alert-title\">Tip</p><p>try it</p></blockquote>"
+        "<blockquote class=\"md-callout md-alert md-alert-tip\" data-callout=\"tip\"><p class=\"md-callout-title md-alert-title\">Tip</p><p>try it</p></blockquote>"
     );
 }
 

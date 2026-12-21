@@ -1,6 +1,6 @@
 //! The stylesheet [`Html`]'s markup is set with: the document's theme as CSS.
 
-use crate::{QuoteKind, Typography, html::Html, render};
+use crate::{Callout, QuoteKind, Typography, html::Html, render};
 use gpui::Hsla;
 use theme::{HighlightKind, Metrics, Theme};
 use ui::color::to_hex;
@@ -109,6 +109,31 @@ impl Html {
         }
         rule(
             &mut css,
+            ".md .md-callout",
+            &[
+                ("border-left", "3px solid var(--md-accent)".into()),
+                (
+                    "background",
+                    "color-mix(in srgb, var(--md-accent) 8%, transparent)".into(),
+                ),
+                ("padding", "0.5em 1em".into()),
+            ],
+        );
+        rule(
+            &mut css,
+            ".md .md-callout-title",
+            &[
+                ("font-weight", "600".into()),
+                ("color", "var(--md-accent)".into()),
+            ],
+        );
+        rule(
+            &mut css,
+            ".md mark",
+            &[("background", "var(--md-alert-warning)".into())],
+        );
+        rule(
+            &mut css,
             ".md hr",
             &[
                 ("border", "none".into()),
@@ -188,7 +213,7 @@ fn colors(css: &mut String, theme: &Theme) {
     for alert in ALERTS {
         var(
             &format!("alert-{}", alert.label().to_lowercase()),
-            render::alert_color(alert, theme),
+            render::alert_color(&Callout::from(alert), theme),
         );
     }
     for kind in HighlightKind::ALL {

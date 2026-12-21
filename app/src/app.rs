@@ -1408,6 +1408,44 @@ impl NotesApp {
                 this.ensure_open(active, cx);
             }
         }
+        // SHOT_CALLOUTS=1 seeds one in-memory note exercising callouts,
+        // comments, highlight and raw HTML (Wave 7), so the shot example
+        // can photograph them. In-memory only, like SHOT_TABS.
+        if std::env::var_os("SHOT_CALLOUTS").is_some() {
+            let title = "Callouts, comments and HTML".to_string();
+            this.notes.push(Note {
+                source: concat!(
+                    "# Callouts, comments and HTML\n\n",
+                    "Text with ==highlighted words==, <u>underlined</u>, ",
+                    "H<sub>2</sub>O, x<sup>2</sup> and <kbd>Ctrl</kbd>+<kbd>K</kbd>. ",
+                    "%% this comment is hidden %%Visible again.\n\n",
+                    "> [!note] A titled note\n",
+                    "> Callout body with **bold** and ==highlight==.\n\n",
+                    "> [!faq]- Folded question\n",
+                    "> The answer stays folded until the chevron is pressed.\n\n",
+                    "> [!warning]+ Expanded warning\n",
+                    "> Foldable, but starts open.\n\n",
+                    "> [!recipe] Custom type\n",
+                    "> Unknown types keep their label and paint as callouts.\n\n",
+                    "<details open><summary>Details summary</summary>\n\n",
+                    "Inside **details**, markdown still renders.\n\n",
+                    "</details>\n\n",
+                    "<script>alert('never runs')</script>\n",
+                )
+                .to_string(),
+                title,
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            let ix = this.notes.len() - 1;
+            this.tabs = Strip::from_iter([ix]);
+            this.tabs.activate(&ix);
+            this.ensure_open(ix, cx);
+            this.pending_focus = Some(ix);
+            this.left_open = false;
+            this.right_open = false;
+        }
         // Headless screenshot hook: SHOT_SPLIT=right|down splits the
         // editor and opens another note in the new pane (SHOT_SPLIT=dup
         // keeps the duplicated active note); SHOT_WORKSPACES=1 opens
@@ -1524,6 +1562,22 @@ impl NotesApp {
     /// `KeyBinding::new` parses without an OS, so only the concrete modifier
     /// is a valid chord there.
     pub fn init(cx: &mut App) {
+        // Obsidian's `==highlight==`: the mark the editor's toggle
+        // already knew, registered so it parses, paints and saves.
+        // `<mark>` reads as the same mark.
+        markdown::AppExt::set_marks(
+            cx,
+            markdown::Marks::new().with(editor::HIGHLIGHT_MARK, "=="),
+        );
+        markdown::AppExt::set_mark_paint(cx, |name, theme| {
+            (name == editor::HIGHLIGHT_MARK).then_some(markdown::MarkPaint {
+                background: Some(markdown::default_highlight(
+                    markdown::HighlightColor::Yellow,
+                    theme,
+                )),
+                ..Default::default()
+            })
+        });
         tree::init(cx);
         // Canvas key bindings; after `editor::init` (the host's job,
         // done before this in both main and the shot example), as the

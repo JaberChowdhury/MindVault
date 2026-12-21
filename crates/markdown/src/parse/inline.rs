@@ -237,6 +237,7 @@ pub(crate) fn normalize(text: &str, marks: &[MarkSpan]) -> Text {
                 || matches!(
                     span.mark,
                     Mark::Image(_) | Mark::Wikilink(_) | Mark::Link(_) | Mark::FootnoteRef(_)
+                    | Mark::Html(_) | Mark::Comment
                 )
         })
         .collect();
@@ -267,6 +268,8 @@ pub(super) fn merge_same_mark(mut marks: Vec<MarkSpan>) -> Vec<MarkSpan> {
                         | Mark::Mention { .. }
                         | Mark::Wikilink(_)
                         | Mark::FootnoteRef(_)
+                        | Mark::Html(_)
+                        | Mark::Comment
                 )
                 // Two reference links to one definition are two uses, not
                 // one longer one: fused, the label would be spelled once

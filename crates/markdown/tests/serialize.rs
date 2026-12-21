@@ -286,7 +286,7 @@ fn an_alert_is_the_quote_rather_than_text() {
         doc.blocks,
         vec![
             Block::new(BlockKind::Paragraph(Text::plain("body"))).quoted(Quoted {
-                alert: Some(QuoteKind::Tip),
+                alert: Some(QuoteKind::Tip.into()),
             })
         ]
     );
@@ -303,14 +303,26 @@ fn an_alert_marker_is_never_escaped() {
 }
 
 #[test]
-fn a_marker_that_names_no_alert_stays_text() {
+fn a_marker_that_names_no_gfm_alert_is_a_custom_callout() {
+    // Obsidian's set is open: `[!BOGUS]` is a custom callout type, kept
+    // with its body, not literal text. An escaped marker stays text.
     let doc = parse("> [!BOGUS]\n> body");
+    assert_eq!(doc.blocks.len(), 1);
     assert_eq!(
-        doc.blocks,
-        vec![
-            Block::new(BlockKind::Paragraph(Text::plain("[!BOGUS]\nbody")))
-                .quoted(Quoted::default())
-        ]
+        doc.blocks[0]
+            .quote
+            .as_ref()
+            .and_then(|quote| quote.alert.as_ref())
+            .map(|callout| callout.kind.as_str()),
+        Some("bogus")
+    );
+    assert_eq!(serialize(&doc), "> [!bogus]\n> body");
+    let escaped = parse("> \\[!TIP\\]\n> body");
+    assert!(
+        escaped.blocks[0]
+            .quote
+            .as_ref()
+            .is_some_and(|quote| quote.alert.is_none())
     );
 }
 
@@ -338,7 +350,7 @@ fn a_quotes_paragraphs_are_one_alert() {
     let source = "> [!TIP]\n> one\n>\n> two";
     let doc = parse(source);
     let tip = Some(Quoted {
-        alert: Some(QuoteKind::Tip),
+        alert: Some(QuoteKind::Tip.into()),
     });
     assert!(doc.blocks.iter().all(|block| block.quote == tip));
     assert_eq!(serialize(&doc), source);
@@ -358,7 +370,7 @@ fn a_list_inside_a_quote_stays_a_list_and_stays_quoted() {
         ]
         .into_iter()
         .map(|block| Block {
-            quote: quoted,
+            quote: quoted.clone(),
             ..block
         })
         .collect::<Vec<_>>()
