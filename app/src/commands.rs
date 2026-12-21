@@ -117,6 +117,8 @@ actions!(
         CmdQuickCapture,
         CmdNewUniqueNote,
         CmdInsertTemplate,
+        CmdInsertMathBlock,
+        CmdInsertInlineMath,
         CmdCreateNoteFromTemplate,
         CmdShowCalendar,
         CmdWeeklyNote,
@@ -897,6 +899,26 @@ pub(crate) const COMMANDS: &[Command] = &[
         Some("alt-t"),
         glyph::FileText,
         CmdInsertTemplate
+    ),
+    command!(
+        "insert-math-block",
+        "Insert math block",
+        "Editor",
+        "Insert a $$…$$ display math block at the cursor",
+        "latex tex equation formula katex",
+        None,
+        glyph::Sigma,
+        CmdInsertMathBlock
+    ),
+    command!(
+        "insert-inline-math",
+        "Insert inline math",
+        "Editor",
+        "Wrap the selection in $…$ inline math",
+        "latex tex equation formula katex",
+        None,
+        glyph::Sigma,
+        CmdInsertInlineMath
     ),
     command!(
         "create-note-from-template",
@@ -1706,6 +1728,8 @@ where
     let root = on!(root, CmdQuickCapture, "quick-capture");
     let root = on!(root, CmdNewUniqueNote, "new-unique-note");
     let root = on!(root, CmdInsertTemplate, "insert-template");
+    let root = on!(root, CmdInsertMathBlock, "insert-math-block");
+    let root = on!(root, CmdInsertInlineMath, "insert-inline-math");
     let root = on!(root, CmdCreateNoteFromTemplate, "create-note-from-template");
     let root = on!(root, CmdShowCalendar, "show-calendar");
     let root = on!(root, CmdWeeklyNote, "weekly-note");

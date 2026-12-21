@@ -305,6 +305,7 @@ impl Block {
                 Part::Body,
             ) => Some(text),
             (BlockKind::Code { code, .. }, Part::Code) => Some(code),
+            (BlockKind::Math { tex }, Part::Code) => Some(tex),
             (BlockKind::Image { alt, .. }, Part::Caption) => Some(alt),
             (BlockKind::Table { header, .. }, Part::Cell { row: 0, column }) => header.get(column),
             (BlockKind::Table { rows, .. }, Part::Cell { row, column }) => {
@@ -326,6 +327,7 @@ impl Block {
                 Part::Body,
             ) => Some(text),
             (BlockKind::Code { code, .. }, Part::Code) => Some(code),
+            (BlockKind::Math { tex }, Part::Code) => Some(tex),
             (BlockKind::Image { alt, .. }, Part::Caption) => Some(alt),
             (BlockKind::Table { header, .. }, Part::Cell { row: 0, column }) => {
                 header.get_mut(column)
@@ -346,7 +348,7 @@ impl Block {
             | BlockKind::Ordered { .. }
             | BlockKind::Task { .. }
             | BlockKind::FootnoteDefinition { .. } => vec![Part::Body],
-            BlockKind::Code { .. } => vec![Part::Code],
+            BlockKind::Code { .. } | BlockKind::Math { .. } => vec![Part::Code],
             BlockKind::Image { .. } => vec![Part::Caption],
             BlockKind::Table { header, rows, .. } => {
                 let mut parts = Vec::new();
@@ -388,6 +390,7 @@ impl Block {
                 | BlockKind::LinkDefinition { .. }
                 | BlockKind::Rule
                 | BlockKind::Html(_)
+                | BlockKind::Math { .. }
         )
     }
 }
@@ -445,6 +448,18 @@ pub enum BlockKind {
         /// off its handle in `bezel-editor`. `None` is the block's own height.
         /// Spelled as the info string's second word: ` ```mermaid 360 `.
         height: Option<u32>,
+    },
+    /// Display math: `$$…$$` alone in its paragraph. The TeX is a [`Text`]
+    /// in [`Part::Code`] — the same editable region a fence's code is, so
+    /// the caret, selection and undo machinery need no new coordinate, and
+    /// the paint can hand the source back while the caret is inside, the
+    /// way it does for a painted fence. Surrounding whitespace is not part
+    /// of the TeX: `$$ x $$` and `$$\nx\n$$` are the same block, and the
+    /// serializer spells it `$$x$$` (or with newlines when the TeX has
+    /// them). The bytes on disk are preserved exactly until the block is
+    /// edited — that is [`crate::Synced`]'s job, as for every block.
+    Math {
+        tex: Text,
     },
     /// The caption is the alt text — markdown has one slot, and a reader that
     /// cannot see the picture reads the same words. Like [`BlockKind::Code`]'s,
@@ -1076,6 +1091,7 @@ impl Block {
             | BlockKind::Ordered { text, .. }
             | BlockKind::Task { text, .. } => text.trailing_block_id(),
             BlockKind::Code { .. }
+            | BlockKind::Math { .. }
             | BlockKind::Image { .. }
             | BlockKind::Bookmark { .. }
             | BlockKind::Table { .. }
@@ -1320,6 +1336,15 @@ pub enum Mark {
     /// name is [`crate::Marks`]'s, and the delimiter that writes it comes from
     /// the same registry.
     Custom(String),
+    /// Inline math: `$x^2$`, or `$$x^2$$` among words (`display`). The
+    /// marked text *is* the TeX — there is no display text to keep beside
+    /// it, because the typeset form is derived ([`crate::math::linear`])
+    /// and the source is what must survive the round trip. Painted as the
+    /// typeset form; the caret entering the span reveals `$…$` to edit.
+    /// Unlike a mention the caret may sit inside: the TeX is the text.
+    Math {
+        display: bool,
+    },
     /// An image among text. [`BlockKind::Image`] is the shape an editor offers;
     /// this is what keeps `see ![x](u) here` from silently becoming a link when
     /// the document is saved. No width: one among text has no box of its own to

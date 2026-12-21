@@ -165,6 +165,7 @@ pub(super) fn linkify(text: &mut Text) {
                         | Mark::Image(_)
                         | Mark::FootnoteRef(_)
                         | Mark::Code
+                        | Mark::Math { .. }
                 ) && span.range.start < range.end
                     && range.start < span.range.end
             })
@@ -229,15 +230,17 @@ pub(crate) fn normalize(text: &str, marks: &[MarkSpan]) -> Text {
         })
         // A mark left covering nothing has no spelling that survives a
         // round trip — `****` is literal text, not empty bold. An image, a
-        // wikilink and a reference link are the exceptions: `![](url)` is
-        // exactly a mark over no alt text, `[[note|]]` over no alias, and
-        // `[][ref]` over no link text.
+        // wikilink, a reference link and display math are the
+        // exceptions: `![](url)` is exactly a mark over no alt text,
+        // `[[note|]]` over no alias, `[][ref]` over no link text, and
+        // `$$$$` is an empty formula.
         .filter(|span| {
             !span.range.is_empty()
                 || matches!(
                     span.mark,
                     Mark::Image(_) | Mark::Wikilink(_) | Mark::Link(_) | Mark::FootnoteRef(_)
                     | Mark::Html(_) | Mark::Comment
+                    | Mark::Math { .. }
                 )
         })
         .collect();
@@ -270,6 +273,7 @@ pub(super) fn merge_same_mark(mut marks: Vec<MarkSpan>) -> Vec<MarkSpan> {
                         | Mark::FootnoteRef(_)
                         | Mark::Html(_)
                         | Mark::Comment
+                        | Mark::Math { .. }
                 )
                 // Two reference links to one definition are two uses, not
                 // one longer one: fused, the label would be spelled once

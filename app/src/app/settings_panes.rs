@@ -233,6 +233,20 @@ impl NotesApp {
         self.readable_line_length
     }
 
+    pub(crate) fn render_math(&self) -> bool {
+        self.settings.render_math
+    }
+
+    /// Flip math typesetting and write it through immediately, like
+    /// every other toggle; the markdown renderer reads the installed
+    /// global, so the open note repaints at once.
+    pub(crate) fn toggle_render_math(&mut self, cx: &mut Context<Self>) {
+        self.settings.render_math = !self.settings.render_math;
+        <App as markdown::AppExt>::set_math_rendering(cx, self.settings.render_math);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     pub(crate) fn toggle_readable_line_length(&mut self, cx: &mut Context<Self>) {
         self.readable_line_length = !self.readable_line_length;
         self.persist_state(cx);

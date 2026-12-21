@@ -1414,6 +1414,7 @@ impl NotesApp {
         if std::env::var_os("SHOT_CALLOUTS").is_some() {
             let title = "Callouts, comments and HTML".to_string();
             this.notes.push(Note {
+                id: NoteId::next(),
                 source: concat!(
                     "# Callouts, comments and HTML\n\n",
                     "Text with ==highlighted words==, <u>underlined</u>, ",
@@ -1439,12 +1440,53 @@ impl NotesApp {
                 path: None,
             });
             let ix = this.notes.len() - 1;
-            this.tabs = Strip::from_iter([ix]);
-            this.tabs.activate(&ix);
+            this.tabs = Strip::from_iter(this.note_id(ix));
+            if let Some(id) = this.note_id(ix) {
+                this.tabs.activate(&id);
+            }
             this.ensure_open(ix, cx);
-            this.pending_focus = Some(ix);
+            this.pending_focus = this.note_id(ix);
             this.left_open = false;
             this.right_open = false;
+        }
+        // SHOT_MATH=1 seeds an in-memory note exercising the math
+        // renderer — inline, display, matrix, cases, and one broken
+        // formula — with the caret parked in the last paragraph so
+        // every formula paints typeset (or honestly broken), not
+        // revealed. In-memory only: nothing persists (run against a
+        // temp HOME/vault regardless).
+        if std::env::var_os("SHOT_MATH").is_some() {
+            let source = concat!(
+                "# Math\n\n",
+                "Euler: $e^{i\\pi} + 1 = 0$, and half of it is $\\frac{1}{2}$ ",
+                "while $\\sqrt{x^2 + y^2}$ is a hypotenuse. Costs $5 and $10 stay prose.\n\n",
+                "$$\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$\n\n",
+                "$$\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}, \\qquad ",
+                "\\int_0^\\infty e^{-x^2} \\, dx = \\frac{\\sqrt{\\pi}}{2}$$\n\n",
+                "$$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix} ",
+                "\\begin{cases} x & \\text{if } x \\geq 0 \\\\ -x & \\text{otherwise} \\end{cases}$$\n\n",
+                "$$\\frac{1}{\\unknowncmd}$$\n\n",
+                "Click a formula to edit its TeX.\n",
+            )
+            .to_string();
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                title: "Math".to_string(),
+                source: source.clone(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.left_open = false;
+            this.right_open = false;
+            this.ensure_open(note, cx);
+            this.place_caret(note, &source, source.len(), cx);
+            this.pending_focus = this.note_id(note);
         }
         // Headless screenshot hook: SHOT_SPLIT=right|down splits the
         // editor and opens another note in the new pane (SHOT_SPLIT=dup
@@ -1644,6 +1686,7 @@ impl NotesApp {
             ),
         ]);
     }
+
 }
 
 // `NotesApp` method groups, split mechanically from this file
