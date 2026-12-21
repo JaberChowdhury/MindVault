@@ -24,6 +24,7 @@ mod quick_capture;
 mod recovery;
 mod calendar_view;
 mod canvas_pane;
+mod kanban;
 mod periodic;
 mod tags;
 mod tasks;
