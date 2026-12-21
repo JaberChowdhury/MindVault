@@ -217,6 +217,18 @@ struct SplitPane {
     ratio: f32,
     focused_second: bool,
     other: Strip<NoteId>,
+    /// Pin/stack/group state for `other`, swapping with
+    /// `NotesApp::tab_state` on focus like the strips do.
+    other_state: crate::tab_state::PaneTabState,
+}
+
+/// What one tab context menu stands for: the visual pane it was
+/// opened in and the tab it acts on (by id, so a reorder behind
+/// the menu cannot redirect it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TabMenuKey {
+    visual_second: bool,
+    id: NoteId,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -439,6 +451,9 @@ pub struct NotesApp {
     expanded: HashSet<usize>,
     pub(crate) open: HashMap<usize, OpenNote>,
     tabs: Strip<NoteId>,
+    /// Pin/stack/group state for the focused pane's strip (see
+    /// `tab_state.rs`); the unfocused pane's lives in `SplitPane`.
+    tab_state: crate::tab_state::PaneTabState,
     /// The unfocused second pane, when split (see [`SplitPane`]).
     split: Option<SplitPane>,
     /// Second editor for a note active in both panes at once: same
@@ -568,6 +583,18 @@ pub struct NotesApp {
     explorer_menu: ContextMenu<Self, ExplorerMenu>,
     editor_menu: ContextMenu<Self, ()>,
     tabs_menu: ContextMenu<Self, ()>,
+    /// Right-click menu on one tab (pin/group/stacked/close…).
+    tab_menu: ContextMenu<Self, TabMenuKey>,
+    /// Tab-group editor overlay: the group being renamed/recoloured
+    /// in the focused pane, its name field, and focus-on-open.
+    tab_group_editing: Option<String>,
+    tab_group_name_field: Entity<TextField>,
+    tab_group_focus_next: bool,
+    /// Horizontal scroll of the stacked-columns area, per visual
+    /// pane, plus a reveal-the-active-column request (paint takes
+    /// `&self`, hence the `Cell`).
+    stacked_scroll: [ScrollHandle; 2],
+    stacked_reveal: std::cell::Cell<bool>,
     file_list_scroll: gpui::UniformListScrollHandle,
     readable_line_length: bool,
     /// Honest status message shown in the status bar (e.g. for features
@@ -843,6 +870,7 @@ impl NotesApp {
         .detach();
         let workspace_name_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Workspace name…"));
+        let tab_group_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Group name…"));
         let graph_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter notes…"));
         cx.subscribe(&graph_filter, |this, field, event, cx| {
             if let FieldEvent::Changed(_) = event {
@@ -1122,6 +1150,7 @@ impl NotesApp {
             expanded: HashSet::new(),
             open: HashMap::new(),
             tabs: Strip::new(),
+            tab_state: crate::tab_state::PaneTabState::default(),
             split: None,
             split_editor: None,
             pane_close_guard_armed: false,
@@ -1199,6 +1228,12 @@ impl NotesApp {
             explorer_menu: ContextMenu::default(),
             editor_menu: ContextMenu::default(),
             tabs_menu: ContextMenu::default(),
+            tab_menu: ContextMenu::default(),
+            tab_group_editing: None,
+            tab_group_name_field,
+            tab_group_focus_next: false,
+            stacked_scroll: [ScrollHandle::new(), ScrollHandle::new()],
+            stacked_reveal: std::cell::Cell::new(false),
             file_list_scroll: gpui::UniformListScrollHandle::default(),
             readable_line_length: false,
             notice: None,
@@ -1587,6 +1622,87 @@ impl NotesApp {
                 }
                 this.ensure_open(active, cx);
             }
+        }
+        // SHOT_TAB_FEATURES=1 seeds 32 in-memory tabs exercising
+        // Wave 9 tab state: two pinned, a teal Research group, a
+        // collapsed purple Writing group, stacked columns on, the
+        // active tab mid-strip (overflow + reveal). In-memory
+        // only, like SHOT_TABS.
+        if std::env::var_os("SHOT_TAB_FEATURES").is_some() {
+            let first = this.notes.len();
+            let mut titles: Vec<String> = vec!["Atlas overview".into(), "Roadmap".into()];
+            for name in [
+                "Research — sources",
+                "Research — interviews",
+                "Research — synthesis",
+                "Research — open questions",
+                "Research — references",
+                "Research — archive",
+            ] {
+                titles.push(name.into());
+            }
+            for name in [
+                "Writing — draft",
+                "Writing — outline",
+                "Writing — edits",
+                "Writing — appendix",
+                "Writing — changelog",
+            ] {
+                titles.push(name.into());
+            }
+            for i in titles.len()..32 {
+                titles.push(format!("Field note {:02} — observations", i + 1));
+            }
+            for (i, title) in titles.iter().enumerate() {
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    source: format!(
+                        "# {title}\n\nSeed note {} of 32 for the pinned / grouped / stacked tab shot.\n\n- Pinned tabs keep their pin and lose their close button.\n- Group chips carry name, colour and count.\n- Stacked columns slide sideways; the active column is revealed.\n",
+                        i + 1
+                    ),
+                    title: title.clone(),
+                    frontmatter: None,
+                    folder: None,
+                    path: None,
+                });
+            }
+            this.tabs = Strip::from_iter((first..first + 32).filter_map(|i| this.note_id(i)));
+            this.tab_state = crate::tab_state::PaneTabState::default();
+            for at in [0, 1] {
+                if let Some(id) = this.note_id(first + at) {
+                    this.tab_state.set_pinned(id, true);
+                }
+            }
+            if let Some(research) = this.tab_state.create_group() {
+                this.tab_state.rename_group(&research, "Research");
+                this.tab_state
+                    .set_group_color(&research, crate::tab_state::GroupColor::Teal);
+                for at in 2..8 {
+                    if let Some(id) = this.note_id(first + at) {
+                        this.tab_state.assign(id, Some(&research));
+                    }
+                }
+            }
+            if let Some(writing) = this.tab_state.create_group() {
+                this.tab_state.rename_group(&writing, "Writing");
+                this.tab_state
+                    .set_group_color(&writing, crate::tab_state::GroupColor::Purple);
+                for at in 8..13 {
+                    if let Some(id) = this.note_id(first + at) {
+                        this.tab_state.assign(id, Some(&writing));
+                    }
+                }
+                this.tab_state.toggle_collapsed(&writing);
+            }
+            this.tab_state.stacked = true;
+            let active = first + 4;
+            this.pending_focus = this.note_id(active);
+            if let Some(id) = this.pending_focus {
+                this.tabs.activate(&id);
+            }
+            this.ensure_stacked_open(cx);
+            this.stacked_reveal.set(true);
+            this.right_open = false;
         }
         // SHOT_CALLOUTS=1 seeds one in-memory note exercising callouts,
         // comments, highlight and raw HTML (Wave 7), so the shot example
@@ -2239,6 +2355,13 @@ impl Render for NotesApp {
             let handle = self.workspace_name_field.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if std::mem::take(&mut self.tab_group_focus_next) {
+            let handle = self.tab_group_name_field.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            let end = self.tab_group_name_field.read(cx).content().len();
+            self.tab_group_name_field
+                .update(cx, |field, cx| field.select(0..end, cx));
+        }
         if self.terminal.open {
             // Restored-open panel: spawn its first shell on the first
             // frame (restore itself must not spawn processes).
@@ -2341,6 +2464,9 @@ impl Render for NotesApp {
         }
         if self.workspace_switcher_open {
             frame = frame.child(self.render_workspace_switcher(&theme, cx));
+        }
+        if self.tab_group_editing.is_some() {
+            frame = frame.child(self.render_tab_group_editor(&theme, cx));
         }
         if self.icon_target.is_some() {
             frame = frame.child(crate::iconize::render_overlay(self, &theme, cx));

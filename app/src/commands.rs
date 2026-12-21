@@ -57,6 +57,14 @@ actions!(
         CmdSaveAll,
         CmdCloseTab,
         CmdCloseAllTabs,
+        CmdTogglePinTab,
+        CmdToggleStackedTabs,
+        CmdCloseOtherTabs,
+        CmdCloseTabsToRight,
+        CmdAddTabToNewGroup,
+        CmdRemoveTabFromGroup,
+        CmdEditTabGroup,
+        CmdToggleTabGroupCollapsed,
         CmdNextTab,
         CmdPreviousTab,
         CmdDuplicateNote,
@@ -288,11 +296,91 @@ pub(crate) const COMMANDS: &[Command] = &[
         "close-all-tabs",
         "Close all tabs",
         "File",
-        "Close every open tab",
+        "Close every open tab except pinned tabs",
         "notes",
         None,
         glyph::X,
         CmdCloseAllTabs
+    ),
+    command!(
+        "toggle-pin-tab",
+        "Pin/unpin tab",
+        "Navigate",
+        "Pin the active tab so it can't be closed accidentally",
+        "pinned lock keep",
+        None,
+        glyph::Pin,
+        CmdTogglePinTab
+    ),
+    command!(
+        "toggle-stacked-tabs",
+        "Toggle stacked tabs",
+        "Navigate",
+        "Slide this pane's tabs as columns (Obsidian stacked tabs)",
+        "stack sliding panes columns",
+        None,
+        glyph::Layers,
+        CmdToggleStackedTabs
+    ),
+    command!(
+        "close-other-tabs",
+        "Close other tabs",
+        "Navigate",
+        "Close every tab in this pane except the active and pinned tabs",
+        "close others",
+        None,
+        glyph::X,
+        CmdCloseOtherTabs
+    ),
+    command!(
+        "close-tabs-to-right",
+        "Close tabs to the right",
+        "Navigate",
+        "Close tabs right of the active tab, except pinned tabs",
+        "close right",
+        None,
+        glyph::X,
+        CmdCloseTabsToRight
+    ),
+    command!(
+        "add-tab-to-new-group",
+        "Add tab to new group",
+        "Navigate",
+        "Put the active tab in a new named, coloured tab group",
+        "group colour color label",
+        None,
+        glyph::Group,
+        CmdAddTabToNewGroup
+    ),
+    command!(
+        "remove-tab-from-group",
+        "Remove tab from group",
+        "Navigate",
+        "Take the active tab out of its tab group",
+        "ungroup",
+        None,
+        glyph::Ungroup,
+        CmdRemoveTabFromGroup
+    ),
+    command!(
+        "edit-tab-group",
+        "Edit tab group",
+        "Navigate",
+        "Rename or recolour the active tab's group",
+        "group rename colour color",
+        None,
+        glyph::Palette,
+        CmdEditTabGroup
+    ),
+    command!(
+        "toggle-tab-group-collapsed",
+        "Collapse/expand tab group",
+        "Navigate",
+        "Collapse or expand the active tab's group in the tab strip",
+        "group fold hide",
+        None,
+        glyph::Group,
+        CmdToggleTabGroupCollapsed
     ),
     command!(
         "next-tab",
@@ -1960,6 +2048,18 @@ where
     let root = on!(root, CmdSaveAll, "save-all-notes");
     let root = on!(root, CmdCloseTab, "close-tab");
     let root = on!(root, CmdCloseAllTabs, "close-all-tabs");
+    let root = on!(root, CmdTogglePinTab, "toggle-pin-tab");
+    let root = on!(root, CmdToggleStackedTabs, "toggle-stacked-tabs");
+    let root = on!(root, CmdCloseOtherTabs, "close-other-tabs");
+    let root = on!(root, CmdCloseTabsToRight, "close-tabs-to-right");
+    let root = on!(root, CmdAddTabToNewGroup, "add-tab-to-new-group");
+    let root = on!(root, CmdRemoveTabFromGroup, "remove-tab-from-group");
+    let root = on!(root, CmdEditTabGroup, "edit-tab-group");
+    let root = on!(
+        root,
+        CmdToggleTabGroupCollapsed,
+        "toggle-tab-group-collapsed"
+    );
     let root = on!(root, CmdNextTab, "next-tab");
     let root = on!(root, CmdPreviousTab, "previous-tab");
     let root = on!(root, CmdDuplicateNote, "duplicate-note");

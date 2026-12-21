@@ -46,6 +46,7 @@ mod secrets;
 mod settings;
 mod shell;
 mod spellcheck;
+mod tab_state;
 mod tags;
 mod tasks;
 mod templater;

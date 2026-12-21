@@ -12,7 +12,8 @@ impl NotesApp {
     // pane, `split.other` the unfocused one. Every mutation below
     // persists immediately (write-through), so the layout on disk is
     // always the layout on screen. Not yet: nested splits, dragging a
-    // tab between panes (ui::docking/ui::drag), stacked tabs.
+    // tab between panes (ui::docking/ui::drag). Pin/stack/group state
+    // swaps with the strips (see `tab_state.rs`).
 
     /// Every note with a tab in either pane, focused pane first.
     pub(super) fn all_tab_notes(&self) -> Vec<usize> {
@@ -45,6 +46,46 @@ impl NotesApp {
         }
     }
 
+    /// Pin/stack/group state for the pane painting on the given
+    /// visual side (`false` when unsplit).
+    pub(super) fn tab_state_for(&self, visual_second: bool) -> &crate::tab_state::PaneTabState {
+        match &self.split {
+            Some(split) if split.focused_second != visual_second => &split.other_state,
+            _ => &self.tab_state,
+        }
+    }
+
+    /// The two panes' tab states in visual order, like
+    /// [`Self::visual_strips`].
+    pub(super) fn visual_tab_states(
+        &self,
+    ) -> (
+        crate::tab_state::PaneTabState,
+        Option<crate::tab_state::PaneTabState>,
+    ) {
+        match &self.split {
+            None => (self.tab_state.clone(), None),
+            Some(split) if split.focused_second => {
+                (split.other_state.clone(), Some(self.tab_state.clone()))
+            }
+            Some(split) => (self.tab_state.clone(), Some(split.other_state.clone())),
+        }
+    }
+
+    /// Is `note` pinned in any pane holding it? Close-all uses
+    /// this so a note pinned in one pane is not closed out from
+    /// under that pane via the other.
+    pub(super) fn note_pinned_anywhere(&self, note: usize) -> bool {
+        let Some(id) = self.note_id(note) else {
+            return false;
+        };
+        self.tab_state.is_pinned(id)
+            || self
+                .split
+                .as_ref()
+                .is_some_and(|split| split.other_state.is_pinned(id))
+    }
+
     /// Split the editor: the new pane duplicates the active note (as
     /// Obsidian does) and takes focus. Splitting again only changes
     /// the direction — nested panes are not supported yet.
@@ -67,11 +108,31 @@ impl NotesApp {
             new_pane.open(id);
         }
         let other = std::mem::replace(&mut self.tabs, new_pane);
+        // The original pane keeps its pin/stack/group state; the
+        // new pane inherits stacked mode and the duplicated tab's
+        // pin/group, so splitting never silently unpins the note
+        // it duplicated.
+        let other_state = std::mem::replace(
+            &mut self.tab_state,
+            crate::tab_state::PaneTabState::default(),
+        );
+        self.tab_state.stacked = other_state.stacked;
+        if let Some(id) = self.tabs.active().copied() {
+            if other_state.is_pinned(id) {
+                self.tab_state.set_pinned(id, true);
+            }
+            if let Some(group) = other_state.group_of(id).cloned() {
+                let group_id = group.id.clone();
+                self.tab_state.restore_group(group);
+                self.tab_state.assign(id, Some(&group_id));
+            }
+        }
         self.split = Some(SplitPane {
             axis,
             ratio: 0.5,
             focused_second: true,
             other,
+            other_state,
         });
         self.graph = None;
         self.attachment_preview = None;
@@ -92,6 +153,7 @@ impl NotesApp {
             return;
         }
         std::mem::swap(&mut self.tabs, &mut split.other);
+        std::mem::swap(&mut self.tab_state, &mut split.other_state);
         split.focused_second = second;
         self.pane_close_guard_armed = false;
         self.pending_focus = self.tabs.active().copied();
@@ -122,6 +184,25 @@ impl NotesApp {
         let Some(split) = &self.split else {
             return;
         };
+        // Pinned tabs that live only in this pane block closing
+        // it, like they block close-all: unpin (or move) first.
+        let pinned_exclusive = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter(|id| !split.other.contains(id) && self.tab_state.is_pinned(**id))
+            .count();
+        if pinned_exclusive > 0 {
+            self.show_notice(
+                format!(
+                    "This pane has {pinned_exclusive} pinned tab{} — unpin {} before closing the pane",
+                    if pinned_exclusive == 1 { "" } else { "s" },
+                    if pinned_exclusive == 1 { "it" } else { "them" },
+                ),
+                cx,
+            );
+            return;
+        }
         let exclusive: Vec<usize> = self
             .tabs
             .tabs()
@@ -169,6 +250,7 @@ impl NotesApp {
         }
         if let Some(split) = self.split.take() {
             self.tabs = split.other;
+            self.tab_state = split.other_state;
         }
         self.split_editor = None;
         self.pane_close_guard_armed = false;
@@ -301,24 +383,45 @@ impl NotesApp {
         &self,
         relativize: &dyn Fn(&Path) -> String,
     ) -> crate::layout::Layout {
-        let pane = |strip: &Strip<NoteId>| crate::layout::PaneLayout {
-            tabs: strip
-                .tabs()
-                .iter()
-                .filter_map(|id| self.note_index(*id))
-                .filter_map(|note| self.notes.get(note))
-                .filter_map(|note| note.path.as_deref().map(relativize))
-                .collect(),
-            active: strip
-                .active()
-                .and_then(|id| self.note_index(*id))
+        let path_of = |id: NoteId| {
+            self.note_index(id)
                 .and_then(|note| self.notes.get(note))
-                .and_then(|note| note.path.as_deref().map(relativize)),
+                .and_then(|note| note.path.as_deref().map(relativize))
+        };
+        let pane = |strip: &Strip<NoteId>,
+                    state: &crate::tab_state::PaneTabState|
+         -> crate::layout::PaneLayout {
+            crate::layout::PaneLayout {
+                tabs: strip.tabs().iter().filter_map(|id| path_of(*id)).collect(),
+                active: strip.active().and_then(|id| path_of(*id)),
+                // Pins/groups persist by path like tabs do; a
+                // pathless (untitled) tab's pin/group is session
+                // state and drops out here, as its tab does.
+                pinned: state
+                    .pinned()
+                    .iter()
+                    .filter_map(|id| path_of(*id))
+                    .collect(),
+                stacked: state.stacked,
+                groups: state.groups().to_vec(),
+                group_assignments: strip
+                    .tabs()
+                    .iter()
+                    .filter_map(|id| {
+                        let group = state.group_of(*id)?;
+                        Some((path_of(*id)?, group.id.clone()))
+                    })
+                    .collect(),
+            }
         };
         let (first, second) = self.visual_strips();
+        let (first_state, second_state) = self.visual_tab_states();
         crate::layout::Layout {
-            first: pane(&first),
-            second: second.as_ref().map(pane),
+            first: pane(&first, &first_state),
+            second: match (&second, &second_state) {
+                (Some(strip), Some(state)) => Some(pane(strip, state)),
+                _ => None,
+            },
             axis: self
                 .split
                 .as_ref()
@@ -354,6 +457,11 @@ impl NotesApp {
         let strip_for =
             |this: &mut Self, pane: &crate::layout::PaneLayout, cx: &mut Context<Self>| {
                 let mut strip = Strip::new();
+                let id_for = |this: &Self, stored: &str| {
+                    let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
+                    this.note_index_for_path(&resolved)
+                        .and_then(|note| this.note_id(note))
+                };
                 for stored in &pane.tabs {
                     let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
                     if let Some(note) = this.note_index_for_path(&resolved) {
@@ -363,44 +471,68 @@ impl NotesApp {
                         }
                     }
                 }
-                if let Some(active) = pane.active.as_deref() {
-                    let resolved = crate::vault_config::resolve_stored_path(&vault, active);
-                    if let Some(note) = this.note_index_for_path(&resolved)
-                        && let Some(id) = this.note_id(note)
+                if let Some(active) = pane.active.as_deref()
+                    && let Some(id) = id_for(this, active)
+                    && strip.contains(&id)
+                {
+                    strip.open(id);
+                }
+                // Pin/stack/group state, resolved by path like the
+                // tabs; entries whose note is gone are pruned.
+                let mut state = crate::tab_state::PaneTabState::default();
+                state.stacked = pane.stacked;
+                for group in &pane.groups {
+                    state.restore_group(group.clone());
+                }
+                for stored in &pane.pinned {
+                    if let Some(id) = id_for(this, stored)
                         && strip.contains(&id)
                     {
-                        strip.open(id);
+                        state.set_pinned(id, true);
                     }
                 }
-                strip
+                for (stored, group_id) in &pane.group_assignments {
+                    if let Some(id) = id_for(this, stored)
+                        && strip.contains(&id)
+                    {
+                        state.assign(id, Some(group_id));
+                    }
+                }
+                state.prune(strip.tabs());
+                (strip, state)
             };
-        let first = strip_for(self, &layout.first, cx);
+        let (first, first_state) = strip_for(self, &layout.first, cx);
         let second = layout
             .second
             .as_ref()
             .map(|pane| strip_for(self, pane, cx))
-            .filter(|strip| !strip.is_empty());
+            .filter(|(strip, _)| !strip.is_empty());
         match second {
-            Some(second) if layout.focused_second => {
+            Some((second, second_state)) if layout.focused_second => {
                 self.tabs = second;
+                self.tab_state = second_state;
                 self.split = Some(SplitPane {
                     axis: layout.axis,
                     ratio: layout.ratio,
                     focused_second: true,
                     other: first,
+                    other_state: first_state,
                 });
             }
-            Some(second) => {
+            Some((second, second_state)) => {
                 self.tabs = first;
+                self.tab_state = first_state;
                 self.split = Some(SplitPane {
                     axis: layout.axis,
                     ratio: layout.ratio,
                     focused_second: false,
                     other: second,
+                    other_state: second_state,
                 });
             }
             None => {
                 self.tabs = first;
+                self.tab_state = first_state;
                 self.split = None;
             }
         }
@@ -512,6 +644,9 @@ impl NotesApp {
     /// deleted ids are pruned.
     pub(super) fn prune_other_pane(&mut self, removed: &HashSet<NoteId>) {
         self.split_editor = None;
+        for id in removed {
+            self.tab_state.forget(*id);
+        }
         let Some(split) = &mut self.split else {
             return;
         };
@@ -532,12 +667,408 @@ impl NotesApp {
             strip.open(active);
         }
         split.other = strip;
+        split.other_state.prune(split.other.tabs());
         if split.other.is_empty() {
             self.split = None;
         } else if self.tabs.is_empty() {
             if let Some(split) = self.split.take() {
                 self.tabs = split.other;
+                self.tab_state = split.other_state;
             }
+        }
+    }
+
+    // ---- pinned / stacked / grouped tabs --------------------------------
+    //
+    // All of these act on the focused pane (callers focus the
+    // tab's pane first, as tab clicks do) and persist write-through
+    // via `persist_state`, which captures pin/stack/group state
+    // into the per-vault layout.
+
+    /// Pin/unpin one tab in the focused pane.
+    pub(super) fn toggle_pin_tab(&mut self, note: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.note_id(note) else {
+            return;
+        };
+        if !self.tabs.contains(&id) {
+            self.show_notice("Open the note in a tab first", cx);
+            return;
+        }
+        let pinned = self.tab_state.toggle_pin(id);
+        self.persist_state(cx);
+        self.show_notice(
+            if pinned {
+                format!(
+                    "Pinned “{}” — it can't be closed until unpinned",
+                    self.note_title(note)
+                )
+            } else {
+                format!("Unpinned “{}”", self.note_title(note))
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn toggle_pin_active_tab(&mut self, cx: &mut Context<Self>) {
+        match self.active_note() {
+            Some(note) => self.toggle_pin_tab(note, cx),
+            None => self.show_notice("Open a note first", cx),
+        }
+    }
+
+    /// Obsidian's stacked tabs for the focused pane: every tab
+    /// becomes a sliding column. Turning it on opens every tab's
+    /// document so each column paints its note, not a placeholder.
+    pub(super) fn toggle_stacked_tabs(&mut self, cx: &mut Context<Self>) {
+        self.tab_state.stacked = !self.tab_state.stacked;
+        if self.tab_state.stacked {
+            self.ensure_stacked_open(cx);
+            self.stacked_reveal.set(true);
+        }
+        self.persist_state(cx);
+        self.show_notice(
+            if self.tab_state.stacked {
+                "Stacked tabs on — tabs slide as columns"
+            } else {
+                "Stacked tabs off"
+            },
+            cx,
+        );
+    }
+
+    /// Open every focused-pane tab's document (stacked columns
+    /// paint them all). Already-open notes are untouched.
+    pub(super) fn ensure_stacked_open(&mut self, cx: &mut Context<Self>) {
+        let notes: Vec<usize> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|id| self.note_index(*id))
+            .collect();
+        for note in notes {
+            self.ensure_open(note, cx);
+        }
+    }
+
+    /// Close every tab that may close: pinned tabs (in either
+    /// pane) survive, and the notice says how many were kept.
+    pub(crate) fn close_all_tabs(&mut self, cx: &mut Context<Self>) {
+        let pinned = self
+            .all_tab_notes()
+            .iter()
+            .filter(|note| self.note_pinned_anywhere(**note))
+            .count();
+        // A note tabbed in both panes needs one close per pane;
+        // a note whose close was blocked (unsaved-changes guard)
+        // must not be retried — the retry is the discard confirm.
+        // So: pass until nothing closable remains, remembering
+        // notes a pass failed to move.
+        let mut blocked: Vec<NoteId> = Vec::new();
+        loop {
+            let candidates: Vec<usize> = self
+                .all_tab_notes()
+                .into_iter()
+                .filter(|note| !self.note_pinned_anywhere(*note))
+                .filter(|note| self.note_id(*note).is_none_or(|id| !blocked.contains(&id)))
+                .collect();
+            if candidates.is_empty() {
+                break;
+            }
+            for note in candidates {
+                let Some(id) = self.note_id(note) else {
+                    continue;
+                };
+                let before = usize::from(self.tabs.contains(&id))
+                    + usize::from(
+                        self.split
+                            .as_ref()
+                            .is_some_and(|split| split.other.contains(&id)),
+                    );
+                self.close(note, cx);
+                let after = usize::from(self.tabs.contains(&id))
+                    + usize::from(
+                        self.split
+                            .as_ref()
+                            .is_some_and(|split| split.other.contains(&id)),
+                    );
+                if after >= before {
+                    blocked.push(id);
+                }
+            }
+        }
+        if pinned > 0 {
+            self.show_notice(
+                format!(
+                    "Kept {pinned} pinned tab{} — unpin to close {}",
+                    if pinned == 1 { "" } else { "s" },
+                    if pinned == 1 { "it" } else { "them" },
+                ),
+                cx,
+            );
+        }
+    }
+
+    /// Close every focused-pane tab except `keep` and pinned tabs.
+    pub(super) fn close_other_tabs(&mut self, keep: usize, cx: &mut Context<Self>) {
+        let keep_id = self.note_id(keep);
+        let notes: Vec<usize> = self
+            .tab_state
+            .closable(self.tabs.tabs())
+            .filter(|id| Some(*id) != keep_id)
+            .filter_map(|id| self.note_index(id))
+            .collect();
+        for note in notes {
+            self.close(note, cx);
+        }
+    }
+
+    /// Close focused-pane tabs right of `note`, except pinned.
+    pub(super) fn close_tabs_to_right(&mut self, note: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.note_id(note) else {
+            return;
+        };
+        let Some(at) = self.tabs.index_of(&id) else {
+            return;
+        };
+        let notes: Vec<usize> = self
+            .tab_state
+            .closable(&self.tabs.tabs()[at + 1..])
+            .filter_map(|id| self.note_index(id))
+            .collect();
+        for note in notes {
+            self.close(note, cx);
+        }
+    }
+
+    /// Put a tab in a group (or out, with `None`), sliding it
+    /// next to the group's existing members so the chip and its
+    /// tabs read as one block.
+    pub(super) fn assign_tab_to_group(
+        &mut self,
+        note: usize,
+        group_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self.note_id(note) else {
+            return;
+        };
+        if !self.tab_state.assign(id, group_id) && group_id.is_some() {
+            self.show_notice("That tab group no longer exists", cx);
+            return;
+        }
+        if let Some(group_id) = group_id {
+            let order: Vec<NoteId> = self.tabs.tabs().to_vec();
+            let members = self.tab_state.members(&order, group_id);
+            if let (Some(from), Some(last)) = (
+                order.iter().position(|held| *held == id),
+                members
+                    .iter()
+                    .filter(|member| **member != id)
+                    .filter_map(|member| order.iter().position(|held| held == member))
+                    .max(),
+            ) {
+                let to = if from < last { last } else { last + 1 };
+                if to != from && to < order.len() {
+                    self.tabs.reorder(from, to);
+                }
+            }
+        }
+        self.tab_state.prune(self.tabs.tabs());
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Create a group around one tab and open its editor so the
+    /// auto-name/colour can be made the user's own immediately.
+    pub(super) fn new_group_for_tab(&mut self, note: usize, cx: &mut Context<Self>) {
+        let Some(group_id) = self.tab_state.create_group() else {
+            self.show_notice("This pane already has the maximum number of tab groups", cx);
+            return;
+        };
+        self.assign_tab_to_group(note, Some(&group_id), cx);
+        self.open_tab_group_editor(&group_id, cx);
+    }
+
+    pub(super) fn toggle_group_collapsed(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        if self.tab_state.toggle_collapsed(group_id).is_some() {
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    /// Open the rename/recolour overlay for a focused-pane group.
+    pub(super) fn open_tab_group_editor(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let Some(group) = self.tab_state.group(group_id).cloned() else {
+            self.show_notice("That tab group no longer exists", cx);
+            return;
+        };
+        self.tab_group_name_field
+            .update(cx, |field, cx| field.set_content(group.name.clone(), cx));
+        self.tab_group_editing = Some(group_id.to_string());
+        self.tab_group_focus_next = true;
+        cx.notify();
+    }
+
+    pub(super) fn close_tab_group_editor(&mut self, cx: &mut Context<Self>) {
+        if self.tab_group_editing.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Commit the editor's name (colour swatches write through
+    /// on click, like every other setting).
+    pub(super) fn save_tab_group_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(group_id) = self.tab_group_editing.clone() else {
+            return;
+        };
+        let name = self.tab_group_name_field.read(cx).content().to_string();
+        if name.trim().is_empty() {
+            self.show_notice("Name the group first", cx);
+            return;
+        }
+        self.tab_state.rename_group(&group_id, &name);
+        self.tab_group_editing = None;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_editing_group_color(
+        &mut self,
+        color: crate::tab_state::GroupColor,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(group_id) = self.tab_group_editing.clone()
+            && self.tab_state.set_group_color(&group_id, color)
+        {
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    /// Delete the group being edited; its tabs stay open, ungrouped.
+    pub(super) fn delete_editing_group(&mut self, cx: &mut Context<Self>) {
+        if let Some(group_id) = self.tab_group_editing.take() {
+            self.tab_state.delete_group(&group_id);
+            self.persist_state(cx);
+            self.show_notice("Tab group deleted — its tabs stay open", cx);
+        }
+    }
+
+    /// Right-click menu for one tab. Items are built from the
+    /// same action list the handler reads, so indices can never
+    /// drift from what was painted.
+    pub(super) fn tab_menu_items(&self, key: TabMenuKey) -> Vec<menu::Item> {
+        let state = self.tab_state_for(key.visual_second);
+        let pinned = state.is_pinned(key.id);
+        let group = state.group_of(key.id).cloned();
+        let mut items =
+            vec![
+                menu::Item::action(if pinned { "Unpin tab" } else { "Pin tab" })
+                    .with_icon(if pinned { glyph::PinOff } else { glyph::Pin }),
+                menu::Item::action("Stacked tabs")
+                    .with_icon(glyph::Layers)
+                    .checked(state.stacked),
+                menu::Item::Separator,
+                menu::Item::action("Add to new group").with_icon(glyph::Group),
+            ];
+        if !state.groups().is_empty() {
+            let mut submenu: Vec<menu::Item> = state
+                .groups()
+                .iter()
+                .map(|candidate| {
+                    menu::Item::action(candidate.name.clone())
+                        .checked(group.as_ref().is_some_and(|g| g.id == candidate.id))
+                })
+                .collect();
+            if group.is_some() {
+                submenu.push(menu::Item::Separator);
+                submenu.push(menu::Item::action("Remove from group"));
+            }
+            items.push(menu::Item::submenu("Add to group", submenu).with_icon(glyph::Group));
+        }
+        items.push(
+            menu::Item::action("Edit group…")
+                .with_icon(glyph::Palette)
+                .disabled(group.is_none()),
+        );
+        items.push(
+            menu::Item::action(match &group {
+                Some(group) if group.collapsed => "Expand group",
+                _ => "Collapse group",
+            })
+            .disabled(group.is_none()),
+        );
+        items.push(menu::Item::Separator);
+        items.push(
+            menu::Item::action("Close tab")
+                .with_icon(glyph::X)
+                .disabled(pinned)
+                .with_tooltip(if pinned {
+                    "Pinned tabs can't be closed — unpin first"
+                } else {
+                    "Close this tab"
+                }),
+        );
+        items.push(menu::Item::action("Close other tabs"));
+        items.push(menu::Item::action("Close tabs to the right"));
+        items.push(menu::Item::action("Close all tabs"));
+        items.push(menu::Item::Separator);
+        items.push(menu::Item::action("Split right").with_icon(glyph::PanelRight));
+        items.push(menu::Item::action("Split down").with_icon(glyph::PanelBottom));
+        items
+    }
+
+    pub(super) fn handle_tab_menu(
+        &mut self,
+        key: TabMenuKey,
+        path: &[usize],
+        cx: &mut Context<Self>,
+    ) {
+        // Act in the pane the menu was opened in.
+        self.focus_pane(key.visual_second, cx);
+        let Some(note) = self.note_index(key.id) else {
+            return;
+        };
+        let has_groups = !self.tab_state.groups().is_empty();
+        let group = self.tab_state.group_of(key.id).cloned();
+        // Index map must mirror tab_menu_items: the "Add to
+        // group" submenu row exists only when groups do.
+        let base = if has_groups { 1 } else { 0 };
+        match path {
+            [0] => self.toggle_pin_tab(note, cx),
+            [1] => self.toggle_stacked_tabs(cx),
+            [3] => self.new_group_for_tab(note, cx),
+            [4, sub] if has_groups => {
+                let groups: Vec<String> = self
+                    .tab_state
+                    .groups()
+                    .iter()
+                    .map(|g| g.id.clone())
+                    .collect();
+                if let Some(group_id) = groups.get(*sub) {
+                    let group_id = group_id.clone();
+                    self.assign_tab_to_group(note, Some(&group_id), cx);
+                } else if group.is_some() && *sub == groups.len() + 1 {
+                    self.assign_tab_to_group(note, None, cx);
+                }
+            }
+            [i] if *i == 4 + base => {
+                if let Some(group) = group {
+                    self.open_tab_group_editor(&group.id, cx);
+                }
+            }
+            [i] if *i == 5 + base => {
+                if let Some(group) = group {
+                    self.toggle_group_collapsed(&group.id, cx);
+                }
+            }
+            [i] if *i == 7 + base => self.close(note, cx),
+            [i] if *i == 8 + base => self.close_other_tabs(note, cx),
+            [i] if *i == 9 + base => self.close_tabs_to_right(note, cx),
+            [i] if *i == 10 + base => self.close_all_tabs(cx),
+            [i] if *i == 12 + base => self.split_pane(crate::layout::SplitAxis::Right, cx),
+            [i] if *i == 13 + base => self.split_pane(crate::layout::SplitAxis::Down, cx),
+            _ => {}
         }
     }
 

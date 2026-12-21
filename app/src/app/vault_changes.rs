@@ -591,6 +591,10 @@ impl NotesApp {
     pub(super) fn tabs_menu_items(&self) -> Vec<menu::Item> {
         let count = self.tabs.tabs().len();
         let split = self.split.is_some();
+        let active_pinned = self
+            .tabs
+            .active()
+            .is_some_and(|id| self.tab_state.is_pinned(*id));
         let mut items = vec![
             menu::Item::action("Split right").with_icon(glyph::PanelRight),
             menu::Item::action("Split down").with_icon(glyph::PanelBottom),
@@ -601,16 +605,36 @@ impl NotesApp {
                 .with_icon(glyph::X)
                 .disabled(!split),
             menu::Item::Separator,
+            menu::Item::action("Stacked tabs")
+                .with_icon(glyph::Layers)
+                .checked(self.tab_state.stacked),
+            menu::Item::action(if active_pinned {
+                "Unpin active tab"
+            } else {
+                "Pin active tab"
+            })
+            .with_icon(if active_pinned {
+                glyph::PinOff
+            } else {
+                glyph::Pin
+            })
+            .disabled(count == 0),
             menu::Item::action("Close all"),
             menu::Item::Separator,
         ];
         for &id in self.tabs.tabs() {
             let active = self.tabs.active() == Some(&id);
-            let title = self
+            let mut title = self
                 .note_index(id)
                 .and_then(|note| self.notes.get(note))
                 .map(|n| n.title.clone())
                 .unwrap_or_else(|| "Untitled".to_string());
+            if self.tab_state.is_pinned(id) {
+                title.push_str(" (pinned)");
+            }
+            if let Some(group) = self.tab_state.group_of(id) {
+                title.push_str(&format!(" — {}", group.name));
+            }
             items.push(menu::Item::action(title).checked(active));
         }
         if count == 0 {
@@ -628,14 +652,12 @@ impl NotesApp {
             1 => self.split_pane(crate::layout::SplitAxis::Down, cx),
             2 => self.focus_other_pane(cx),
             3 => self.close_pane(cx),
-            5 => {
-                // Close all (both panes)
-                for note in self.all_tab_notes() {
-                    self.close(note, cx);
-                }
-            }
-            i if i >= 7 => {
-                let tab_index = i - 7;
+            5 => self.toggle_stacked_tabs(cx),
+            6 => self.toggle_pin_active_tab(cx),
+            // Close all (both panes, pinned tabs kept)
+            7 => self.close_all_tabs(cx),
+            i if i >= 9 => {
+                let tab_index = i - 9;
                 if let Some(note) = self
                     .tabs
                     .tabs()
@@ -720,6 +742,25 @@ impl NotesApp {
             menu::Item::action("Open daily note").with_icon(glyph::CalendarDays),
             menu::Item::action("Previous period note").with_icon(glyph::ChevronLeft),
             menu::Item::action("Next period note").with_icon(glyph::ChevronRight),
+            menu::Item::Separator,
+            menu::Item::action(
+                if self
+                    .active_note_id()
+                    .is_some_and(|id| self.tab_state.is_pinned(id))
+                {
+                    "Unpin tab"
+                } else {
+                    "Pin tab"
+                },
+            )
+            .with_icon(glyph::Pin)
+            .disabled(!has_note),
+            menu::Item::action("Stacked tabs")
+                .with_icon(glyph::Layers)
+                .checked(self.tab_state.stacked),
+            menu::Item::action("Add tab to new group")
+                .with_icon(glyph::Group)
+                .disabled(!has_note),
         ]
     }
 
@@ -848,6 +889,13 @@ impl NotesApp {
             }
             38 => {
                 self.period_nav(1, cx);
+            }
+            40 => self.toggle_pin_active_tab(cx),
+            41 => self.toggle_stacked_tabs(cx),
+            42 => {
+                if let Some(note) = self.active_note() {
+                    self.new_group_for_tab(note, cx);
+                }
             }
             _ => {}
         }
@@ -1067,6 +1115,8 @@ impl NotesApp {
             self.persist_ready = true;
             self.split = None;
             self.split_editor = None;
+            self.tab_state = crate::tab_state::PaneTabState::default();
+            self.tab_group_editing = None;
             self.workspaces.clear();
             self.active_workspace = None;
             self.file_icons.clear();
@@ -1237,6 +1287,7 @@ impl NotesApp {
             } else {
                 self.split = None;
                 self.split_editor = None;
+                self.tab_state = crate::tab_state::PaneTabState::default();
             }
         }
 
