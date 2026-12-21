@@ -43,8 +43,12 @@ fn main() {
         NotesApp::init(cx);
     });
 
+    // SHOT_W / SHOT_H override the window size (small-window audits).
+    let dim = |name: &str, fallback: f32| {
+        std::env::var(name).ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(fallback)
+    };
     let window = cx
-        .open_window(size(px(1920.0), px(1120.0)), |_, cx| {
+        .open_window(size(px(dim("SHOT_W", 1920.0)), px(dim("SHOT_H", 1120.0))), |_, cx| {
             cx.new(NotesApp::new)
         })
         .expect("opening the headless window");
