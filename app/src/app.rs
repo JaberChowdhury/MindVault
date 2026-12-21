@@ -121,7 +121,45 @@ struct OpenNote {
 enum RightTab {
     Outline,
     Backlinks,
+    Links,
     Properties,
+}
+
+/// What the Links pane paints, cached between frames: scanning every
+/// note body for unlinked mentions is vault-sized work, and the pane
+/// repaints on every keystroke in the current note. The key names
+/// everything the rows depend on — the note and its names, its live
+/// body, the index revision, and the live buffers that override the
+/// index — so a hit is exact, not approximate.
+#[derive(Clone, PartialEq)]
+struct LinksCacheKey {
+    note: usize,
+    title: String,
+    aliases: Vec<String>,
+    source_hash: u64,
+    index_revision: u64,
+    index_building: bool,
+    notes: Vec<(String, Option<PathBuf>)>,
+    live: Vec<(usize, u64)>,
+}
+
+#[derive(Clone)]
+struct MentionRow {
+    source: usize,
+    mention: crate::links_pane::Mention,
+}
+
+#[derive(Clone, Default)]
+struct LinksData {
+    outgoing: Vec<crate::links_pane::OutgoingGroup>,
+    mentions: Vec<MentionRow>,
+    /// Mentions before the display cap.
+    mentions_total: usize,
+}
+
+struct LinksCache {
+    key: LinksCacheKey,
+    data: LinksData,
 }
 
 /// Which view the left sidebar is showing. Obsidian's titlebar carries the
@@ -359,6 +397,9 @@ pub struct NotesApp {
     /// The graph header's filter field. Lives here because entities
     /// are created in `new`; the text mirrors `GraphState::query`.
     graph_filter: Entity<TextField>,
+    /// The Links pane's rows as last computed (see [`LinksCacheKey`]).
+    /// Interior mutability because painting takes `&self`.
+    links_cache: std::cell::RefCell<Option<LinksCache>>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -538,6 +579,7 @@ impl NotesApp {
             focus_prop_next: false,
             graph: None,
             graph_filter,
+            links_cache: std::cell::RefCell::new(None),
         };
         let handle = cx.entity().downgrade();
         let wikilink_handle = handle.clone();
@@ -3802,6 +3844,7 @@ impl NotesApp {
                     right_tab: Some(match self.right_tab {
                         RightTab::Outline => "outline".into(),
                         RightTab::Backlinks => "backlinks".into(),
+                        RightTab::Links => "links".into(),
                         RightTab::Properties => "properties".into(),
                     }),
                     sort_alpha: self.sort_alpha,
@@ -4028,6 +4071,7 @@ impl NotesApp {
         };
         self.right_tab = match state.right_tab.as_deref() {
             Some("backlinks") => RightTab::Backlinks,
+            Some("links") => RightTab::Links,
             Some("properties") => RightTab::Properties,
             _ => RightTab::Outline,
         };
@@ -6557,6 +6601,7 @@ impl NotesApp {
         let tags = self.left_open && self.left_view == LeftView::Tags;
         let outline = self.right_open && self.right_tab == RightTab::Outline;
         let backlinks = self.right_open && self.right_tab == RightTab::Backlinks;
+        let links = self.right_open && self.right_tab == RightTab::Links;
         let painter = self.painter;
 
         let item = |id: &'static str, icon: &'static [u8], active: bool, tip: &'static str| {
@@ -6630,6 +6675,21 @@ impl NotesApp {
                         this.right_open = false;
                     } else {
                         this.show_in_right(RightTab::Backlinks, cx);
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(item(
+                "ribbon-links",
+                glyph::ArrowRight,
+                links,
+                "Links: outgoing & unlinked mentions",
+            ).on_click(
+                cx.listener(|this, _, _, cx| {
+                    if this.right_open && this.right_tab == RightTab::Links {
+                        this.right_open = false;
+                    } else {
+                        this.show_in_right(RightTab::Links, cx);
                     }
                     cx.notify();
                 }),
@@ -7398,6 +7458,15 @@ impl NotesApp {
                     )
                     .child(
                         theme
+                            .tab("Links", self.right_tab == RightTab::Links)
+                            .id("inspector-links")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.right_tab = RightTab::Links;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        theme
                             .tab("Properties", self.right_tab == RightTab::Properties)
                             .id("inspector-properties")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -7421,6 +7490,7 @@ impl NotesApp {
             Some(note) => match self.right_tab {
                 RightTab::Outline => self.outline_panel(note, theme, cx),
                 RightTab::Backlinks => self.backlinks_panel(note, theme, cx),
+                RightTab::Links => self.links_panel(note, theme, cx),
                 RightTab::Properties => self.properties_panel(note, theme, cx),
             },
         };
@@ -7514,6 +7584,564 @@ impl NotesApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.show(link, cx)))
             }))
             .into_any_element()
+    }
+
+    // ---- links pane -------------------------------------------------------
+    //
+    // Outgoing links of the current note (grouped, unresolved ones
+    // offering creation) and unlinked mentions of it elsewhere, each
+    // with a one-click linkify. The pure half is `crate::links_pane`;
+    // this is the data assembly, the painting (the inspector's
+    // existing scroll pane and shell rows, as the backlinks/tags
+    // panes use), and the writes.
+
+    /// `#tag` rows for the editor's tag menu: the vault's tags from
+    /// the same per-note lists the Tags pane paints, ranked by
+    /// `crate::links_pane::tag_suggestions`.
+    pub(crate) fn tag_suggestions(&self, query: &str) -> Vec<editor::TagSuggestion> {
+        let mut per_note = self.note_tags();
+        // The tag being typed is already in the active note's live
+        // text, so its own list holds the partial (`#proj` while
+        // typing toward `#project`): drop that one entry, or the
+        // menu would offer the partial itself as the top row.
+        let partial = query.trim().trim_start_matches('#');
+        if !partial.is_empty()
+            && let Some(active) = self.active_note()
+            && let Some(tags) = per_note.get_mut(active)
+        {
+            tags.retain(|tag| !tag.eq_ignore_ascii_case(partial));
+        }
+        crate::links_pane::tag_suggestions(query, &per_note, 50)
+            .into_iter()
+            .map(|row| editor::TagSuggestion {
+                label: format!("#{}", row.tag).into(),
+                description: Some(
+                    if row.count == 1 {
+                        "1 note".to_string()
+                    } else {
+                        format!("{} notes", row.count)
+                    }
+                    .into(),
+                ),
+                tag: row.tag,
+            })
+            .collect()
+    }
+
+    /// A note's frontmatter aliases: the index's parse, plus the
+    /// live frontmatter's, so an unsaved alias counts too.
+    fn note_aliases(&self, note: usize) -> Vec<String> {
+        let mut aliases: Vec<String> = Vec::new();
+        if let Some(current) = self.notes.get(note) {
+            if let Some(path) = &current.path
+                && let Some(entry) = self.index.get(path)
+            {
+                aliases.extend(entry.aliases.iter().cloned());
+            }
+            if let Some(raw) = &current.frontmatter {
+                aliases.extend(crate::vault_index::parse_frontmatter_fields(raw).1);
+            }
+        }
+        aliases
+    }
+
+    /// The Links pane's rows for `note`, from the cache when nothing
+    /// they depend on has moved (see [`LinksCacheKey`]).
+    fn links_data(&self, note: usize) -> LinksData {
+        let Some(current) = self.notes.get(note) else {
+            return LinksData::default();
+        };
+        let key = LinksCacheKey {
+            note,
+            title: current.title.clone(),
+            aliases: self.note_aliases(note),
+            source_hash: crate::watcher::content_hash(current.source.as_bytes()),
+            index_revision: self.index.revision(),
+            index_building: self.index_building,
+            notes: self
+                .notes
+                .iter()
+                .map(|note| (note.title.clone(), note.path.clone()))
+                .collect(),
+            live: self
+                .notes
+                .iter()
+                .enumerate()
+                .filter(|(index, note)| {
+                    self.open.contains_key(index)
+                        || self.dirty.contains(index)
+                        || note.path.is_none()
+                })
+                .map(|(index, note)| {
+                    (index, crate::watcher::content_hash(note.source.as_bytes()))
+                })
+                .collect(),
+        };
+        if let Some(cache) = self.links_cache.borrow().as_ref()
+            && cache.key == key
+        {
+            return cache.data.clone();
+        }
+        let data = self.compute_links_data(note, &key.aliases);
+        *self.links_cache.borrow_mut() = Some(LinksCache {
+            key,
+            data: data.clone(),
+        });
+        data
+    }
+
+    fn compute_links_data(&self, note: usize, aliases: &[String]) -> LinksData {
+        use crate::links_pane;
+
+        let Some(current) = self.notes.get(note) else {
+            return LinksData::default();
+        };
+        let candidates = self.wikilink_candidates();
+        let current_dir = candidates
+            .get(note)
+            .and_then(|candidate| candidate.relative.as_deref())
+            .map(|relative| {
+                relative
+                    .rsplit_once('/')
+                    .map_or("", |(dir, _)| dir)
+                    .to_string()
+            });
+        let outgoing =
+            links_pane::outgoing(&current.source, &candidates, current_dir.as_deref());
+
+        // Unlinked mentions: the index's bodies for notes at rest,
+        // live buffers for open/dirty/file-less ones — the same
+        // override rule search and the Tags pane use.
+        let names = links_pane::mention_names(&current.title, aliases);
+        let mut mentions: Vec<MentionRow> = Vec::new();
+        for (index, other) in self.notes.iter().enumerate() {
+            if index == note {
+                continue;
+            }
+            let live = self.open.contains_key(&index)
+                || self.dirty.contains(&index)
+                || other.path.is_none();
+            let body: &str = if live {
+                &other.source
+            } else if let Some(entry) =
+                other.path.as_deref().and_then(|path| self.index.get(path))
+            {
+                &entry.body
+            } else if !other.source.is_empty() {
+                &other.source
+            } else {
+                continue;
+            };
+            mentions.extend(
+                links_pane::find_mentions(body, &names)
+                    .into_iter()
+                    .map(|mention| MentionRow {
+                        source: index,
+                        mention,
+                    }),
+            );
+        }
+        mentions.sort_by(|a, b| {
+            self.notes[a.source]
+                .title
+                .to_lowercase()
+                .cmp(&self.notes[b.source].title.to_lowercase())
+                .then_with(|| a.mention.start.cmp(&b.mention.start))
+        });
+        let mentions_total = mentions.len();
+        // A pane, not a report: cap the rows painted per frame. The
+        // total is shown, and linkifying works through the list.
+        mentions.truncate(200);
+        LinksData {
+            outgoing,
+            mentions,
+            mentions_total,
+        }
+    }
+
+    fn links_panel(&self, note: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use crate::links_pane::OutgoingKind;
+
+        let data = self.links_data(note);
+        let header = |label: &str, count: usize| {
+            stack::row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(6.0))
+                .pt(px(8.0))
+                .pb(px(4.0))
+                .child(shell::text(TextStyle::Callout, theme.text, label.to_string()))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    format!("{count}"),
+                ))
+        };
+        let mut column = stack::column().gap(px(1.0));
+
+        if self.index_building {
+            column = column.child(shell::hint(
+                theme,
+                "Indexing the vault — unlinked mentions may be incomplete.",
+            ));
+        }
+
+        // Outgoing links, grouped by destination.
+        column = column.child(header(
+            "Outgoing links",
+            data.outgoing.iter().map(|group| group.count).sum(),
+        ));
+        if data.outgoing.is_empty() {
+            column = column.child(shell::hint(theme, "This note links nowhere yet."));
+        }
+        for (row, group) in data.outgoing.iter().enumerate() {
+            let group = group.clone();
+            let icon = match group.kind {
+                OutgoingKind::Note(_) => glyph::FileText,
+                OutgoingKind::Unresolved => glyph::FilePlus,
+                OutgoingKind::Attachment => glyph::File,
+                OutgoingKind::External => glyph::ExternalLink,
+                OutgoingKind::SelfLink => glyph::Link2,
+            };
+            let detail = match group.kind {
+                OutgoingKind::Unresolved => Some("Not created yet".to_string()),
+                OutgoingKind::Attachment => Some("Attachment".to_string()),
+                _ if !group.fragments.is_empty() => Some(
+                    group
+                        .fragments
+                        .iter()
+                        .map(|fragment| {
+                            if fragment.starts_with('^') {
+                                fragment.clone()
+                            } else {
+                                format!("#{fragment}")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ),
+                _ => None,
+            };
+            let tooltip = group
+                .destination
+                .clone()
+                .unwrap_or_else(|| group.target.clone());
+            let mut item = shell::item(theme, ("outgoing", row))
+                .h(px(shell::TREE_ROW))
+                .gap(px(6.0))
+                .px(px(6.0))
+                .child(
+                    theme
+                        .icon(icon)
+                        .size(px(14.0))
+                        .text_color(if group.kind == OutgoingKind::Unresolved {
+                            theme.text_faint
+                        } else {
+                            theme.text_muted
+                        }),
+                )
+                .child(shell::line(group.label.clone()));
+            if let Some(detail) = detail {
+                item = item.child(shell::text(TextStyle::Caption, theme.text_faint, detail));
+            }
+            if group.count > 1 {
+                item = item.child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    format!("{}", group.count),
+                ));
+            }
+            if group.kind == OutgoingKind::Unresolved {
+                item = item.child(shell::text(TextStyle::Caption, theme.accent, "Create"));
+            }
+            column = column.child(
+                item.tooltip(move |window, cx| Tooltip::text(tooltip.clone(), window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_outgoing(&group, window, cx)
+                    })),
+            );
+        }
+
+        // Unlinked mentions, grouped by the note holding them.
+        column = column.child(header("Unlinked mentions", data.mentions_total));
+        if data.mentions.is_empty() {
+            column = column.child(shell::hint(
+                theme,
+                "No unlinked mentions of this note.",
+            ));
+        }
+        let mut last_source: Option<usize> = None;
+        for (row, mention_row) in data.mentions.iter().enumerate() {
+            let source = mention_row.source;
+            if last_source != Some(source) {
+                last_source = Some(source);
+                let count = data
+                    .mentions
+                    .iter()
+                    .filter(|other| other.source == source)
+                    .count();
+                column = column.child(
+                    shell::item(theme, ("mention-source", source))
+                        .h(px(shell::TREE_ROW))
+                        .gap(px(6.0))
+                        .px(px(6.0))
+                        .child(
+                            theme
+                                .icon(glyph::FileText)
+                                .size(px(14.0))
+                                .text_color(theme.text_muted),
+                        )
+                        .child(shell::line(self.notes[source].title.clone()))
+                        .child(shell::text(
+                            TextStyle::Caption,
+                            theme.text_faint,
+                            format!("{count}"),
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| this.show(source, cx))),
+                );
+            }
+            let mention = mention_row.mention.clone();
+            let matched = mention.matched.clone();
+            let start = mention.start;
+            let source_title = self.notes[source].title.clone();
+            column = column.child(
+                stack::row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .pl(px(20.0))
+                    .pr(px(2.0))
+                    .child(
+                        shell::item(theme, ("mention", row))
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(shell::TREE_ROW))
+                            .px(px(6.0))
+                            .child(shell::line(mention.context.clone()))
+                            .tooltip(move |window, cx| {
+                                Tooltip::text(
+                                    format!("Line {} in {source_title}", mention.line),
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| this.show(source, cx))),
+                    )
+                    .child(
+                        theme
+                            .button("Link", ButtonStyle::Secondary, None)
+                            .id(("mention-link", row))
+                            .tooltip(|window, cx| {
+                                Tooltip::text("Turn this mention into a link", window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.linkify_mention(note, source, start, matched.clone(), cx)
+                            })),
+                    ),
+            );
+        }
+        if data.mentions_total > data.mentions.len() {
+            column = column.child(shell::hint(
+                theme,
+                format!(
+                    "Showing the first {} of {} mentions.",
+                    data.mentions.len(),
+                    data.mentions_total
+                ),
+            ));
+        }
+        column.into_any_element()
+    }
+
+    /// A click on an outgoing row: open the note (landing on its
+    /// fragment), create the unresolved note, open the attachment or
+    /// the web destination — the same paths a clicked wikilink takes.
+    fn open_outgoing(
+        &mut self,
+        group: &crate::links_pane::OutgoingGroup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::links_pane::OutgoingKind;
+        match group.kind {
+            OutgoingKind::Note(index) => match &group.destination {
+                Some(destination) => {
+                    let target = markdown::Wikilink::new(destination.clone());
+                    self.open_wikilink(&target, window, cx);
+                }
+                None => self.show(index, cx),
+            },
+            OutgoingKind::SelfLink => {
+                if let Some(destination) = &group.destination {
+                    let target = markdown::Wikilink::new(destination.clone());
+                    self.open_wikilink(&target, window, cx);
+                }
+            }
+            OutgoingKind::Unresolved => self.create_note_for_wikilink(&group.target, cx),
+            OutgoingKind::Attachment => {
+                self.open_wikilink_attachment(&group.target, false, cx)
+            }
+            OutgoingKind::External => {
+                cx.open_url(group.destination.as_deref().unwrap_or(&group.target))
+            }
+        }
+    }
+
+    /// Turn one unlinked mention in `source_note` into a wikilink to
+    /// `target_note`. The occurrence is re-found in the note's
+    /// current text first — if it moved or changed since the list
+    /// was built, nothing is edited and the list refreshes.
+    ///
+    /// The write follows the rename-rewrite policy: a dirty buffer
+    /// is edited in place and left dirty (autosave/recovery armed,
+    /// nothing silently saved); a clean note is rewritten atomically
+    /// with its previous version snapshotted, frontmatter verbatim;
+    /// an unopened note is read from disk, rewritten in its body
+    /// only, and written back the same way. A clean buffer whose
+    /// file changed on disk since load is refused, not overwritten.
+    fn linkify_mention(
+        &mut self,
+        target_note: usize,
+        source_note: usize,
+        start: usize,
+        matched: String,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::links_pane;
+
+        if target_note == source_note
+            || self.notes.get(target_note).is_none()
+            || self.notes.get(source_note).is_none()
+        {
+            return;
+        }
+        let names = links_pane::mention_names(
+            &self.notes[target_note].title.clone(),
+            &self.note_aliases(target_note),
+        );
+        let candidates = self.wikilink_candidates();
+        let target = crate::wikilinks::target_for(target_note, &candidates);
+        let source_title = self.notes[source_note].title.clone();
+        // Re-find and rewrite one occurrence in `body`.
+        let rewrite = |body: &str| -> Option<String> {
+            let mention = links_pane::find_mentions(body, &names)
+                .into_iter()
+                .find(|mention| mention.start == start && mention.matched == matched)?;
+            links_pane::linkify(body, &mention, &target)
+        };
+        let stale = |this: &mut Self, cx: &mut Context<Self>| {
+            *this.links_cache.borrow_mut() = None;
+            this.show_notice(
+                format!(
+                    "That mention in {source_title} changed since the list was built; nothing was edited."
+                ),
+                cx,
+            );
+        };
+
+        self.commit(source_note, cx);
+        let dirty = self.dirty.contains(&source_note);
+        let path = self.notes[source_note].path.clone();
+        let loaded = self.open.contains_key(&source_note)
+            || dirty
+            || !self.notes[source_note].source.is_empty()
+            || self.notes[source_note].frontmatter.is_some();
+
+        if loaded {
+            if !dirty
+                && let Some(path) = &path
+                && let Some(baseline) = self.disk_hashes.get(path).copied()
+                && crate::watcher::disk_hash(path) != Some(baseline)
+            {
+                self.show_notice(
+                    format!("{source_title} changed on disk; its mention was left alone."),
+                    cx,
+                );
+                return;
+            }
+            let body = self.notes[source_note].source.clone();
+            let Some(new_body) = rewrite(&body) else {
+                stale(self, cx);
+                return;
+            };
+            if dirty || path.is_none() {
+                self.notes[source_note].source = new_body.clone();
+                self.reload_open_document(source_note, &new_body, cx);
+                // Marks dirty and arms autosave/recovery; a dirty
+                // note stays dirty, a file-less one becomes so.
+                self.on_note_edited(source_note, cx);
+                self.show_notice(
+                    if dirty {
+                        format!("Linked mention in {source_title} (kept with its unsaved changes).")
+                    } else {
+                        format!("Linked mention in {source_title}.")
+                    },
+                    cx,
+                );
+            } else if let Some(path) = path {
+                let full_source = frontmatter::join(
+                    self.notes[source_note].frontmatter.as_deref(),
+                    &new_body,
+                );
+                let previous = std::fs::read_to_string(&path).ok();
+                match self.write_rewritten_file(&path, &full_source) {
+                    Ok(()) => {
+                        if let Some(previous) =
+                            previous.filter(|old| *old != full_source)
+                        {
+                            self.snapshot_previous_version(&path, &previous);
+                        }
+                        self.notes[source_note].source = new_body.clone();
+                        self.index_note_content(source_note);
+                        self.reload_open_document(source_note, &new_body, cx);
+                        self.refresh_git_status();
+                        self.show_notice(format!("Linked mention in {source_title}."), cx);
+                    }
+                    Err(error) => {
+                        self.show_notice(
+                            format!("Could not link the mention in {source_title}: {error}"),
+                            cx,
+                        );
+                    }
+                }
+            }
+        } else if let Some(path) = path {
+            // Unopened: read the file as it stands, rewrite its body
+            // only (frontmatter rejoined verbatim), write atomically.
+            let raw = match std::fs::read_to_string(&path) {
+                Ok(raw) => raw,
+                Err(error) => {
+                    self.show_notice(
+                        format!("Could not read {source_title}: {error}"),
+                        cx,
+                    );
+                    return;
+                }
+            };
+            let (frontmatter, body) = frontmatter::split(&raw);
+            let Some(new_body) = rewrite(&body) else {
+                stale(self, cx);
+                return;
+            };
+            let full_source = frontmatter::join(frontmatter.as_deref(), &new_body);
+            match self.write_rewritten_file(&path, &full_source) {
+                Ok(()) => {
+                    if raw != full_source {
+                        self.snapshot_previous_version(&path, &raw);
+                    }
+                    self.index_path_from_disk(&path);
+                    self.refresh_git_status();
+                    self.show_notice(format!("Linked mention in {source_title}."), cx);
+                }
+                Err(error) => {
+                    self.show_notice(
+                        format!("Could not link the mention in {source_title}: {error}"),
+                        cx,
+                    );
+                }
+            }
+        }
+        *self.links_cache.borrow_mut() = None;
+        cx.notify();
     }
 
     // ---- tags pane --------------------------------------------------------

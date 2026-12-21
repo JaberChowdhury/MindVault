@@ -129,6 +129,9 @@ pub struct Chrome {
     /// The `[[` menu over the app's [`crate::WikilinkSource`]. On by
     /// default, and inert until a source is installed.
     pub wikilink: bool,
+    /// The `#` menu over the app's [`crate::TagSource`]. On by
+    /// default, and inert until a source is installed.
+    pub tag: bool,
 }
 
 impl Default for Chrome {
@@ -140,6 +143,7 @@ impl Default for Chrome {
             paste: true,
             mention: false,
             wikilink: true,
+            tag: true,
         }
     }
 }
@@ -380,6 +384,7 @@ pub struct Editor {
     slash: Option<Slash>,
     mention: Option<crate::mention::MentionMenu>,
     wikilink: Option<crate::wikilink::WikilinkMenu>,
+    tag: Option<crate::tag::TagMenu>,
     /// The open paste menu, if a URL landed in a block of its own.
     pasted: Option<link::Paste>,
     /// The open prompt, if an image is waiting to be told where to look.
@@ -512,6 +517,7 @@ impl Editor {
             slash: None,
             mention: None,
             wikilink: None,
+            tag: None,
             pasted: None,
             url_prompt: None,
             dropping: None,

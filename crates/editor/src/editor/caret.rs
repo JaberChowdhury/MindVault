@@ -215,6 +215,7 @@ impl Editor {
             this.track_slash("", Vec::new());
             this.track_mention(None);
             this.track_wikilink("", None);
+            this.track_tag("", None);
             vec![Delta::Spliced(splice)]
         });
     }
@@ -333,6 +334,10 @@ impl Editor {
         }
         if let Some(wikilink) = &mut self.wikilink {
             wikilink.step(delta);
+            return cx.notify();
+        }
+        if let Some(tag) = &mut self.tag {
+            tag.step(delta);
             return cx.notify();
         }
         if self.dropdown_step(delta, cx) {
