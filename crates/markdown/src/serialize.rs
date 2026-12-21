@@ -74,7 +74,7 @@ impl Layout {
             previous = Some(indent);
             at.push(Some(Place {
                 indent,
-                run: runs.next(block.quote, indent),
+                run: runs.next(block.quote.clone(), indent),
             }));
         }
         Self { at }
@@ -105,7 +105,7 @@ impl Layout {
                 previous = Some(indent);
                 Place {
                     indent,
-                    run: runs.next(block.quote, indent),
+                    run: runs.next(block.quote.clone(), indent),
                 }
             });
             let was = (ix as isize - delta) as usize;
@@ -212,12 +212,12 @@ fn write_text(out: &mut String, block: &Block, place: Place, marks: &Marks) {
     let (prefix, inner) = quote_prefix(place);
     let mut written = String::new();
     write_block(&mut written, &block.kind, inner, marks);
-    if let Some(alert) = block.quote.and_then(|quote| quote.alert)
+    if let Some(alert) = block.quote.as_ref().and_then(|quote| quote.alert.as_ref())
         && place.run.is_some_and(|run| run.first)
     {
         // A marker line stands alone when nothing at all is under it.
         let body = std::mem::take(&mut written);
-        written.push_str(alert.marker());
+        written.push_str(&alert.marker_line());
         if !body.is_empty() {
             written.push('\n');
             written.push_str(&body);
@@ -471,6 +471,9 @@ fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
             out.push_str(&pad);
             out.push_str("---");
         }
+        // Verbatim: the raw spelling is the preservation. The quote
+        // prefix and indent are laid over it by the caller, line by line.
+        BlockKind::Html(raw) => write_lines(out, &pad, &pad, raw),
     }
 }
 
@@ -735,6 +738,15 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
                 cursor = cursor.max(span.range.end);
                 continue;
             }
+            // A comment's content is literal too — markdown inside it is
+            // words, not markup — so it is emitted whole between percents.
+            if span.mark == Mark::Comment {
+                out.push_str("%%");
+                out.push_str(&text.text[span.range.clone()]);
+                out.push_str("%%");
+                cursor = cursor.max(span.range.end);
+                continue;
+            }
             // Code spans are literal to their closing backtick: nothing inside
             // is markup, so they are emitted whole rather than opened.
             if span.mark == Mark::Code {
@@ -881,6 +893,14 @@ fn open_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, in_tabl
         Mark::Bold => out.push_str("**"),
         Mark::Italic => out.push(italic),
         Mark::Strike => out.push_str("~~"),
+        Mark::Underline => out.push_str("<u>"),
+        Mark::Subscript => out.push_str("<sub>"),
+        Mark::Superscript => out.push_str("<sup>"),
+        Mark::Kbd => out.push_str("<kbd>"),
+        // Emitted whole in `inline_in`; an empty comment reaches here
+        // only through the open/close pair, which spells it the same.
+        Mark::Comment => out.push_str("%%"),
+        Mark::Html(raw) => out.push_str(raw),
         Mark::Link(_) | Mark::Mention { .. } => out.push('['),
         // Only a formatted alias reaches here (see `inline_in`), and the
         // formatting is what the pipe form exists to hold.
@@ -914,6 +934,12 @@ fn close_mark(
         Mark::Bold => out.push_str("**"),
         Mark::Italic => out.push(italic),
         Mark::Strike => out.push_str("~~"),
+        Mark::Underline => out.push_str("</u>"),
+        Mark::Subscript => out.push_str("</sub>"),
+        Mark::Superscript => out.push_str("</sup>"),
+        Mark::Kbd => out.push_str("</kbd>"),
+        Mark::Comment => out.push_str("%%"),
+        Mark::Html(_) => {}
         Mark::Wikilink(_) => out.push_str("]]"),
         Mark::Link(target) | Mark::Image(target) => write_target(out, target, display),
         Mark::FootnoteRef(_) => {}
@@ -1201,6 +1227,13 @@ fn escape_span(out: &mut String, s: &str, marks: &Marks, open_brackets: bool) {
         // brackets keep their escapes below.
         if open_brackets && c == '[' && rest.starts_with('[') && !rest[1..].contains("]]") {
             out.push_str("[[");
+            skip = ix + 2;
+            continue;
+        }
+        // A doubled percent in plain text is not a comment, and has to
+        // stay not one: escaped, it reads back as the text it is.
+        if c == '%' && rest.starts_with('%') {
+            out.push_str("\\%\\%");
             skip = ix + 2;
             continue;
         }

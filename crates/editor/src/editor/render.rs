@@ -533,6 +533,15 @@ impl Render for Editor {
                                         editor.update(cx, |this, cx| this.select(at, cx)).ok();
                                     })
                                 }),
+                                callout_folds: &self.callout_folds,
+                                callout_toggle: Some({
+                                    let editor = cx.entity().downgrade();
+                                    Rc::new(move |ix, _, cx| {
+                                        editor
+                                            .update(cx, |this, cx| this.toggle_callout_fold(ix, cx))
+                                            .ok();
+                                    })
+                                }),
                                 ..Default::default()
                             },
                             window,

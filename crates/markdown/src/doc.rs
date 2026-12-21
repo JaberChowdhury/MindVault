@@ -115,7 +115,7 @@ impl Doc {
         let mut above: Option<Run> = None;
         for block in &mut self.blocks {
             let indent = block.indent as usize;
-            let run = runs.next(block.quote, block.indent);
+            let run = runs.next(block.quote.clone(), block.indent);
             // A list on the other side of a quote's `>` is another list.
             if run.is_none_or(|run| run.first) {
                 let edge = [above, run]
@@ -206,10 +206,11 @@ pub struct Block {
 }
 
 /// A block's place in a blockquote.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Quoted {
-    /// The GFM alert the blockquote opens with — see [`QuoteKind`].
-    pub alert: Option<QuoteKind>,
+    /// The callout the blockquote opens with — see [`Callout`]. A GFM alert
+    /// is the five-kind subset of the same spelling.
+    pub alert: Option<Callout>,
 }
 
 /// Where a quoted block falls in its blockquote.
@@ -247,9 +248,9 @@ impl Runs {
             self.open = None;
             return None;
         };
-        match self.open {
-            Some((current, level)) if current == quote && indent >= level => Some(Run {
-                level,
+        match &self.open {
+            Some((current, level)) if *current == quote && indent >= *level => Some(Run {
+                level: *level,
                 first: false,
             }),
             _ => {
@@ -360,9 +361,8 @@ impl Block {
                 }
                 parts
             }
-            BlockKind::Bookmark { .. } | BlockKind::LinkDefinition { .. } | BlockKind::Rule => {
-                Vec::new()
-            }
+            BlockKind::Bookmark { .. } | BlockKind::LinkDefinition { .. } | BlockKind::Rule
+            | BlockKind::Html(_) => Vec::new(),
         }
     }
 
@@ -371,7 +371,10 @@ impl Block {
     /// alert is not one: `> [!TIP]` writes down and reads back.
     pub(crate) fn blank(&self) -> bool {
         matches!(&self.kind, BlockKind::Paragraph(text) if text.is_empty() && text.marks.is_empty())
-            && !self.quote.is_some_and(|quote| quote.alert.is_some())
+            && !self
+                .quote
+                .as_ref()
+                .is_some_and(|quote| quote.alert.is_some())
     }
 
     /// Whether what the block paints past its parts holds no caret — a picture,
@@ -384,6 +387,7 @@ impl Block {
                 | BlockKind::Bookmark { .. }
                 | BlockKind::LinkDefinition { .. }
                 | BlockKind::Rule
+                | BlockKind::Html(_)
         )
     }
 }
@@ -496,12 +500,17 @@ pub enum BlockKind {
         title: Option<String>,
     },
     Rule,
+    /// A raw HTML block, kept exactly as written (modulo the blank lines
+    /// around it) and painted only through the safe subset in
+    /// [`crate::raw_html`]: a `<details>`, a `<div>` of markdown, a table.
+    /// Anything else — a `<script>`, an unknown element — is preserved for
+    /// the round trip and painted inert; nothing here ever executes.
+    /// Atomic: its source is edited in source mode, not block by block.
+    Html(String),
 }
 
-/// A GFM alert's kind — the `[!NOTE]` marker a blockquote opens with.
-///
-/// Only recognised when the marker is alone on the quote's first line and
-/// names one of these five; anything else stays the text it was written as.
+/// A GFM alert's kind — the five `[!NOTE]`-style markers GitHub spells.
+/// Obsidian callouts are the wider set; see [`Callout`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QuoteKind {
     Note,
@@ -532,6 +541,188 @@ impl QuoteKind {
             Self::Warning => "Warning",
             Self::Caution => "Caution",
         }
+    }
+
+    /// The callout type name, lowercased: `note`, `tip`, …
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Note => "note",
+            Self::Tip => "tip",
+            Self::Important => "important",
+            Self::Warning => "warning",
+            Self::Caution => "caution",
+        }
+    }
+}
+
+impl From<QuoteKind> for Callout {
+    fn from(kind: QuoteKind) -> Self {
+        Self::new(kind.name())
+    }
+}
+
+/// An Obsidian callout: the `[!type]` a blockquote opens with, an optional
+/// fold marker (`-` starts collapsed, `+` starts expanded, both foldable),
+/// and an optional title on the same line.
+///
+/// The type is kept as a lowercased string rather than a closed enum,
+/// because Obsidian's set is open: a vault's CSS may define `[!recipe]`
+/// and the file must survive a save here even where this build has no
+/// colour or icon of its own for it. [`Callout::icon_name`] and the
+/// renderer's colour fall back for unknown types instead of dropping them.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Callout {
+    /// The type as written, lowercased: `note`, `faq`, `my-type`.
+    pub kind: String,
+    /// The title after the marker, when one was written. `None` paints the
+    /// type's own label; `Some("")` is an explicitly empty title, which
+    /// Obsidian paints as no title at all.
+    pub title: Option<String>,
+    /// `Some(true)` for `[!note]-` (foldable, starts collapsed),
+    /// `Some(false)` for `[!note]+` (foldable, starts expanded), `None`
+    /// for a callout that does not fold.
+    pub fold: Option<bool>,
+}
+
+impl Callout {
+    /// A plain callout of `kind`, no title, not foldable.
+    pub fn new(kind: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into().to_ascii_lowercase(),
+            title: None,
+            fold: None,
+        }
+    }
+
+    /// Whether this callout folds at all.
+    pub fn foldable(&self) -> bool {
+        self.fold.is_some()
+    }
+
+    /// Whether it starts collapsed (`[!note]-`).
+    pub fn starts_collapsed(&self) -> bool {
+        self.fold == Some(true)
+    }
+
+    /// The GFM kind this is, when it is one of the five GitHub spells.
+    pub fn gfm(&self) -> Option<QuoteKind> {
+        match self.kind.as_str() {
+            "note" => Some(QuoteKind::Note),
+            "tip" => Some(QuoteKind::Tip),
+            "important" => Some(QuoteKind::Important),
+            "warning" => Some(QuoteKind::Warning),
+            "caution" => Some(QuoteKind::Caution),
+            _ => None,
+        }
+    }
+
+    /// What the callout calls itself where it is painted: its title, or
+    /// the type's label (`faq` → `Faq`, `my-type` → `My type`).
+    pub fn label(&self) -> String {
+        if let Some(title) = &self.title {
+            return title.clone();
+        }
+        let mut label = String::with_capacity(self.kind.len());
+        for (ix, word) in self.kind.split(['-', '_']).enumerate() {
+            if ix > 0 {
+                label.push(' ');
+            }
+            let mut chars = word.chars();
+            if let Some(first) = chars.next() {
+                label.extend(first.to_uppercase());
+                label.push_str(chars.as_str());
+            }
+        }
+        label
+    }
+
+    /// The Lucide icon name this type paints with, aliases included —
+    /// Obsidian's own icon choices, by name so the renderer can resolve
+    /// them through Bezel's icon set and fall back where a name is not
+    /// compiled in.
+    pub fn icon_name(&self) -> &'static str {
+        match self.kind.as_str() {
+            "abstract" | "summary" | "tldr" => "clipboard-list",
+            "info" => "info",
+            "todo" => "circle-check-big",
+            "tip" | "hint" => "flame",
+            "success" | "check" | "done" => "check",
+            "question" | "help" | "faq" => "circle-help",
+            "warning" | "caution" | "attention" => "triangle-alert",
+            "failure" | "fail" | "missing" => "x",
+            "danger" | "error" => "zap",
+            "bug" => "bug",
+            "example" => "list",
+            "quote" | "cite" => "text-quote",
+            "important" => "message-square-warning",
+            _ => "pencil",
+        }
+    }
+
+    /// The marker line as the serializer writes it: `[!note]- Title`.
+    /// The five GFM kinds keep GitHub's uppercase spelling while they
+    /// carry no title and no fold, so a GitHub alert round-trips as one.
+    pub fn marker_line(&self) -> String {
+        let mut line = String::from("[!");
+        if self.title.is_none()
+            && self.fold.is_none()
+            && let Some(gfm) = self.gfm()
+        {
+            line.push_str(&gfm.marker()[2..gfm.marker().len() - 1]);
+        } else {
+            line.push_str(&self.kind);
+        }
+        line.push(']');
+        match self.fold {
+            Some(true) => line.push('-'),
+            Some(false) => line.push('+'),
+            None => {}
+        }
+        if let Some(title) = &self.title
+            && !title.is_empty()
+        {
+            line.push(' ');
+            line.push_str(title);
+        }
+        line
+    }
+
+    /// Read a callout marker line: `[!type]`, `[!type]-`, `[!type]+ Title`.
+    /// The type is letters, digits, `-` and `_`, starting with a letter —
+    /// anything else is the text it was written as. A title is the rest of
+    /// the line, trimmed; `[!note] ` with nothing after it is an empty
+    /// title only where a fold marker or the trailing space said so, which
+    /// the caller cannot see once lines are trimmed, so it reads as none.
+    pub fn parse_marker(line: &str) -> Option<Self> {
+        let line = line.trim();
+        let rest = line.strip_prefix("[!")?;
+        let close = rest.find(']')?;
+        let kind = &rest[..close];
+        let mut chars = kind.chars();
+        if !chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            || !chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return None;
+        }
+        let after = &rest[close + 1..];
+        let (fold, after) = match after.strip_prefix('-') {
+            Some(rest) => (Some(true), rest),
+            None => match after.strip_prefix('+') {
+                Some(rest) => (Some(false), rest),
+                None => (None, after),
+            },
+        };
+        // What follows the marker is a title, and a title starts after
+        // whitespace: `[!note]body` is not a callout Obsidian reads.
+        if !after.is_empty() && !after.starts_with(char::is_whitespace) {
+            return None;
+        }
+        let title = after.trim();
+        Some(Self {
+            kind: kind.to_ascii_lowercase(),
+            title: (!title.is_empty()).then(|| title.to_string()),
+            fold,
+        })
     }
 }
 
@@ -890,7 +1081,8 @@ impl Block {
             | BlockKind::Table { .. }
             | BlockKind::FootnoteDefinition { .. }
             | BlockKind::LinkDefinition { .. }
-            | BlockKind::Rule => None,
+            | BlockKind::Rule
+            | BlockKind::Html(_) => None,
         }
     }
 
@@ -1105,6 +1297,25 @@ pub enum Mark {
         url: String,
         form: Form,
     },
+    /// Underline, spelled `<u>…</u>` — the one formatting Obsidian itself
+    /// writes as HTML. `<ins>` reads as this too and writes back as `<u>`.
+    Underline,
+    /// `H<sub>2</sub>O`.
+    Subscript,
+    /// `x<sup>2</sup>`.
+    Superscript,
+    /// `<kbd>Ctrl</kbd>`: a key, painted as one.
+    Kbd,
+    /// An Obsidian comment, `%%…%%`: the range is the comment's own text,
+    /// hidden where the document is read and shown dimmed where the caret
+    /// is, and written back between its percents. It may hold newlines.
+    Comment,
+    /// A raw HTML tag this model has no mark for — an unknown element's
+    /// open or close, an HTML comment, a `<script>` whole. The range is
+    /// empty and the raw spelling rides in the mark, so the preview shows
+    /// the text around it and a save writes the tag back where it stood.
+    /// Nothing it names is ever executed or fetched.
+    Html(String),
     /// A mark the app spells itself — underline, a highlight, a colour. The
     /// name is [`crate::Marks`]'s, and the delimiter that writes it comes from
     /// the same registry.

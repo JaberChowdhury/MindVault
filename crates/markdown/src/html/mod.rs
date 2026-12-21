@@ -101,20 +101,39 @@ impl Html {
                 && run.first
             {
                 parent(&mut out, &mut open, depth);
-                let alert = block.quote.and_then(|quote| quote.alert);
+                let alert = block.quote.as_ref().and_then(|quote| quote.alert.as_ref());
                 match alert {
                     Some(alert) => {
-                        let label = alert.label();
-                        out.push_str(&format!(
-                            "<blockquote class=\"md-alert md-alert-{}\"><p class=\"md-alert-title\">{label}</p>",
-                            label.to_lowercase()
-                        ));
+                        // GFM kinds keep their alert classes; every
+                        // callout also carries the generic ones, its
+                        // type, and its fold as a data attribute. A
+                        // folded callout exports as `<details>` so the
+                        // fold survives into the page.
+                        let mut label = String::new();
+                        escape(&mut label, &alert.label());
+                        if alert.foldable() {
+                            let open = if alert.starts_collapsed() {
+                                ""
+                            } else {
+                                " open=\"\""
+                            };
+                            out.push_str(&format!(
+                                "<details class=\"md-callout md-alert-{kind}\" data-callout=\"{kind}\"{open}><summary class=\"md-callout-title md-alert-title\">{label}</summary>",
+                                kind = alert.kind
+                            ));
+                        } else {
+                            out.push_str(&format!(
+                                "<blockquote class=\"md-callout md-alert md-alert-{kind}\" data-callout=\"{kind}\"><p class=\"md-callout-title md-alert-title\">{label}</p>",
+                                kind = alert.kind
+                            ));
+                        }
                     }
                     None => out.push_str("<blockquote>"),
                 }
                 open.push(Frame {
                     kind: Kind::Quote,
                     level: depth,
+                    details: alert.is_some_and(|alert| alert.foldable()),
                 });
             }
             parent(&mut out, &mut open, depth);
@@ -134,11 +153,13 @@ impl Html {
                     open.push(Frame {
                         kind: Kind::List(kind),
                         level: depth,
+                        details: false,
                     });
                 }
                 open.push(Frame {
                     kind: Kind::Item,
                     level: depth,
+                    details: false,
                 });
             }
             let anchor = anchors
@@ -312,6 +333,14 @@ impl Html {
             // Machinery: the links that use it carry its URL already.
             BlockKind::LinkDefinition { .. } => {}
             BlockKind::Rule => out.push_str("<hr>"),
+            // Raw HTML exports through the safe subset only: a script
+            // or an unknown element contributes its words at most.
+            BlockKind::Html(raw) => {
+                let rendered = crate::raw_html::sanitize_block(raw, &|inner| {
+                    self.render(&crate::parse(inner))
+                });
+                out.push_str(&rendered);
+            }
         }
     }
 
@@ -382,6 +411,12 @@ impl Html {
             for &ix in &active[kept..] {
                 self.open_mark(out, &text.marks[ix].mark);
                 open.push(ix);
+            }
+            // A comment is hidden in reading, and export is reading.
+            if text.marks.iter().any(|span| {
+                span.mark == Mark::Comment && span.range.start <= start && end <= span.range.end
+            }) {
+                continue;
             }
             // A picture's text is its alt, written at its start and nowhere
             // else. A footnote reference's text is its spelling, and what
@@ -477,6 +512,14 @@ impl Html {
                 self.write_url(out, &link.destination);
                 out.push_str("\">");
             }
+            Mark::Underline => out.push_str("<u>"),
+            Mark::Subscript => out.push_str("<sub>"),
+            Mark::Superscript => out.push_str("<sup>"),
+            Mark::Kbd => out.push_str("<kbd>"),
+            // Hidden where the document is read; export is reading.
+            Mark::Comment | Mark::Html(_) => {}
+            Mark::Custom(name) if name == "highlight" => out.push_str("<mark>"),
+            Mark::Custom(name) if name == "underline" => out.push_str("<u>"),
             Mark::Custom(name) => {
                 out.push_str("<span class=\"md-mark\" data-mark=\"");
                 escape(out, name);
@@ -540,7 +583,14 @@ fn close_mark(out: &mut String, mark: &Mark) {
         Mark::Italic => "</em>",
         Mark::Strike => "</del>",
         Mark::Code => "</code>",
+        Mark::Underline => "</u>",
+        Mark::Subscript => "</sub>",
+        Mark::Superscript => "</sup>",
+        Mark::Kbd => "</kbd>",
+        Mark::Comment | Mark::Html(_) => "",
         Mark::Link(_) | Mark::Mention { .. } | Mark::Wikilink(_) => "</a>",
+        Mark::Custom(name) if name == "highlight" => "</mark>",
+        Mark::Custom(name) if name == "underline" => "</u>",
         Mark::Custom(_) => "</span>",
         Mark::Image(_) | Mark::FootnoteRef(_) => "",
     });
@@ -551,6 +601,8 @@ fn close_mark(out: &mut String, mark: &Mark) {
 struct Frame {
     kind: Kind,
     level: u8,
+    /// A folded callout opened as `<details>`, closed as one.
+    details: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -585,12 +637,13 @@ impl List {
 fn close(out: &mut String, open: &mut Vec<Frame>, from: usize) {
     while open.len() > from {
         let frame = open.pop().expect("a frame past `from`");
-        out.push_str(match frame.kind {
-            Kind::Quote => "</blockquote>",
-            Kind::List(List::Ordered) => "</ol>",
-            Kind::List(_) => "</ul>",
-            Kind::Item => "</li>",
-            Kind::Indent => "</div>",
+        out.push_str(match (frame.kind, frame.details) {
+            (Kind::Quote, true) => "</details>",
+            (Kind::Quote, false) => "</blockquote>",
+            (Kind::List(List::Ordered), _) => "</ol>",
+            (Kind::List(_), _) => "</ul>",
+            (Kind::Item, _) => "</li>",
+            (Kind::Indent, _) => "</div>",
         });
     }
 }
@@ -610,6 +663,7 @@ fn parent(out: &mut String, open: &mut Vec<Frame>, depth: u8) {
         open.push(Frame {
             kind: Kind::Indent,
             level: up,
+            details: false,
         });
     }
 }

@@ -77,6 +77,20 @@ pub fn flatten(text: &Text, base_weight: FontWeight, theme: &Theme) -> Flat {
     flatten_with(text, base_weight, theme, |_| None, |_| None)
 }
 
+/// [`flatten_with`] with Obsidian comments revealed — where the caret
+/// is, a comment shows dimmed so it can be edited; everywhere else it
+/// is hidden, which is the whole point of writing one.
+pub fn flatten_revealing(
+    text: &Text,
+    base_weight: FontWeight,
+    theme: &Theme,
+    reveal_comments: bool,
+    paint: impl Fn(&str) -> Option<crate::MarkPaint>,
+    preview: impl Fn(&str) -> Option<preview::Preview>,
+) -> Flat {
+    flatten_inner(text, base_weight, theme, reveal_comments, paint, preview)
+}
+
 /// [`flatten`] with the app's own marks painted — see [`crate::MarkPaint`] —
 /// and each mention described by `preview`. A name the app does not paint
 /// reads as the text it wraps.
@@ -84,6 +98,17 @@ pub fn flatten_with(
     text: &Text,
     base_weight: FontWeight,
     theme: &Theme,
+    paint: impl Fn(&str) -> Option<crate::MarkPaint>,
+    preview: impl Fn(&str) -> Option<preview::Preview>,
+) -> Flat {
+    flatten_inner(text, base_weight, theme, false, paint, preview)
+}
+
+fn flatten_inner(
+    text: &Text,
+    base_weight: FontWeight,
+    theme: &Theme,
+    reveal_comments: bool,
     paint: impl Fn(&str) -> Option<crate::MarkPaint>,
     preview: impl Fn(&str) -> Option<preview::Preview>,
 ) -> Flat {
@@ -121,6 +146,17 @@ pub fn flatten_with(
 
     for pair in cuts.windows(2) {
         let (start, end) = (pair[0], pair[1]);
+        // A hidden comment paints nothing and takes no room; the shown
+        // map still knows where it sits, so a caret beside it lands
+        // where the reader expects.
+        if !reveal_comments
+            && text.marks.iter().any(|span| {
+                span.mark == Mark::Comment && span.range.start <= start && end <= span.range.end
+            })
+        {
+            map.push((start..end, shown.len()..shown.len()));
+            continue;
+        }
         let atom = atoms
             .iter()
             .find(|(range, _)| range.start <= start && end <= range.end);
@@ -133,6 +169,8 @@ pub fn flatten_with(
             .filter(|span| span.range.start <= start && span.range.end >= end);
 
         let (mut bold, mut italic, mut mono, mut strike) = (false, false, false, false);
+        let (mut underline_mark, mut comment) = (false, false);
+        let mut script: Option<bool> = None; // Some(true) sub, Some(false) sup
         let mut link = None;
         let mut wikilink = false;
         let mut footnote = false;
@@ -145,6 +183,12 @@ pub fn flatten_with(
                 Mark::Italic => italic = true,
                 Mark::Strike => strike = true,
                 Mark::Code => mono = true,
+                Mark::Underline => underline_mark = true,
+                Mark::Subscript => script = Some(true),
+                Mark::Superscript => script = Some(false),
+                Mark::Kbd => mono = true,
+                Mark::Comment => comment = true,
+                Mark::Html(_) => {}
                 Mark::Mention { .. } => {}
                 Mark::Link(target) | Mark::Image(target) => link = Some(target.url.clone()),
                 // The click travels as a `wikilink:` URL — see
@@ -242,8 +286,21 @@ pub fn flatten_with(
             continue;
         }
 
-        let (from, to) = (shown.len(), shown.len() + end - start);
-        shown.push_str(&text.text[start..end]);
+        // Sub- and superscripts paint in their Unicode forms where
+        // they have them (`H₂O`, `x²`): gpui runs carry no baseline
+        // shift, and a smaller-looking glyph is the honest paint.
+        let piece: String = match script {
+            Some(sub) => text.text[start..end]
+                .chars()
+                .map(|c| script_char(c, sub).unwrap_or(c))
+                .collect(),
+            None => text.text[start..end].to_string(),
+        };
+        let (from, to) = (shown.len(), shown.len() + piece.len());
+        if piece.len() != end - start {
+            map.push((start..end, from..to));
+        }
+        shown.push_str(&piece);
         if mono {
             match code.last_mut() {
                 Some(range) if range.end == from => range.end = to,
@@ -264,20 +321,22 @@ pub fn flatten_with(
         }
 
         runs.push(TextRun {
-            len: end - start,
+            len: piece.len(),
             font: face,
             // Links stay monochrome and underlined; the accent is reserved for
             // primary actions. A wikilink is the exception: it names a note
             // in this vault, and the accent is how Obsidian tells it from a
             // web link at a glance.
-            color: match (mono, custom.color) {
-                (_, Some(color)) => color,
-                (true, None) => theme.code_text,
-                (false, None) if wikilink || footnote => theme.accent,
-                (false, None) => theme.text,
+            color: match (comment, mono, custom.color) {
+                (true, _, _) => theme.text_faint,
+                (_, _, Some(color)) => color,
+                (_, true, None) => theme.code_text,
+                (_, false, None) if wikilink || footnote => theme.accent,
+                (_, false, None) => theme.text,
             },
             background_color: None,
-            underline: ((link.is_some() && !footnote) || custom.underline).then_some(underline),
+            underline: ((link.is_some() && !footnote) || custom.underline || underline_mark)
+                .then_some(underline),
             strikethrough: strike.then_some(StrikethroughStyle {
                 thickness: px(1.0),
                 color: Some(theme.text_muted),
@@ -305,10 +364,11 @@ pub(super) fn text_element(
     theme: &Theme,
     cx: &App,
 ) -> AnyElement {
-    let flat = flatten_with(
+    let flat = flatten_revealing(
         text,
         weight,
         theme,
+        overlay.selection_touches_block(),
         |name| crate::paint::marks::paint_of(cx, name, theme),
         |url| crate::app::link::preview(crate::Link::new(url, overlay.base), cx),
     );
@@ -780,4 +840,47 @@ pub(super) fn caret_advance(layout: &TextLayout, offset: usize) -> Option<Pixels
         start = end + 1;
     }
     None
+}
+
+/// The Unicode sub- or superscript form of `c`, where one exists.
+fn script_char(c: char, sub: bool) -> Option<char> {
+    Some(match (c, sub) {
+        ('0', true) => '₀',
+        ('1', true) => '₁',
+        ('2', true) => '₂',
+        ('3', true) => '₃',
+        ('4', true) => '₄',
+        ('5', true) => '₅',
+        ('6', true) => '₆',
+        ('7', true) => '₇',
+        ('8', true) => '₈',
+        ('9', true) => '₉',
+        ('+', true) => '₊',
+        ('-', true) => '₋',
+        ('=', true) => '₌',
+        ('(', true) => '₍',
+        (')', true) => '₎',
+        ('a', true) => 'ₐ',
+        ('e', true) => 'ₑ',
+        ('o', true) => 'ₒ',
+        ('x', true) => 'ₓ',
+        ('0', false) => '⁰',
+        ('1', false) => '¹',
+        ('2', false) => '²',
+        ('3', false) => '³',
+        ('4', false) => '⁴',
+        ('5', false) => '⁵',
+        ('6', false) => '⁶',
+        ('7', false) => '⁷',
+        ('8', false) => '⁸',
+        ('9', false) => '⁹',
+        ('+', false) => '⁺',
+        ('-', false) => '⁻',
+        ('=', false) => '⁼',
+        ('(', false) => '⁽',
+        (')', false) => '⁾',
+        ('n', false) => 'ⁿ',
+        ('i', false) => 'ⁱ',
+        _ => return None,
+    })
 }

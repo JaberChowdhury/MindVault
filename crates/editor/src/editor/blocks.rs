@@ -170,12 +170,34 @@ impl Editor {
         });
     }
 
+    /// Fold or unfold the callout or `<details>` starting at block `ix`.
+    /// View state only: the source fold stands until the author edits it.
+    pub fn toggle_callout_fold(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let current = self.callout_folds.get(&ix).copied().unwrap_or_else(|| {
+            let Some(block) = self.doc.blocks.get(ix) else {
+                return false;
+            };
+            if let markdown::BlockKind::Html(raw) = &block.kind
+                && let Some(details) = markdown::raw_html::details_of(raw)
+            {
+                return !details.open;
+            }
+            block
+                .quote
+                .as_ref()
+                .and_then(|quote| quote.alert.as_ref())
+                .is_some_and(|callout| callout.starts_collapsed())
+        });
+        self.callout_folds.insert(ix, !current);
+        cx.notify();
+    }
+
     /// Put the block at `ix` in a quote with `alert`, or take it out of the one
     /// it is in — see [`markdown::Doc::toggle_quote`].
     pub fn toggle_quote(
         &mut self,
         ix: usize,
-        alert: Option<markdown::QuoteKind>,
+        alert: Option<markdown::Callout>,
         cx: &mut Context<Self>,
     ) {
         if !self.blocks() {

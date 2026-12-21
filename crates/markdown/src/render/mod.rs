@@ -30,8 +30,7 @@ use theme::{TextStyle, Theme, Typeset};
 use crate::{
     app::{preview, typography::Typography},
     doc::{
-        Align, Block, BlockKind, Doc, Form, Mark, Part, QuoteKind, Run, SharedBlock, Text,
-        quote_runs,
+        Align, Block, BlockKind, Callout, Doc, Form, Mark, Part, Run, SharedBlock, Text, quote_runs,
     },
     fence::{
         self, CODE_PADDING_X, CODE_PADDING_Y, copy_button, fence_band, fence_note, fence_panel,
@@ -350,6 +349,15 @@ pub struct Editing<'a> {
     /// [`crate::app::link::heading`]. `None`, or a fragment naming no heading,
     /// makes the click do nothing.
     pub jump: Option<OnJump>,
+    /// Fold overrides for callouts and `<details>`, by the block index
+    /// they start at: `true` collapsed, `false` expanded. A block with
+    /// no entry follows its source (`[!note]-`, `<details open>`). The
+    /// editor owns this state; the source is never rewritten by a fold.
+    pub callout_folds: &'a std::collections::HashMap<usize, bool>,
+    /// Answers a press on a foldable callout's or `<details>`' chevron,
+    /// with the block it starts at. `None` paints the chevron as a mark
+    /// and the source's fold stands.
+    pub callout_toggle: Option<OnToggle>,
     /// Puts the caret in the block a painted embed stands for, on a double
     /// press over it — an embed holds no text layout for a press to land
     /// in, and once the caret is in its block the embed paints as its
@@ -395,9 +403,15 @@ impl Default for Editing<'_> {
             scroll: None,
             jump: None,
             activate: None,
+            callout_folds: &EMPTY_FOLDS,
+            callout_toggle: None,
         }
     }
 }
+
+/// The folds a read-only render follows: the source's own.
+static EMPTY_FOLDS: std::sync::LazyLock<std::collections::HashMap<usize, bool>> =
+    std::sync::LazyLock::new(std::collections::HashMap::new);
 
 /// What the editor needs painted into one text: which text it is, where the
 /// caret sits, and where to record the layout a click resolves against.
@@ -442,6 +456,10 @@ struct Overlay<'a> {
     /// This block is an embed past [`MAX_EMBEDS_PER_DOC`] in its
     /// document: it paints the cap notice, not the transclusion.
     embed_capped: bool,
+    /// Answers a fold chevron press — see [`Editing::callout_toggle`].
+    callout_toggle: Option<&'a OnToggle>,
+    /// This block's callout or `<details>` is folded shut.
+    folded: bool,
 }
 
 /// What a resizable painted block carries besides itself: where it landed,
@@ -693,6 +711,8 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         scroll,
         jump,
         activate,
+        callout_folds,
+        callout_toggle,
     } = editing;
     let typography = typography.unwrap_or_else(|| cx.typography());
     let highlight = crate::paint::marks::highlight_paint_of(cx);
@@ -713,8 +733,20 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
             })
         })
         .collect();
-    let runs = quote_runs(doc.blocks.iter().map(|block| (block.quote, block.indent)));
+    let runs = quote_runs(
+        doc.blocks
+            .iter()
+            .map(|block| (block.quote.clone(), block.indent)),
+    );
     let embed_capped = embed_capped_blocks(doc);
+    let (folded, hidden) = fold_state(doc, &runs, callout_folds, selection);
+    // A hidden block takes no gap: the gap after it is the one the
+    // reader sees between its neighbours.
+    let gaps: Rc<[Pixels]> = gaps
+        .iter()
+        .enumerate()
+        .map(|(ix, gap)| if hidden[ix] { px(0.0) } else { *gap })
+        .collect();
 
     let Some(layouts) = layouts else {
         let mut column = div().flex().flex_col();
@@ -748,10 +780,16 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 jump: jump.as_ref(),
                 activate: activate.as_ref(),
                 embed_capped: embed_capped.get(ix).copied().unwrap_or(false),
+                callout_toggle: callout_toggle.as_ref(),
+                folded: folded[ix],
             };
+            if hidden[ix] {
+                continue;
+            }
             let quote = Quote {
                 run: runs[ix],
                 gap: gaps[ix],
+                folded: folded[ix],
             };
             column = column.child(
                 block_box(block, quote, overlay, &typography, &theme, window, cx).mt(gaps[ix]),
@@ -764,7 +802,16 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         .hashes(&doc.blocks)
         .into_iter()
         .zip(&runs)
-        .map(|(hash, run)| block_key(hash, *run, &typography, table_controls))
+        .enumerate()
+        .map(|(ix, (hash, run))| {
+            block_key(
+                hash,
+                *run,
+                &typography,
+                table_controls,
+                hidden[ix] || folded[ix],
+            )
+        })
         .collect();
     layouts.prune(&keys);
     let guesses: Vec<Guess> = doc
@@ -774,6 +821,19 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         .zip(&runs)
         .map(|((ix, block), run)| {
             let mut guess = guess(block, *run, &typography, selection_touches(selection, ix));
+            if hidden[ix] {
+                guess = Guess {
+                    chars: 0,
+                    line: px(0.0),
+                    rows: 0,
+                    extra: px(0.0),
+                    indent: px(0.0),
+                };
+            } else if folded[ix] {
+                // A folded callout's first block paints its label alone.
+                guess.chars = 0;
+                guess.rows = 0;
+            }
             if table_controls && matches!(block.kind, BlockKind::Table { .. }) {
                 guess.extra += px(2.0 * TABLE_CONTROL_SIZE);
             }
@@ -809,6 +869,9 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         comment,
         jump,
         activate,
+        callout_toggle,
+        folded: folded.clone(),
+        hidden: hidden.clone(),
         typography,
         theme,
     };
@@ -850,10 +913,16 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 jump: owned.jump.as_ref(),
                 activate: owned.activate.as_ref(),
                 embed_capped: owned.embed_capped.get(ix).copied().unwrap_or(false),
+                callout_toggle: owned.callout_toggle.as_ref(),
+                folded: owned.folded[ix],
             };
+            if owned.hidden[ix] {
+                return div().h(px(0.0)).into_any_element();
+            }
             let quote = Quote {
                 run: owned.runs[ix],
                 gap: owned.gaps[ix],
+                folded: owned.folded[ix],
             };
             block_box(
                 &owned.blocks[ix],
@@ -899,6 +968,9 @@ struct Owned {
     comment: crate::CommentPaint,
     jump: Option<crate::app::link::Jump>,
     activate: Option<OnJump>,
+    callout_toggle: Option<OnToggle>,
+    folded: Rc<[bool]>,
+    hidden: Rc<[bool]>,
     typography: Typography,
     theme: Theme,
 }
@@ -909,6 +981,86 @@ struct Owned {
 struct Quote {
     run: Option<Run>,
     gap: Pixels,
+    /// The callout this block heads is folded: label only.
+    folded: bool,
+}
+
+/// Which blocks are folded shut, and which paint nothing at all: a
+/// folded callout's body, a paragraph that is only an Obsidian comment,
+/// an HTML comment block. A selection inside a fold or a comment
+/// unhides it — the caret is never in text that is not painted.
+fn fold_state(
+    doc: &Doc,
+    runs: &[Option<Run>],
+    folds: &std::collections::HashMap<usize, bool>,
+    selection: Option<Selection>,
+) -> (Rc<[bool]>, Rc<[bool]>) {
+    let mut folded = vec![false; doc.blocks.len()];
+    let mut hidden = vec![false; doc.blocks.len()];
+    let selected = |ix: usize| selection_touches(selection, ix);
+    for (ix, block) in doc.blocks.iter().enumerate() {
+        // A lone comment is source, not reading matter.
+        if sole_comment(block) && !selected(ix) {
+            hidden[ix] = true;
+        }
+        if let BlockKind::Html(raw) = &block.kind {
+            if crate::raw_html::is_comment(raw) && !selected(ix) {
+                hidden[ix] = true;
+            }
+            if let Some(details) = crate::raw_html::details_of(raw) {
+                folded[ix] = folds.get(&ix).copied().unwrap_or(!details.open);
+            }
+        }
+        // A callout's fold is decided at its first block and hides the
+        // rest of the run.
+        if runs[ix].is_some_and(|run| run.first)
+            && let Some(callout) = block.quote.as_ref().and_then(|quote| quote.alert.as_ref())
+            && callout.foldable()
+        {
+            let mut end = ix + 1;
+            while end < doc.blocks.len() && runs[end].is_some_and(|run| !run.first) {
+                end += 1;
+            }
+            let touched = (ix..end).any(|at| selected(at));
+            if folds
+                .get(&ix)
+                .copied()
+                .unwrap_or(callout.starts_collapsed())
+                && !touched
+            {
+                folded[ix] = true;
+                for at in ix + 1..end {
+                    hidden[at] = true;
+                }
+            }
+        }
+    }
+    (folded.into(), hidden.into())
+}
+
+/// A paragraph holding nothing but an Obsidian comment.
+fn sole_comment(block: &Block) -> bool {
+    let BlockKind::Paragraph(text) = &block.kind else {
+        return false;
+    };
+    let mut covered = vec![false; text.text.len()];
+    let mut any = false;
+    for span in &text.marks {
+        if span.mark == Mark::Comment {
+            any = true;
+            for slot in covered
+                .iter_mut()
+                .take(span.range.end)
+                .skip(span.range.start)
+            {
+                *slot = true;
+            }
+        }
+    }
+    any && text
+        .text
+        .char_indices()
+        .all(|(at, c)| covered[at] || c.is_whitespace())
 }
 
 /// The space between a blockquote's bar and the text inside it.
@@ -963,6 +1115,7 @@ fn block_box(
                 .child(quoted(
                     block,
                     quote,
+                    overlay,
                     block_element(block, overlay, typography, theme, window, cx),
                     typography,
                     theme,
@@ -978,24 +1131,56 @@ fn block_box(
 fn quoted(
     block: &Block,
     quote: Quote,
+    overlay: Overlay,
     element: AnyElement,
     typography: &Typography,
     theme: &Theme,
 ) -> AnyElement {
-    let (Some(run), Some(quoted)) = (quote.run, block.quote) else {
+    let (Some(run), Some(quoted)) = (quote.run, block.quote.as_ref()) else {
         return element;
     };
-    let color = quoted
-        .alert
-        .map_or(theme.border_strong, |alert| alert_color(alert, theme));
-    let label = quoted.alert.filter(|_| run.first).map(|alert| {
-        div()
+    let callout = quoted.alert.as_ref();
+    let color = callout.map_or(theme.border_strong, |alert| alert_color(alert, theme));
+    let label = callout.filter(|_| run.first).map(|alert| {
+        let icon = ui::icons::Icon::named(alert.icon_name())
+            .unwrap_or_else(|| ui::icons::Icon::glyph(ui::icons::glyph::Info));
+        let title = strip_comments(&alert.label());
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
             .pb(px(2.0))
             .text_size(px(typography.body.size()))
             .line_height(px(typography.body.line_height()))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(color)
-            .child(alert.label())
+            .child(ui::icons::icon(icon).size(px(15.0)).text_color(color))
+            .child(title);
+        if alert.foldable() {
+            let glyph = if quote.folded {
+                ui::icons::glyph::ChevronRight
+            } else {
+                ui::icons::glyph::ChevronDown
+            };
+            let mut chevron = div()
+                .id(ElementId::named_usize("callout-fold", overlay.block))
+                .flex()
+                .items_center()
+                .child(ui::icons::icon(glyph).size(px(15.0)).text_color(color));
+            if let Some(toggle) = overlay.callout_toggle.cloned() {
+                let ix = overlay.block;
+                chevron = chevron.cursor_pointer().on_mouse_down(
+                    MouseButton::Left,
+                    move |_, window, cx| {
+                        cx.stop_propagation();
+                        toggle(ix, window, cx);
+                    },
+                );
+            }
+            row = row.child(chevron);
+        }
+        row
     });
     let bar = div()
         .absolute()
@@ -1006,21 +1191,55 @@ fn quoted(
         .bottom_0()
         .w(px(QUOTE_BAR))
         .bg(color);
-    div()
+    let mut body = div()
+        .relative()
         .child(bar)
         .pl(px(QUOTE_BAR + QUOTE_INSET))
         .pr(px(10.0))
         .py(px(2.0))
         .text_color(theme.text_muted)
-        .children(label)
-        .child(element)
-        .into_any_element()
+        .children(label);
+    // A folded callout paints its label alone; the body blocks are
+    // hidden by `fold_state`, and this first block's own text with them.
+    if !quote.folded {
+        body = body.child(element);
+    }
+    if callout.is_some() {
+        body = body.bg(color.opacity(0.08)).rounded(px(6.0));
+    }
+    body.into_any_element()
+}
+
+/// A callout title with any `%%comment%%` taken out: the comment is
+/// source the reader was not meant to see, title included.
+fn strip_comments(title: &str) -> String {
+    let mut out = String::with_capacity(title.len());
+    let mut rest = title;
+    while let Some(at) = rest.find("%%") {
+        out.push_str(&rest[..at]);
+        match rest[at + 2..].find("%%") {
+            Some(close) => rest = &rest[at + 2 + close + 2..],
+            None => {
+                out.push_str(&rest[at..]);
+                return out.trim().to_string();
+            }
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
 }
 
 /// What a block's height is cached under: its content and the type it is set
 /// in, so an edit elsewhere that shifts its index keeps the height.
-fn block_key(block: u64, run: Option<Run>, typography: &Typography, table_controls: bool) -> u64 {
+fn block_key(
+    block: u64,
+    run: Option<Run>,
+    typography: &Typography,
+    table_controls: bool,
+    folded: bool,
+) -> u64 {
     let mut hasher = DefaultHasher::new();
+    folded.hash(&mut hasher);
     table_controls.hash(&mut hasher);
     block.hash(&mut hasher);
     run.map(|run| run.first).hash(&mut hasher);
@@ -1153,9 +1372,18 @@ fn guess(block: &Block, run: Option<Run>, typography: &Typography, selection_her
             extra: body,
             ..prose(0, px(0.0))
         },
+        BlockKind::Html(raw) => {
+            let lines = crate::raw_html::text_of(raw).lines().count().max(1);
+            Guess {
+                rows: lines,
+                extra: body,
+                ..prose(0, body)
+            }
+        }
     };
     let quoted = run.is_some();
-    let label = run.is_some_and(|run| run.first) && block.quote.is_some_and(|q| q.alert.is_some());
+    let label =
+        run.is_some_and(|run| run.first) && block.quote.as_ref().is_some_and(|q| q.alert.is_some());
     Guess {
         indent: px(block.indent as f32 * INDENT_WIDTH)
             + if quoted {
@@ -1391,6 +1619,7 @@ fn block_element(
             .w_full()
             .bg(theme.border)
             .into_any_element(),
+        BlockKind::Html(raw) => html_block(raw, overlay, typography, theme, window, cx),
     }
 }
 
@@ -1469,15 +1698,137 @@ fn checkbox(checked: bool, overlay: Overlay, typography: &Typography, theme: &Th
         .into_any_element()
 }
 
-/// What an alert paints its rule and its label in.
-pub(crate) fn alert_color(kind: QuoteKind, theme: &Theme) -> Hsla {
-    match kind {
-        QuoteKind::Note => theme.accent,
-        QuoteKind::Tip => theme.success,
-        QuoteKind::Important => theme.busy,
-        QuoteKind::Warning => theme.warning,
-        QuoteKind::Caution => theme.danger,
+/// What a callout paints its rule, tint and label in: Obsidian's hues
+/// by type, aliases included, the accent for a type this build does
+/// not know — a custom callout still reads as a callout.
+pub(crate) fn alert_color(callout: &Callout, theme: &Theme) -> Hsla {
+    match callout.kind.as_str() {
+        "tip" | "hint" | "success" | "check" | "done" => theme.success,
+        "important" | "question" | "help" | "faq" => theme.busy,
+        "warning" | "caution" | "attention" | "todo" => theme.warning,
+        "danger" | "error" | "failure" | "fail" | "missing" | "bug" => theme.danger,
+        "example" | "abstract" | "summary" | "tldr" => theme.busy,
+        "quote" | "cite" => theme.text_muted,
+        _ => theme.accent,
     }
+}
+
+/// A raw HTML block painted through the safe subset: `<details>` folds,
+/// a container paints the markdown inside it, anything else paints its
+/// words — and an element with no words (a script, an iframe, an
+/// unknown tag) paints a placeholder naming it, so it can be seen,
+/// selected and deleted without ever running.
+fn html_block(
+    raw: &str,
+    overlay: Overlay,
+    typography: &Typography,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    if let Some(details) = crate::raw_html::details_of(raw) {
+        let glyph = if overlay.folded {
+            ui::icons::glyph::ChevronRight
+        } else {
+            ui::icons::glyph::ChevronDown
+        };
+        let mut head = div()
+            .id(ElementId::named_usize("details-fold", overlay.block))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .text_size(px(typography.body.size()))
+            .line_height(px(typography.body.line_height()))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.text)
+            .child(
+                ui::icons::icon(glyph)
+                    .size(px(15.0))
+                    .text_color(theme.text_muted),
+            )
+            .child(details.summary.clone());
+        if let Some(toggle) = overlay.callout_toggle.cloned() {
+            let ix = overlay.block;
+            head = head
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    toggle(ix, window, cx);
+                });
+        }
+        let mut body = div().flex().flex_col().child(head);
+        if !overlay.folded && !details.body.trim().is_empty() {
+            body = body.child(div().pl(px(21.0)).pt(px(4.0)).child(inner_markdown(
+                &details.body,
+                overlay,
+                window,
+                cx,
+            )));
+        }
+        return body.into_any_element();
+    }
+    if let Some((name, inner)) = crate::raw_html::container_of(raw) {
+        if name == "blockquote" {
+            return div()
+                .border_l(px(QUOTE_BAR))
+                .border_color(theme.border_strong)
+                .pl(px(QUOTE_INSET))
+                .text_color(theme.text_muted)
+                .child(inner_markdown(&inner, overlay, window, cx))
+                .into_any_element();
+        }
+        return inner_markdown(&inner, overlay, window, cx);
+    }
+    let text = crate::raw_html::text_of(raw);
+    if text.is_empty() {
+        let name = crate::raw_html::first_element(raw).unwrap_or_else(|| "html".to_string());
+        return div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(theme.border)
+            .px(px(10.0))
+            .py(px(6.0))
+            .text_size(px(typography.body.size()))
+            .text_color(theme.text_muted)
+            .child(format!("<{name}>"))
+            .child(
+                div()
+                    .text_color(theme.text_faint)
+                    .child("raw HTML, not rendered"),
+            )
+            .into_any_element();
+    }
+    let mono = crate::raw_html::first_element(raw).as_deref() == Some("pre");
+    div()
+        .text_size(px(typography.body.size()))
+        .line_height(px(typography.body.line_height()))
+        .text_color(theme.text)
+        .when(mono, |el| el.font_family(theme.font_mono.clone()))
+        .child(text)
+        .into_any_element()
+}
+
+/// The markdown inside an HTML container, rendered as a document of its
+/// own. Read-only: its blocks hold no caret here — the raw block is
+/// edited in source mode, where its spelling is.
+fn inner_markdown(source: &str, overlay: Overlay, window: &mut Window, cx: &mut App) -> AnyElement {
+    let doc = crate::parse_with(source, &cx.marks());
+    render_with(
+        &doc,
+        Editing {
+            caption: overlay.caption,
+            base: overlay.base,
+            callout_toggle: overlay.callout_toggle.cloned(),
+            ..Editing::default()
+        },
+        window,
+        cx,
+    )
 }
 
 fn marker_row(
