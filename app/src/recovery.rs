@@ -249,10 +249,21 @@ pub fn take_snapshot(
     let hash = content_hash(content.as_bytes());
     let existing = list_snapshots_in(&dir);
     if let Some(newest) = existing.first() {
-        if newest.hash == hash {
+        // Clock skew: a snapshot dated in the future (clock set back,
+        // vault copied from a machine ahead of this one) sorts as
+        // "newest" until real time catches up — possibly years. It
+        // must not throttle automatic snapshots for that whole span,
+        // and dedupe must look past it, or version history silently
+        // stops being recorded. A future-dated newest therefore
+        // dedupes against *any* existing snapshot and never throttles.
+        let newest_is_future = newest.taken_at_ms > now_ms.saturating_add(SNAPSHOT_MIN_INTERVAL_MS);
+        if newest.hash == hash || (newest_is_future && existing.iter().any(|s| s.hash == hash)) {
             return Ok(SnapshotOutcome::SkippedUnchanged);
         }
-        if !force && newest.taken_at_ms.saturating_add(SNAPSHOT_MIN_INTERVAL_MS) > now_ms {
+        if !force
+            && !newest_is_future
+            && newest.taken_at_ms.saturating_add(SNAPSHOT_MIN_INTERVAL_MS) > now_ms
+        {
             return Ok(SnapshotOutcome::SkippedThrottled);
         }
     }
@@ -372,19 +383,42 @@ fn vault_key(vault: Option<&Path>) -> Option<String> {
     })
 }
 
+/// Largest recovery file that will be parsed. Dirty buffers are
+/// legitimately large, so this is generous; it exists so a hostile or
+/// runaway file cannot OOM the app at startup. Anything bigger is
+/// moved aside like a corrupt file, never deleted.
+pub const MAX_RECOVERY_BYTES: u64 = 512 * 1024 * 1024;
+
 /// Read the recovery file. Missing means no leftover buffers. Corrupt
-/// means something is wrong that silently discarding would make worse,
-/// so the file is renamed aside (`recovery.json.corrupt-<millis>`) for
-/// manual salvage and treated as empty.
+/// (or implausibly large) means something is wrong that silently
+/// discarding would make worse, so the file is renamed aside
+/// (`recovery.json.corrupt-<millis>`, uniquified so an earlier aside
+/// is never overwritten) for manual salvage and treated as empty.
 pub fn load_recovery(path: &Path) -> RecoveryFile {
-    let Ok(bytes) = fs::read(path) else {
-        return RecoveryFile::default();
+    let oversized = fs::metadata(path)
+        .map(|meta| meta.len() > MAX_RECOVERY_BYTES)
+        .unwrap_or(false);
+    let parsed = if oversized {
+        None
+    } else {
+        let Ok(bytes) = fs::read(path) else {
+            return RecoveryFile::default();
+        };
+        serde_json::from_slice(&bytes).ok()
     };
-    match serde_json::from_slice(&bytes) {
-        Ok(file) => file,
-        Err(_) => {
-            let aside = path.with_extension(format!("json.corrupt-{}", now_ms()));
-            let _ = fs::rename(path, aside);
+    match parsed {
+        Some(file) => file,
+        None => {
+            for n in 0..100 {
+                let aside = if n == 0 {
+                    path.with_extension(format!("json.corrupt-{}", now_ms()))
+                } else {
+                    path.with_extension(format!("json.corrupt-{}-{n}", now_ms()))
+                };
+                if !aside.exists() && fs::rename(path, &aside).is_ok() {
+                    break;
+                }
+            }
             RecoveryFile::default()
         }
     }
@@ -747,6 +781,87 @@ mod tests {
     }
 
     #[test]
+    fn future_dated_snapshot_does_not_block_new_snapshots() -> io::Result<()> {
+        // Clock skew: the newest snapshot is dated a year ahead. It
+        // must not throttle automatic snapshots until then.
+        let vault = TempDir::new("skew")?;
+        let relative = Path::new("Foo.md");
+        let year_ms = 365 * 24 * 60 * 60 * 1000;
+        take_snapshot(
+            &vault.0,
+            relative,
+            "from the future\n",
+            SnapshotKind::Save,
+            1_000 + year_ms,
+            false,
+        )?;
+        // An automatic snapshot at real "now" still lands…
+        assert!(matches!(
+            take_snapshot(
+                &vault.0,
+                relative,
+                "present day\n",
+                SnapshotKind::Save,
+                2_000,
+                false
+            )?,
+            SnapshotOutcome::Written(_)
+        ));
+        // …and dedupe looks past the future snapshot: re-snapshotting
+        // the present-day content is recognised as unchanged even
+        // though it is not the (future-dated) newest.
+        assert_eq!(
+            take_snapshot(
+                &vault.0,
+                relative,
+                "present day\n",
+                SnapshotKind::Save,
+                3_000,
+                false
+            )?,
+            SnapshotOutcome::SkippedUnchanged
+        );
+        // Retention still bounds the store and keeps the future file:
+        // age pruning never deletes a future-dated snapshot.
+        let listed = list_snapshots(&vault.0, relative);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(read_snapshot(&listed[0])?, "from the future\n");
+        Ok(())
+    }
+
+    #[test]
+    fn unicode_note_snapshot_and_recovery_round_trip() -> io::Result<()> {
+        let vault = TempDir::new("unicode")?;
+        let relative = Path::new("\u{645}\u{644}\u{627}\u{62d}\u{638}\u{627}\u{62a} \u{1f600}.md");
+        let content = "# \u{645}\u{631}\u{62d}\u{628}\u{627} \u{5e9}\u{5dc}\u{5d5}\u{5dd}\n";
+        take_snapshot(
+            &vault.0,
+            relative,
+            content,
+            SnapshotKind::Manual,
+            1_000,
+            true,
+        )?;
+        let listed = list_snapshots(&vault.0, relative);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(read_snapshot(&listed[0])?, content);
+
+        let file = vault.0.join("recovery.json");
+        let mut e = entry("unicode", content);
+        e.rel_path = Some(relative.to_string_lossy().into_owned());
+        sync_recovery(&file, Some(&vault.0), vec![e])?;
+        let loaded = load_recovery(&file);
+        let entries = entries_for_vault(&loaded, Some(&vault.0));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].content, content);
+        assert_eq!(
+            entries[0].rel_path.as_deref(),
+            Some(relative.to_string_lossy().as_ref())
+        );
+        Ok(())
+    }
+
+    #[test]
     fn corrupt_recovery_file_is_moved_aside_not_discarded() -> io::Result<()> {
         let dir = TempDir::new("corrupt")?;
         let file = dir.0.join("recovery.json");
@@ -759,6 +874,23 @@ mod tests {
             .collect();
         assert_eq!(aside.len(), 1);
         assert!(aside[0].starts_with("recovery.json.corrupt-"), "{aside:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_recovery_file_is_moved_aside_unread() -> io::Result<()> {
+        let dir = TempDir::new("oversized")?;
+        let file = dir.0.join("recovery.json");
+        // Sparse: claims to be huge without allocating it.
+        fs::File::create(&file)?.set_len(MAX_RECOVERY_BYTES + 1)?;
+        assert!(load_recovery(&file).entries.is_empty());
+        assert!(!file.exists());
+        let aside: Vec<PathBuf> = fs::read_dir(&dir.0)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .collect();
+        assert_eq!(aside.len(), 1);
+        // Preserved byte-for-byte (well, length-for-length) for salvage.
+        assert_eq!(fs::metadata(&aside[0])?.len(), MAX_RECOVERY_BYTES + 1);
         Ok(())
     }
 }

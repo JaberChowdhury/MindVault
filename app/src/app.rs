@@ -6365,7 +6365,15 @@ impl NotesApp {
             }
             match self.save_note(note, cx) {
                 Ok(()) => saved_any = true,
-                Err(error) => failures.push(error),
+                Err(error) => {
+                    // Back off edit-driven retries (read-only vault,
+                    // full disk): the error stays in the status bar,
+                    // and typing no longer re-attempts a doomed write
+                    // after every pause. Manual save still retries
+                    // immediately.
+                    self.autosave.record_failure(note, Instant::now());
+                    failures.push(error);
+                }
             }
         }
         if saved_any {
@@ -6433,8 +6441,22 @@ impl NotesApp {
         let previous = std::fs::read_to_string(&path).ok();
         let hash = crate::watcher::content_hash(full_source.as_bytes());
         self.own_writes.record_write(&path, hash);
-        crate::save::atomic_write(&path, &full_source)
-            .map_err(|error| format!("Could not save '{title}': {error}"))?;
+        crate::save::atomic_write(&path, &full_source).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::PermissionDenied {
+                format!(
+                    "Could not save '{title}': {error} \u{2014} the vault may be \
+                     read-only; your edit is kept in the buffer and crash recovery"
+                )
+            } else if error.kind() == std::io::ErrorKind::StorageFull {
+                format!(
+                    "Could not save '{title}': {error} \u{2014} the disk is full; \
+                     the previous version on disk is untouched and your edit is \
+                     kept in the buffer and crash recovery"
+                )
+            } else {
+                format!("Could not save '{title}': {error}")
+            }
+        })?;
         if let Some(previous) = previous.filter(|old| *old != full_source) {
             self.snapshot_previous_version(&path, &previous);
         }
@@ -8027,9 +8049,24 @@ impl NotesApp {
         self.recent_vaults = recents.iter().map(PathBuf::from).collect();
         self.load_quick_capture_config(&path, cx);
         self.start_watcher(path.clone(), cx);
-        self.start_index_build(path, cx);
+        self.start_index_build(path.clone(), cx);
         self.refresh_git_status();
         self.persist_state(cx);
+        // Read-only vault: say so up front instead of letting the
+        // first autosave fail mysteriously. Notes still open and
+        // edits are kept in the buffer + crash recovery; saves will
+        // surface their own error (with backoff) if attempted.
+        if std::fs::metadata(&path)
+            .map(|meta| meta.permissions().readonly())
+            .unwrap_or(false)
+        {
+            self.show_notice(
+                "This vault is read-only: notes open normally, but saves \
+                 will fail until the folder is writable again. Edits are \
+                 kept in the buffer and crash recovery meanwhile.",
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -18346,7 +18383,7 @@ fn read_vault(root: &Path) -> Option<(String, Vec<Folder>, Vec<Note>, Vec<Attach
     let mut folders: Vec<Folder> = Vec::new();
     let mut notes: Vec<Note> = Vec::new();
     let mut attachments: Vec<AttachmentFile> = Vec::new();
-    load_dir(root, None, &mut folders, &mut notes, &mut attachments)?;
+    load_dir(root, None, 0, &mut folders, &mut notes, &mut attachments)?;
 
     // Stable ordering: folders by parent+name, notes by folder+title.
     // (tree_rows also sorts for display; this keeps indexes stable.)
@@ -18389,6 +18426,7 @@ fn should_skip_dir(name: &str) -> bool {
 fn load_dir(
     dir: &Path,
     parent: Option<usize>,
+    depth: usize,
     folders: &mut Vec<Folder>,
     notes: &mut Vec<Note>,
     attachments: &mut Vec<AttachmentFile>,
@@ -18396,7 +18434,14 @@ fn load_dir(
     const MAX_NOTES: usize = 20_000;
     const MAX_FOLDERS: usize = 10_000;
     const MAX_ATTACHMENTS: usize = 20_000;
-    if notes.len() >= MAX_NOTES
+    // Recursion guard: symlinked dirs are never descended into (a
+    // symlink's file_type is neither dir nor file), so a symlink loop
+    // cannot recurse — but a genuinely deep tree (thousands of nested
+    // folders) would overflow the stack. Cap the depth; deeper notes
+    // stay on disk untouched, just unlisted.
+    const MAX_DEPTH: usize = 128;
+    if depth > MAX_DEPTH
+        || notes.len() >= MAX_NOTES
         || folders.len() >= MAX_FOLDERS
         || attachments.len() >= MAX_ATTACHMENTS
     {
@@ -18465,6 +18510,9 @@ fn load_dir(
     }
 
     for file in md_files {
+        if notes.len() >= MAX_NOTES {
+            break;
+        }
         if let Some(note) = read_note(&file, parent) {
             notes.push(note);
         }
@@ -18487,6 +18535,9 @@ fn load_dir(
     }
 
     for dir in child_dirs {
+        if folders.len() >= MAX_FOLDERS {
+            break;
+        }
         let name = dir
             .file_name()
             .and_then(|n| n.to_str())
@@ -18500,7 +18551,14 @@ fn load_dir(
         });
         // Recurse; keep folder even if empty of md (may contain nested
         // notes or attachments).
-        load_dir(&dir, Some(folder_index), folders, notes, attachments);
+        load_dir(
+            &dir,
+            Some(folder_index),
+            depth + 1,
+            folders,
+            notes,
+            attachments,
+        );
     }
 
     Some(())
