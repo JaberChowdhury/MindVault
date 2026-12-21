@@ -98,8 +98,8 @@
 - [x] **Outgoing links pane** — links from current note, incl. unresolved (not-yet-created) targets. _(M, needs index)_
 - [x] **Unlinked mentions** — plain-text mentions of the note title that could become links, with one-click linkify. _(M, needs index)_
 - [ ] **Page preview / hover popover** — hover a wikilink to preview the target note (heading/block aware). _(M)_
-- [ ] **Embeds / transclusion** — `![[note]]`, `![[note#heading]]`, `![[image.png]]`, `![[file.pdf]]` rendered inline. _(L)_
-- [ ] **Block references** — `^block-id` anchors and `[[note#^id]]` links/embeds. _(M)_
+- [x] **Embeds / transclusion** — `![[note]]`, `![[note#heading]]`, `![[image.png]]`, `![[file.pdf]]` rendered inline. _(L)_
+- [x] **Block references** — `^block-id` anchors and `[[note#^id]]` links/embeds. _(M)_
 - [x] **Aliases** — frontmatter `aliases:` honoured by wikilink resolution, quick switcher, graph. _(S, after properties)_
 - [x] **Link autocomplete** — `[[` popup with fuzzy note search, create-new-note entry. _(M, with wikilinks)_
 - [x] **Create note from unresolved link** — clicking a dangling `[[link]]` creates the note. _(S)_
