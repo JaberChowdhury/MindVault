@@ -584,6 +584,20 @@ pub struct NotesApp {
     /// Paths changed while a build was running; reconciled from disk
     /// when the build lands so its snapshot cannot clobber them.
     index_pending: HashSet<PathBuf>,
+    /// Why this vault is only partly loaded/indexed (scan or index
+    /// caps), shown persistently in the status bar. `None` when the
+    /// whole vault is covered — a capped vault must never look
+    /// fully searched.
+    vault_truncation: Option<String>,
+    /// Watcher changes waiting for the next drain tick: a storm
+    /// (git checkout, sync client) is processed in bounded slices
+    /// per tick instead of freezing the UI for the whole batch.
+    watcher_queue: std::collections::VecDeque<crate::watcher::VaultChange>,
+    /// Status-bar backlink count cache: (note, index revision,
+    /// notes len, live-buffer fingerprint, count). Recomputing
+    /// backlinks scans every link in the vault; doing it per frame
+    /// cost ~100ms at 10k notes in a debug build.
+    backlinks_count_cache: std::cell::RefCell<Option<(usize, u64, usize, u64, usize)>>,
     /// Transient status-bar message: `(text, is_error)`. Click dismisses it.
     status_message: Option<(String, bool)>,
     /// File-recovery (snapshot list / restore) dialog, when open.
@@ -1089,6 +1103,9 @@ impl NotesApp {
             index_generation: 0,
             index_building: false,
             index_pending: HashSet::new(),
+            vault_truncation: None,
+            watcher_queue: std::collections::VecDeque::new(),
+            backlinks_count_cache: std::cell::RefCell::new(None),
             status_message: None,
             snapshot_browser: None,
             recovery_last_sync: None,
@@ -7777,6 +7794,12 @@ impl NotesApp {
                 }
                 this.index = built;
                 this.index_building = false;
+                if let Some(notice) = this.index.truncation_notice() {
+                    this.vault_truncation = Some(match this.vault_truncation.take() {
+                        Some(scan) => format!("{scan}; {notice}"),
+                        None => notice,
+                    });
+                }
                 // Reconcile anything saved/renamed/deleted/externally
                 // changed while the build was running.
                 let pending: Vec<PathBuf> = this.index_pending.drain().collect();
@@ -8121,7 +8144,7 @@ impl NotesApp {
         if self.vault_path.is_some() {
             self.persist_state(cx);
         }
-        let Some((name, folders, notes, attachments)) = read_vault(&path) else {
+        let Some((name, folders, notes, attachments, scan_notice)) = read_vault(&path) else {
             return;
         };
         // Commit any in-memory edits before switching.
@@ -8154,6 +8177,9 @@ impl NotesApp {
         self.missing.clear();
         self.disk_hashes.clear();
         self.watcher_status = None;
+        self.vault_truncation = scan_notice;
+        self.watcher_queue.clear();
+        *self.backlinks_count_cache.borrow_mut() = None;
         self.snapshot_browser = None;
         self.bookmarked.clear();
         self.history.clear();
@@ -8269,24 +8295,47 @@ impl NotesApp {
     }
 
     fn drain_watcher(&mut self, cx: &mut Context<Self>) {
-        let mut batches = Vec::new();
         if let Some(watcher) = &self.watcher {
             while let Some(batch) = watcher.try_recv_batch() {
-                batches.push(batch);
+                self.watcher_queue.extend(batch);
             }
         }
-        if batches.is_empty() {
+        if self.watcher_queue.is_empty() {
             return;
         }
-        let mut changed = false;
-        for batch in batches {
-            for change in batch {
-                changed |= self.handle_external_change(change, cx);
+        // Coalesce queued duplicates by path (latest kind wins,
+        // first position kept): a storm that touches one file
+        // repeatedly across debounce windows re-indexes it once.
+        // Bounded slice per 300ms tick so a 1k-file storm spreads
+        // over ticks instead of one long UI freeze; each change
+        // re-reads/re-parses its note on this thread.
+        const MAX_CHANGES_PER_TICK: usize = 250;
+        let mut seen: HashMap<PathBuf, usize> = HashMap::new();
+        let mut coalesced: Vec<crate::watcher::VaultChange> = Vec::new();
+        for change in self.watcher_queue.drain(..) {
+            match seen.get(&change.path) {
+                Some(&slot) => coalesced[slot].kind = change.kind,
+                None => {
+                    seen.insert(change.path.clone(), coalesced.len());
+                    coalesced.push(change);
+                }
             }
         }
+        let mut changed = false;
+        let mut rest = coalesced.into_iter();
+        for change in rest.by_ref().take(MAX_CHANGES_PER_TICK) {
+            changed |= self.handle_external_change(change, cx);
+        }
+        self.watcher_queue.extend(rest);
         if changed {
-            self.refresh_git_status(cx);
-            self.persist_state(cx);
+            // Git status + state persist are per-drain costs (git
+            // status alone measured 124ms on a 10k-untracked repo);
+            // run them once the storm has fully drained, not per
+            // slice.
+            if self.watcher_queue.is_empty() {
+                self.refresh_git_status(cx);
+                self.persist_state(cx);
+            }
             cx.notify();
         }
     }
@@ -14232,11 +14281,20 @@ impl NotesApp {
         let Some(target) = self.notes.get(note) else {
             return Vec::new();
         };
+        // One path->index map per call: a linear scan per result
+        // is O(results x notes) — a hub note at 10k notes paid a
+        // million path compares.
+        let by_path: HashMap<&Path, usize> = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| entry.path.as_deref().map(|path| (path, index)))
+            .collect();
         let mut found: HashSet<usize> = self
             .index
             .backlinks(&target.title, target.path.as_deref())
             .iter()
-            .filter_map(|path| self.note_index_for_path(path))
+            .filter_map(|path| by_path.get(path.as_path()).copied())
             .filter(|index| *index != note)
             .collect();
         let title = &target.title;
@@ -18366,10 +18424,29 @@ impl NotesApp {
             }
             _ => (0, 0),
         };
-        let backlinks = self
-            .active_note()
-            .map(|note| self.backlinks(note).len())
-            .unwrap_or(0);
+        let backlinks = self.active_note().map_or(0, |note| {
+            // Fingerprint the live buffers the in-memory fallback
+            // scans (open/dirty notes only, normally a handful).
+            let mut live: u64 = 0;
+            for (index, entry) in self.notes.iter().enumerate() {
+                if !entry.source.is_empty() {
+                    live = live.wrapping_mul(0x0000_0100_0000_01b3)
+                        ^ (index as u64).rotate_left(17)
+                        ^ entry.source.len() as u64
+                        ^ u64::from(self.dirty.contains(&index));
+                }
+            }
+            let key = (note, self.index.revision(), self.notes.len(), live);
+            if let Some((n, revision, len, fingerprint, count)) =
+                *self.backlinks_count_cache.borrow()
+                && (n, revision, len, fingerprint) == key
+            {
+                return count;
+            }
+            let count = self.backlinks(note).len();
+            *self.backlinks_count_cache.borrow_mut() = Some((key.0, key.1, key.2, key.3, count));
+            count
+        });
         let source_mode = open
             .map(|open| open.editor.read(cx).mode() == Mode::Source)
             .unwrap_or(false);
@@ -18479,6 +18556,25 @@ impl NotesApp {
             })
             .when_some(self.watcher_status.clone(), |bar, message| {
                 bar.child(shell::text(TextStyle::Caption, theme.warning, message))
+            })
+            .when_some(self.vault_truncation.clone(), |bar, message| {
+                bar.child(
+                    shell::item(theme, "status-vault-truncation")
+                        .tooltip({
+                            let message = message.clone();
+                            move |window, cx| Tooltip::text(message.clone(), window, cx)
+                        })
+                        .px(px(3.0))
+                        .child(
+                            shell::text(
+                                TextStyle::Caption,
+                                theme.warning,
+                                format!("Vault truncated: {message}"),
+                            )
+                            .max_w(px(420.0))
+                            .truncate(),
+                        ),
+                )
             })
             .child(shell::spacer())
             .child(
@@ -18709,7 +18805,53 @@ impl Render for NotesApp {
 }
 // ---- the vault -----------------------------------------------------------
 
-fn read_vault(root: &Path) -> Option<(String, Vec<Folder>, Vec<Note>, Vec<AttachmentFile>)> {
+/// Scan counts + truncation notice, for the scale harness.
+#[allow(dead_code)] // scale harness only
+pub(crate) fn scan_vault_counts(root: &Path) -> Option<(usize, usize, usize, Option<String>)> {
+    let (_, folders, notes, attachments, notice) = read_vault(root)?;
+    Some((notes.len(), folders.len(), attachments.len(), notice))
+}
+
+/// What the vault scan had to leave out at its caps. Surfaced in
+/// the status bar: a truncated vault must never look complete.
+#[derive(Default)]
+struct ScanSkipped {
+    notes: usize,
+    folders: usize,
+    attachments: usize,
+}
+
+impl ScanSkipped {
+    fn notice(&self, loaded_notes: usize) -> Option<String> {
+        if self.notes == 0 && self.folders == 0 && self.attachments == 0 {
+            return None;
+        }
+        let mut parts = Vec::new();
+        if self.notes > 0 {
+            parts.push(format!(
+                "scan capped at {loaded_notes} notes: {} more not loaded",
+                self.notes
+            ));
+        }
+        if self.folders > 0 {
+            parts.push(format!("{} folders not loaded", self.folders));
+        }
+        if self.attachments > 0 {
+            parts.push(format!("{} attachments not loaded", self.attachments));
+        }
+        Some(parts.join("; "))
+    }
+}
+
+fn read_vault(
+    root: &Path,
+) -> Option<(
+    String,
+    Vec<Folder>,
+    Vec<Note>,
+    Vec<AttachmentFile>,
+    Option<String>,
+)> {
     let name = root
         .file_name()
         .and_then(|n| n.to_str())
@@ -18720,11 +18862,21 @@ fn read_vault(root: &Path) -> Option<(String, Vec<Folder>, Vec<Note>, Vec<Attach
     let mut folders: Vec<Folder> = Vec::new();
     let mut notes: Vec<Note> = Vec::new();
     let mut attachments: Vec<AttachmentFile> = Vec::new();
-    load_dir(root, None, 0, &mut folders, &mut notes, &mut attachments)?;
+    let mut skipped = ScanSkipped::default();
+    load_dir(
+        root,
+        None,
+        0,
+        &mut folders,
+        &mut notes,
+        &mut attachments,
+        &mut skipped,
+    )?;
 
     // Stable ordering: folders by parent+name, notes by folder+title.
     // (tree_rows also sorts for display; this keeps indexes stable.)
-    Some((name, folders, notes, attachments))
+    let notice = skipped.notice(notes.len());
+    Some((name, folders, notes, attachments, notice))
 }
 
 fn should_skip_dir(name: &str) -> bool {
@@ -18767,45 +18919,35 @@ fn load_dir(
     folders: &mut Vec<Folder>,
     notes: &mut Vec<Note>,
     attachments: &mut Vec<AttachmentFile>,
+    skipped: &mut ScanSkipped,
 ) -> Option<()> {
     const MAX_NOTES: usize = 20_000;
     const MAX_FOLDERS: usize = 10_000;
     const MAX_ATTACHMENTS: usize = 20_000;
-    // Recursion guard: symlinked dirs are never descended into (a
-    // symlink's file_type is neither dir nor file), so a symlink loop
-    // cannot recurse — but a genuinely deep tree (thousands of nested
-    // folders) would overflow the stack. Cap the depth; deeper notes
-    // stay on disk untouched, just unlisted.
+    // Recursion guard: symlinked dirs are never descended into, so a
+    // symlink loop cannot recurse — but a genuinely deep tree would
+    // overflow the stack. Cap depth; deeper notes stay on disk.
+    // Scan caps are enforced in the loops below and counted in
+    // `skipped` so truncation is surfaced, never silent.
     const MAX_DEPTH: usize = 128;
-    if depth > MAX_DEPTH
-        || notes.len() >= MAX_NOTES
-        || folders.len() >= MAX_FOLDERS
-        || attachments.len() >= MAX_ATTACHMENTS
-    {
+    if depth > MAX_DEPTH {
         return Some(());
     }
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+    let mut entries: Vec<(PathBuf, Option<std::fs::FileType>)> = std::fs::read_dir(dir)
         .ok()?
-        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter_map(|e| e.ok().map(|e| (e.path(), e.file_type().ok())))
         .collect();
-    entries.sort_by(|a, b| {
-        let an = a
-            .file_name()
+    entries.sort_by_cached_key(|(path, _)| {
+        path.file_name()
             .and_then(|n| n.to_str())
             .unwrap_or_default()
-            .to_lowercase();
-        let bn = b
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_lowercase();
-        an.cmp(&bn)
+            .to_lowercase()
     });
 
     let mut child_dirs: Vec<PathBuf> = Vec::new();
     let mut md_files: Vec<PathBuf> = Vec::new();
     let mut other_files: Vec<PathBuf> = Vec::new();
-    for entry in entries {
+    for (entry, file_type) in entries {
         let file_name = entry
             .file_name()
             .and_then(|n| n.to_str())
@@ -18813,25 +18955,15 @@ fn load_dir(
         if file_name.starts_with('.') {
             continue;
         }
-        let meta = std::fs::symlink_metadata(&entry).ok();
-        let is_symlink = meta
-            .as_ref()
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false);
-        let is_dir = meta
-            .as_ref()
-            .map(|m| m.file_type().is_dir())
-            .unwrap_or(false);
-        let is_file = meta
-            .as_ref()
-            .map(|m| m.file_type().is_file())
-            .unwrap_or(false);
-        if is_dir {
-            if is_symlink || should_skip_dir(file_name) {
+        let Some(file_type) = file_type else {
+            continue;
+        };
+        if file_type.is_dir() {
+            if should_skip_dir(file_name) {
                 continue;
             }
             child_dirs.push(entry);
-        } else if is_file
+        } else if file_type.is_file()
             && entry
                 .extension()
                 .and_then(|x| x.to_str())
@@ -18839,7 +18971,7 @@ fn load_dir(
                 .unwrap_or(false)
         {
             md_files.push(entry);
-        } else if is_file {
+        } else if file_type.is_file() {
             // Attachments: every other regular file (hidden files and
             // symlinks are skipped above, as notes are).
             other_files.push(entry);
@@ -18848,7 +18980,8 @@ fn load_dir(
 
     for file in md_files {
         if notes.len() >= MAX_NOTES {
-            break;
+            skipped.notes += 1;
+            continue;
         }
         if let Some(note) = read_note(&file, parent) {
             notes.push(note);
@@ -18857,7 +18990,8 @@ fn load_dir(
 
     for file in other_files {
         if attachments.len() >= MAX_ATTACHMENTS {
-            break;
+            skipped.attachments += 1;
+            continue;
         }
         attachments.push(AttachmentFile {
             name: file
@@ -18873,7 +19007,10 @@ fn load_dir(
 
     for dir in child_dirs {
         if folders.len() >= MAX_FOLDERS {
-            break;
+            // Count the whole subtree as skipped without loading it.
+            skipped.folders += 1;
+            count_skipped_dir(&dir, skipped);
+            continue;
         }
         let name = dir
             .file_name()
@@ -18895,10 +19032,48 @@ fn load_dir(
             folders,
             notes,
             attachments,
+            skipped,
         );
     }
 
     Some(())
+}
+
+/// Count eligible notes/folders/attachments under a folder the scan
+/// cap left out (directory entries only, same skip rules).
+fn count_skipped_dir(dir: &Path, skipped: &mut ScanSkipped) {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read_dir.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            if !should_skip_dir(name) {
+                skipped.folders += 1;
+                count_skipped_dir(&path, skipped);
+            }
+        } else if file_type.is_file() {
+            if path
+                .extension()
+                .and_then(|x| x.to_str())
+                .map(|x| x.eq_ignore_ascii_case("md"))
+                .unwrap_or(false)
+            {
+                skipped.notes += 1;
+            } else {
+                skipped.attachments += 1;
+            }
+        }
+    }
 }
 
 fn read_note(path: &Path, folder: Option<usize>) -> Option<Note> {

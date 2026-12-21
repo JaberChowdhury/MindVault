@@ -35,6 +35,7 @@ mod properties;
 mod quick_capture;
 mod recovery;
 mod save;
+mod scale_bench;
 mod search;
 mod secrets;
 mod settings;

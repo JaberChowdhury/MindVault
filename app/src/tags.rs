@@ -73,32 +73,65 @@ pub(crate) fn matches(tag: &str, selected: &str) -> bool {
 pub(crate) fn aggregate<'a>(per_note: impl IntoIterator<Item = &'a [String]>) -> Vec<TagNode> {
     // Lowercased path -> (display path, note count).
     let mut counts: HashMap<String, (String, usize)> = HashMap::new();
+    // Scratch reused across notes: expanded ancestor paths for the
+    // current note, deduplicated by lowercase form.
+    let mut expanded: Vec<std::borrow::Cow<'_, str>> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     for tags in per_note {
         // Expand to ancestors and dedupe per note first, so a note with
         // both `#a` and `#a/b` counts once for `a`.
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut expanded: Vec<String> = Vec::new();
+        expanded.clear();
+        seen.clear();
         for tag in tags {
-            let Some(tag) = normalize(tag) else { continue };
-            let segments: Vec<&str> = tag.split('/').collect();
-            for end in 1..=segments.len() {
-                let ancestor = segments[..end].join("/");
-                if seen.insert(ancestor.to_lowercase()) {
-                    expanded.push(ancestor);
+            // Fast path: an already-clean tag (the index stores them
+            // that way) borrows instead of split/join allocating.
+            let clean = !tag.starts_with('#')
+                && !tag.contains(char::is_whitespace)
+                && !tag.starts_with('/')
+                && !tag.ends_with('/')
+                && !tag.contains("//");
+            let normalized: std::borrow::Cow<'_, str> = if clean && !tag.is_empty() {
+                std::borrow::Cow::Borrowed(tag.as_str())
+            } else {
+                match normalize(tag) {
+                    Some(tag) => std::borrow::Cow::Owned(tag),
+                    None => continue,
+                }
+            };
+            for (end, _) in normalized.match_indices('/') {
+                let ancestor = &normalized[..end];
+                if !seen.iter().any(|s| s.eq_ignore_ascii_case(ancestor)) {
+                    seen.push(ancestor.to_lowercase());
+                    expanded.push(std::borrow::Cow::Owned(ancestor.to_string()));
                 }
             }
+            if !seen.iter().any(|s| s.eq_ignore_ascii_case(&normalized)) {
+                seen.push(normalized.to_lowercase());
+                expanded.push(normalized);
+            }
         }
-        for path in expanded {
-            let entry = counts
-                .entry(path.to_lowercase())
-                .or_insert_with(|| (path.clone(), 0));
-            entry.1 += 1;
+        for path in expanded.drain(..) {
+            // Already-lowercase paths (most tags) look up in place;
+            // only mixed-case paths allocate a lowered key.
+            if path.chars().all(|c| !c.is_uppercase()) {
+                match counts.get_mut(path.as_ref()) {
+                    Some(entry) => entry.1 += 1,
+                    None => {
+                        counts.insert(path.to_string(), (path.into_owned(), 1));
+                    }
+                }
+            } else {
+                let entry = counts
+                    .entry(path.to_lowercase())
+                    .or_insert_with(|| (path.clone().into_owned(), 0));
+                entry.1 += 1;
+            }
         }
     }
 
     // Build the tree from the flat counts, parents before children.
     let mut paths: Vec<&(String, usize)> = counts.values().collect();
-    paths.sort_by_key(|a| a.0.to_lowercase());
+    paths.sort_by(|a, b| crate::vault_index::cmp_lower(&a.0, &b.0));
     let mut roots: Vec<TagNode> = Vec::new();
     for (path, count) in paths {
         insert(&mut roots, "", path, *count);
@@ -139,7 +172,7 @@ fn insert(nodes: &mut Vec<TagNode>, prefix: &str, path: &str, count: usize) {
 }
 
 fn sort_nodes(nodes: &mut [TagNode]) {
-    nodes.sort_by_key(|a| a.label.to_lowercase());
+    nodes.sort_by(|a, b| crate::vault_index::cmp_lower(&a.label, &b.label));
     for node in nodes {
         sort_nodes(&mut node.children);
     }
