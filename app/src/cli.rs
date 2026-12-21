@@ -956,9 +956,58 @@ fn daily_template_contents(
     match std::fs::read_to_string(&template.path) {
         Ok(contents) => {
             // `{{date}}` is the note's day, `{{time}}` is now — the
-            // same split the app makes.
+            // same split the app makes. Dynamic `<% tp.* %>` blocks
+            // expand too; a template that prompts (or fails) falls
+            // back to the plain heading, since the CLI has no dialog
+            // to ask with — create that daily note in the app instead.
             let when = date.and_time(context.now.time());
-            templates::expand(&contents, title, when).text
+            if !crate::templater::Session::has_dynamic_blocks(&contents) {
+                return templates::expand(&contents, title, when).text;
+            }
+            let (block, _) = crate::frontmatter::split(&contents);
+            let frontmatter = crate::properties::parse(block.as_deref())
+                .into_iter()
+                .map(|property| {
+                    use crate::properties::PropValue;
+                    use crate::templater::Value;
+                    let value = match property.value {
+                        PropValue::Text(text) | PropValue::Date(text) | PropValue::Raw(text) => {
+                            Value::Str(text)
+                        }
+                        PropValue::Number(text) => text
+                            .parse::<f64>()
+                            .map(Value::Num)
+                            .unwrap_or(Value::Str(text)),
+                        PropValue::Bool(value) => Value::Bool(value),
+                        PropValue::List(items) | PropValue::Tags(items) => {
+                            Value::List(items.into_iter().map(Value::Str).collect())
+                        }
+                        PropValue::Empty => Value::Null,
+                    };
+                    (property.key, value)
+                })
+                .collect();
+            let mut session = crate::templater::Session::new(
+                contents,
+                crate::templater::TemplateContext {
+                    title: title.to_string(),
+                    relative_path: format!("{title}.md"),
+                    now: when,
+                    creation: Some(when),
+                    modified: Some(when),
+                    frontmatter,
+                    tags: Vec::new(),
+                    content: String::new(),
+                    selection: String::new(),
+                    allow_system_commands: state.templater_allow_execution,
+                },
+            );
+            match session.run() {
+                Ok(crate::templater::Step::Done(expanded)) => {
+                    templates::expand(&expanded.text, title, when).text
+                }
+                Ok(crate::templater::Step::Ask(_)) | Err(_) => plain,
+            }
         }
         Err(_) => plain,
     }

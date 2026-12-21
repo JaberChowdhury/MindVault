@@ -14,7 +14,9 @@
 //! `FORMAT` is a moment.js-style format string (the dialect Obsidian
 //! uses), rendered by [`format_moment`]. Unknown variables are left
 //! verbatim rather than silently deleted, so a template written for a
-//! richer engine (Templater's `<% %>` aside) degrades visibly.
+//! richer engine degrades visibly. Dynamic `<% tp.* %>` blocks are
+//! expanded by [`crate::templater`] before this pass, so a template
+//! may mix both syntaxes.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -515,8 +517,9 @@ pub(crate) fn render_picker(
                 .text_size(px(12.0))
                 .text_color(theme.text_muted)
                 .child(
-                    "Insert expands {{title}}, {{date}} and {{time}} into the current \
-                     note at the caret; New note creates a note from the template.",
+                    "Insert expands {{title}}, {{date}}, {{time}} and dynamic \
+                     <% tp.* %> blocks into the current note at the caret; \
+                     New note creates a note from the template.",
                 ),
         )
         .child(

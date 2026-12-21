@@ -50,6 +50,7 @@ actions!(bezel_notes, [
     CommitProperty,
     CancelProperty,
     SubmitCapture,
+    SubmitTemplatePrompt,
 ]);
 
 /// The text field's key context, so `enter` can mean "open the first match"
@@ -580,6 +581,12 @@ pub struct NotesApp {
     /// picker overlay is up.
     calendar: crate::calendar_view::CalendarState,
     template_picker_open: bool,
+    /// Dynamic-template (`<% tp.* %>`) state: whether templates in
+    /// this vault may run shell commands (per-vault, off by
+    /// default), and a template run paused on a prompt/suggester
+    /// dialog. See `templater.rs`.
+    templater_allow_execution: bool,
+    template_prompt: Option<crate::templater::PendingTemplate>,
     /// Last periodic note opened (period + a date in it), for
     /// previous/next navigation when the active note's name does not
     /// parse as a default-format period note.
@@ -994,6 +1001,8 @@ impl NotesApp {
             periodic_template_boxes,
             calendar: crate::calendar_view::CalendarState::default(),
             template_picker_open: false,
+            templater_allow_execution: false,
+            template_prompt: None,
             last_period: None,
             capture,
             persist_ready: false,
@@ -1158,6 +1167,16 @@ impl NotesApp {
         // can photograph it without a compositor.
         if std::env::var_os("MINDVAULT_OPEN_QUICK_CAPTURE").is_some() {
             this.open_quick_capture(cx);
+        }
+        // Headless screenshot hook: SHOT_TEMPLATE=<name> inserts that
+        // template (by relative name or stem) into the active note,
+        // so a template with a prompt photographs its dialog.
+        if let Ok(name) = std::env::var("SHOT_TEMPLATE")
+            && let Some(vault) = this.vault_path.clone()
+            && let Some(template) =
+                crate::templates::find_template(&vault, &this.templates_folder, &name)
+        {
+            this.insert_template(&template.path.clone(), cx);
         }
         // SHOT_FIND=<query> opens the find/replace bar seeded with the
         // query (empty value: just open it), for the shot example.
@@ -1344,6 +1363,12 @@ impl NotesApp {
                 "ctrl-enter",
                 SubmitCapture,
                 Some(crate::quick_capture::CAPTURE_CONTEXT),
+            ),
+            // The template prompt field: Enter answers the question.
+            KeyBinding::new(
+                "enter",
+                SubmitTemplatePrompt,
+                Some(crate::templater::PROMPT_CONTEXT),
             ),
         ]);
     }
@@ -1852,6 +1877,7 @@ impl NotesApp {
                 Err(error) => self.show_notice(error, cx),
             },
             "insert-template" => self.open_template_picker(cx),
+            "create-note-from-template" => self.open_template_picker(cx),
             "show-calendar" => self.show_in_left(LeftView::Calendar, cx),
             "weekly-note" => {
                 self.open_period_note_current(crate::periodic::Period::Weekly, cx)
@@ -4587,6 +4613,10 @@ impl NotesApp {
 
     fn on_close_settings(&mut self, _: &CloseSettings, _: &mut Window, cx: &mut Context<Self>) {
         // Escape dismisses the topmost dialog first.
+        if self.template_prompt.is_some() {
+            self.abort_template_prompt(cx);
+            return;
+        }
         if self.palette_open {
             self.close_palette(cx);
             return;
@@ -7255,6 +7285,7 @@ impl NotesApp {
                     sort_alpha: self.sort_alpha,
                     attachments_folder: Some(self.settings.attachments_folder.clone()),
                     templates_folder: Some(self.templates_folder.clone()),
+                    templater_allow_execution: self.templater_allow_execution,
                     periodic: self.periodic.clone(),
                     // Live layout auto-saved on every change, plus
                     // this vault's named workspaces.
@@ -7592,6 +7623,8 @@ impl NotesApp {
         let templates_folder = self.templates_folder.clone();
         self.templates_field
             .update(cx, |field, cx| field.set_content(templates_folder, cx));
+        self.templater_allow_execution = state.templater_allow_execution;
+        self.template_prompt = None;
         self.periodic = state.periodic.clone();
         self.graph_settings = state.graph.clone().sanitized();
         if let Some(graph) = &mut self.graph {
@@ -9900,14 +9933,33 @@ impl NotesApp {
         cx.notify();
     }
 
+    pub(crate) fn template_prompt(&self) -> Option<&crate::templater::PendingTemplate> {
+        self.template_prompt.as_ref()
+    }
+
+    pub(crate) fn templater_allow_execution(&self) -> bool {
+        self.templater_allow_execution
+    }
+
+    /// Toggle whether dynamic templates in this vault may run shell
+    /// commands (`tp.system.command`). Written through to the vault
+    /// config immediately, like every other setting.
+    pub(crate) fn toggle_templater_execution(&mut self, cx: &mut Context<Self>) {
+        self.templater_allow_execution = !self.templater_allow_execution;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     /// Insert a template into the active note at the caret (replacing
-    /// the selection), expanding its variables. The splice happens on
-    /// the markdown source — the caret's source offset comes from the
-    /// serializer, so it is exact through marks — and the document is
-    /// reloaded with the result, which resets that tab's undo history
-    /// (the same trade external-change reloads make). The note is
-    /// marked dirty, so autosave / the unsaved guard treat it as the
-    /// edit it is. `{{cursor}}` decides where the caret lands.
+    /// the selection), expanding core `{{…}}` variables and dynamic
+    /// `<% tp.* %>` blocks (prompting when the template asks). The
+    /// splice happens on the markdown source — the caret's source
+    /// offset comes from the serializer, so it is exact through
+    /// marks — and the document is reloaded with the result, which
+    /// resets that tab's undo history (the same trade external-change
+    /// reloads make). The note is marked dirty, so autosave / the
+    /// unsaved guard treat it as the edit it is. `{{cursor}}` /
+    /// `tp.file.cursor()` decides where the caret lands.
     pub(crate) fn insert_template(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.template_picker_open = false;
         let Some(note) = self.tabs.active().copied() else {
@@ -9921,12 +9973,6 @@ impl NotesApp {
                 return;
             }
         };
-        let title = self.note_title(note);
-        let expanded = crate::templates::expand(
-            &contents,
-            &title,
-            chrono::Local::now().naive_local(),
-        );
         let Some(open) = self.open.get(&note) else {
             self.show_notice("Open a note before inserting a template", cx);
             return;
@@ -9956,26 +10002,45 @@ impl NotesApp {
                 )
             }
         };
-        let (new_source, caret) = crate::templates::splice(&source, start, end, &expanded);
-        if let Some(current) = self.notes.get_mut(note) {
-            current.source = new_source.clone();
-        }
-        self.reload_open_document(note, &new_source, cx);
-        self.place_caret(note, &new_source, caret, cx);
-        self.on_note_edited(note, cx);
-        self.pending_focus = Some(note);
+        let (low, high) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let selected = source
+            .get(low.min(source.len())..high.min(source.len()))
+            .unwrap_or_default()
+            .to_string();
+        let title = self.note_title(note);
+        let now = chrono::Local::now().naive_local();
+        let context = self.note_template_context(note, &title, now, &selected);
         let name = path
             .file_stem()
             .and_then(|stem| stem.to_str())
-            .unwrap_or("template");
-        self.show_notice(format!("Inserted template {name}"), cx);
+            .unwrap_or("template")
+            .to_string();
+        self.begin_template(
+            contents,
+            context,
+            crate::templater::TemplateAction::Insert {
+                note,
+                source,
+                start,
+                end,
+                name: name.clone(),
+            },
+            name,
+            cx,
+        );
     }
 
     /// Create a new note from a template and open it. The note is
-    /// named after the template (uniquified); `{{title}}` expands to
-    /// that name. With a vault the file is written immediately, like
-    /// wikilink/daily-note creation; without one it is an in-memory
-    /// note, like `add_note`.
+    /// named after the template (uniquified); `{{title}}` /
+    /// `tp.file.title` expand to that name. With a vault the file is
+    /// written immediately, like wikilink/daily-note creation;
+    /// without one it is an in-memory note, like `add_note`. A
+    /// template that prompts asks before anything is created, so
+    /// abandoning the dialog creates nothing.
     pub(crate) fn create_note_from_template(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.template_picker_open = false;
         let contents = match std::fs::read_to_string(path) {
@@ -9992,7 +10057,7 @@ impl NotesApp {
             .unwrap_or("Untitled")
             .to_string();
         let now = chrono::Local::now().naive_local();
-        match self.vault_path.clone() {
+        let (note_path, title) = match self.vault_path.clone() {
             Some(vault) => {
                 let note_path = self.unique_note_path(&vault, &stem);
                 let title = note_path
@@ -10000,8 +10065,7 @@ impl NotesApp {
                     .and_then(|stem| stem.to_str())
                     .unwrap_or(&stem)
                     .to_string();
-                let expanded = crate::templates::expand(&contents, &title, now);
-                self.open_or_create_note_at(&note_path, &title, Some(expanded), cx);
+                (Some(note_path), title)
             }
             None => {
                 let mut title = stem.clone();
@@ -10010,23 +10074,381 @@ impl NotesApp {
                     title = format!("{stem} {n}");
                     n += 1;
                 }
-                let expanded = crate::templates::expand(&contents, &title, now);
-                let (frontmatter, body) = frontmatter::split(&expanded.text);
-                let caret = expanded
-                    .cursor
-                    .and_then(|offset| body_cursor_offset(&expanded.text, &body, offset));
-                let id = self.notes.len();
-                self.notes.push(Note {
-                    title,
-                    source: body.clone(),
-                    frontmatter,
-                    folder: None,
-                    path: None,
-                });
-                self.show(id, cx);
-                if let Some(caret) = caret {
-                    self.place_caret(id, &body, caret, cx);
+                (None, title)
+            }
+        };
+        let relative = match (&self.vault_path, &note_path) {
+            (Some(vault), Some(path)) => {
+                crate::vault_config::relativize(vault, path).replace('\\', "/")
+            }
+            _ => format!("{title}.md"),
+        };
+        let context = self.new_note_template_context(&title, &relative, &contents, now);
+        self.begin_template(
+            contents,
+            context,
+            crate::templater::TemplateAction::Create {
+                path: note_path,
+                title,
+            },
+            stem,
+            cx,
+        );
+    }
+
+    /// `tp.*` context for inserting into an existing note: its
+    /// title/path/frontmatter/tags/content, file times from disk.
+    fn note_template_context(
+        &self,
+        note: usize,
+        title: &str,
+        now: chrono::NaiveDateTime,
+        selection: &str,
+    ) -> crate::templater::TemplateContext {
+        let current = self.notes.get(note);
+        let path = current.and_then(|note| note.path.clone());
+        let relative_path = match (&self.vault_path, &path) {
+            (Some(vault), Some(path)) => {
+                crate::vault_config::relativize(vault, path).replace('\\', "/")
+            }
+            _ => format!("{title}.md"),
+        };
+        let metadata = path.as_deref().and_then(|path| std::fs::metadata(path).ok());
+        let file_time = |time: Option<std::time::SystemTime>| {
+            time.map(|time| chrono::DateTime::<chrono::Local>::from(time).naive_local())
+        };
+        let frontmatter = current
+            .map(|note| template_frontmatter(note.frontmatter.as_deref()))
+            .unwrap_or_default();
+        let mut tags: Vec<String> = Vec::new();
+        if let Some(current) = current {
+            for property in crate::properties::parse(current.frontmatter.as_deref()) {
+                if let crate::properties::PropValue::Tags(items) = property.value {
+                    for tag in items {
+                        if !tags.iter().any(|known| known.eq_ignore_ascii_case(&tag)) {
+                            tags.push(tag);
+                        }
+                    }
                 }
+            }
+            let lines: Vec<&str> = current.source.lines().collect();
+            for tag in crate::vault_index::extract_tags(&lines) {
+                if !tags.iter().any(|known| known.eq_ignore_ascii_case(&tag)) {
+                    tags.push(tag);
+                }
+            }
+        }
+        crate::templater::TemplateContext {
+            title: title.to_string(),
+            relative_path,
+            now,
+            creation: file_time(metadata.as_ref().and_then(|meta| meta.created().ok())),
+            modified: file_time(metadata.as_ref().and_then(|meta| meta.modified().ok())),
+            frontmatter,
+            tags,
+            content: current.map(|note| note.full_source()).unwrap_or_default(),
+            selection: selection.to_string(),
+            allow_system_commands: self.templater_allow_execution,
+        }
+    }
+
+    /// `tp.*` context for a note being created from a template. The
+    /// note has no file yet, so creation/modification are `now`,
+    /// content is empty, and `tp.frontmatter` reads the template's
+    /// own frontmatter — the properties the new note will carry.
+    fn new_note_template_context(
+        &self,
+        title: &str,
+        relative_path: &str,
+        contents: &str,
+        now: chrono::NaiveDateTime,
+    ) -> crate::templater::TemplateContext {
+        let (block, _) = frontmatter::split(contents);
+        let frontmatter = template_frontmatter(block.as_deref());
+        let tags = crate::properties::parse(block.as_deref())
+            .into_iter()
+            .filter_map(|property| match property.value {
+                crate::properties::PropValue::Tags(items) => Some(items),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        crate::templater::TemplateContext {
+            title: title.to_string(),
+            relative_path: relative_path.to_string(),
+            now,
+            creation: Some(now),
+            modified: Some(now),
+            frontmatter,
+            tags,
+            content: String::new(),
+            selection: String::new(),
+            allow_system_commands: self.templater_allow_execution,
+        }
+    }
+
+    /// Expand a template for `action`, pausing on a prompt dialog
+    /// when it asks a question. Templates without dynamic blocks
+    /// take the plain core-variable path and never show a dialog.
+    fn begin_template(
+        &mut self,
+        contents: String,
+        context: crate::templater::TemplateContext,
+        action: crate::templater::TemplateAction,
+        template_name: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.template_prompt.is_some() {
+            self.template_failed(
+                action,
+                "another template is waiting for an answer",
+                cx,
+            );
+            return;
+        }
+        let title = context.title.clone();
+        let now = context.now;
+        if !crate::templater::Session::has_dynamic_blocks(&contents) {
+            let expanded = crate::templates::expand(&contents, &title, now);
+            self.finish_template(action, expanded, cx);
+            return;
+        }
+        let mut session = crate::templater::Session::new(contents, context);
+        match session.run() {
+            Ok(crate::templater::Step::Done(expanded)) => {
+                let expanded = expand_core_after(expanded, &title, now);
+                self.finish_template(action, expanded, cx);
+            }
+            Ok(crate::templater::Step::Ask(question)) => {
+                self.ask_template_question(
+                    session,
+                    action,
+                    question,
+                    template_name,
+                    title,
+                    now,
+                    cx,
+                );
+            }
+            Err(message) => self.template_failed(action, &message, cx),
+        }
+    }
+
+    fn ask_template_question(
+        &mut self,
+        session: crate::templater::Session,
+        action: crate::templater::TemplateAction,
+        question: crate::templater::Question,
+        template_name: String,
+        title: String,
+        now: chrono::NaiveDateTime,
+        cx: &mut Context<Self>,
+    ) {
+        let field = make_template_prompt_field(&question, cx);
+        // Filter-as-you-type for the suggester: the field changing
+        // re-renders the option list.
+        cx.subscribe(&field, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
+        self.template_prompt = Some(crate::templater::PendingTemplate {
+            session,
+            action,
+            question,
+            field,
+            focus_next: true,
+            template_name,
+            title,
+            now,
+        });
+        cx.notify();
+    }
+
+    /// Resume a paused template with an answer (`None` = cancelled
+    /// prompt, which templates see as `null` unless they asked to
+    /// throw on cancel).
+    fn answer_template_question(
+        &mut self,
+        answer: Option<crate::templater::Value>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(mut pending) = self.template_prompt.take() else {
+            return;
+        };
+        pending.session.answer(answer);
+        match pending.session.run() {
+            Ok(crate::templater::Step::Done(expanded)) => {
+                let expanded = expand_core_after(expanded, &pending.title, pending.now);
+                self.finish_template(pending.action, expanded, cx);
+            }
+            Ok(crate::templater::Step::Ask(question)) => {
+                self.ask_template_question(
+                    pending.session,
+                    pending.action,
+                    question,
+                    pending.template_name,
+                    pending.title,
+                    pending.now,
+                    cx,
+                );
+            }
+            Err(message) => self.template_failed(pending.action, &message, cx),
+        }
+    }
+
+    pub(crate) fn submit_template_prompt(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = &self.template_prompt else {
+            return;
+        };
+        match &pending.question {
+            crate::templater::Question::Prompt { .. } => {
+                let answer = pending.field.read(cx).content().to_string();
+                self.answer_template_question(
+                    Some(crate::templater::Value::Str(answer)),
+                    cx,
+                );
+            }
+            crate::templater::Question::Suggester { .. } => {
+                // Enter in the filter field chooses the first match.
+                if let Some((index, _)) = pending.filtered_options(cx).first().cloned() {
+                    self.choose_template_option(index, cx);
+                }
+            }
+        }
+    }
+
+    fn on_submit_template_prompt(
+        &mut self,
+        _: &SubmitTemplatePrompt,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.template_prompt.is_some() {
+            self.submit_template_prompt(cx);
+        }
+    }
+
+    pub(crate) fn choose_template_option(&mut self, index: usize, cx: &mut Context<Self>) {
+        let value = match &self.template_prompt {
+            Some(pending) => match &pending.question {
+                crate::templater::Question::Suggester { values, .. } => {
+                    values.get(index).cloned()
+                }
+                crate::templater::Question::Prompt { .. } => None,
+            },
+            None => None,
+        };
+        if let Some(value) = value {
+            self.answer_template_question(Some(value), cx);
+        }
+    }
+
+    /// The dialog's Cancel button: answer `null` and let the
+    /// template decide what that means.
+    pub(crate) fn cancel_template_prompt(&mut self, cx: &mut Context<Self>) {
+        if self.template_prompt.is_some() {
+            self.answer_template_question(None, cx);
+        }
+    }
+
+    /// Esc / scrim / close button: abandon the whole template.
+    /// Nothing is inserted or created — except a periodic note,
+    /// which still opens as a plain note (the user asked for their
+    /// daily note; only its template was abandoned).
+    pub(crate) fn abort_template_prompt(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.template_prompt.take() else {
+            return;
+        };
+        match pending.action {
+            crate::templater::TemplateAction::Period { path, title } => {
+                self.show_notice("Template cancelled; created a plain note", cx);
+                self.open_or_create_note_at(&path, &title, None, cx);
+            }
+            _ => {
+                self.show_notice("Template cancelled", cx);
+                cx.notify();
+            }
+        }
+    }
+
+    /// A template error is a notice and no change — except a
+    /// periodic note, which falls back to a plain heading so the
+    /// daily note still opens.
+    fn template_failed(
+        &mut self,
+        action: crate::templater::TemplateAction,
+        message: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            crate::templater::TemplateAction::Period { path, title } => {
+                self.show_notice(
+                    format!("Template failed ({message}); created a plain note"),
+                    cx,
+                );
+                self.open_or_create_note_at(&path, &title, None, cx);
+            }
+            _ => {
+                self.show_notice(format!("Template failed: {message}"), cx);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Land an expanded template on its target.
+    fn finish_template(
+        &mut self,
+        action: crate::templater::TemplateAction,
+        expanded: crate::templates::Expanded,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::templater::TemplateAction;
+        match action {
+            TemplateAction::Insert {
+                note,
+                source,
+                start,
+                end,
+                name,
+            } => {
+                let (new_source, caret) =
+                    crate::templates::splice(&source, start, end, &expanded);
+                if let Some(current) = self.notes.get_mut(note) {
+                    current.source = new_source.clone();
+                }
+                self.reload_open_document(note, &new_source, cx);
+                self.place_caret(note, &new_source, caret, cx);
+                self.on_note_edited(note, cx);
+                self.pending_focus = Some(note);
+                self.show_notice(format!("Inserted template {name}"), cx);
+            }
+            TemplateAction::Create { path, title } => match path {
+                Some(path) => {
+                    self.open_or_create_note_at(&path, &title, Some(expanded), cx);
+                }
+                None => {
+                    let (frontmatter, body) = frontmatter::split(&expanded.text);
+                    let caret = expanded
+                        .cursor
+                        .and_then(|offset| body_cursor_offset(&expanded.text, &body, offset));
+                    let id = self.notes.len();
+                    self.notes.push(Note {
+                        title,
+                        source: body.clone(),
+                        frontmatter,
+                        folder: None,
+                        path: None,
+                    });
+                    self.show(id, cx);
+                    if let Some(caret) = caret {
+                        self.place_caret(id, &body, caret, cx);
+                    }
+                }
+            },
+            TemplateAction::Period { path, title } => {
+                self.open_or_create_note_at(&path, &title, Some(expanded), cx);
             }
         }
     }
@@ -10109,19 +10531,33 @@ impl NotesApp {
             .and_then(|stem| stem.to_str())
             .unwrap_or_default()
             .to_string();
-        // Template content only matters when the note is created;
-        // `open_or_create_note_at` ignores it for an existing file.
-        let expanded = if path.is_file() {
-            None
-        } else {
-            Some(self.period_template_content(period, &config, &title, date, cx))
-        };
         self.last_period = Some((period, crate::periodic::period_start(period, date)));
         if period == Period::Daily {
             self.calendar.year = chrono::Datelike::year(&date);
             self.calendar.month = chrono::Datelike::month(&date);
         }
-        self.open_or_create_note_at(&path, &title, expanded, cx);
+        // Template content only matters when the note is created.
+        // A dynamic template may prompt first; the note is created
+        // when the dialog finishes (or as a plain note if the
+        // template is abandoned or fails).
+        if !path.is_file()
+            && let Some((contents, name)) =
+                self.period_template(period, &config, cx)
+        {
+            let when = date.and_time(chrono::Local::now().time());
+            let relative =
+                crate::vault_config::relativize(&vault, &path).replace('\\', "/");
+            let context = self.new_note_template_context(&title, &relative, &contents, when);
+            self.begin_template(
+                contents,
+                context,
+                crate::templater::TemplateAction::Period { path, title },
+                name,
+                cx,
+            );
+            return;
+        }
+        self.open_or_create_note_at(&path, &title, None, cx);
     }
 
     /// Where a period note may live, most-preferred first. The
@@ -10173,54 +10609,43 @@ impl NotesApp {
         candidates
     }
 
-    /// The expanded template for a new period note, or a plain
-    /// heading when no template is configured. A configured template
-    /// that cannot be found/read is a notice plus the plain heading,
-    /// never a silent empty note. `{{date}}` is the period's date;
-    /// `{{time}}` is now.
-    fn period_template_content(
+    /// The configured template for a new period note as
+    /// `(contents, display name)`, or `None` for a plain heading
+    /// (no template configured). A configured template that cannot
+    /// be found/read is a notice plus the plain heading, never a
+    /// silent empty note.
+    fn period_template(
         &mut self,
         period: crate::periodic::Period,
         config: &crate::periodic::PeriodConfig,
-        title: &str,
-        date: chrono::NaiveDate,
         cx: &mut Context<Self>,
-    ) -> crate::templates::Expanded {
-        let plain = crate::templates::Expanded {
-            text: format!("# {title}\n\n"),
-            cursor: None,
-        };
+    ) -> Option<(String, String)> {
         let template_name = config.template.trim();
         if template_name.is_empty() {
-            return plain;
+            return None;
         }
-        let Some(vault) = self.vault_path.clone() else {
-            return plain;
-        };
+        let vault = self.vault_path.clone()?;
         let Some(template) =
             crate::templates::find_template(&vault, &self.templates_folder, template_name)
         else {
             self.show_notice(
                 format!(
-                    "{} template “{template_name}” not found in {}; created a plain note",
+                    "{} template \u{201c}{template_name}\u{201d} not found in {}; created a plain note",
                     period.label(),
                     self.templates_folder_display()
                 ),
                 cx,
             );
-            return plain;
+            return None;
         };
         match std::fs::read_to_string(&template.path) {
-            Ok(contents) => {
-                let when = date.and_time(chrono::Local::now().time());
-                crate::templates::expand(&contents, title, when)
-            }
+            Ok(contents) => Some((contents, template.name)),
             Err(error) => {
                 self.show_notice(
                     format!("Could not read {} template: {error}", period.noun()),
                     cx,
                 );
-                plain
+                None
             }
         }
     }
@@ -15121,6 +15546,16 @@ impl Render for NotesApp {
                 edit.field.update(cx, |field, cx| field.select(0..end, cx));
             }
         }
+        if let Some(pending) = &mut self.template_prompt
+            && std::mem::take(&mut pending.focus_next)
+        {
+            let handle = pending.field.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            let end = pending.field.read(cx).content().len();
+            pending
+                .field
+                .update(cx, |field, cx| field.select(0..end, cx));
+        }
         if std::mem::take(&mut self.capture.focus_next) {
             let handle = self.capture.text.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -15180,6 +15615,7 @@ impl Render for NotesApp {
             .on_action(cx.listener(Self::commit_property_action))
             .on_action(cx.listener(Self::cancel_property_action))
             .on_action(cx.listener(Self::on_submit_capture))
+            .on_action(cx.listener(Self::on_submit_template_prompt))
             .on_action(cx.listener(Self::on_find_next))
             .on_action(cx.listener(Self::on_find_previous))
             .on_action(cx.listener(Self::on_close_find))
@@ -15222,6 +15658,9 @@ impl Render for NotesApp {
         }
         if self.template_picker_open {
             frame = frame.child(crate::templates::render_picker(self, &theme, cx));
+        }
+        if self.template_prompt.is_some() {
+            frame = frame.child(crate::templater::render_prompt(self, &theme, cx));
         }
         if self.capture.open {
             frame = frame.child(crate::quick_capture::render(self, &theme, cx));
@@ -15427,6 +15866,85 @@ fn body_cursor_offset(full: &str, body: &str, offset: usize) -> Option<usize> {
     offset
         .checked_sub(prefix)
         .filter(|offset| *offset <= body.len())
+}
+
+/// A note's frontmatter properties as `tp.frontmatter` values.
+fn template_frontmatter(block: Option<&str>) -> Vec<(String, crate::templater::Value)> {
+    use crate::properties::PropValue;
+    use crate::templater::Value;
+    crate::properties::parse(block)
+        .into_iter()
+        .map(|property| {
+            let value = match property.value {
+                PropValue::Text(text) | PropValue::Date(text) | PropValue::Raw(text) => {
+                    Value::Str(text)
+                }
+                PropValue::Number(text) => text
+                    .parse::<f64>()
+                    .map(Value::Num)
+                    .unwrap_or(Value::Str(text)),
+                PropValue::Bool(value) => Value::Bool(value),
+                PropValue::List(items) | PropValue::Tags(items) => {
+                    Value::List(items.into_iter().map(Value::Str).collect())
+                }
+                PropValue::Empty => Value::Null,
+            };
+            (property.key, value)
+        })
+        .collect()
+}
+
+/// Expand core `{{title}}`/`{{date}}`/`{{time}}`/`{{cursor}}`
+/// variables in text that already went through dynamic-template
+/// expansion, so a template may mix both syntaxes. A core
+/// `{{cursor}}` wins; otherwise the dynamic cursor offset is
+/// shifted by however much the core expansion changed the text
+/// before it.
+fn expand_core_after(
+    expanded: crate::templates::Expanded,
+    title: &str,
+    now: chrono::NaiveDateTime,
+) -> crate::templates::Expanded {
+    let core = crate::templates::expand(&expanded.text, title, now);
+    let cursor = match core.cursor {
+        Some(cursor) => Some(cursor),
+        None => expanded.cursor.map(|offset| {
+            let offset = offset.min(expanded.text.len());
+            crate::templates::expand(&expanded.text[..offset], title, now)
+                .text
+                .len()
+        }),
+    };
+    crate::templates::Expanded {
+        text: core.text,
+        cursor,
+    }
+}
+
+/// The dialog field for a template question: prefilled with the
+/// prompt's default, or an empty filter for a suggester. Enter
+/// submits via the prompt key context.
+fn make_template_prompt_field(
+    question: &crate::templater::Question,
+    cx: &mut Context<NotesApp>,
+) -> Entity<TextField> {
+    let (placeholder, initial) = match question {
+        crate::templater::Question::Prompt { label, default } => {
+            (label.clone(), default.clone().unwrap_or_default())
+        }
+        crate::templater::Question::Suggester { label, .. } => {
+            (format!("Filter: {label}"), String::new())
+        }
+    };
+    let field = cx.new(|cx| {
+        TextField::new(cx)
+            .with_placeholder(placeholder)
+            .with_key_context(crate::templater::PROMPT_CONTEXT)
+    });
+    if !initial.is_empty() {
+        field.update(cx, |field, cx| field.set_content(initial, cx));
+    }
+    field
 }
 
 /// The daily note's title (and file stem) for a date: `YYYY-MM-DD`.
