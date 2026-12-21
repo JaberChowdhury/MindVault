@@ -69,6 +69,8 @@ actions!(
         UnfoldAll,
         FoldMore,
         FoldLess,
+        AddCaretAbove,
+        AddCaretBelow,
     ]
 );
 
@@ -190,6 +192,8 @@ pub fn bindings(cx: &App) -> Vec<KeyBinding> {
             // `ctrl-k` is the one chord emacs and AppKit spell the same way; the
             // rest are what option and cmd already mean for motion, deleting.
             KeyBinding::new("ctrl-k", KillLine, ctx),
+            KeyBinding::new("cmd-alt-up", AddCaretAbove, ctx),
+            KeyBinding::new("cmd-alt-down", AddCaretBelow, ctx),
             KeyBinding::new("alt-backspace", DeleteWordLeft, ctx),
             KeyBinding::new("alt-delete", DeleteWordRight, ctx),
             KeyBinding::new("cmd-backspace", DeleteToHome, ctx),
@@ -224,6 +228,8 @@ pub fn bindings(cx: &App) -> Vec<KeyBinding> {
             KeyBinding::new("ctrl-end", DocumentEnd, ctx),
             KeyBinding::new("ctrl-shift-home", SelectDocumentStart, ctx),
             KeyBinding::new("ctrl-shift-end", SelectDocumentEnd, ctx),
+            KeyBinding::new("ctrl-alt-up", AddCaretAbove, ctx),
+            KeyBinding::new("ctrl-alt-down", AddCaretBelow, ctx),
             KeyBinding::new("ctrl-backspace", DeleteWordLeft, ctx),
             KeyBinding::new("ctrl-delete", DeleteWordRight, ctx),
             // `ctrl-k` stays free here: GTK entries kill the line with it, Windows

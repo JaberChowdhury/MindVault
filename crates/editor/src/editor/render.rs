@@ -43,6 +43,7 @@ impl Render for Editor {
         // elsewhere — without a drop here, so the indicator goes with it.
         if !cx.has_active_drag() {
             self.dropping = None;
+            self.dropping_at = None;
         }
 
         // Typed text and IME reach an entity only through an input handler
@@ -201,6 +202,15 @@ impl Render for Editor {
                 cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
                     this.drag_table_to(event.position, cx);
                     this.dragging = None;
+                    this.extra_drag = None;
+                    this.extra_drag = None;
+                    // A block released outside the editor stays where it
+                    // was. Leaving `lifted` set stranded the handle and
+                    // let the next press inside finish a drag the user
+                    // had already let go of.
+                    if this.lifted.take().is_some() {
+                        cx.notify();
+                    }
                     this.drop_resize(window, cx);
                     this.drop_height(cx);
                     this.drop_table_drag(cx);
@@ -236,32 +246,19 @@ impl Render for Editor {
                         return cx.notify();
                     }
                     this.edit(EditKind::Structure, cx, |this| {
-                        // `move_block` steps one sibling at a time, so a drop
-                        // several blocks away is that many steps. Bounded by
-                        // the block count, which no drag can exceed.
-                        let delta = if to > from { 1 } else { -1 };
-                        let mut at = from;
-                        // Each step is its own move, so each is its own delta —
-                        // folding them into one would have to compose the
-                        // hops, and they are already in order.
-                        let mut deltas = Vec::new();
-                        for _ in 0..this.doc.blocks.len() {
-                            let span = this.doc.subtree(at);
-                            let Some(next) = this.doc.edit().move_block(at, delta) else {
-                                break;
-                            };
-                            deltas.push(Delta::Moved {
-                                at: span,
-                                to: Some(next),
-                            });
-                            at = next;
-                            if (delta > 0 && at >= to) || (delta < 0 && at <= to) {
-                                break;
-                            }
-                        }
+                        // One edit, one undo step, however many sibling
+                        // hops the drop takes; each hop is its own delta
+                        // for the anchors riding through them.
+                        let (at, steps) = this.doc.edit().move_block_to(from, to);
                         this.selection =
                             Selection::at(Cursor::new(at, Part::Body, 0).clamp(&this.doc));
-                        deltas
+                        steps
+                            .into_iter()
+                            .map(|(span, next)| Delta::Moved {
+                                at: span,
+                                to: Some(next),
+                            })
+                            .collect()
                     });
                 }),
             )
@@ -332,6 +329,27 @@ impl Render for Editor {
                     this.drop_paths(paths, cx);
                 }),
             )
+            // A file from the host's explorer: same indicator, but the
+            // markdown lands at the caret under the pointer.
+            .on_drag_move(
+                cx.listener(|this, event: &gpui::DragMoveEvent<FileDrop>, _, cx| {
+                    let at = event.event.position;
+                    let over = event
+                        .bounds
+                        .contains(&at)
+                        .then(|| this.layouts.block_at(at))
+                        .flatten();
+                    if over != this.dropping || this.dropping_at != Some(at) {
+                        this.dropping = over;
+                        this.dropping_at = over.map(|_| at);
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_drop(cx.listener(|this, drop: &FileDrop, window, cx| {
+                this.focus_handle.clone().focus(window, cx);
+                this.drop_file(drop, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleBold, _, cx| this.toggle_mark(Mark::Bold, cx)))
             .on_action(
                 cx.listener(|this, _: &ToggleItalic, _, cx| this.toggle_mark(Mark::Italic, cx)),
@@ -345,6 +363,12 @@ impl Render for Editor {
                     this.toggle_mark(Mark::Custom(HIGHLIGHT_MARK.into()), cx);
                 }
             }))
+            .on_action(
+                cx.listener(|this, _: &AddCaretAbove, _, cx| this.add_caret_vertical(false, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &AddCaretBelow, _, cx| this.add_caret_vertical(true, cx)),
+            )
             .on_action(cx.listener(|this, _: &MoveBlockUp, _, cx| {
                 this.move_block(this.cursor().block, -1, cx)
             }))
@@ -596,6 +620,7 @@ impl Render for Editor {
             .children(self.image_target(cx))
             .children(self.resize_preview())
             .children(self.fold_chevrons(focused, &theme, cx))
+            .children(self.extra_carets(focused, &theme))
             .children(self.handle(focused, &theme, cx))
             .children(self.resize_handle(&theme, cx))
             .children(self.drop_indicator(&theme))
