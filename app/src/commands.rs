@@ -100,6 +100,7 @@ actions!(
         CmdToggleSource,
         CmdToggleReadableLength,
         CmdToggleVimMode,
+        CmdToggleSpellcheck,
         CmdGoBack,
         CmdGoForward,
         CmdOpenSettings,
@@ -705,6 +706,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::SquarePen,
         CmdToggleVimMode
+    ),
+    command!(
+        "toggle-spellcheck",
+        "Toggle spellcheck",
+        "Editor",
+        "Underline misspelled words in live preview",
+        "spelling dictionary underline",
+        None,
+        glyph::BookOpen,
+        CmdToggleSpellcheck
     ),
     command!(
         "go-back",
@@ -1781,6 +1792,7 @@ where
     let root = on!(root, CmdToggleSource, "toggle-source-mode");
     let root = on!(root, CmdToggleReadableLength, "toggle-readable-line-length");
     let root = on!(root, CmdToggleVimMode, "toggle-vim-mode");
+    let root = on!(root, CmdToggleSpellcheck, "toggle-spellcheck");
     let root = on!(root, CmdGoBack, "go-back");
     let root = on!(root, CmdGoForward, "go-forward");
     let root = on!(root, CmdOpenSettings, "open-settings");

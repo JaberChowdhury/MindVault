@@ -49,6 +49,10 @@ rquickjs = "0.15"
 # Manager / Linux Secret Service). Default `v1` feature only; no
 # file-based fallback store (see app/src/secrets.rs).
 keyring = "4"
+# Spellcheck (see app/src/spellcheck.rs): pure-Rust Hunspell-compatible
+# checker (MPL-2.0, no_std + hashbrown only). Dictionaries are bundled
+# under app/dictionaries/ and embedded, so checking is fully offline.
+spellbook = "0.4"
 syntax = { workspace = true, features = [
     "rust", "python", "typescript", "json", "go", "bash", "toml", "sql",
     "c", "cpp", "asm", "mermaid",

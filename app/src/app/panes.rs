@@ -247,10 +247,11 @@ impl NotesApp {
             id,
             OpenNote {
                 document,
-                editor,
+                editor: editor.clone(),
                 scroll,
             },
         ));
+        self.refresh_spellcheck_editor(&editor, cx);
     }
 
     pub(super) fn left_view_name(&self) -> &'static str {

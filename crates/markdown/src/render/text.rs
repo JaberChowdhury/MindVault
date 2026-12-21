@@ -595,6 +595,51 @@ pub(super) fn text_element(
     painted_text(flat, text.text.len(), size, line_height, overlay, theme)
 }
 
+/// Cut `runs` at every misspelled range and give the pieces inside
+/// one a wavy underline in its colour. Ranges are in shown offsets,
+/// the same space the runs cover; a range reaching past the runs (a
+/// stale annotation) simply underlines what it still covers.
+fn with_misspellings(runs: Vec<TextRun>, misspelled: &[(Range<usize>, Hsla)]) -> Vec<TextRun> {
+    if misspelled.is_empty() {
+        return runs;
+    }
+    let mut out = Vec::with_capacity(runs.len() + misspelled.len() * 2);
+    let mut offset = 0usize;
+    for run in runs {
+        let (start, end) = (offset, offset + run.len);
+        offset = end;
+        // Every cut inside this run: its own ends plus each
+        // misspelling boundary that falls within it.
+        let mut cuts: Vec<usize> = vec![start, end];
+        for (range, _) in misspelled {
+            for cut in [range.start, range.end] {
+                if start < cut && cut < end {
+                    cuts.push(cut);
+                }
+            }
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+        for pair in cuts.windows(2) {
+            let (from, to) = (pair[0], pair[1]);
+            let mut piece = run.clone();
+            piece.len = to - from;
+            if let Some((_, color)) = misspelled
+                .iter()
+                .find(|(range, _)| range.start <= from && to <= range.end)
+            {
+                piece.underline = Some(UnderlineStyle {
+                    color: Some(*color),
+                    thickness: px(1.0),
+                    wavy: true,
+                });
+            }
+            out.push(piece);
+        }
+    }
+    out
+}
+
 /// Shaped inline content with the editing overlay under it: the selection, the
 /// caret, the inline-code wash, and the layout a click resolves against.
 ///
@@ -635,8 +680,23 @@ pub(super) fn painted_text(
     let glyph = caret
         .filter(|_| shape.cuts_out(hollow))
         .and_then(|offset| overlay.covered(&flat.text, offset));
-    let runs = flat.runs.clone();
-    let styled = StyledText::new(flat.text).with_runs(flat.runs);
+    // Annotations resolved once: washes paint under the text below,
+    // misspellings cut the runs here so gpui paints their wavy
+    // underline with the glyphs.
+    let annotated: Vec<_> = overlay
+        .annotated(len, theme)
+        .into_iter()
+        .map(|(range, paint)| (shown.range(&range), paint))
+        .collect();
+    let misspelled: Vec<(Range<usize>, Hsla)> = annotated
+        .iter()
+        .filter_map(|(range, paint)| match paint {
+            AnnotationPaint::Misspelled(color) => Some((range.clone(), *color)),
+            AnnotationPaint::Wash(_) => None,
+        })
+        .collect();
+    let runs = with_misspellings(flat.runs, &misspelled);
+    let styled = StyledText::new(flat.text).with_runs(runs.clone());
     let layout = styled.layout().clone();
 
     let mentions = flat.mentions;
@@ -679,11 +739,6 @@ pub(super) fn painted_text(
     let washes = flat.washes;
     let (icon_color, icon_wash) = (theme.text_muted, theme.element_hover);
     let caret_color = theme.caret;
-    let annotated: Vec<_> = overlay
-        .annotated(len, theme)
-        .into_iter()
-        .map(|(range, wash)| (shown.range(&range), wash))
-        .collect();
     let layouts = overlay.layouts.cloned();
     // One quad per visual row of each, so a wrapped selection is a stack of
     // rows rather than a box around all of them.
@@ -691,8 +746,10 @@ pub(super) fn painted_text(
     for (range, color) in washes {
         layers = layers.wash(range, color, Rows::FLUSH);
     }
-    for (range, color) in annotated {
-        layers = layers.wash(range, color, Rows::ROUNDED);
+    for (range, paint) in annotated {
+        if let AnnotationPaint::Wash(color) = paint {
+            layers = layers.wash(range, color, Rows::ROUNDED);
+        }
     }
     for range in code_ranges {
         layers = layers.wash(range, wash, Rows::CODE);
@@ -1103,4 +1160,54 @@ fn script_char(c: char, sub: bool) -> Option<char> {
         ('i', false) => 'ⁱ',
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(len: usize) -> TextRun {
+        TextRun {
+            len,
+            font: font("test"),
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }
+    }
+
+    #[test]
+    fn misspellings_cut_runs_and_wave_only_the_word() {
+        let red = Hsla {
+            h: 0.0,
+            s: 1.0,
+            l: 0.5,
+            a: 1.0,
+        };
+        // "teh cat" as one run; only "teh" is misspelled.
+        let out = with_misspellings(vec![run(7)], &[(0..3, red)]);
+        let lens: Vec<usize> = out.iter().map(|piece| piece.len).collect();
+        assert_eq!(lens, vec![3, 4]);
+        let underline = out[0].underline.expect("the word is underlined");
+        assert!(underline.wavy);
+        assert_eq!(underline.color, Some(red));
+        assert!(out[1].underline.is_none());
+
+        // A word spanning two runs (a bold boundary inside it) waves
+        // in both, and the total length never changes.
+        let out = with_misspellings(vec![run(2), run(5)], &[(1..4, red)]);
+        assert_eq!(out.iter().map(|piece| piece.len).sum::<usize>(), 7);
+        let waved: Vec<usize> = out
+            .iter()
+            .filter(|piece| piece.underline.is_some_and(|u| u.wavy))
+            .map(|piece| piece.len)
+            .collect();
+        assert_eq!(waved, vec![1, 2]);
+
+        // No misspellings: runs pass through untouched.
+        let out = with_misspellings(vec![run(3)], &[]);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].underline.is_none());
+    }
 }

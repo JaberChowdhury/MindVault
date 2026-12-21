@@ -132,10 +132,12 @@ impl NotesApp {
                     // is synced above, but the save that follows (or
                     // just landed) owns the dirty flag.
                     this.find_note_edited(note, cx);
+                    this.refresh_spellcheck(note, cx);
                     return;
                 }
                 this.on_note_edited(note, cx);
                 this.find_note_edited(note, cx);
+                this.refresh_spellcheck(note, cx);
                 // A checkbox flip stamps (or un-stamps) the Tasks done
                 // date. Deferred: applying inside the document's own
                 // event would re-enter it, and the recompute against the
@@ -169,6 +171,14 @@ impl NotesApp {
             },
         )
         .detach();
+        // Source mode is not spellchecked; switching forms
+        // repaints (or clears) the underlines.
+        cx.subscribe(&editor, |this, editor, event: &editor::EditorEvent, cx| {
+            if matches!(event, editor::EditorEvent::ModeChanged(_)) {
+                this.refresh_spellcheck_editor(&editor, cx);
+            }
+        })
+        .detach();
         self.open.insert(
             note,
             OpenNote {
@@ -177,6 +187,7 @@ impl NotesApp {
                 scroll,
             },
         );
+        self.refresh_spellcheck(note, cx);
     }
 
     /// The folder relative links in `note` resolve against: the note's
@@ -2128,6 +2139,7 @@ impl NotesApp {
             document.update(cx, |document, cx| document.reload(body, cx));
         }
         self.find_note_edited(note, cx);
+        self.refresh_spellcheck(note, cx);
     }
 
     pub(super) fn load_vault_from_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {

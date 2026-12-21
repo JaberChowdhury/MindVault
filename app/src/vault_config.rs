@@ -86,6 +86,13 @@ pub(crate) struct GlobalState {
     /// Search panel sort: relevance (BM25) by default, or title.
     #[serde(default)]
     pub(crate) search_sort_title: bool,
+    /// Spellcheck underlines (see `spellcheck.rs`). On by default,
+    /// like Obsidian; the ignore list is per vault, below.
+    #[serde(default = "default_true")]
+    pub(crate) spellcheck_enabled: bool,
+    /// Bundled dictionary id (`en_US`, `en_GB`).
+    #[serde(default = "default_spellcheck_dictionary")]
+    pub(crate) spellcheck_dictionary: String,
     #[serde(default = "default_glass_opacity")]
     pub(crate) glass_opacity: u8,
     #[serde(default)]
@@ -135,6 +142,8 @@ impl Default for GlobalState {
             show_stats: false,
             search_show_context: true,
             search_sort_title: false,
+            spellcheck_enabled: true,
+            spellcheck_dictionary: default_spellcheck_dictionary(),
             glass_opacity: default_glass_opacity(),
             theme_name: None,
             autosave_enabled: true,
@@ -262,6 +271,11 @@ pub(crate) struct VaultState {
     /// `folding.rs`). Written through on every fold change.
     #[serde(default)]
     pub(crate) folds: crate::folding::FoldMap,
+    /// Spellcheck ignore list for this vault (see `spellcheck.rs`):
+    /// words the user chose to ignore here. Per vault on purpose —
+    /// ignoring a name in one vault never silences it in another.
+    #[serde(default)]
+    pub(crate) spellcheck_ignored: Vec<String>,
 }
 
 impl Default for VaultState {
@@ -296,6 +310,7 @@ impl Default for VaultState {
             linter: crate::linter::LinterConfig::default(),
             plugins: crate::plugins::PluginVaultSettings::default(),
             folds: crate::folding::FoldMap::new(),
+            spellcheck_ignored: Vec::new(),
         }
     }
 }
@@ -392,6 +407,11 @@ fn default_diff_view_mode() -> String {
 }
 fn default_true() -> bool {
     true
+}
+fn default_spellcheck_dictionary() -> String {
+    crate::spellcheck::DictionaryKind::default()
+        .id()
+        .to_string()
 }
 fn default_left_width() -> f32 {
     342.0
@@ -1024,6 +1044,8 @@ mod tests {
             fold_heading: false,
             fold_indent: true,
             show_indent_guides: false,
+            spellcheck_enabled: false,
+            spellcheck_dictionary: "en_GB".to_string(),
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
@@ -1051,6 +1073,8 @@ mod tests {
         assert!(!loaded.fold_heading);
         assert!(loaded.fold_indent);
         assert!(!loaded.show_indent_guides);
+        assert!(!loaded.spellcheck_enabled);
+        assert_eq!(loaded.spellcheck_dictionary, "en_GB");
 
         // The next change overwrites immediately; nothing stale stays.
         state.autosave_enabled = true;
@@ -1096,6 +1120,7 @@ mod tests {
         state.periodic.daily.folder = "Journal".to_string();
         state.periodic.daily.format = "YYYY/MM/DD".to_string();
         state.periodic.daily.template = "daily-tpl".to_string();
+        state.spellcheck_ignored = vec!["MindVault".to_string(), "Bezel".to_string()];
         save_vault_state(&vault, &state);
 
         let (loaded, source) = load_vault_state(&vault, None);
@@ -1128,6 +1153,10 @@ mod tests {
             loaded.folds["a.md"][0].text, "Beta",
             "per-note folds round-trip"
         );
+        assert_eq!(
+            loaded.spellcheck_ignored,
+            vec!["MindVault".to_string(), "Bezel".to_string()]
+        );
 
         // A later toggle is likewise on disk at once.
         state.left_open = true;
@@ -1137,6 +1166,15 @@ mod tests {
         assert!(loaded.left_open);
         assert_eq!(loaded.right_tab.as_deref(), Some("outline"));
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn legacy_state_without_spellcheck_fields_defaults_on() {
+        let global: GlobalState = serde_json::from_str("{}").unwrap();
+        assert!(global.spellcheck_enabled);
+        assert_eq!(global.spellcheck_dictionary, "en_US");
+        let vault: VaultState = serde_json::from_str("{}").unwrap();
+        assert!(vault.spellcheck_ignored.is_empty());
     }
 
     #[test]

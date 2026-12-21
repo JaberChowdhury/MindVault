@@ -50,7 +50,8 @@ pub const BLOCK_HANDLE: &str = "block-handle";
 pub const BLOCK_MENU: &str = "block-menu";
 const TABLE_MENU: &str = "table-menu";
 const LANGUAGE_MENU: &str = "language-menu";
-const TEXT_MENU: &str = "text-menu";
+/// The text menu's selector, for the interaction tests.
+pub const TEXT_MENU: &str = "text-menu";
 const IMAGE_MENU: &str = "image-menu";
 
 /// One of the menus a block's chrome drops.
@@ -657,10 +658,101 @@ impl Editor {
             .collect()
     }
 
+    /// The spellcheck half of the text menu for a press at `hit`:
+    /// the misspelled wash under it, if any, with the installed
+    /// source's suggestions. `None` — the plain edit menu — when no
+    /// source is installed, the press missed every wash, or the
+    /// wash no longer holds the word it was set for.
+    pub(super) fn spell_menu_at(
+        &self,
+        hit: markdown::Cursor,
+        cx: &App,
+    ) -> Option<crate::spellcheck::SpellMenu> {
+        if !self.blocks() {
+            return None;
+        }
+        let (source, ignore) = crate::spellcheck::Installed::get(cx);
+        let source = source?;
+        let (range, _) = self.washes.iter().find(|(range, kind)| {
+            if *kind != markdown::Annotation::Misspelled {
+                return false;
+            }
+            let (start, end) = range.ordered();
+            start <= hit && hit <= end
+        })?;
+        let (start, end) = range.ordered();
+        if start.block != end.block || start.part != end.part {
+            return None;
+        }
+        let word = self
+            .doc
+            .blocks
+            .get(start.block)
+            .and_then(|block| block.text_at(start.part))
+            .and_then(|text| text.text.get(start.offset..end.offset))?
+            .to_string();
+        if word.is_empty() {
+            return None;
+        }
+        Some(crate::spellcheck::SpellMenu {
+            range: *range,
+            suggestions: source(&word, cx),
+            word,
+            ignore: ignore.is_some(),
+        })
+    }
+
+    /// A spellcheck row was chosen: replace the word in place (one
+    /// undo step, marks around it kept by the splice), or hand it to
+    /// the app's ignore callback once this update ends.
+    fn spell_choice(
+        &mut self,
+        spell: &crate::spellcheck::SpellMenu,
+        choice: crate::spellcheck::SpellChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::spellcheck::SpellChoice;
+        match choice {
+            SpellChoice::Replace(suggestion) => {
+                // The document may have moved since the menu opened;
+                // only replace while the range still holds the word.
+                let (start, end) = spell.range.ordered();
+                let current = self
+                    .doc
+                    .blocks
+                    .get(start.block)
+                    .and_then(|block| block.text_at(start.part))
+                    .and_then(|text| text.text.get(start.offset..end.offset));
+                if current != Some(spell.word.as_str()) {
+                    return;
+                }
+                self.selection = spell.range.clamp(&self.doc);
+                self.edit(crate::history::EditKind::Insert, cx, |this| {
+                    let splice = this
+                        .doc
+                        .edit()
+                        .replace(this.selection, markdown::Text::plain(suggestion));
+                    this.selection = markdown::Selection::at(splice.caret.clamp(&this.doc));
+                    vec![crate::anchor::Delta::Spliced(splice)]
+                });
+            }
+            SpellChoice::Ignore => {
+                let (_, ignore) = crate::spellcheck::Installed::get(cx);
+                if let Some(ignore) = ignore {
+                    let word = spell.word.clone();
+                    // After this update ends: the app persists the
+                    // word and refreshes this editor's washes.
+                    window.defer(cx, move |_, cx| ignore(&word, cx));
+                }
+            }
+        }
+    }
+
     /// The rows of a dropped menu, while it is mounted.
     fn dropdown_items(&self, which: Dropdown, cx: &App) -> Option<Vec<Item>> {
         match which {
-            Dropdown::Text => Some(self.text_menu.get()?.of.clone()),
+            Dropdown::Text => Some(self.text_menu.get()?.of.items.clone()),
             Dropdown::Image => Some(self.image_menu.get()?.of.items()),
             _ if !self.blocks() => None,
             Dropdown::Block => Some(self.block_menu.get()?.of.1.menu()),
@@ -762,8 +854,22 @@ impl Editor {
                 self.close_dropdown(which, cx);
             }
             Dropdown::Text => {
+                // Read the spellcheck half out before closing: the
+                // rows it laid out shift the edit rows below them.
+                let spell = self
+                    .text_menu
+                    .as_open()
+                    .and_then(|menu| menu.of.spell.clone());
                 self.close_dropdown(which, cx);
-                match ui::menu::Edit::at(path) {
+                if let Some(spell) = &spell
+                    && let Some(choice) = spell.choice(row)
+                {
+                    self.spell_choice(spell, choice, window, cx);
+                    return;
+                }
+                let offset = spell.as_ref().map_or(0, |spell| spell.edit_offset());
+                let edit_path = row.checked_sub(offset).map(|row| [row]);
+                match edit_path.as_ref().and_then(|path| ui::menu::Edit::at(path)) {
                     Some(ui::menu::Edit::Cut) => self.cut(&super::Cut, window, cx),
                     Some(ui::menu::Edit::Copy) => self.copy(&super::Copy, window, cx),
                     Some(ui::menu::Edit::Paste) => self.paste(&super::Paste, window, cx),
