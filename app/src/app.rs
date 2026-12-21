@@ -88,7 +88,7 @@ pub(crate) struct Note {
     /// from disk; `None` when the note has none. Rejoined with the body
     /// on every write (see [`Note::full_source`]) so saving a note can
     /// never delete its properties.
-    frontmatter: Option<String>,
+    pub(crate) frontmatter: Option<String>,
     folder: Option<usize>,
     pub(crate) path: Option<PathBuf>,
 }
@@ -505,6 +505,9 @@ pub struct NotesApp {
     /// The graph pane, when open (see `graph_view.rs`). It replaces
     /// the editor area; navigating to a note closes it.
     graph: Option<crate::graph_view::GraphState>,
+    /// Persisted per-vault graph settings; the open pane mirrors
+    /// these and every control writes through (see `graph.rs`).
+    graph_settings: crate::graph::GraphSettings,
     /// The canvas pane, when a `.canvas` file is open (see
     /// `canvas_pane.rs`). Replaces the editor area, like the graph.
     canvas_pane: Option<crate::canvas_pane::CanvasPane>,
@@ -513,9 +516,17 @@ pub struct NotesApp {
     /// Focus the board on the next frame (opening needs a window).
     focus_canvas_next: bool,
     /// Board context menu, opened on the render after the event.
+    /// The base pane, when a `.base` file is open (see `bases.rs`).
+    /// Replaces the editor area, like the canvas. View edits write
+    /// through to the file at once, so it holds no dirty state.
+    base_pane: Option<crate::bases::BasePane>,
     canvas_menu: ContextMenu<Self, CanvasMenuKey>,
     canvas_menu_key: Option<CanvasMenuKey>,
     pending_canvas_menu: Option<(Point<gpui::Pixels>, Point<f32>, Option<canvas::Item>)>,
+    /// The kanban board, when the active note is one (see
+    /// `kanban.rs`). Board face replaces the editor area, like the
+    /// canvas; markdown face is the ordinary editor.
+    pub(crate) kanban: Option<crate::kanban::KanbanState>,
     /// The graph header's filter field. Lives here because entities
     /// are created in `new`; the text mirrors `GraphState::query`.
     graph_filter: Entity<TextField>,
@@ -586,6 +597,21 @@ pub struct NotesApp {
     /// Status-bar word/char counts for `(note, document revision)`,
     /// so painting never clones the whole document to count it.
     status_counts: std::cell::RefCell<Option<(usize, u64, usize, usize)>>,
+    /// Iconize assignments for this vault (see `iconize.rs`),
+    /// persisted in `.mindvault/state.json`.
+    pub(crate) file_icons: crate::iconize::IconMap,
+    /// Bezel's icon picker entity + what it is editing, when the
+    /// overlay is up.
+    pub(crate) icon_picker: Entity<ui::icon_picker::IconPicker>,
+    pub(crate) icon_target: Option<crate::iconize::IconTarget>,
+    /// Named-glyph lookup cache for explorer rows: `Icon::named`
+    /// scans the whole Lucide set, painting must not.
+    icon_cache: std::cell::RefCell<std::collections::HashMap<String, Option<Icon>>>,
+    /// Integrated terminal panel (see `terminal_panel.rs`).
+    pub(crate) terminal: crate::terminal_panel::TerminalPanel,
+    /// Recently closed tabs, most recent last: (path, title) so a
+    /// reopen survives index shifts from deletes. Session state.
+    closed_tabs: Vec<(Option<PathBuf>, String)>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -652,6 +678,20 @@ impl NotesApp {
             }
         })
         .detach();
+        let icon_picker = cx.new(|cx| {
+            ui::icon_picker::IconPicker::new(ui::icons::CATEGORIES, None, cx)
+        });
+        cx.subscribe(&icon_picker, |this, _, event, cx| match event {
+            ui::icon_picker::IconPickerEvent::Picked(name) => {
+                let name = name.to_string();
+                this.apply_icon_pick(&name, cx);
+            }
+            ui::icon_picker::IconPickerEvent::Dismissed => {
+                this.close_icon_picker(cx);
+            }
+        })
+        .detach();
+        let terminal = crate::terminal_panel::TerminalPanel::new(cx);
         let find = crate::find_replace::FindState::new(cx);
         cx.subscribe(&find.query, |this, _, event, cx| {
             if let FieldEvent::Changed(_) = event {
@@ -912,12 +952,15 @@ impl NotesApp {
             prop_add: None,
             focus_prop_next: false,
             graph: None,
+            graph_settings: crate::graph::GraphSettings::default(),
+            base_pane: None,
             canvas_pane: None,
             canvas_autosave_task: None,
             focus_canvas_next: false,
             canvas_menu: ContextMenu::default(),
             canvas_menu_key: None,
             pending_canvas_menu: None,
+            kanban: None,
             graph_filter,
             palette_open: false,
             palette,
@@ -943,6 +986,12 @@ impl NotesApp {
             tree_cache: std::cell::RefCell::new(None),
             tags_cache: std::cell::RefCell::new(None),
             status_counts: std::cell::RefCell::new(None),
+            file_icons: crate::iconize::IconMap::new(),
+            icon_picker,
+            icon_target: None,
+            icon_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+            terminal,
+            closed_tabs: Vec::new(),
         };
         // PDF export numeric fields write through on every change,
         // like every other setting; the restore echo is swallowed by
@@ -976,8 +1025,9 @@ impl NotesApp {
             }
         });
         // Wikilink clicks and the `[[` popup reach this app through here.
-        // The ```tasks fence renderer (claims the one block-renderer
-        // slot; other languages paint as code).
+        // The ```tasks fence renderer, which claims the one
+        // block-renderer slot and chains dataview to dataview.rs;
+        // other languages paint as code.
         crate::tasks::install(wikilink_handle.clone(), cx);
         crate::wikilinks::install(wikilink_handle, cx);
         // While Settings → Hotkeys is capturing a chord, keystrokes are
@@ -1048,6 +1098,17 @@ impl NotesApp {
             this.settings.open = true;
             this.settings.tab = crate::settings::SettingsTab::Hotkeys;
         }
+        // SHOT_MCP=1: Settings → General with the MCP toggles seeded
+        // on, so the capability switches photograph without a
+        // compositor. Seeded in memory after restore; run the shot
+        // against a seeded/temp vault (a later write-through would
+        // otherwise persist the seeded toggles).
+        if std::env::var_os("SHOT_MCP").is_some() {
+            this.settings.open = true;
+            this.settings.tab = crate::settings::SettingsTab::General;
+            this.settings.mcp_enabled = true;
+            this.settings.mcp_allow_write = true;
+        }
         // SHOT_THEMES=1: Settings → Appearance with a seeded custom
         // theme (violet accent, slate tint, rounder corners) so the
         // theme editor photographs without a compositor. In-memory
@@ -1107,6 +1168,52 @@ impl NotesApp {
         if let Some(path) = std::env::var_os("MINDVAULT_OPEN_CANVAS") {
             this.open_canvas_path(PathBuf::from(path), cx);
         }
+        // SHOT_GRAPH=global|local opens the graph pane (controls panel
+        // shown, tag + attachment nodes on, labels forced visible) so
+        // the shot example can photograph labels/groups/legend.
+        // In-memory only: nothing here persists.
+        if let Ok(mode) = std::env::var("SHOT_GRAPH") {
+            this.graph_settings.show_tags = true;
+            this.graph_settings.show_attachments = true;
+            this.graph_settings.label_fade = 0.0;
+            let mode = if mode == "local" {
+                crate::graph_view::GraphMode::Local
+            } else {
+                crate::graph_view::GraphMode::Global
+            };
+            this.open_graph(mode, cx);
+            if let Some(state) = &mut this.graph {
+                state.show_controls = true;
+            }
+        }
+        // Headless screenshot hook, like the above:
+        // MINDVAULT_OPEN_KANBAN=/path/to/board.md opens that board.
+        if let Some(path) = std::env::var_os("MINDVAULT_OPEN_KANBAN") {
+            this.kanban_seed_path(PathBuf::from(path), cx);
+        } else {
+            // A restored active note that is a board opens as one.
+            this.kanban_sync(cx);
+        }
+        // Headless screenshot hook, like the above:
+        // MINDVAULT_OPEN_BASE=/path/to/Books.base opens that base.
+        if let Some(path) = std::env::var_os("MINDVAULT_OPEN_BASE") {
+            this.open_base_path(PathBuf::from(path), cx);
+        }
+        // SHOT_ICONIZE=1 seeds explorer icons in memory only (never
+        // persisted) so the shot example can photograph them.
+        if std::env::var_os("SHOT_ICONIZE").is_some() {
+            this.seed_iconize_shot();
+        }
+        // SHOT_TERMINAL=1 opens the terminal panel (spawning a shell
+        // in the vault) without persisting the open state;
+        // SHOT_TERMINAL_CMD is typed into it.
+        if std::env::var_os("SHOT_TERMINAL").is_some() {
+            this.terminal.open = true;
+            this.ensure_terminal_tab(cx);
+            if let Ok(command) = std::env::var("SHOT_TERMINAL_CMD") {
+                this.terminal_type(&format!("{command}\r"));
+            }
+        }
         this
     }
 
@@ -1132,6 +1239,16 @@ impl NotesApp {
             KeyBinding::new("enter", OpenSearchResult, Some(SEARCH_CONTEXT)),
             KeyBinding::new("enter", CommitProperty, Some(PROPERTY_CONTEXT)),
             KeyBinding::new("escape", CancelProperty, Some(PROPERTY_CONTEXT)),
+            KeyBinding::new(
+                "enter",
+                crate::kanban::CommitKanbanEdit,
+                Some(crate::kanban::KANBAN_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                crate::kanban::CancelKanbanEdit,
+                Some(crate::kanban::KANBAN_CONTEXT),
+            ),
             KeyBinding::new("escape", CloseSettings, None),
             // The find bar's fields: Enter steps, Shift+Enter steps
             // back, Escape closes — only while a find field is focused.
@@ -1323,6 +1440,69 @@ impl NotesApp {
         self.settings.show_stats = !self.settings.show_stats;
         self.persist_state(cx);
         cx.notify();
+    }
+
+    /// Hand the keyboard back to the active editor tab.
+    pub(crate) fn refocus_editor(&mut self) {
+        self.pending_focus = self.tabs.active().copied();
+    }
+
+    /// In-memory Iconize seed for the headless screenshot: a few
+    /// coloured icons across folders/notes/attachments, plus one
+    /// inheriting folder. Never persisted.
+    fn seed_iconize_shot(&mut self) {
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        let seed = [
+            ("rocket", Some("#e5484d"), true),
+            ("star", Some("#ffb224"), false),
+            ("heart", Some("#d6409f"), false),
+            ("leaf", Some("#46a758"), false),
+            ("music", Some("#8e4ec6"), false),
+            ("camera", Some("#0090ff"), false),
+        ];
+        let mut paths: Vec<PathBuf> = Vec::new();
+        paths.extend(
+            self.folders
+                .iter()
+                .filter_map(|folder| folder.path.clone())
+                .take(2),
+        );
+        paths.extend(
+            self.notes
+                .iter()
+                .filter_map(|note| note.path.clone())
+                .take(4),
+        );
+        paths.extend(
+            self.attachments
+                .iter()
+                .map(|attachment| attachment.path.clone())
+                .take(1),
+        );
+        // Expand the seeded folders so inherited icons show.
+        for (index, folder) in self.folders.iter().enumerate() {
+            if folder
+                .path
+                .as_ref()
+                .is_some_and(|path| paths.contains(path))
+            {
+                self.expanded.insert(index);
+            }
+        }
+        for (path, (icon, color, inherit)) in paths.iter().zip(seed) {
+            if let Some(rel) = crate::iconize::rel_key(&vault, path) {
+                self.file_icons.insert(
+                    rel,
+                    crate::iconize::IconEntry {
+                        icon: Some(icon.to_string()),
+                        color: color.map(str::to_string),
+                        inherit,
+                    },
+                );
+            }
+        }
     }
 
     /// Show an honest status message in the status bar.
@@ -1525,8 +1705,15 @@ impl NotesApp {
             "show-properties" => self.show_in_right(RightTab::Properties, cx),
             "graph-global" => self.open_graph(crate::graph_view::GraphMode::Global, cx),
             "graph-local" => self.open_graph(crate::graph_view::GraphMode::Local, cx),
+            "graph-controls" => self.graph_toggle_controls(cx),
+            "graph-animate" => self.graph_animate(cx),
+            "graph-fit" => self.graph_fit(cx),
             "new-canvas" => self.create_canvas(cx),
+            "new-kanban-board" => self.kanban_create_board(cx),
+            "toggle-kanban-board" => self.kanban_toggle(cx),
             "open-canvas" => self.open_canvas_command(cx),
+            "new-base" => self.create_base(cx),
+            "open-base" => self.open_base_command(cx),
             "toggle-left-sidebar" => {
                 self.left_open = !self.left_open;
                 self.persist_state(cx);
@@ -1548,6 +1735,19 @@ impl NotesApp {
                 cx.notify();
             }
             "open-help" => self.open_help(cx),
+            "toggle-terminal" => self.toggle_terminal(cx),
+            "new-terminal" => self.new_terminal_tab(cx),
+            "new-tab" => self.add_note(cx),
+            "reopen-closed-tab" => self.reopen_closed_tab(cx),
+            "set-icon" => {
+                if let Some(note) = self.active_note() {
+                    let path = self.note_path(note);
+                    let label = self.note_title(note);
+                    self.open_icon_picker(path.as_deref(), label, false, window, cx);
+                } else {
+                    self.show_notice("Open a note first", cx);
+                }
+            }
             "toggle-performance-overlay" => {
                 self.toggle_stats(cx);
                 let state = if self.settings.show_stats {
@@ -1639,11 +1839,29 @@ impl NotesApp {
         if self.tabs.cycle(step) {
             if let Some(note) = self.tabs.active().copied() {
                 self.graph = None;
+                self.kanban_sync(cx);
+                self.base_pane = None;
                 self.pending_focus = Some(note);
                 self.persist_state(cx);
             }
             cx.notify();
         }
+    }
+
+    /// Ctrl+Shift+T: reopen the most recently closed tab that is not
+    /// already open (Obsidian's reopen-closed-tab).
+    fn reopen_closed_tab(&mut self, cx: &mut Context<Self>) {
+        while let Some((path, title)) = self.closed_tabs.pop() {
+            let found = self.notes.iter().position(|note| match &path {
+                Some(path) => note.path.as_ref() == Some(path),
+                None => note.path.is_none() && note.title == title,
+            });
+            if let Some(note) = found {
+                self.show(note, cx);
+                return;
+            }
+        }
+        self.show_notice("No closed tab to reopen", cx);
     }
 
     // ---- split panes & workspaces ---------------------------------------
@@ -2325,14 +2543,14 @@ impl NotesApp {
                 }
             },
         };
-        // Preserve filter/orphan/depth choices when switching views;
-        // a fresh open starts with an empty filter, field included.
-        let mut state = GraphState::new(mode, center);
+        // Preserve the filter text and controls panel when switching
+        // views; settings themselves are the persisted per-vault ones.
+        // A fresh open starts with an empty filter, field included.
+        let mut state = GraphState::new(mode, center, self.graph_settings.clone());
         match &self.graph {
             Some(previous) => {
-                state.depth = previous.depth;
-                state.show_orphans = previous.show_orphans;
                 state.query = previous.query.clone();
+                state.show_controls = previous.show_controls;
             }
             None => {
                 self.graph_filter
@@ -2340,6 +2558,7 @@ impl NotesApp {
             }
         }
         self.graph = Some(state);
+        self.base_pane = None;
         self.history_tab_active = false;
         self.rebuild_graph(true, cx);
     }
@@ -2381,17 +2600,137 @@ impl NotesApp {
     }
 
     pub(crate) fn graph_set_depth(&mut self, depth: usize, cx: &mut Context<Self>) {
+        self.graph_apply_settings(crate::graph_view::GraphChange::Rebuild, cx, |settings| {
+            settings.depth = depth;
+        });
+        // Depth changes reframe like a mode switch.
         if let Some(state) = &mut self.graph {
-            state.depth = depth.clamp(1, 2);
+            state.zoom = 1.0;
+            state.pan = (0.0, 0.0);
         }
-        self.rebuild_graph(true, cx);
+        cx.notify();
     }
 
-    pub(crate) fn graph_toggle_orphans(&mut self, cx: &mut Context<Self>) {
-        if let Some(state) = &mut self.graph {
-            state.show_orphans = !state.show_orphans;
+    pub(crate) fn graph_toggle_controls(&mut self, cx: &mut Context<Self>) {
+        match &mut self.graph {
+            Some(state) => {
+                state.show_controls = !state.show_controls;
+                cx.notify();
+            }
+            None => self.open_graph(crate::graph_view::GraphMode::Global, cx),
         }
-        self.rebuild_graph(false, cx);
+    }
+
+    /// Apply one graph-settings edit: sanitize, mirror into the open
+    /// pane, write through to the vault state file immediately, then
+    /// rebuild / reheat / just repaint as the change requires.
+    pub(crate) fn graph_apply_settings(
+        &mut self,
+        change: crate::graph_view::GraphChange,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut crate::graph::GraphSettings),
+    ) {
+        edit(&mut self.graph_settings);
+        self.graph_settings = self.graph_settings.clone().sanitized();
+        if let Some(state) = &mut self.graph {
+            state.settings = self.graph_settings.clone();
+        }
+        self.persist_state(cx);
+        match change {
+            crate::graph_view::GraphChange::Rebuild => self.rebuild_graph(false, cx),
+            crate::graph_view::GraphChange::Forces => {
+                let generation = match &mut self.graph {
+                    Some(state) => {
+                        state.sim.set_forces(state.settings.forces());
+                        state.generation += 1;
+                        state.generation
+                    }
+                    None => return,
+                };
+                cx.notify();
+                self.spawn_graph_settle(generation, cx);
+            }
+            crate::graph_view::GraphChange::Display => cx.notify(),
+        }
+    }
+
+    /// Timelapse-lite: reveal nodes hub-first over ~1s (the layout
+    /// itself is already settled underneath).
+    pub(crate) fn graph_animate(&mut self, cx: &mut Context<Self>) {
+        let generation = match &mut self.graph {
+            Some(state) if !state.graph.is_empty() => {
+                state.reveal = Some(0.0);
+                state.reveal_generation += 1;
+                state.reveal_generation
+            }
+            _ => {
+                self.show_notice("Open the graph to animate it", cx);
+                return;
+            }
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let done = this
+                    .update(cx, |this, cx| {
+                        let Some(state) = &mut this.graph else {
+                            return true;
+                        };
+                        if state.reveal_generation != generation {
+                            return true;
+                        }
+                        let next = state.reveal.unwrap_or(1.0) + 0.018;
+                        state.reveal = if next >= 1.0 { None } else { Some(next) };
+                        cx.notify();
+                        state.reveal.is_none()
+                    })
+                    .unwrap_or(true);
+                if done {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Open whatever a graph node / relations row points at: a note
+    /// opens, an unresolved target is created (Obsidian-style), a tag
+    /// jumps to the tags pane, an attachment is named in a notice.
+    pub(crate) fn graph_open_node(
+        &mut self,
+        kind: crate::graph::NodeKind,
+        title: String,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::graph::NodeKind;
+        match kind {
+            NodeKind::Note => match self.note_index_for_path(&path) {
+                Some(note) => {
+                    self.graph = None;
+                    self.show(note, cx);
+                }
+                None => {
+                    self.show_notice("That note is no longer in the vault", cx);
+                    self.rebuild_graph(false, cx);
+                }
+            },
+            NodeKind::Unresolved => {
+                self.graph = None;
+                self.create_note_for_wikilink(&title, cx);
+            }
+            NodeKind::Tag => {
+                self.graph = None;
+                self.selected_tag = Some(title.trim_start_matches('#').to_string());
+                self.show_in_left(LeftView::Tags, cx);
+            }
+            NodeKind::Attachment => {
+                self.show_notice(format!("Attachment: {title}"), cx);
+            }
+        }
     }
 
     pub(crate) fn graph_fit(&mut self, cx: &mut Context<Self>) {
@@ -2429,20 +2768,23 @@ impl NotesApp {
         };
         let full = Graph::build(&self.index);
         let scoped = match state.mode {
-            GraphMode::Global => full,
+            GraphMode::Global => full.clone(),
             GraphMode::Local => match state
                 .center
                 .as_deref()
                 .and_then(|path| full.node_index(path))
             {
-                Some(center) => full.local(center, state.depth),
+                Some(center) => full.local(center, state.settings.depth),
                 None => full.cleared(),
             },
         };
         // The orphans toggle only applies globally: in a local graph
         // the centre may legitimately be the only, unlinked node.
-        let show_orphans = state.show_orphans || state.mode == GraphMode::Local;
-        let filtered = scoped.filtered(&state.query, show_orphans);
+        let mut filters = state.settings.filters();
+        if state.mode == GraphMode::Local {
+            filters.show_orphans = true;
+        }
+        let filtered = scoped.filtered_with(&state.query, &filters);
         let center_in_filtered = state
             .center
             .as_deref()
@@ -2452,7 +2794,19 @@ impl NotesApp {
             .center
             .as_deref()
             .and_then(|path| graph.node_index(path));
-        state.sim = Simulation::new(&graph, state.center_index);
+        state.sim = Simulation::with_forces(&graph, state.center_index, state.settings.forces());
+        // Reveal order for the animate/timelapse-lite playback:
+        // hubs first, then by title.
+        let mut reveal_order: Vec<usize> = (0..graph.nodes.len()).collect();
+        reveal_order.sort_by(|&a, &b| {
+            graph.nodes[b]
+                .degree
+                .cmp(&graph.nodes[a].degree)
+                .then_with(|| graph.nodes[a].title.cmp(&graph.nodes[b].title))
+        });
+        state.reveal_order = reveal_order;
+        state.reveal = None;
+        state.full = full;
         state.graph = graph;
         state.hidden_by_cap = hidden;
         state.hovered = None;
@@ -2563,22 +2917,13 @@ impl NotesApp {
             None => None,
         };
         if let Some(index) = clicked {
-            let path = self
+            let node = self
                 .graph
                 .as_ref()
                 .and_then(|state| state.graph.nodes.get(index))
-                .map(|node| node.path.clone());
-            if let Some(path) = path {
-                match self.note_index_for_path(&path) {
-                    Some(note) => {
-                        self.graph = None;
-                        self.show(note, cx);
-                    }
-                    None => {
-                        self.show_notice("That note is no longer in the vault", cx);
-                        self.rebuild_graph(false, cx);
-                    }
-                }
+                .map(|node| (node.kind, node.title.clone(), node.path.clone()));
+            if let Some((kind, title, path)) = node {
+                self.graph_open_node(kind, title, path, cx);
                 return;
             }
         }
@@ -2603,6 +2948,96 @@ impl NotesApp {
             state.zoom_at(position, factor);
             cx.notify();
         }
+    }
+
+
+    // ---- kanban -----------------------------------------------------------
+    //
+    // Thin host half for `kanban.rs`: the board logic lives there and
+    // reaches the note store through these. Board edits write through
+    // `apply_task_source`, so dirty/autosave/recovery behave as typing.
+
+    /// `(frontmatter, body)` for a note, loading it first.
+    pub(crate) fn kanban_note_parts(&mut self, note: usize) -> Option<(Option<String>, String)> {
+        self.ensure_loaded(note);
+        self.notes
+            .get(note)
+            .map(|note| (note.frontmatter.clone(), note.source.clone()))
+    }
+
+    pub(crate) fn kanban_note_title(&self, note: usize) -> String {
+        self.note_title(note)
+    }
+
+    /// Commit the editor's live text into the note store.
+    pub(crate) fn kanban_commit_note(&mut self, note: usize, cx: &Context<Self>) {
+        self.commit(note, cx);
+    }
+
+    /// Create a board note from full file contents and open it.
+    /// In a vault it is a real file (collision-safe, like capture);
+    /// without one it is an untitled buffer, like a new note.
+    pub(crate) fn kanban_create_note(
+        &mut self,
+        contents: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        let note = match self.vault_path.clone() {
+            Some(vault) => {
+                let contents = contents.to_string();
+                let (note, _) = self.create_note_file(&vault, |attempt| {
+                    let stem = match attempt {
+                        0 => "Untitled Board".to_string(),
+                        n => format!("Untitled Board {n}"),
+                    };
+                    (stem, contents.clone())
+                })?;
+                // `create_note_file` registers the whole file as the
+                // body; split the frontmatter back out so the editor
+                // and the board detection see the note's real shape.
+                let (frontmatter, body) = frontmatter::split(contents.as_str());
+                if let Some(entry) = self.notes.get_mut(note) {
+                    entry.frontmatter = frontmatter;
+                    entry.source = body;
+                }
+                note
+            }
+            None => {
+                let (frontmatter, body) = frontmatter::split(contents);
+                let id = self.notes.len();
+                self.notes.push(Note {
+                    title: "Untitled Board".to_string(),
+                    source: body,
+                    frontmatter,
+                    folder: None,
+                    path: None,
+                });
+                id
+            }
+        };
+        self.show(note, cx);
+        Ok(note)
+    }
+
+    /// Open a board file by path (screenshot hook; also the shape a
+    /// future "open board" command wants).
+    pub(crate) fn kanban_seed_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if let Some(note) = self.note_index_for_path(&path) {
+            self.show(note, cx);
+            return;
+        }
+        let Ok(contents) = std::fs::read_to_string(&path) else {
+            self.show_notice(format!("Could not read {}", path.display()), cx);
+            return;
+        };
+        let title = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("Board")
+            .to_string();
+        let (frontmatter, body) = frontmatter::split(&contents);
+        let note = self.register_note_at_path(&path, &title, body, frontmatter);
+        self.show(note, cx);
     }
 
     // ---- canvas -----------------------------------------------------------
@@ -2719,6 +3154,7 @@ impl NotesApp {
             .is_some_and(|pane| pane.path == path)
         {
             self.graph = None;
+            self.base_pane = None;
             self.attachment_preview = None;
             self.focus_canvas_next = true;
             cx.notify();
@@ -2781,6 +3217,7 @@ impl NotesApp {
             generation: 0,
         });
         self.graph = None;
+        self.base_pane = None;
         self.attachment_preview = None;
         self.history_tab_active = false;
         self.focus_canvas_next = true;
@@ -2978,6 +3415,319 @@ impl NotesApp {
         left
     }
 
+
+    // ---- bases ------------------------------------------------------------
+    //
+    // A `.base` file open in the editor area (see `bases.rs`). Like the
+    // canvas it replaces the editor rather than taking a tab, but view
+    // edits (sort, group, limit, add/delete view) write through to the
+    // YAML at once, so there is no dirty guard on the way out — the
+    // file on disk is always the view on screen.
+
+    pub(crate) fn base_pane(&self) -> Option<&crate::bases::BasePane> {
+        self.base_pane.as_ref()
+    }
+
+    /// Palette "New base": an `Untitled.base` in the vault root, opened.
+    pub(crate) fn create_base(&mut self, cx: &mut Context<Self>) {
+        self.create_base_in(None, cx);
+    }
+
+    /// Palette "Open base": the first base in the vault (the explorer
+    /// opens any specific one), creating one when the vault has none.
+    pub(crate) fn open_base_command(&mut self, cx: &mut Context<Self>) {
+        if self.base_pane.is_some() {
+            cx.notify();
+            return;
+        }
+        let mut bases: Vec<PathBuf> = self
+            .attachments
+            .iter()
+            .filter(|a| a.kind == crate::attachments::Kind::Base)
+            .map(|a| a.path.clone())
+            .collect();
+        bases.sort();
+        match bases.into_iter().next() {
+            Some(path) => self.open_base_path(path, cx),
+            None => self.create_base(cx),
+        }
+    }
+
+    fn create_base_in(&mut self, folder: Option<usize>, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault to create a base", cx);
+            return;
+        };
+        if !self.leave_canvas(cx) {
+            return;
+        }
+        let dir = folder
+            .and_then(|folder| self.folders.get(folder))
+            .and_then(|folder| folder.path.clone())
+            .unwrap_or_else(|| vault.clone());
+        let taken: Vec<String> = std::fs::read_dir(&dir)
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .filter_map(|entry| entry.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let name = crate::bases::new_base_name(taken.iter().map(String::as_str));
+        let path = dir.join(&name);
+        let text = crate::bases::default_base_text();
+        let hash = crate::watcher::content_hash(text.as_bytes());
+        self.own_writes.record_write(&path, hash);
+        if let Err(error) = crate::save::atomic_write(&path, &text) {
+            self.show_notice(format!("Could not create {name}: {error}"), cx);
+            return;
+        }
+        if !self.attachments.iter().any(|a| a.path == path) {
+            let folder = self.ensure_folder_for_path(&path);
+            self.attachments.push(AttachmentFile {
+                name,
+                path: path.clone(),
+                folder,
+                kind: crate::attachments::Kind::Base,
+            });
+        }
+        self.refresh_git_status();
+        self.open_base_path(path, cx);
+    }
+
+    /// Open `path` as the base pane. A file that cannot be read is
+    /// refused; one whose YAML does not parse opens showing the error
+    /// and refuses edits, so nothing overwrites it.
+    pub(crate) fn open_base_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self
+            .base_pane
+            .as_ref()
+            .is_some_and(|pane| pane.path == path)
+        {
+            self.graph = None;
+            self.attachment_preview = None;
+            cx.notify();
+            return;
+        }
+        if !self.leave_canvas(cx) {
+            return;
+        }
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("Base")
+            .to_string();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                self.show_notice(format!("Could not open {name}: {error}"), cx);
+                return;
+            }
+        };
+        self.base_pane = Some(crate::bases::BasePane::new(path, name, &text));
+        self.graph = None;
+        self.attachment_preview = None;
+        self.history_tab_active = false;
+        cx.notify();
+    }
+
+    pub(crate) fn base_close(&mut self, cx: &mut Context<Self>) {
+        if self.base_pane.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn base_switch_view(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(pane) = &mut self.base_pane
+            && index < pane.base.views.len()
+        {
+            pane.active_view = index;
+            cx.notify();
+        }
+    }
+
+    /// Add a table/cards view copying the active view's columns, switch
+    /// to it, and write the file (write-through, like every view edit).
+    pub(crate) fn base_add_view(&mut self, kind: &str, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.base_pane else {
+            return;
+        };
+        if pane.parse_error.is_some() {
+            return;
+        }
+        let order = pane
+            .view()
+            .map(|view| view.order.clone())
+            .unwrap_or_else(|| vec!["file.name".to_string()]);
+        let label = if kind == "cards" { "Cards" } else { "Table" };
+        let mut name = label.to_string();
+        let mut n = 2usize;
+        while pane.base.views.iter().any(|view| view.name == name) {
+            name = format!("{label} {n}");
+            n += 1;
+        }
+        pane.base.views.push(crate::bases::View {
+            kind: kind.to_string(),
+            name,
+            order,
+            sort: Vec::new(),
+            group_by: None,
+            limit: None,
+            filters: None,
+            extra: Vec::new(),
+        });
+        pane.active_view = pane.base.views.len() - 1;
+        self.base_write_through(cx);
+    }
+
+    pub(crate) fn base_delete_view(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.base_pane else {
+            return;
+        };
+        if pane.parse_error.is_some() || pane.base.views.len() <= 1 {
+            return;
+        }
+        pane.base.views.remove(pane.active_view);
+        pane.active_view = pane.active_view.min(pane.base.views.len() - 1);
+        self.base_write_through(cx);
+    }
+
+    /// A heading click: sort by that column, flipping direction when
+    /// it is already the sort column (`ui::table::next_sort`
+    /// semantics), persisted into the view's YAML.
+    pub(crate) fn base_toggle_sort(&mut self, column: String, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.base_pane else {
+            return;
+        };
+        if pane.parse_error.is_some() {
+            return;
+        }
+        let Some(view) = pane.base.views.get_mut(pane.active_view) else {
+            return;
+        };
+        let ascending = match view.sort.first() {
+            Some(spec) if spec.property == column => !spec.ascending,
+            _ => true,
+        };
+        view.sort = vec![crate::bases::SortSpec {
+            property: column,
+            ascending,
+            extra: Vec::new(),
+        }];
+        self.base_write_through(cx);
+    }
+
+    /// Cycle group-by through none and the view's columns.
+    pub(crate) fn base_cycle_group(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.base_pane else {
+            return;
+        };
+        if pane.parse_error.is_some() {
+            return;
+        }
+        let Some(view) = pane.base.views.get_mut(pane.active_view) else {
+            return;
+        };
+        let choices: Vec<Option<String>> = std::iter::once(None)
+            .chain(
+                view.order
+                    .iter()
+                    .filter(|column| column.as_str() != "file.name")
+                    .cloned()
+                    .map(Some),
+            )
+            .collect();
+        let current = view.group_by.as_ref().map(|spec| spec.property.clone());
+        let at = choices.iter().position(|choice| *choice == current).unwrap_or(0);
+        let next = choices[(at + 1) % choices.len()].clone();
+        view.group_by = next.map(|property| crate::bases::SortSpec {
+            property,
+            ascending: true,
+            extra: Vec::new(),
+        });
+        self.base_write_through(cx);
+    }
+
+    /// Cycle the row limit: none, 10, 25, 50, 100.
+    pub(crate) fn base_cycle_limit(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.base_pane else {
+            return;
+        };
+        if pane.parse_error.is_some() {
+            return;
+        }
+        let Some(view) = pane.base.views.get_mut(pane.active_view) else {
+            return;
+        };
+        view.limit = match view.limit {
+            None => Some(10),
+            Some(10) => Some(25),
+            Some(25) => Some(50),
+            Some(50) => Some(100),
+            Some(_) => None,
+        };
+        self.base_write_through(cx);
+    }
+
+    /// Write the open base back to its file after a view edit,
+    /// refusing to silently overwrite an external edit (the canvas
+    /// save's rule). The in-memory view stays as edited either way;
+    /// the notice says why it did not land.
+    fn base_write_through(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.base_pane else {
+            return;
+        };
+        pane.version = pane.version.wrapping_add(1);
+        let (path, name, text, baseline) = (
+            pane.path.clone(),
+            pane.name.clone(),
+            pane.base.to_text(),
+            pane.disk_hash,
+        );
+        let current = crate::watcher::disk_hash(&path);
+        if crate::watcher::save_decision(baseline, current, false)
+            == crate::watcher::SaveDecision::RefuseChangedOnDisk
+        {
+            self.show_notice(
+                format!("'{name}' changed on disk — view edit not saved; reopen the base to reload it"),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        let hash = crate::watcher::content_hash(text.as_bytes());
+        self.own_writes.record_write(&path, hash);
+        match crate::save::atomic_write(&path, &text) {
+            Ok(()) => {
+                if let Some(pane) = &mut self.base_pane
+                    && pane.path == path
+                {
+                    pane.disk_hash = Some(hash);
+                }
+                self.refresh_git_status();
+            }
+            Err(error) => {
+                self.show_notice(format!("Could not save '{name}': {error}"), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// A row/card click: open that note (leaving the base behind).
+    pub(crate) fn base_open_note(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        match self
+            .notes
+            .iter()
+            .position(|note| note.path.as_ref() == Some(&path))
+        {
+            Some(note) => self.show(note, cx),
+            None => self.show_notice(
+                format!("{} is no longer in the vault", path.display()),
+                cx,
+            ),
+        }
+    }
+
     /// Add a card of `kind` at the middle of the view. A note card
     /// points at the active note (the explorer's notes are the picker
     /// Obsidian shows; here the active note plus drag-and-drop cover
@@ -3118,6 +3868,8 @@ impl NotesApp {
         };
         if crate::canvas_pane::is_canvas_path(&target) {
             self.open_canvas_path(target, cx);
+        } else if crate::bases::is_base_path(&target) {
+            self.open_base_path(target, cx);
         } else if let Some(note) = self.note_index_for_path(&target) {
             self.show(note, cx);
         } else if crate::attachments::classify(&target) == crate::attachments::Kind::Image
@@ -4043,10 +4795,13 @@ impl NotesApp {
         let path = attachment.path.clone();
         if attachment.kind == crate::attachments::Kind::Canvas {
             self.open_canvas_path(path, cx);
+        } else if attachment.kind == crate::attachments::Kind::Base {
+            self.open_base_path(path, cx);
         } else if attachment.kind == crate::attachments::Kind::Image {
             if !self.leave_canvas(cx) {
                 return;
             }
+            self.base_pane = None;
             self.history_tab_active = false;
             self.attachment_preview = Some(path);
             cx.notify();
@@ -4096,6 +4851,7 @@ impl NotesApp {
         if !self.leave_canvas(cx) {
             return;
         }
+        self.base_pane = None;
         self.history_tab_active = false;
         self.attachment_preview = None;
         self.drain_created_attachments(cx);
@@ -4104,6 +4860,7 @@ impl NotesApp {
         self.ensure_open(note, cx);
         self.tabs.open(note);
         self.ensure_split_editor(cx);
+        self.kanban_sync(cx);
         self.visit(note);
         self.pending_focus = Some(note);
         self.persist_state(cx);
@@ -4114,12 +4871,14 @@ impl NotesApp {
         if !self.leave_canvas(cx) {
             return;
         }
+        self.base_pane = None;
         self.history_tab_active = false;
         self.attachment_preview = None;
         self.graph = None;
         self.ensure_open(note, cx);
         self.tabs.open(note);
         self.ensure_split_editor(cx);
+        self.kanban_sync(cx);
         self.pending_focus = Some(note);
         self.persist_state(cx);
         cx.notify();
@@ -4166,6 +4925,17 @@ impl NotesApp {
             }
         }
         self.commit(note, cx);
+        // Remember for Ctrl+Shift+T (reopen closed tab), by path so
+        // later index shifts cannot point it at the wrong note.
+        if let Some(entry) = self.notes.get(note) {
+            let closed = (entry.path.clone(), entry.title.clone());
+            if self.closed_tabs.last() != Some(&closed) {
+                self.closed_tabs.push(closed);
+                if self.closed_tabs.len() > 20 {
+                    self.closed_tabs.remove(0);
+                }
+            }
+        }
         self.tabs.close(&note);
         // Still tabbed in the other pane: its buffer stays open.
         if !self.note_in_other_pane(note) {
@@ -5565,6 +6335,7 @@ impl NotesApp {
         self.filter.clear();
         self.search.update(cx, |field, cx| field.set_content("", cx));
         self.graph = None;
+        self.base_pane = None;
         self.canvas_pane = None;
         self.canvas_autosave_task = None;
         self.canvas_menu_key = None;
@@ -6021,7 +6792,7 @@ impl NotesApp {
         self.persist_state(cx);
     }
 
-    fn persist_state(&self, cx: &App) {
+    pub(crate) fn persist_state(&self, cx: &App) {
         // Never write before the saved state has been restored, and
         // never write half-restored state back during restore: both
         // would stamp defaults over the user's real settings (the
@@ -6128,6 +6899,14 @@ impl NotesApp {
                     layout: Some(self.capture_layout(&relativize)),
                     workspaces: self.workspaces.clone(),
                     active_workspace: self.active_workspace.clone(),
+                    mcp: crate::vault_config::McpSettings {
+                        enabled: self.settings.mcp_enabled,
+                        allow_write: self.settings.mcp_allow_write,
+                    },
+                    graph: self.graph_settings.clone(),
+                    file_icons: self.file_icons.clone(),
+                    terminal_open: self.terminal.open,
+                    terminal_height: self.terminal.height,
                 },
             );
         }
@@ -6390,15 +7169,28 @@ impl NotesApp {
         // global file on first open, same-vault only). Stored paths
         // are vault-relative; legacy absolute paths still resolve.
         let Some(state) = vault_state else {
+            // No vault (or no vault state): MCP capabilities are off,
+            // never carried over from a previously open vault.
+            self.settings.mcp_enabled = false;
+            self.settings.mcp_allow_write = false;
+            self.graph_settings = crate::graph::GraphSettings::default();
             self.restoring_state = false;
             self.persist_ready = true;
             self.split = None;
             self.split_editor = None;
             self.workspaces.clear();
             self.active_workspace = None;
+            self.file_icons.clear();
+            self.icon_target = None;
+            self.terminal.open = false;
             self.refresh_git_status();
             return;
         };
+        self.file_icons = state.file_icons.clone();
+        crate::iconize::sanitize(&mut self.file_icons);
+        self.icon_target = None;
+        self.terminal.open = state.terminal_open;
+        self.terminal.height = state.terminal_height.clamp(120.0, 720.0);
         self.workspaces = state
             .workspaces
             .iter()
@@ -6408,6 +7200,8 @@ impl NotesApp {
             })
             .collect();
         self.active_workspace = state.active_workspace.clone();
+        self.settings.mcp_enabled = state.mcp.enabled;
+        self.settings.mcp_allow_write = state.mcp.allow_write;
         self.left_open = state.left_open;
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.right_open = state.right_open;
@@ -6433,6 +7227,10 @@ impl NotesApp {
         self.templates_field
             .update(cx, |field, cx| field.set_content(templates_folder, cx));
         self.periodic = state.periodic.clone();
+        self.graph_settings = state.graph.clone().sanitized();
+        if let Some(graph) = &mut self.graph {
+            graph.settings = self.graph_settings.clone();
+        }
         self.sync_periodic_fields(cx);
         self.rebuild_period_template_comboboxes(cx);
         self.left_view = match state.left_view.as_deref() {
@@ -6555,6 +7353,13 @@ impl NotesApp {
                     menu::Item::Separator,
                     menu::Item::action("Rename...").with_icon(glyph::Pencil),
                     menu::Item::action("Delete").with_icon(glyph::Trash).danger(),
+                    menu::Item::Separator,
+                    menu::Item::action("Set icon...").with_icon(glyph::Sparkles),
+                    menu::Item::action("Remove icon")
+                        .with_icon(glyph::X)
+                        .disabled(!self.has_own_icon(
+                            self.notes.get(_note).and_then(|n| n.path.as_deref()),
+                        )),
                 ]
             }
             ExplorerMenu::Attachment(index) => {
@@ -6566,6 +7371,10 @@ impl NotesApp {
                     .attachments
                     .get(index)
                     .is_some_and(|a| a.kind == crate::attachments::Kind::Canvas);
+                let is_base = self
+                    .attachments
+                    .get(index)
+                    .is_some_and(|a| a.kind == crate::attachments::Kind::Base);
                 let mut items = Vec::new();
                 if is_image {
                     items.push(menu::Item::action("Preview").with_icon(glyph::Image));
@@ -6574,6 +7383,9 @@ impl NotesApp {
                     items.push(
                         menu::Item::action("Open canvas").with_icon(glyph::SquareDashed),
                     );
+                }
+                if is_base {
+                    items.push(menu::Item::action("Open base").with_icon(glyph::Table));
                 }
                 items.push(
                     menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
@@ -6584,6 +7396,15 @@ impl NotesApp {
                 items.push(
                     menu::Item::action("Show in system explorer")
                         .with_icon(glyph::FolderOpen),
+                );
+                items.push(menu::Item::Separator);
+                items.push(menu::Item::action("Set icon...").with_icon(glyph::Sparkles));
+                items.push(
+                    menu::Item::action("Remove icon")
+                        .with_icon(glyph::X)
+                        .disabled(!self.has_own_icon(
+                            self.attachments.get(index).map(|a| a.path.as_path()),
+                        )),
                 );
                 items
             }
@@ -6603,10 +7424,20 @@ impl NotesApp {
                 items.push(
                     menu::Item::action("New canvas").with_icon(glyph::SquareDashed),
                 );
+                items.push(menu::Item::action("New base").with_icon(glyph::Table));
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Open vault...").with_icon(glyph::Folder));
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Delete").with_icon(glyph::Trash).danger());
+                items.push(menu::Item::Separator);
+                items.push(menu::Item::action("Set icon...").with_icon(glyph::Sparkles));
+                items.push(
+                    menu::Item::action("Remove icon")
+                        .with_icon(glyph::X)
+                        .disabled(!self.has_own_icon(
+                            self.folders.get(folder).and_then(|f| f.path.as_deref()),
+                        )),
+                );
                 items
             }
 
@@ -6647,6 +7478,15 @@ impl NotesApp {
                     15 => self.reveal_note_in_system_explorer(note, cx),
                     17 => self.prompt_rename_note(note, window, cx),
                     18 => self.request_delete_note(note, cx),
+                    20 => {
+                        let path = self.note_path(note);
+                        let label = self.note_title(note);
+                        self.open_icon_picker(path.as_deref(), label, false, window, cx);
+                    }
+                    21 => {
+                        let path = self.note_path(note);
+                        self.remove_icon_for_path(path.as_deref(), cx);
+                    }
                     _ => {}
                 }
             }
@@ -6660,9 +7500,12 @@ impl NotesApp {
                 let path = attachment.path.clone();
                 let is_image = attachment.kind == crate::attachments::Kind::Image;
                 let is_canvas = attachment.kind == crate::attachments::Kind::Canvas;
-                let shift = usize::from(is_image || is_canvas);
+                let is_base = attachment.kind == crate::attachments::Kind::Base;
+                let shift = usize::from(is_image || is_canvas || is_base);
                 match index {
-                    0 if is_image || is_canvas => self.open_attachment(attachment_index, cx),
+                    0 if is_image || is_canvas || is_base => {
+                        self.open_attachment(attachment_index, cx)
+                    }
                     i if i == shift => self.open_path_in_default_app(&path, cx),
                     i if i == shift + 2 => {
                         // Link relative to the active note (or vault root),
@@ -6693,13 +7536,24 @@ impl NotesApp {
                         ));
                     }
                     i if i == shift + 4 => self.reveal_in_file_manager(&path, cx),
+                    i if i == shift + 6 => {
+                        let label = path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("attachment")
+                            .to_string();
+                        self.open_icon_picker(Some(&path), label, false, window, cx);
+                    }
+                    i if i == shift + 7 => {
+                        self.remove_icon_for_path(Some(&path), cx);
+                    }
                     _ => {}
                 }
             }
             ExplorerMenu::Folder(folder) => {
                 let has_path = self.folders.get(folder).and_then(|f| f.path.as_ref()).is_some();
-                // no path:  [Expand/Collapse, sep, New note, New canvas, sep, Open vault..., sep, Delete]
-                // has path: [Expand/Collapse, sep, Reveal, Copy path, sep, New note, New canvas, sep, Open vault..., sep, Delete]
+                // no path:  [Expand/Collapse, sep, New note, New canvas, New base, sep, Open vault..., sep, Delete, sep, Set icon, Remove icon]
+                // has path: [Expand/Collapse, sep, Reveal, Copy path, sep, New note, New canvas, New base, sep, Open vault..., sep, Delete, sep, Set icon, Remove icon]
                 match (index, has_path) {
                     (0, _) => self.toggle_folder(folder, cx),
                     (2, true) => {
@@ -6714,8 +7568,24 @@ impl NotesApp {
                     }
                     (2, false) | (5, true) => self.add_note(cx),
                     (3, false) | (6, true) => self.create_canvas_in(Some(folder), cx),
-                    (5, false) | (8, true) => self.open_vault_picker(window, cx),
-                    (7, false) | (10, true) => self.request_delete_folder(folder, cx),
+                    (4, false) | (7, true) => self.create_base_in(Some(folder), cx),
+                    (6, false) | (9, true) => self.open_vault_picker(window, cx),
+                    (8, false) | (11, true) => self.request_delete_folder(folder, cx),
+                    (10, false) | (13, true) => {
+                        let path =
+                            self.folders.get(folder).and_then(|f| f.path.clone());
+                        let label = self
+                            .folders
+                            .get(folder)
+                            .map(|f| f.name.clone())
+                            .unwrap_or_else(|| "Folder".to_string());
+                        self.open_icon_picker(path.as_deref(), label, true, window, cx);
+                    }
+                    (11, false) | (14, true) => {
+                        let path =
+                            self.folders.get(folder).and_then(|f| f.path.clone());
+                        self.remove_icon_for_path(path.as_deref(), cx);
+                    }
                     _ => {}
                 }
             }
@@ -6936,6 +7806,7 @@ impl NotesApp {
         // Re-map folder if destination is inside a known vault folder.
         self.notes[note].folder = self.folder_for_path(&new_path);
         self.refresh_editor_base(note, cx);
+        self.icon_renamed(&old_path, &new_path);
         self.index_rename_path(&old_path, &new_path);
         self.move_note_snapshots(&old_path, &new_path);
         self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);
@@ -7721,6 +8592,24 @@ impl NotesApp {
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(card)
             .into_any_element()
+    }
+
+    /// MCP master switch for the open vault. Written through to
+    /// `<vault>/.mindvault/state.json` immediately; a running
+    /// `mindvault-mcp` re-reads it on every request, so turning this
+    /// off revokes connected clients without a restart.
+    pub(crate) fn toggle_mcp_enabled(&mut self, cx: &mut Context<Self>) {
+        self.settings.mcp_enabled = !self.settings.mcp_enabled;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// MCP write capability for the open vault (see
+    /// `toggle_mcp_enabled`); write-through like every setting.
+    pub(crate) fn toggle_mcp_allow_write(&mut self, cx: &mut Context<Self>) {
+        self.settings.mcp_allow_write = !self.settings.mcp_allow_write;
+        self.persist_state(cx);
+        cx.notify();
     }
 
     pub(crate) fn toggle_git_integration(&mut self, cx: &mut Context<Self>) {
@@ -11182,6 +12071,10 @@ impl NotesApp {
                                                     .canvas_pane
                                                     .as_ref()
                                                     .is_some_and(|pane| pane.path == a.path)
+                                                || this
+                                                    .base_pane
+                                                    .as_ref()
+                                                    .is_some_and(|pane| pane.path == a.path)
                                         }),
                                     TreeKind::Folder(_) => false,
                                 };
@@ -11213,7 +12106,7 @@ impl NotesApp {
                                     TreeKind::Note(note) => ("note", note),
                                     TreeKind::Attachment(index) => ("attachment", index),
                                 };
-                                let icon = match entry.kind {
+                                let default_icon = match entry.kind {
                                     TreeKind::Folder(folder) => {
                                         if this.expanded.contains(&folder) { glyph::FolderOpen } else { glyph::FolderClosed }
                                     }
@@ -11222,6 +12115,7 @@ impl NotesApp {
                                         use crate::attachments::Kind;
                                         match this.attachments.get(index).map(|a| a.kind) {
                                             Some(Kind::Canvas) => glyph::SquareDashed,
+                                            Some(Kind::Base) => glyph::Table,
                                             Some(Kind::Image) => glyph::FileImage,
                                             Some(Kind::Pdf) => glyph::FileType,
                                             Some(Kind::Audio) => glyph::FileMusic,
@@ -11231,6 +12125,38 @@ impl NotesApp {
                                         }
                                     }
                                 };
+                                // Iconize: a custom Lucide glyph and/or
+                                // colour for this path (own or inherited
+                                // from a folder) replaces the default.
+                                let entry_path: Option<PathBuf> = match entry.kind {
+                                    TreeKind::Folder(folder) => this
+                                        .folders
+                                        .get(folder)
+                                        .and_then(|f| f.path.clone()),
+                                    TreeKind::Note(note) => this
+                                        .notes
+                                        .get(note)
+                                        .and_then(|n| n.path.clone()),
+                                    TreeKind::Attachment(index) => this
+                                        .attachments
+                                        .get(index)
+                                        .map(|a| a.path.clone()),
+                                };
+                                let custom = this.resolved_icon(entry_path.as_deref());
+                                let icon: Icon = match custom.icon.as_deref() {
+                                    Some(name) => this
+                                        .icon_cache
+                                        .borrow_mut()
+                                        .entry(name.to_string())
+                                        .or_insert_with(|| Icon::named(name))
+                                        .clone()
+                                        .unwrap_or_else(|| Icon::glyph(default_icon)),
+                                    None => Icon::glyph(default_icon),
+                                };
+                                let custom_color = custom
+                                    .color
+                                    .as_deref()
+                                    .and_then(crate::themes::parse_hex);
                                 let menu_key = match entry.kind {
                                     TreeKind::Folder(folder) => ExplorerMenu::Folder(folder),
                                     TreeKind::Note(note) => ExplorerMenu::Note(note),
@@ -11246,14 +12172,18 @@ impl NotesApp {
                                     }
                                 };
                                 let git_color = git_status.map(|status| this.git_status_color(&theme, status));
-                                let label_color = if selected {
+                                let label_color = if let Some(color) = custom_color {
+                                    color
+                                } else if selected {
                                     theme.text
                                 } else if let Some(color) = git_color {
                                     color
                                 } else {
                                     theme.text_muted
                                 };
-                                let icon_color = if selected {
+                                let icon_color = if let Some(color) = custom_color {
+                                    color
+                                } else if selected {
                                     theme.text
                                 } else if let Some(color) = git_color {
                                     color
@@ -11581,6 +12511,9 @@ impl NotesApp {
             cx,
         );
 
+        let kanban_toggle = self
+            .kanban_active()
+            .then(|| crate::kanban::nav_toggle(self, theme, cx));
         let more = gpui::div()
             .relative()
             .child(more_button)
@@ -11636,6 +12569,7 @@ impl NotesApp {
                     .tooltip(|window, cx| Tooltip::text("Toggle source/reading view", window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx))),
             )
+            .children(kanban_toggle)
             .child(more)
             .into_any_element()
     }
@@ -11648,6 +12582,12 @@ impl NotesApp {
     ) -> AnyElement {
         if self.canvas_pane.is_some() {
             return crate::canvas_pane::render(self, theme, window, cx);
+        }
+        if self.kanban_showing() {
+            return crate::kanban::render(self, theme, window, cx);
+        }
+        if self.base_pane.is_some() {
+            return crate::bases::render(self, theme, window, cx);
         }
         if self.graph.is_some() {
             return crate::graph_view::render(self, theme, window, cx);
@@ -13824,6 +14764,16 @@ impl Render for NotesApp {
             let handle = self.workspace_name_field.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if self.terminal.open {
+            // Restored-open panel: spawn its first shell on the first
+            // frame (restore itself must not spawn processes).
+            self.ensure_terminal_tab(cx);
+            self.drain_terminal();
+            if std::mem::take(&mut self.terminal.focus_next) {
+                let handle = self.terminal.focus_handle();
+                window.focus(&handle, cx);
+            }
+        }
         if std::mem::take(&mut self.focus_search_next) {
             let handle = self.search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -13867,6 +14817,9 @@ impl Render for NotesApp {
                     .child(self.ribbon(&theme, cx))
                     .child(self.workspace(&theme, window, cx)),
             )
+            .when(self.terminal.open, |column| {
+                column.child(self.render_terminal(&theme, cx))
+            })
             .child(self.status_bar(&theme, cx));
         let root = crate::commands::register_handlers(root, cx);
 
@@ -13903,6 +14856,9 @@ impl Render for NotesApp {
         }
         if self.workspace_switcher_open {
             frame = frame.child(self.render_workspace_switcher(&theme, cx));
+        }
+        if self.icon_target.is_some() {
+            frame = frame.child(crate::iconize::render_overlay(self, &theme, cx));
         }
         if self.settings.show_stats {
             frame = frame.child(self.perf.render(window));

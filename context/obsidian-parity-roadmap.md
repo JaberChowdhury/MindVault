@@ -110,8 +110,8 @@
 - [ ] **Properties view** — sidebar pane listing all properties in vault / current file. _(M)_
 - [x] **Tags pane** — tag tree with counts, click to filter/search; nested tags `#a/b`. Ribbon button exists but is fake. _(M, needs index)_
 - [ ] **Inline tag parsing + autocomplete** — `#tag` in text recognised, coloured, clickable; `#` completion popup. _(M)_
-- [ ] **Bases (database views)** — Obsidian's `.base` files: table/cards/list/kanban views over note properties with filters, sorts, formulas. Big but now core Obsidian. Start with table view + filters. _(L)_
-- [ ] **Dataview-style queries** — if Bases is too big first, a query block (```query) listing notes by tag/property/folder. _(M)_
+- [x] **Bases (database views)** — Obsidian's `.base` files: table/cards/list/kanban views over note properties with filters, sorts, formulas. Big but now core Obsidian. Start with table view + filters. _(L)_ (Wave 5)
+- [x] **Dataview-style queries** — if Bases is too big first, a query block (```query) listing notes by tag/property/folder. _(M)_ (Wave 5)
 
 ### Capture & daily workflow
 
@@ -198,7 +198,7 @@
 ### Organisation helpers
 
 - [x] **Calendar view** — month view over daily notes, click to open/create. _(M)_
-- [ ] **Kanban boards** — markdown-backed boards (or via Bases kanban view). _(M)_
+- [x] **Kanban boards** — markdown-backed boards (or via Bases kanban view). _(M)_ (Wave 5)
 - [ ] **Outline upgrades** — click scrolls (verify), fold in outline, search outline, current-heading highlight. _(S)_
 - [ ] **Backlinks in document** — embedded backlinks section at note end (menu item currently just opens pane). _(M)_
 - [ ] **Tag rename/merge** across vault. _(M)_
@@ -235,7 +235,7 @@
 - [ ] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. Current "Publish" menu item is clipboard copy. _(L)_
 - [ ] **Mobile apps** — iOS/Android (GPUI mobile story _(verify)_); at minimum a read/capture companion. _(L)_
 - [ ] **Web version** — WASM build of editor/markdown crates for browser vault access. Mermaid crate is already wasm-capable. _(L)_
-- [ ] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
+- [x] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
 - [ ] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_
 
 ### Packaging & platforms
@@ -306,15 +306,15 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [x] **Quick capture** — capture to note/heading/template with prompts + hotkeys (QuickAdd parity). _(M, needs command registry)_
 - [ ] **Tasks** — emoji-format tasks (📅⏳🛫✅🔁), recurrence, ```tasks queries, global tasks view (Tasks parity). _(M-L, needs index)_
 - [ ] **Dynamic templates** — Templater-compatible `<% tp.* %>` subset, prompts, cursor placement; clean-room, no AGPL code. _(M)_
-- [ ] **Dataview DQL** — ```dataview LIST/TABLE/TASK/CALENDAR, inline fields, inline expressions over vault index. _(L, with Bases)_
-- [ ] **Kanban boards** — Kanban-plugin markdown format, drag cards/columns. _(M-L)_
+- [x] **Dataview DQL** — ```dataview LIST/TABLE/TASK/CALENDAR, inline fields, inline expressions over vault index. _(L, with Bases)_ (Wave 5)
+- [x] **Kanban boards** — Kanban-plugin markdown format, drag cards/columns. _(M-L)_ (Wave 5)
 - [ ] **Git panel** — stage/commit/pull/push, auto-commit opt-in, branch switcher (Git plugin parity). _(M)_
 - [ ] **Ranked search** — fuzzy + BM25, PDF text; evaluate tantivy (Omnisearch parity). _(M)_
 
 ### P2
 - [ ] **Commander** — pin commands to ribbon/titlebar/statusbar, macros. _(S-M, needs registry)_
 - [ ] **Formatting toolbar** — toggleable editor toolbar (Editing Toolbar parity). _(S)_
-- [ ] **Icons** — per-file/folder Lucide icons + colors (Iconize parity). _(S-M)_
+- [x] **Icons** — per-file/folder Lucide icons + colors (Iconize parity). _(S-M)_ Wave 5: ui::icon_picker overlay from explorer context menus (notes/folders/attachments), colour swatches, folder inherit-to-contents, persisted per-vault in .mindvault/state.json, rename follows.
 - [ ] **Linter** — format-on-save rules for YAML/headings/spacing. _(M)_
 - [ ] **Mind map view** — heading tree map, click-to-jump, export. _(M)_
 - [ ] **Chart blocks** — ```chart YAML → native charts; query-fed later. _(M)_
@@ -337,13 +337,13 @@ before being ticked. Bezel-first: check Bezel docs/repo and vendored crates
 before building anything from scratch — reuse existing components.
 
 - [x] **Theme configuration** — Settings → Appearance custom-theme editor: Brand tint/accent hue+strength sliders + base-colour presets, exact accent/background/text via `ui::color::ColorPicker`, corner radius, font size, line width; named save/load/delete, JSON import/export, reset to family default; live preview, write-through persisted in global state (with `theme_name`). Screenshot-verified (`SHOT_THEMES=1`).
-- [ ] **MCP server for the app** — expose vault search/read/write/commands over Model Context Protocol, capability-gated, off by default. _(M-L)_
-- [ ] **App CLI** — `mindvault` CLI: open note/vault, search, create, daily, capture, export; scriptable, documented. _(M)_
-- [ ] **Iconic note graph + relations polish** — Obsidian-style graph: node sizing by links, tag/attachment nodes, filters, forces, hover highlight, local graph depth; relations (backlinks/outgoing/unlinked) polished. _(M)_
+- [x] **MCP server for the app** — separate `mindvault-mcp <vault>` binary (stdio JSON-RPC; initialize/tools/list/tools/call) so the app CLI owns `mindvault …`; per-vault capability toggles in Settings → General (off by default, read/write split, write-through to `.mindvault/state.json`, revocation live); tools search_notes/read_note/create_note/update_note/backlinks/tags/daily_note/list_tasks over the vault index, vault-relative path-traversal-safe, atomic writes; client setup in `docs/mcp.md`. Bezel has no MCP pieces (agent = cosmetics, ui::automation = a11y tree). Screenshot-verified (`SHOT_MCP=1`) + JSON-RPC transcript.
+- [x] **App CLI** — `mindvault` CLI: search, create, daily, capture, export; scriptable, documented. _(M)_ (headless; no open command by design)
+- [x] **Iconic note graph + relations polish** — Obsidian-style graph: node sizing by links, tag/attachment nodes, filters, forces, hover highlight, local graph depth; relations (backlinks/outgoing/unlinked) polished. _(M)_
 - [x] **Runtime memory-leak check + optimisation** — long-session RSS profiling, leak hunt (listeners, caches, images), idle footprint budget. _(M)_
 - [x] **Rendering optimisation** — frame-time profiling, culling/virtualisation audit, large-note + large-vault smoothness budgets. _(M)_
 - [x] **Persistent settings after every change** — audit ALL settings/config: every change writes through immediately and survives restart/crash; no apply-button-only state. _(S-M)_
-- [ ] **Obsidian-identical default keyboard bindings** — full default hotkey set matches Obsidian's; rebindable on top. _(S-M, with command registry)_
+- [ ] **Obsidian-identical default keyboard bindings** — full default hotkey set matches Obsidian's; rebindable on top. _(S-M, with command registry)_ Wave 5 audit: context/bindings-audit.md — Ctrl+Tab/Shift+Tab, Ctrl+T new tab, Ctrl+Shift+T reopen closed tab fixed; source toggle deliberately kept Ctrl+Shift+E (editor claims Ctrl+E for ToggleCode); editor-level chords (Ctrl+K, Ctrl+/, Ctrl+;, Ctrl+Enter checkbox) still missing.
 
 ---
 
@@ -362,18 +362,18 @@ see context/bezel-sync-notes.md).
       hotkey settings read truth via ui::keys, chords via ui::pending
 - [ ] Calendar pane on ui::date::Calendar; date properties use same picker
 - [ ] Split panes + dockable sidebars on ui::split + ui::docking + ui::drag
-- [ ] Bases/table view on ui::table; filters via ui::multi_select/combobox
+- [x] Bases/table view on ui::table; filters via ui::multi_select/combobox (Wave 5)
 - [ ] Virtualize explorer/search/tags with ui::list; tree via ui::tree
 - [x] Theme configuration: Brand/Tint sliders + ui::color::ColorPicker +
       set_palette custom colors, persisted global, live preview
 - [ ] Wikilink hover preview via ui::hover_card; autocomplete via editor
       MentionSource; slash items via editor set_slash_items
-- [ ] Dataview/Tasks/Kanban fences via markdown set_block_renderer
+- [x] Dataview/Tasks/Kanban fences via markdown set_block_renderer (Wave 5)
 - [x] Canvas: adopt upstream bezel-canvas (JSON Canvas import/export,
       tools, snap, minimap, mindmap) for Obsidian .canvas parity — Wave 4
       (FREE layout, not mindmap; see Canvas item above)
-- [ ] Iconize built-in via upstream ui::icon_picker + Icon::named
-- [ ] Integrated terminal via upstream bezel-terminal (host PTY)
+- [x] Iconize built-in via upstream ui::icon_picker + Icon::named (Wave 5)
+- [x] Integrated terminal via upstream bezel-terminal (host PTY) (Wave 5: portable-pty host, tabs, Ctrl+backtick toggle, cwd=vault, open/height persisted per vault)
 - [x] Perf phase instrumentation: ui::stats meter (fps/GPU/memory) +
       floating overlay; adopt upstream editor/markdown perf changes
 - [ ] MCP/CLI visual testing via ui::automation accessibility tree
