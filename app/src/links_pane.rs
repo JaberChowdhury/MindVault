@@ -834,12 +834,12 @@ mod tests {
             ]
         );
         assert_eq!(groups[3].label, "Nope.md");
+        assert_eq!(groups[6].fragments, ["Heading"]);
         // The relative spelling resolves to the vault path Create
         // should make.
         let groups = outgoing("[new](../Fresh.md)", &vault(), Some("a"));
         assert_eq!(groups[0].kind, OutgoingKind::Unresolved);
         assert_eq!(groups[0].target, "Fresh");
-        assert_eq!(groups[6].fragments, ["Heading"]);
     }
 
     #[test]
