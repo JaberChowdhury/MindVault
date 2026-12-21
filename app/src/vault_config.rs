@@ -90,6 +90,18 @@ pub(crate) struct GlobalState {
     /// like Obsidian; the ignore list is per vault, below.
     #[serde(default = "default_true")]
     pub(crate) spellcheck_enabled: bool,
+    /// Indent with tabs (Settings -> Editor). On by default.
+    #[serde(default = "default_true")]
+    pub(crate) indent_use_tabs: bool,
+    /// Tab size (Settings -> Editor).
+    #[serde(default = "default_tab_width")]
+    pub(crate) indent_tab_width: u8,
+    /// Auto-pair brackets/markdown (Settings -> Editor). On by default.
+    #[serde(default = "default_true")]
+    pub(crate) auto_pair: bool,
+    /// Strict line breaks (Settings -> Editor). Off by default.
+    #[serde(default)]
+    pub(crate) strict_line_breaks: bool,
     /// Bundled dictionary id (`en_US`, `en_GB`).
     #[serde(default = "default_spellcheck_dictionary")]
     pub(crate) spellcheck_dictionary: String,
@@ -143,6 +155,10 @@ impl Default for GlobalState {
             search_show_context: true,
             search_sort_title: false,
             spellcheck_enabled: true,
+            indent_use_tabs: true,
+            indent_tab_width: default_tab_width(),
+            auto_pair: true,
+            strict_line_breaks: false,
             spellcheck_dictionary: default_spellcheck_dictionary(),
             glass_opacity: default_glass_opacity(),
             theme_name: None,
@@ -407,6 +423,10 @@ fn default_diff_view_mode() -> String {
 }
 fn default_true() -> bool {
     true
+}
+
+fn default_tab_width() -> u8 {
+    4
 }
 fn default_spellcheck_dictionary() -> String {
     crate::spellcheck::DictionaryKind::default()
@@ -1045,6 +1065,10 @@ mod tests {
             fold_indent: true,
             show_indent_guides: false,
             spellcheck_enabled: false,
+            indent_use_tabs: false,
+            indent_tab_width: 2,
+            auto_pair: false,
+            strict_line_breaks: true,
             spellcheck_dictionary: "en_GB".to_string(),
         };
         write_json(&file, &state).unwrap();
@@ -1074,6 +1098,10 @@ mod tests {
         assert!(loaded.fold_indent);
         assert!(!loaded.show_indent_guides);
         assert!(!loaded.spellcheck_enabled);
+        assert!(!loaded.indent_use_tabs);
+        assert_eq!(loaded.indent_tab_width, 2);
+        assert!(!loaded.auto_pair);
+        assert!(loaded.strict_line_breaks);
         assert_eq!(loaded.spellcheck_dictionary, "en_GB");
 
         // The next change overwrites immediately; nothing stale stays.

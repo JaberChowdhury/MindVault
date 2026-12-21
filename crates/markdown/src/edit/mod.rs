@@ -25,10 +25,14 @@
 
 use std::ops::Range;
 
+pub mod pair;
 mod shortcut;
+pub mod smart_list;
 mod text;
 
+pub use pair::{PairAction, pair_action, pair_backspace};
 pub use shortcut::*;
+pub use smart_list::{SmartEdit, in_list, indent_lines, smart_enter};
 
 use crate::{
     doc::{
@@ -1034,6 +1038,14 @@ impl Doc {
 
     /// [`Doc::normalize`] with the app's own marks — see [`crate::Marks`].
     pub fn normalize_with(&mut self, marks: &crate::Marks) {
+        self.normalize_with_options(marks, crate::ParseOptions::default());
+    }
+
+    /// [`Doc::normalize_with`] under `options`: the fixed point is
+    /// taken in the dialect the document is read and written in, so
+    /// under strict line breaks a break survives as a hard break
+    /// rather than being read back as a space.
+    pub fn normalize_with_options(&mut self, marks: &crate::Marks, options: crate::ParseOptions) {
         for block in &mut self.blocks {
             block.normalize_text();
         }
@@ -1059,7 +1071,11 @@ impl Doc {
         //
         // The cheaper rules above still earn their place: they are what keeps
         // the ordinary edit lossless, so this step has nothing left to take.
-        *self = crate::parse_with(&crate::serialize_with(self, marks), marks);
+        *self = crate::parse_with_options(
+            &crate::serialize_with_options(self, marks, options),
+            marks,
+            options,
+        );
     }
 
     /// Tab. A block can go one level deeper than the one above it, and its

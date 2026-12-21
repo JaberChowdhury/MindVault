@@ -99,9 +99,22 @@ impl From<BlockQuoteKind> for QuoteKind {
     }
 }
 
+/// How a document is read — and, for the serializer, written back.
+/// The two must agree: a document read one way and written the other
+/// would rewrite itself on save.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ParseOptions {
+    /// Obsidian's "Strict line breaks". Off (the default, and
+    /// Obsidian's), a single newline in a paragraph is a line break.
+    /// On, it is a space, as CommonMark reads it, and a break needs
+    /// a blank line, two trailing spaces, or a trailing backslash —
+    /// which is then how the serializer spells a break it writes.
+    pub strict_line_breaks: bool,
+}
+
 /// Parse a markdown document.
 pub fn parse(source: &str) -> Doc {
-    parse_plain(source)
+    parse_plain(source, ParseOptions::default())
 }
 
 /// A parse, and where in the source each block came from.
@@ -126,8 +139,13 @@ pub fn parse_ranges(source: &str) -> ParsedDoc {
 
 /// [`parse_ranges`] with the app's own marks — see [`parse_with`].
 pub fn parse_ranges_with(source: &str, marks: &Marks) -> ParsedDoc {
+    parse_ranges_with_options(source, marks, ParseOptions::default())
+}
+
+/// [`parse_ranges_with`] under `options` — see [`ParseOptions`].
+pub fn parse_ranges_with_options(source: &str, marks: &Marks, options: ParseOptions) -> ParsedDoc {
     if marks.is_empty() {
-        let (doc, starts) = parse_spanned(source);
+        let (doc, starts) = parse_spanned(source, options);
         return ParsedDoc {
             block_ranges: ranges(&starts, source.len()),
             doc,
@@ -137,7 +155,7 @@ pub fn parse_ranges_with(source: &str, marks: &Marks) -> ParsedDoc {
     // literal text it is; then the marks, over what is left.
     let (commented, comments, comment_aligned) = obsidian::lift_comments(source);
     let (lifted, aligned) = lift(&commented, marks);
-    let (mut doc, starts) = parse_spanned_inner(&lifted);
+    let (mut doc, starts) = parse_spanned_inner(&lifted, options);
     settle_all(&mut doc, marks);
     obsidian::settle_comments(&mut doc, &comments);
     let starts: Vec<usize> = starts
@@ -196,11 +214,16 @@ fn ranges(starts: &[usize], len: usize) -> Vec<Range<usize>> {
 /// and a pass over one would read an escaped delimiter back as a mark and move
 /// the document on every save.
 pub fn parse_with(source: &str, marks: &Marks) -> Doc {
+    parse_with_options(source, marks, ParseOptions::default())
+}
+
+/// [`parse_with`] under `options` — see [`ParseOptions`].
+pub fn parse_with_options(source: &str, marks: &Marks, options: ParseOptions) -> Doc {
     if marks.is_empty() {
-        return parse_plain(source);
+        return parse_plain(source, options);
     }
     let (commented, comments, _) = obsidian::lift_comments(source);
-    let mut doc = parse_spanned_inner(&lift(&commented, marks).0).0;
+    let mut doc = parse_spanned_inner(&lift(&commented, marks).0, options).0;
     settle_all(&mut doc, marks);
     obsidian::settle_comments(&mut doc, &comments);
     doc
@@ -299,17 +322,17 @@ fn unsettle_raw(raw: &str, marks: &Marks) -> String {
     out
 }
 
-fn parse_plain(source: &str) -> Doc {
-    parse_spanned(source).0
+fn parse_plain(source: &str, options: ParseOptions) -> Doc {
+    parse_spanned(source, options).0
 }
 
 /// The parse every entry point runs, with the offset each block started at.
 ///
 /// `renumber` rewrites numbers and adds no block, so the starts stay one per
 /// block — the invariant [`ParsedDoc::block_ranges`] rests on.
-fn parse_spanned(source: &str) -> (Doc, Vec<usize>) {
+fn parse_spanned(source: &str, options: ParseOptions) -> (Doc, Vec<usize>) {
     let (commented, comments, aligned) = obsidian::lift_comments(source);
-    let (mut doc, starts) = parse_spanned_inner(&commented);
+    let (mut doc, starts) = parse_spanned_inner(&commented, options);
     obsidian::settle_comments(&mut doc, &comments);
     let starts = starts.iter().map(|&at| unlift(&aligned, at)).collect();
     (doc, starts)
@@ -319,7 +342,7 @@ fn parse_spanned(source: &str) -> (Doc, Vec<usize>) {
 /// callout promotion and HTML container merging. `renumber` rewrites
 /// numbers and adds no block, so the starts stay one per block — the
 /// invariant [`ParsedDoc::block_ranges`] rests on.
-fn parse_spanned_inner(source: &str) -> (Doc, Vec<usize>) {
+fn parse_spanned_inner(source: &str, options: ParseOptions) -> (Doc, Vec<usize>) {
     let parser = Parser::new_ext(source, OPTIONS);
     // Reference definitions produce no events — the parser resolves them
     // into the links that use them and keeps the rest to itself. They are
@@ -340,6 +363,7 @@ fn parse_spanned_inner(source: &str) -> (Doc, Vec<usize>) {
         })
         .collect();
     let mut state = ParseState::default();
+    state.strict_line_breaks = options.strict_line_breaks;
     for (event, range) in parser.into_offset_iter() {
         state.event(event, range);
     }

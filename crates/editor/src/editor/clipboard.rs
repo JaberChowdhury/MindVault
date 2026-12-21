@@ -23,8 +23,12 @@ impl Editor {
         }
         Some({
             let mut slice = self.doc.slice(self.selection);
-            slice.normalize_with(&self.marks);
-            markdown::serialize_with(&slice, &self.marks)
+            slice.normalize_with_options(&self.marks, self.indent_settings.parse_options());
+            markdown::serialize_with_options(
+                &slice,
+                &self.marks,
+                self.indent_settings.parse_options(),
+            )
         })
     }
 
@@ -149,10 +153,14 @@ impl Editor {
         self.edit(EditKind::Structure, cx, |this| {
             let removed = this.selection;
             let before = this.doc.blocks.len();
-            let head = this
-                .doc
-                .edit()
-                .splice(removed, markdown::parse_with(source, &this.marks));
+            let head = this.doc.edit().splice(
+                removed,
+                markdown::parse_with_options(
+                    source,
+                    &this.marks,
+                    this.indent_settings.parse_options(),
+                ),
+            );
             this.selection = Selection::at(head.clamp(&this.doc));
             vec![Delta::Spliced(Splice {
                 removed,

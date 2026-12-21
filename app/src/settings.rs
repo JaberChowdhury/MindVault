@@ -129,6 +129,17 @@ pub struct SettingsState {
     pub spellcheck_enabled: bool,
     /// Bundled dictionary spellcheck uses (global, write-through).
     pub spellcheck_dictionary: crate::spellcheck::DictionaryKind,
+    /// Obsidian Editor settings: indent with tabs (global,
+    /// write-through; on by default, as Obsidian).
+    pub indent_use_tabs: bool,
+    /// Obsidian Editor settings: tab size, 2/4/8 in the UI.
+    pub indent_tab_width: u8,
+    /// Obsidian Editor settings: auto-pair brackets and markdown
+    /// syntax (one switch; on by default).
+    pub auto_pair: bool,
+    /// Obsidian Editor settings: strict line breaks (off by
+    /// default). Re-reads open notes under the new reading.
+    pub strict_line_breaks: bool,
 }
 
 impl Default for SettingsState {
@@ -156,6 +167,10 @@ impl Default for SettingsState {
             vim_enabled: false,
             spellcheck_enabled: true,
             spellcheck_dictionary: crate::spellcheck::DictionaryKind::default(),
+            indent_use_tabs: true,
+            indent_tab_width: 4,
+            auto_pair: true,
+            strict_line_breaks: false,
         }
     }
 }
@@ -1490,6 +1505,41 @@ fn toggle_switch(
         .into_any_element()
 }
 
+/// Tab size as three chips — 2, 4, 8 — the sizes Obsidian offers.
+fn tab_width_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let current = app.settings().indent_tab_width;
+    let mut row = stack::row().gap(px(6.0));
+    for width in [2u8, 4, 8] {
+        let active = width == current;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        let text = if active {
+            theme.on_accent
+        } else {
+            theme.text_muted
+        };
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("indent-tab-width-{width}")))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .text_size(px(13.0))
+                .text_color(text)
+                .hover(move |s| s.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.set_indent_tab_width(width, cx)))
+                .child(width.to_string()),
+        );
+    }
+    row.into_any_element()
+}
+
 fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     stack::column()
         .gap(px(6.0))
@@ -1514,6 +1564,45 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 app.render_math(),
                 "render-math-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_render_math(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Indent using tabs",
+            "Tab indents with a tab character. Off indents with spaces, tab size at a time. In live preview Tab nests list items either way.",
+            toggle_switch(
+                theme,
+                app.settings().indent_use_tabs,
+                "indent-use-tabs-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_indent_use_tabs(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Tab size",
+            "Spaces per indent level when indenting with spaces, and what Shift-Tab takes back.",
+            tab_width_picker(app, theme, cx),
+        ))
+        .child(setting_row(
+            theme,
+            "Auto pair brackets and markdown syntax",
+            "Typing (, [, {, quotes, **, [[, ==, $ and friends inserts the closing half; typing over it steps over it, typing one over a selection wraps it, and backspace in an empty pair takes both halves.",
+            toggle_switch(
+                theme,
+                app.settings().auto_pair,
+                "auto-pair-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_auto_pair(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Strict line breaks",
+            "A single newline is a space, as in standard Markdown; a line break needs a blank line, two trailing spaces, or a trailing backslash. Off, a single newline breaks the line, as in Obsidian by default.",
+            toggle_switch(
+                theme,
+                app.settings().strict_line_breaks,
+                "strict-line-breaks-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_strict_line_breaks(cx)),
             ),
         ))
         .child(setting_row(
