@@ -1,0 +1,53 @@
+name: Dependency audit
+
+# cargo audit against the RustSec advisory DB. Separate from ci.yml because
+# advisories appear on their own schedule: this also runs weekly even when
+# nothing in the repo changed. See context/bezel-sync-process.md for triage.
+#
+# Note: audit only sees crates.io dependencies in Cargo.lock. The vendored
+# Bezel crates under crates/ are path dependencies and are invisible to it;
+# those are covered by the upstream-sync process, not by this workflow.
+
+on:
+  push:
+    branches: [main, "muse/**"]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - .github/workflows/audit.yml
+  pull_request:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - "**/Cargo.toml"
+      - .github/workflows/audit.yml
+  schedule:
+    # Mondays 06:00 UTC.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      # Fails on any known vulnerability. Unmaintained/yanked/unsound
+      # warnings are reported but do not fail the job yet; tighten with
+      # `--deny warnings` once the current warning set is triaged (see
+      # context/bezel-sync-process.md).
+      - name: cargo audit
+        run: cargo audit
