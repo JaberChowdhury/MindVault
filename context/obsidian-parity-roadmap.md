@@ -116,7 +116,7 @@
 ### Capture & daily workflow
 
 - [x] **Daily notes (real)** — open/create today's note from ribbon/hotkey, configurable folder + date format + template; prev/next day navigation. _(M)_
-- [ ] **Templates** — insert template note with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` variables; template folder setting; insert-command + hotkey. _(M)_
+- [x] **Templates** — insert template note with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` variables; template folder setting; insert-command + hotkey. _(M)_
 - [ ] **Unique note creator** — timestamped/Zettelkasten ID notes in a chosen folder. _(S)_
 - [ ] **Note composer** — extract selection to new note; merge notes (merge exists; add extract + heading-aware split). _(M)_
 - [ ] **Random note** — open a random note (command + ribbon). _(S)_
