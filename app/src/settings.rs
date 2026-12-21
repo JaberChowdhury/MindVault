@@ -68,6 +68,9 @@ pub struct SettingsState {
     pub git_integration_enabled: bool,
     pub diff_view_mode: String,
     pub diff_show_commits: bool,
+    /// Folder inside the vault where pasted/dropped images are stored,
+    /// relative to the vault root (see `attachments.rs`).
+    pub attachments_folder: String,
 }
 
 impl Default for SettingsState {
@@ -80,6 +83,7 @@ impl Default for SettingsState {
             git_integration_enabled: true,
             diff_view_mode: "split".to_string(),
             diff_show_commits: true,
+            attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
         }
     }
 }
@@ -412,12 +416,6 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .child(group_title(theme, "Vault"))
         .child(info_row(theme, "Vault name", "The name of this vault.", app.vault_name()))
         .child(info_row(theme, "Vault path", "The folder this vault is loaded from.", &vault_path))
-        .child(info_row(
-            theme,
-            "Attachments folder",
-            "Where attachments for this vault are stored. Configured per vault in .mindvault/state.json.",
-            &app.attachments_folder_label(),
-        ))
         .child(group_title(theme, "Recent vaults"))
         .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child(
             "Switch between vaults. Each vault keeps its own tabs, bookmarks and panel layout in its .mindvault folder; switching saves unsaved notes first.",
@@ -454,6 +452,16 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 "autosave-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_autosave(cx)),
             ),
+        ))
+        .child(group_title(theme, "Attachments"))
+        .child(setting_row(
+            theme,
+            "Attachments folder",
+            "Folder inside the vault where pasted and dropped images are stored, relative to the vault root. Leave empty to store them at the vault root. A path that escapes the vault falls back to \u{201c}attachments\u{201d}.",
+            gpui::div()
+                .w(px(220.0))
+                .child(app.attachments_field())
+                .into_any_element(),
         ))
         .child(group_title(theme, "Git integration"))
         .child(setting_row(

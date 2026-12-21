@@ -1,0 +1,509 @@
+//! Attachments: the non-markdown files that live in a vault, and where
+//! pasted or dropped pictures are stored.
+//!
+//! The explorer lists every regular file in the vault, not just `.md`
+//! notes; [`classify`] decides the icon and what a click does. The editor
+//! crate knows how to insert a picture but not where its bytes belong —
+//! that is the app's decision, handed over as an [`editor::ImageStore`]
+//! (see [`install`]). The store writes into the vault's attachments folder
+//! (configurable in Settings, default `attachments/`) and returns the path
+//! relative to the note, so the markdown link keeps working when the vault
+//! is moved and renders against the editor's base directory.
+
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+
+use editor::{AppExt as _, Editor, ImageStore, Source};
+use gpui::{App, Entity, EntityId, Global};
+
+/// The attachments folder used when the setting is empty of a usable value
+/// or has never been touched, relative to the vault root.
+pub const DEFAULT_FOLDER: &str = "attachments";
+
+/// What a non-markdown vault file is, by extension. This decides the
+/// explorer icon and whether a click previews it in-app (images) or hands
+/// it to the system's default application (everything else).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Image,
+    Pdf,
+    Audio,
+    Video,
+    Archive,
+    Other,
+}
+
+impl Kind {
+    /// A short human name, for the preview header and notices.
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Image => "Image",
+            Kind::Pdf => "PDF",
+            Kind::Audio => "Audio",
+            Kind::Video => "Video",
+            Kind::Archive => "Archive",
+            Kind::Other => "File",
+        }
+    }
+}
+
+/// Classify a file by its extension (case-insensitive). Images are the
+/// formats the editor can paint, plus SVG.
+pub fn classify(path: &Path) -> Kind {
+    let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
+        return Kind::Other;
+    };
+    match extension.to_ascii_lowercase().as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff" | "avif"
+        | "svg" => Kind::Image,
+        "pdf" => Kind::Pdf,
+        "mp3" | "wav" | "ogg" | "oga" | "flac" | "m4a" | "aac" | "opus" | "wma" | "aif"
+        | "aiff" => Kind::Audio,
+        "mp4" | "mov" | "webm" | "mkv" | "avi" | "m4v" | "wmv" | "mpg" | "mpeg" => Kind::Video,
+        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" => Kind::Archive,
+        _ => Kind::Other,
+    }
+}
+
+/// Whether the editor should offer this file as a picture on paste/drop.
+pub fn is_image(path: &Path) -> bool {
+    classify(path) == Kind::Image
+}
+
+/// The attachments folder a settings value names, relative to the vault
+/// root. Empty means the vault root itself. Absolute paths and `..`
+/// escapes are rejected (`None`) so a setting can never point the store
+/// outside the vault; callers fall back to [`DEFAULT_FOLDER`].
+pub fn sanitize_folder(setting: &str) -> Option<PathBuf> {
+    let trimmed = setting.trim().trim_end_matches('/');
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return None;
+    }
+    if trimmed.is_empty() {
+        return Some(PathBuf::new());
+    }
+    let mut folder = PathBuf::new();
+    for component in Path::new(trimmed).components() {
+        match component {
+            Component::Normal(part) => folder.push(part),
+            Component::CurDir => {}
+            // Root, prefix, or parent: outside the vault.
+            _ => return None,
+        }
+    }
+    Some(folder)
+}
+
+/// The folder actually used for a settings value: the sanitized value, or
+/// the default when the value tries to escape the vault.
+pub fn effective_folder(setting: &str) -> PathBuf {
+    sanitize_folder(setting).unwrap_or_else(|| PathBuf::from(DEFAULT_FOLDER))
+}
+
+/// The markdown link target for `target` as seen from a note in
+/// `from_dir`: `attachments/pic.png`, `../attachments/pic.png`, and so on,
+/// always with forward slashes. `None` when the two paths share no root
+/// to be relative to (one absolute, one not).
+pub fn relative_link(from_dir: &Path, target: &Path) -> Option<String> {
+    let from: Vec<_> = from_dir.components().collect();
+    let to: Vec<_> = target.components().collect();
+    if from.first().map(|c| c.as_os_str()) != to.first().map(|c| c.as_os_str())
+        && (from_dir.is_absolute() || target.is_absolute())
+    {
+        return None;
+    }
+    let mut common = 0;
+    while common < from.len()
+        && common < to.len()
+        && from[common].as_os_str() == to[common].as_os_str()
+    {
+        common += 1;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for _ in common..from.len() {
+        parts.push("..".to_string());
+    }
+    for component in &to[common..] {
+        parts.push(component.as_os_str().to_string_lossy().into_owned());
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("/"))
+}
+
+/// A file name that is safe to create and to link to: path separators and
+/// other characters markdown or filesystems choke on become `-`, and a
+/// name that is only dots/spaces gets a plain fallback.
+fn sanitize_stem(stem: &str) -> String {
+    let cleaned: String = stem
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '#' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.').trim().to_string();
+    if cleaned.is_empty() {
+        "attachment".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// `dir/file_name`, or `dir/stem 2.ext`, `dir/stem 3.ext`, … — the first
+/// name nothing on disk already uses, so storing never overwrites.
+pub fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
+    let candidate = dir.join(file_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let path = Path::new(file_name);
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("attachment");
+    let extension = path.extension().and_then(|ext| ext.to_str());
+    let mut n = 2usize;
+    loop {
+        let name = match extension {
+            Some(extension) => format!("{stem} {n}.{extension}"),
+            None => format!("{stem} {n}"),
+        };
+        let candidate = dir.join(name);
+        if !candidate.exists() {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+/// Write `bytes` into `dir` (created if needed) under a uniquified
+/// `stem.extension` name, and return where they landed.
+pub fn store_bytes(
+    dir: &Path,
+    stem: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let extension = extension.trim_start_matches('.').to_ascii_lowercase();
+    let file_name = if extension.is_empty() {
+        sanitize_stem(stem)
+    } else {
+        format!("{}.{}", sanitize_stem(stem), extension)
+    };
+    let path = unique_path(dir, &file_name);
+    // Atomic like note saves: a crash mid-write must not leave a truncated
+    // picture the note already links to.
+    crate::save::atomic_write_bytes(&path, bytes)?;
+    Ok(path)
+}
+
+/// Copy `source` into `dir` (created if needed) under its own name,
+/// uniquified so nothing is overwritten, and return where it landed. A
+/// source already sitting in `dir` is returned as it stands.
+pub fn store_file(dir: &Path, source: &Path) -> std::io::Result<PathBuf> {
+    if source.parent() == Some(dir) {
+        return Ok(source.to_path_buf());
+    }
+    std::fs::create_dir_all(dir)?;
+    let file_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("attachment");
+    let path = unique_path(dir, file_name);
+    // Copy through a temp name in the same folder so a failed copy never
+    // leaves a half-written file under the final name.
+    let tmp = unique_path(dir, &format!(".{file_name}.mindvault-tmp"));
+    let copied = std::fs::copy(source, &tmp).and_then(|_| std::fs::rename(&tmp, &path));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    copied.map(|()| path)
+}
+
+/// The stem for a pasted screenshot, which arrives with no name of its own:
+/// `Pasted image 20261221145530`, uniquified by [`store_bytes`] on repeats.
+fn pasted_stem() -> String {
+    format!(
+        "Pasted image {}",
+        chrono::Local::now().format("%Y%m%d%H%M%S")
+    )
+}
+
+/// Where one editor's pictures belong: its vault, the attachments folder
+/// inside it (already sanitized, relative), and the note's own folder,
+/// which relative links are computed from.
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub vault: PathBuf,
+    pub folder: PathBuf,
+    pub note_dir: PathBuf,
+}
+
+#[derive(Default)]
+struct Inner {
+    targets: HashMap<EntityId, Target>,
+    /// Files the store created, waiting for the app to list them in the
+    /// explorer. The store runs inside the editor's update with only
+    /// `&App`, so it cannot touch the app's state directly; the app drains
+    /// this when the resulting edit lands.
+    created: Vec<PathBuf>,
+    /// Why a store failed, drained the same way so the app can say so
+    /// instead of the picture silently going nowhere.
+    failures: Vec<String>,
+}
+
+/// The app-wide attachment registry, held as a gpui global because the
+/// editor's store hook is a plain `fn` that receives only `&App`.
+#[derive(Default)]
+struct Registry(Mutex<Inner>);
+
+impl Global for Registry {}
+
+fn with_registry<R>(cx: &App, f: impl FnOnce(&mut Inner) -> R) -> Option<R> {
+    let registry = cx.try_global::<Registry>()?;
+    let mut inner = registry.0.lock().ok()?;
+    Some(f(&mut inner))
+}
+
+/// Install the image store. Call once per app, before any editor pastes;
+/// installing again replaces it with the same store.
+pub fn install(cx: &mut App) {
+    if cx.try_global::<Registry>().is_none() {
+        cx.set_global(Registry::default());
+    }
+    cx.set_image_store(ImageStore {
+        keep,
+        accepts: is_image,
+    });
+}
+
+/// Tell the store where `editor`'s pictures belong. The app calls this
+/// when an editor is created and whenever the vault, the attachments
+/// setting, or the note's location changes.
+pub fn register(cx: &mut App, editor: EntityId, target: Target) {
+    if cx.try_global::<Registry>().is_none() {
+        cx.set_global(Registry::default());
+    }
+    let _ = with_registry(cx, |inner| {
+        inner.targets.insert(editor, target);
+    });
+}
+
+/// Take the files the store created inside `vault` since the last drain,
+/// for the explorer to list. Files for other vaults (a second window)
+/// stay queued for their own app.
+pub fn take_created(cx: &App, vault: &Path) -> Vec<PathBuf> {
+    with_registry(cx, |inner| {
+        let mut taken = Vec::new();
+        inner.created.retain(|path| {
+            if path.starts_with(vault) {
+                taken.push(path.clone());
+                false
+            } else {
+                true
+            }
+        });
+        taken
+    })
+    .unwrap_or_default()
+}
+
+/// Take the store-failure messages since the last drain.
+pub fn take_failures(cx: &App) -> Vec<String> {
+    with_registry(cx, |inner| std::mem::take(&mut inner.failures)).unwrap_or_default()
+}
+
+/// The store itself: bytes are written into the attachments folder, a
+/// dropped file outside the vault is copied in, and a file already in the
+/// vault is linked where it stands. The answer is always the path
+/// relative to the note, which is what the markdown should say.
+fn keep(source: Source, editor: &Entity<Editor>, base: Option<&Path>, cx: &App) -> Option<String> {
+    let target = with_registry(cx, |inner| inner.targets.get(&editor.entity_id()).cloned())??;
+    let note_dir = base.unwrap_or(&target.note_dir);
+    let dir = target.vault.join(&target.folder);
+    let already_in_vault =
+        matches!(source, Source::File(path) if path.starts_with(&target.vault));
+    let stored = match source {
+        Source::Bytes(image) => {
+            store_bytes(&dir, &pasted_stem(), image.format.extension(), &image.bytes)
+        }
+        Source::File(path) if path.starts_with(&target.vault) => Ok(path.to_path_buf()),
+        Source::File(path) => store_file(&dir, path),
+    };
+    match stored {
+        Ok(path) => {
+            let link = relative_link(note_dir, &path);
+            if link.is_some() && !already_in_vault {
+                let _ = with_registry(cx, |inner| inner.created.push(path));
+            }
+            link
+        }
+        Err(error) => {
+            let _ = with_registry(cx, |inner| {
+                inner
+                    .failures
+                    .push(format!("Could not store the image in the vault: {error}"));
+            });
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> io::Result<Self> {
+            let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "mindvault-attachments-test-{label}-{}-{n}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir)?;
+            Ok(Self(dir))
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn classify_by_extension() {
+        assert_eq!(classify(Path::new("a/pic.PNG")), Kind::Image);
+        assert_eq!(classify(Path::new("a/diagram.svg")), Kind::Image);
+        assert_eq!(classify(Path::new("a/paper.pdf")), Kind::Pdf);
+        assert_eq!(classify(Path::new("a/song.flac")), Kind::Audio);
+        assert_eq!(classify(Path::new("a/clip.webm")), Kind::Video);
+        assert_eq!(classify(Path::new("a/bundle.zip")), Kind::Archive);
+        assert_eq!(classify(Path::new("a/data.csv")), Kind::Other);
+        assert_eq!(classify(Path::new("a/Makefile")), Kind::Other);
+        assert!(is_image(Path::new("x.jpeg")));
+        assert!(!is_image(Path::new("x.pdf")));
+    }
+
+    #[test]
+    fn sanitize_folder_keeps_inside_the_vault() {
+        assert_eq!(
+            sanitize_folder("attachments"),
+            Some(PathBuf::from("attachments"))
+        );
+        assert_eq!(
+            sanitize_folder(" assets/imgs "),
+            Some(PathBuf::from("assets/imgs"))
+        );
+        assert_eq!(sanitize_folder(""), Some(PathBuf::new()));
+        assert_eq!(sanitize_folder("./media"), Some(PathBuf::from("media")));
+        assert_eq!(sanitize_folder("../outside"), None);
+        assert_eq!(sanitize_folder("a/../../outside"), None);
+        assert_eq!(sanitize_folder("/etc"), None);
+        assert_eq!(
+            effective_folder("../outside"),
+            PathBuf::from(DEFAULT_FOLDER)
+        );
+        assert_eq!(effective_folder("media"), PathBuf::from("media"));
+    }
+
+    #[test]
+    fn relative_links_from_the_note() {
+        let cases = [
+            (
+                "/vault",
+                "/vault/attachments/pic.png",
+                "attachments/pic.png",
+            ),
+            (
+                "/vault/notes",
+                "/vault/attachments/pic.png",
+                "../attachments/pic.png",
+            ),
+            (
+                "/vault/notes/deep",
+                "/vault/attachments/pic.png",
+                "../../attachments/pic.png",
+            ),
+            ("/vault/notes", "/vault/notes/pic.png", "pic.png"),
+            ("/vault/notes", "/vault/notes/img/pic.png", "img/pic.png"),
+            ("/vault", "/vault/pic.png", "pic.png"),
+        ];
+        for (from, target, expected) in cases {
+            assert_eq!(
+                relative_link(Path::new(from), Path::new(target)).as_deref(),
+                Some(expected),
+                "from {from} to {target}"
+            );
+        }
+        assert_eq!(
+            relative_link(Path::new("/vault"), Path::new("pic.png")),
+            None
+        );
+    }
+
+    #[test]
+    fn unique_path_never_overwrites() -> io::Result<()> {
+        let dir = TempDir::new("unique")?;
+        assert_eq!(unique_path(&dir.0, "pic.png"), dir.0.join("pic.png"));
+        std::fs::write(dir.0.join("pic.png"), b"one")?;
+        assert_eq!(unique_path(&dir.0, "pic.png"), dir.0.join("pic 2.png"));
+        std::fs::write(dir.0.join("pic 2.png"), b"two")?;
+        assert_eq!(unique_path(&dir.0, "pic.png"), dir.0.join("pic 3.png"));
+        std::fs::write(dir.0.join("README"), b"x")?;
+        assert_eq!(unique_path(&dir.0, "README"), dir.0.join("README 2"));
+        Ok(())
+    }
+
+    #[test]
+    fn store_bytes_writes_and_uniquifies() -> io::Result<()> {
+        let dir = TempDir::new("bytes")?;
+        let attachments = dir.0.join("attachments");
+        let first = store_bytes(&attachments, "Pasted image 1", "png", b"first")?;
+        assert_eq!(first, attachments.join("Pasted image 1.png"));
+        assert_eq!(std::fs::read(&first)?, b"first");
+        let second = store_bytes(&attachments, "Pasted image 1", "png", b"second")?;
+        assert_eq!(second, attachments.join("Pasted image 1 2.png"));
+        assert_eq!(std::fs::read(&first)?, b"first");
+        assert_eq!(std::fs::read(&second)?, b"second");
+        Ok(())
+    }
+
+    #[test]
+    fn store_file_copies_and_uniquifies() -> io::Result<()> {
+        let dir = TempDir::new("file")?;
+        let outside = dir.0.join("photo.jpg");
+        std::fs::write(&outside, b"jpeg-bytes")?;
+        let attachments = dir.0.join("vault").join("attachments");
+        let stored = store_file(&attachments, &outside)?;
+        assert_eq!(stored, attachments.join("photo.jpg"));
+        assert_eq!(std::fs::read(&stored)?, b"jpeg-bytes");
+        // The original stays where it was.
+        assert_eq!(std::fs::read(&outside)?, b"jpeg-bytes");
+        let again = store_file(&attachments, &outside)?;
+        assert_eq!(again, attachments.join("photo 2.jpg"));
+        // Already in the attachments folder: linked in place, no copy.
+        let in_place = store_file(&attachments, &stored)?;
+        assert_eq!(in_place, stored);
+        Ok(())
+    }
+
+    #[test]
+    fn sanitize_stem_replaces_hostile_characters() {
+        assert_eq!(sanitize_stem("a/b:c"), "a-b-c");
+        assert_eq!(sanitize_stem("  spaced name  "), "spaced name");
+        assert_eq!(sanitize_stem("..."), "attachment");
+        assert_eq!(sanitize_stem(""), "attachment");
+    }
+}

@@ -2,6 +2,7 @@
 //! offscreen (see `examples/shot.rs`) without opening a real window.
 
 pub mod app;
+mod attachments;
 mod frontmatter;
 mod autosave;
 mod git;
