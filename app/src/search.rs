@@ -546,7 +546,13 @@ fn collect_scoring(
                 terms.extend(tokenize(phrase));
             }
             Atom::Content(value) if positive => terms.extend(tokenize(value)),
-            _ => {}
+            Atom::Term(_)
+            | Atom::Phrase(_)
+            | Atom::Regex(_)
+            | Atom::Path(_)
+            | Atom::File(_)
+            | Atom::Content(_)
+            | Atom::Tag(_) => {}
         },
     }
 }

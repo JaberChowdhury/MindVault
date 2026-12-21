@@ -587,7 +587,10 @@ fn resolve_note_path(vault: &Path, relative: &str) -> Result<PathBuf, String> {
                 }
                 components.push(part);
             }
-            _ => {
+            Component::Prefix(_)
+            | Component::RootDir
+            | Component::CurDir
+            | Component::ParentDir => {
                 return Err(format!(
                     "note path {relative:?} must be relative and stay in the vault"
                 ));
@@ -2149,7 +2152,7 @@ fn load_entry(
     let state: SharedState = Rc::new(RefCell::new(HostState::new(
         &manifest,
         vault.to_path_buf(),
-        effective.clone(),
+        effective,
         data,
         secret_store,
         secret_keys,
@@ -2520,7 +2523,10 @@ mod tests {
             PluginStatus::Failed(error) => {
                 assert!(error.contains("permission denied"), "{error}");
             }
-            other => panic!("expected Failed, got {other:?}"),
+            other @ (PluginStatus::Loaded
+            | PluginStatus::Disabled
+            | PluginStatus::SafeMode
+            | PluginStatus::Invalid(_)) => panic!("expected Failed, got {other:?}"),
         }
         assert!(host.commands().is_empty());
         let _ = std::fs::remove_dir_all(&vault);

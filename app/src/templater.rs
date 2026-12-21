@@ -112,7 +112,14 @@ impl Value {
                 .iter()
                 .map(|item| match item {
                     Value::Null | Value::Undefined => String::new(),
-                    other => other.display(),
+                    other @ (Value::Str(_)
+                    | Value::Num(_)
+                    | Value::Bool(_)
+                    | Value::List(_)
+                    | Value::Object(_)
+                    | Value::Namespace(_)
+                    | Value::Func(_)
+                    | Value::Bound(..)) => other.display(),
                 })
                 .collect::<Vec<_>>()
                 .join(","),
@@ -472,7 +479,14 @@ impl Evaluator<'_> {
                 let items = match iterable {
                     Value::List(items) => items,
                     Value::Str(text) => text.chars().map(|ch| Value::Str(ch.to_string())).collect(),
-                    other => {
+                    other @ (Value::Num(_)
+                    | Value::Bool(_)
+                    | Value::Object(_)
+                    | Value::Null
+                    | Value::Undefined
+                    | Value::Namespace(_)
+                    | Value::Func(_)
+                    | Value::Bound(..)) => {
                         return error(format!("for…of needs a list, got {}", other.type_name()));
                     }
                 };
@@ -625,7 +639,19 @@ impl Evaluator<'_> {
                     Ok(left)
                 }
             }
-            _ => {
+            BinaryOp::Add
+            | BinaryOp::Subtract
+            | BinaryOp::Multiply
+            | BinaryOp::Divide
+            | BinaryOp::Modulo
+            | BinaryOp::Equal
+            | BinaryOp::NotEqual
+            | BinaryOp::StrictEqual
+            | BinaryOp::StrictNotEqual
+            | BinaryOp::Less
+            | BinaryOp::LessOrEqual
+            | BinaryOp::Greater
+            | BinaryOp::GreaterOrEqual => {
                 let left = self.eval(left)?;
                 let right = self.eval(right)?;
                 Ok(match op {
@@ -769,7 +795,16 @@ impl Evaluator<'_> {
         match callee {
             Value::Func(name) => self.call_function(name, args),
             Value::Bound(receiver, name) => self.call_bound(receiver, name, args),
-            other => error(format!("{} is not callable in templates", other.display())),
+            other @ (Value::Str(_)
+            | Value::Num(_)
+            | Value::Bool(_)
+            | Value::List(_)
+            | Value::Object(_)
+            | Value::Null
+            | Value::Undefined
+            | Value::Namespace(_)) => {
+                error(format!("{} is not callable in templates", other.display()))
+            }
         }
     }
 
@@ -1069,7 +1104,14 @@ impl Evaluator<'_> {
                         .iter()
                         .map(|item| match item {
                             Value::Null | Value::Undefined => String::new(),
-                            other => other.display(),
+                            other @ (Value::Str(_)
+                            | Value::Num(_)
+                            | Value::Bool(_)
+                            | Value::List(_)
+                            | Value::Object(_)
+                            | Value::Namespace(_)
+                            | Value::Func(_)
+                            | Value::Bound(..)) => other.display(),
                         })
                         .collect::<Vec<_>>()
                         .join(&separator),
@@ -1099,7 +1141,15 @@ impl Evaluator<'_> {
                 for arg in args {
                     match arg {
                         Value::List(more) => out.extend(more.iter().cloned()),
-                        other => out.push(other.clone()),
+                        other @ (Value::Str(_)
+                        | Value::Num(_)
+                        | Value::Bool(_)
+                        | Value::Object(_)
+                        | Value::Null
+                        | Value::Undefined
+                        | Value::Namespace(_)
+                        | Value::Func(_)
+                        | Value::Bound(..)) => out.push(other.clone()),
                     }
                 }
                 Ok(Value::List(out))
@@ -1109,7 +1159,15 @@ impl Evaluator<'_> {
                 for item in items {
                     match item {
                         Value::List(inner) => out.extend(inner.iter().cloned()),
-                        other => out.push(other.clone()),
+                        other @ (Value::Str(_)
+                        | Value::Num(_)
+                        | Value::Bool(_)
+                        | Value::Object(_)
+                        | Value::Null
+                        | Value::Undefined
+                        | Value::Namespace(_)
+                        | Value::Func(_)
+                        | Value::Bound(..)) => out.push(other.clone()),
                     }
                 }
                 Ok(Value::List(out))
@@ -2769,7 +2827,7 @@ mod tests {
                 assert_eq!(label, "How are you?");
                 assert_eq!(default.as_deref(), Some("fine"));
             }
-            other => panic!("expected prompt, got {other:?}"),
+            other @ (Step::Done(_) | Step::Ask(_)) => panic!("expected prompt, got {other:?}"),
         }
         session.answer(Some(Value::Str("great".to_string())));
         match session.run().unwrap() {
@@ -2783,7 +2841,7 @@ mod tests {
                 assert_eq!(values.len(), 2);
                 session.answer(Some(values[1].clone()));
             }
-            other => panic!("expected suggester, got {other:?}"),
+            other @ (Step::Done(_) | Step::Ask(_)) => panic!("expected suggester, got {other:?}"),
         }
         match session.run().unwrap() {
             Step::Done(expanded) => assert_eq!(expanded.text, "Mood: great / high"),

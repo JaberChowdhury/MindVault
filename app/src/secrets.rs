@@ -72,8 +72,8 @@ impl SecretStore for KeyringStore {
     fn status(&self) -> Result<(), String> {
         keyring::Entry::store_status()
             .as_ref()
-            .map(|()| ())
             .map_err(|error| error.to_string())
+            .copied()
     }
 }
 

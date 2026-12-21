@@ -290,7 +290,7 @@ impl NotesApp {
     }
 
     fn git_stage(&mut self, entry: ChangeEntry, cx: &mut Context<Self>) {
-        let path = entry.path.clone();
+        let path = entry.path;
         self.run_git_op(
             "Stage",
             move |snap| crate::git::stage(&snap.root, &[path]),
@@ -299,7 +299,7 @@ impl NotesApp {
     }
 
     fn git_unstage(&mut self, entry: ChangeEntry, cx: &mut Context<Self>) {
-        let path = entry.path.clone();
+        let path = entry.path;
         self.run_git_op(
             "Unstage",
             move |snap| crate::git::unstage(&snap.root, &[path]),
@@ -571,7 +571,7 @@ impl NotesApp {
             path,
         });
         cx.notify();
-        let root = snapshot.root.clone();
+        let root = snapshot.root;
         cx.spawn(async move |this, cx| {
             let entry_bg = entry.clone();
             let result = cx
@@ -1246,7 +1246,9 @@ impl NotesApp {
                             .child(bulk_label)
                             .on_click(cx.listener(move |this, _, _, cx| match section {
                                 ChangeSection::Staged => this.git_unstage_all(cx),
-                                _ => this.git_stage_all(cx),
+                                ChangeSection::Conflicted
+                                | ChangeSection::Unstaged
+                                | ChangeSection::Untracked => this.git_stage_all(cx),
                             })),
                     );
                 }
@@ -1429,7 +1431,7 @@ impl NotesApp {
                              committed version? This cannot be undone.",
                             entry.display
                         ),
-                        _ => format!(
+                        ChangeSection::Conflicted | ChangeSection::Unstaged => format!(
                             "Discard the unstaged changes to “{}” and restore the \
                              index version? This cannot be undone.",
                             entry.display
