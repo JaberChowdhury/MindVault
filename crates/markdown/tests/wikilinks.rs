@@ -144,6 +144,21 @@ fn what_is_not_a_wikilink_stays_text() {
 }
 
 #[test]
+fn an_unclosed_wikilink_stays_as_typed() {
+    // A dismissed or unmatched `[[` query is plain text, and plain text is
+    // what the file keeps — no `\[\[road` for the next reader to wonder at.
+    for source in ["[[road", "see [[Roadmap now", "[[road and [[zzzz"] {
+        assert_eq!(serialize(&parse(source)), source, "{source:?}");
+        let doc = parse(source);
+        assert_eq!(parse(&serialize(&doc)), doc, "{source:?}");
+    }
+    // Closed brackets in plain text would re-parse as a link nobody made,
+    // so those keep their escapes.
+    let source = "see \\[\\[Roadmap]] now";
+    assert_eq!(serialize(&parse(source)), "see \\[\\[Roadmap\\]\\] now");
+}
+
+#[test]
 fn a_fence_holds_its_wikilinks_literally() {
     let source = "```\n[[Roadmap]]\n```";
     let doc = parse(source);

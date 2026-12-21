@@ -364,7 +364,7 @@ fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
         BlockKind::Image { url, alt, width } => {
             out.push_str(&pad);
             out.push_str("![");
-            escape_inline(out, &alt.text, marks, Lead::Line);
+            escape_inline(out, &alt.text, marks, Lead::Line, false);
             // After the escaping, and bare: every `|` a caption holds is
             // written `\|` to keep two body lines from reconstituting into a
             // table, so an unescaped one is the delimiter and nothing else.
@@ -524,7 +524,13 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
         if point < cursor {
             continue;
         }
-        escape_inline(&mut out, &text.text[cursor..point], marks, lead);
+        escape_inline(
+            &mut out,
+            &text.text[cursor..point],
+            marks,
+            lead,
+            open_brackets(text, &open, point),
+        );
         cursor = point;
 
         while let Some(&top) = open.last() {
@@ -631,6 +637,7 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
         &text.text[cursor.min(text.text.len())..],
         marks,
         lead,
+        open_brackets(text, &open, cursor.min(text.text.len())),
     );
     while let Some(ix) = open.pop() {
         close_mark(
@@ -691,7 +698,7 @@ fn write_wikilink(out: &mut String, link: &Wikilink, display: &str, marks: &Mark
     // back with its display trimmed, and that alone is not an alias.
     if link.piped || (display != link.destination && display != link.destination.trim()) {
         out.push_str(if in_table { "\\|" } else { "|" });
-        escape_span(out, display, marks);
+        escape_span(out, display, marks, false);
     }
     out.push_str("]]");
 }
@@ -792,11 +799,36 @@ fn bare_destination(url: &str) -> bool {
     depth == 0
 }
 
+/// Whether an unclosed `[[` in the slice ending at `from` may stand as
+/// written: nothing still open, and no mark yet to come, spells a closing
+/// `]]` or `](…)` that would pair with it on the way back in. A dismissed
+/// wikilink query is the case that matters — `[[road` is what the writer
+/// typed and what Obsidian keeps in the file, not `\[\[road`.
+fn open_brackets(text: &Text, open: &[usize], from: usize) -> bool {
+    let bracketed = |mark: &Mark| {
+        matches!(
+            mark,
+            Mark::Link(_)
+                | Mark::Mention { .. }
+                | Mark::Image(_)
+                | Mark::Wikilink(_)
+                | Mark::Custom(_)
+        )
+    };
+    !open.iter().any(|&ix| bracketed(&text.marks[ix].mark))
+        && !text
+            .marks
+            .iter()
+            .any(|span| span.range.start >= from && bracketed(&span.mark))
+}
+
 /// Escape only what would otherwise re-parse as syntax.
 ///
 /// Called with slices between mark boundaries, so "line start" means the start
-/// of a line in the *output*, not in the slice.
-fn escape_inline(out: &mut String, s: &str, marks: &Marks, lead: Lead) {
+/// of a line in the *output*, not in the slice. `open_brackets` is
+/// [`open_brackets`]'s answer for the slice: an unclosed `[[` in it needs no
+/// escape, because nothing after it can close it.
+fn escape_inline(out: &mut String, s: &str, marks: &Marks, lead: Lead, open_brackets: bool) {
     let mut line_start = out.is_empty() || out.ends_with('\n');
     let mut lead = if out.is_empty() { lead } else { Lead::Line };
     for (ix, line) in s.split('\n').enumerate() {
@@ -810,7 +842,7 @@ fn escape_inline(out: &mut String, s: &str, marks: &Marks, lead: Lead) {
         } else {
             line
         };
-        escape_span(out, body, marks);
+        escape_span(out, body, marks, open_brackets);
         line_start = false;
     }
 }
@@ -881,7 +913,7 @@ fn escape_block_marker<'a>(out: &mut String, line: &'a str, lead: Lead) -> &'a s
 }
 
 /// Per-character escaping within one line.
-fn escape_span(out: &mut String, s: &str, marks: &Marks) {
+fn escape_span(out: &mut String, s: &str, marks: &Marks, open_brackets: bool) {
     let mut skip = 0usize;
     for (ix, c) in s.char_indices() {
         if ix < skip {
@@ -902,6 +934,15 @@ fn escape_span(out: &mut String, s: &str, marks: &Marks) {
                 out.push(c);
             }
             skip = ix + entry.delimiter.len();
+            continue;
+        }
+        // An unclosed `[[` — a wikilink query dismissed or never matched —
+        // re-parses as the text it is, so it stands as typed. A closed one
+        // in plain text would re-parse as a link nobody made, so its
+        // brackets keep their escapes below.
+        if open_brackets && c == '[' && rest.starts_with('[') && !rest[1..].contains("]]") {
+            out.push_str("[[");
+            skip = ix + 2;
             continue;
         }
         match c {

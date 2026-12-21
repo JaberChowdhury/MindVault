@@ -10,6 +10,11 @@ impl Text {
             return;
         }
         let n = s.len();
+        // Whether text follows the caret, and whether what is typed starts a
+        // word — the two facts that tell editing a wikilink's display from
+        // writing prose after it, below.
+        let followed = at < self.text.len();
+        let word = s.chars().next().is_some_and(char::is_alphanumeric);
         self.text.insert_str(at, s);
         for span in &mut self.marks {
             if at <= span.range.start {
@@ -17,11 +22,23 @@ impl Text {
                 span.range.end += n;
             } else if at < span.range.end
                 || (at == span.range.end
-                    && !matches!(span.mark, Mark::Mention { .. } | Mark::Wikilink(_)))
+                    && match span.mark {
+                        // A mention is a chip: typing after it is prose.
+                        Mark::Mention { .. } => false,
+                        // A wikilink's display is editable text, so a word
+                        // character typed at its end with text still to come
+                        // is the alias being edited (`[[Roadmap]] now` grows
+                        // a `s` into `[[Roadmap|Roadmaps]]`). At the end of
+                        // the text, or starting with punctuation or a space,
+                        // it is prose after the link — the plural of
+                        // `[[Roadmap]]s` and the sentence that follows a
+                        // just-confirmed link stay outside it.
+                        Mark::Wikilink(_) => followed && word,
+                        _ => true,
+                    })
             {
-                // Inside, or exactly at the end — the left-sticky rule, which a
-                // mention and a wikilink do not follow: typing after a link
-                // is prose after it, not more alias.
+                // Inside, or exactly at the end — the left-sticky rule, as
+                // qualified above for mentions and wikilinks.
                 span.range.end += n;
             }
         }
