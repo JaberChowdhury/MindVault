@@ -530,6 +530,17 @@ impl Render for Editor {
                                             .ok();
                                     })
                                 }),
+                                // A double press on a painted embed puts the
+                                // caret in its block, where the embed paints
+                                // as its link text again — the way back into
+                                // editing what the transclusion replaced.
+                                activate: Some({
+                                    let editor = cx.entity().downgrade();
+                                    Rc::new(move |ix, _, cx| {
+                                        let at = Selection::at(Cursor::new(ix, Part::Body, 0));
+                                        editor.update(cx, |this, cx| this.select(at, cx)).ok();
+                                    })
+                                }),
                                 ..Default::default()
                             },
                             window,

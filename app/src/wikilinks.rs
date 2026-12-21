@@ -330,6 +330,49 @@ impl markdown::Links for VaultLinks {
         }
         cx.open_url(link.url);
     }
+
+    /// An embed alone in its block transcludes — see [`crate::embeds`].
+    fn embed(
+        link: markdown::Link<'_>,
+        display: &str,
+        block: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<gpui::AnyElement> {
+        let target = markdown::Wikilink::from_url(link.url)?;
+        let host = cx.try_global::<Host>().map(|host| host.0.clone())?;
+        crate::embeds::element(
+            host,
+            target,
+            display,
+            block,
+            link.base.map(std::path::Path::to_path_buf),
+            window,
+            cx,
+        )
+    }
+
+    /// A wikilink previews its target; a web link keeps the bookmark card
+    /// it had before wikilinks existed.
+    fn hover(
+        link: markdown::Link<'_>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<gpui::AnyElement> {
+        let Some(target) = markdown::Wikilink::from_url(link.url) else {
+            return link
+                .is_web()
+                .then(|| markdown::render::hover_bookmark(link, cx));
+        };
+        let host = cx.try_global::<Host>().map(|host| host.0.clone())?;
+        crate::embeds::hover(
+            host,
+            &target,
+            link.base.map(std::path::Path::to_path_buf),
+            window,
+            cx,
+        )
+    }
 }
 
 #[cfg(test)]

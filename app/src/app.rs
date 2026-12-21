@@ -72,18 +72,18 @@ const RIBBON_WIDTH: f32 = 46.0;
 
 /// One markdown file. `folder` indexes [`NotesApp::folders`]; `None` is a note
 /// at the vault root.
-struct Note {
-    title: String,
+pub(crate) struct Note {
+    pub(crate) title: String,
     /// The markdown body only. YAML frontmatter lives in `frontmatter`,
     /// so the editor never sees it and editing can never rewrite it.
-    source: String,
+    pub(crate) source: String,
     /// The verbatim frontmatter block, fences included, exactly as read
     /// from disk; `None` when the note has none. Rejoined with the body
     /// on every write (see [`Note::full_source`]) so saving a note can
     /// never delete its properties.
     frontmatter: Option<String>,
     folder: Option<usize>,
-    path: Option<PathBuf>,
+    pub(crate) path: Option<PathBuf>,
 }
 
 impl Note {
@@ -104,9 +104,9 @@ struct Folder {
 /// One non-markdown file in the vault (image, PDF, audio, …). Attachments
 /// are listed in the explorer but are not notes: they never enter search,
 /// the vault index, or tabs. `folder` indexes [`NotesApp::folders`].
-struct AttachmentFile {
+pub(crate) struct AttachmentFile {
     name: String,
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     folder: Option<usize>,
     kind: crate::attachments::Kind,
 }
@@ -114,7 +114,7 @@ struct AttachmentFile {
 /// One open tab's editing state. The document is shared with the editor and
 /// keeps its own undo history, so switching tabs does not lose a stroke.
 #[derive(Clone)]
-struct OpenNote {
+pub(crate) struct OpenNote {
     document: Entity<Document>,
     editor: Entity<Editor>,
     scroll: ScrollHandle,
@@ -259,15 +259,15 @@ struct PropAdd {
 }
 
 pub struct NotesApp {
-    notes: Vec<Note>,
+    pub(crate) notes: Vec<Note>,
     folders: Vec<Folder>,
     /// Non-markdown vault files, for the explorer (see `attachments.rs`).
-    attachments: Vec<AttachmentFile>,
+    pub(crate) attachments: Vec<AttachmentFile>,
     /// The image attachment being previewed in the editor area, if any.
     attachment_preview: Option<PathBuf>,
     /// Settings text field for the attachments folder.
     attachments_field: Entity<TextField>,
-    vault_path: Option<PathBuf>,
+    pub(crate) vault_path: Option<PathBuf>,
     vault_name: String,
     /// Recently opened vaults, most recent first (global state; see
     /// `vault_config`). Drives the vault switcher.
@@ -276,7 +276,7 @@ pub struct NotesApp {
     /// `None` means the default `attachments/` (per-vault state).
     attachments_folder: Option<String>,
     expanded: HashSet<usize>,
-    open: HashMap<usize, OpenNote>,
+    pub(crate) open: HashMap<usize, OpenNote>,
     tabs: Strip<usize>,
     dirty: HashSet<usize>,
     /// Why the last save failed, shown in the status bar until a save
@@ -367,7 +367,7 @@ pub struct NotesApp {
     /// Vault-wide index over every `.md` file (see `vault_index.rs`), so
     /// search and backlinks cover notes that were never opened. Built on
     /// a background thread per vault, then updated incrementally.
-    index: crate::vault_index::VaultIndex,
+    pub(crate) index: crate::vault_index::VaultIndex,
     /// Bumped on every vault switch so a stale background build is dropped.
     index_generation: u64,
     /// True while the background build for the current vault is running.
@@ -2303,7 +2303,7 @@ impl NotesApp {
 
     /// The folder relative links in `note` resolve against: the note's
     /// own folder, or the vault root for a note with no file yet.
-    fn note_dir(&self, note: usize) -> Option<PathBuf> {
+    pub(crate) fn note_dir(&self, note: usize) -> Option<PathBuf> {
         self.notes
             .get(note)
             .and_then(|note| note.path.as_ref())
@@ -6433,7 +6433,7 @@ impl NotesApp {
     ) {
         let note = target.note();
         if crate::wikilinks::is_attachment(note) {
-            self.open_wikilink_attachment(note, target.embed, cx);
+            self.open_wikilink_attachment(note, cx);
             return;
         }
         if note.is_empty() {
@@ -6453,29 +6453,23 @@ impl NotesApp {
         }
     }
 
-    /// An attachment wikilink (`[[pic.png]]`, `![[report.pdf]]`): embeds do
-    /// not render inline yet, so a click opens the file in its own app when
-    /// the vault holds it where the link says, and says so when it does not.
-    fn open_wikilink_attachment(&mut self, note: &str, embed: bool, cx: &mut Context<Self>) {
-        let mut places = Vec::new();
-        if let Some(vault) = &self.vault_path {
-            places.push(vault.join(note));
-        }
-        if let Some(active) = self.tabs.active().copied()
-            && let Some(dir) = self.note_path(active).and_then(|path| path.parent().map(Path::to_path_buf))
-        {
-            places.push(dir.join(note));
-        }
-        match places.into_iter().find(|path| path.is_file()) {
-            Some(path) => {
-                let _ = cx.open_with_system(&path);
-                if embed {
-                    self.show_notice(
-                        format!("Embeds do not render inline yet; opened {note}"),
-                        cx,
-                    );
-                }
+    /// An attachment wikilink or embed header (`[[pic.png]]`,
+    /// `![[report.pdf]]`): an image opens in the in-app preview, anything
+    /// else in its own app, and a name no vault file answers to is a
+    /// notice, not silence.
+    fn open_wikilink_attachment(&mut self, note: &str, cx: &mut Context<Self>) {
+        let base = self
+            .tabs
+            .active()
+            .copied()
+            .and_then(|active| self.note_dir(active));
+        match crate::embeds::find_attachment(self, note, base.as_deref()) {
+            Some(path) if crate::attachments::classify(&path) == crate::attachments::Kind::Image => {
+                self.history_tab_active = false;
+                self.attachment_preview = Some(path);
+                cx.notify();
             }
+            Some(path) => self.open_path_in_default_app(&path, cx),
             None => self.show_notice(format!("No file in the vault matches [[{note}]]"), cx),
         }
     }
@@ -6576,30 +6570,10 @@ impl NotesApp {
                 ),
             }
         } else if let Some(id) = target.block_id() {
-            let marker = format!("^{id}");
-            let found = self.open.get(&note).and_then(|open| {
-                open.document
-                    .read(cx)
-                    .doc()
-                    .blocks
-                    .iter()
-                    .position(|block| {
-                        block.parts().into_iter().any(|part| {
-                            block.text_at(part).is_some_and(|text| {
-                                text.text.match_indices(&marker).any(|(at, _)| {
-                                    let before_ok = at == 0
-                                        || text.text[..at].ends_with(char::is_whitespace);
-                                    let after = &text.text[at + marker.len()..];
-                                    let after_ok = after
-                                        .chars()
-                                        .next()
-                                        .is_none_or(|c| !c.is_alphanumeric() && c != '-' && c != '_');
-                                    before_ok && after_ok
-                                })
-                            })
-                        })
-                    })
-            });
+            let found = self
+                .open
+                .get(&note)
+                .and_then(|open| open.document.read(cx).doc().block_index_for_id(id));
             match found {
                 Some(block) => self.jump_to(block, window, cx),
                 None => self.show_notice(

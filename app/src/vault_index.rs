@@ -51,6 +51,8 @@ pub(crate) struct Link {
     /// True for `[[wikilinks]]` (including `![[embeds]]`), false for
     /// `[text](destination)` markdown links.
     pub(crate) wikilink: bool,
+    /// True for an embed, `![[target]]` — a transclusion, not just a link.
+    pub(crate) embed: bool,
 }
 
 /// Everything the index keeps for one note.
@@ -70,6 +72,8 @@ pub(crate) struct IndexedNote {
     pub(crate) tags: Vec<String>,
     /// ATX headings as `(level, text)`.
     pub(crate) headings: Vec<(u8, String)>,
+    /// `^block-id` anchors the note carries, in document order.
+    pub(crate) block_ids: Vec<String>,
     pub(crate) links: Vec<Link>,
     /// Body hit [`MAX_INDEXED_BODY_BYTES`] and was cut short.
     #[allow(dead_code)] // surfaced by tests; a future index-status UI reads it
@@ -106,6 +110,7 @@ impl IndexedNote {
             path,
             title,
             headings: extract_headings(&prose),
+            block_ids: extract_block_ids(&prose),
             links: extract_links(&prose),
             body,
             frontmatter,
@@ -126,6 +131,7 @@ impl IndexedNote {
             .aliases
             .iter()
             .chain(self.tags.iter())
+            .chain(self.block_ids.iter())
             .any(|value| contains_lower(value, needle_lower))
             || self
                 .headings
@@ -569,6 +575,27 @@ pub(crate) fn extract_headings(lines: &[String]) -> Vec<(u8, String)> {
     headings
 }
 
+/// `^block-id` anchors from prose lines: a trailing ` ^id` on a
+/// paragraph, heading or list item, or a lone `^id` line anchoring the
+/// block before it. The same spelling [`markdown::Text::trailing_block_id`]
+/// recognises in a parsed document.
+pub(crate) fn extract_block_ids(lines: &[String]) -> Vec<String> {
+    let mut ids = Vec::new();
+    for line in lines {
+        let line = line.trim_end();
+        let Some((before, id)) = line.rsplit_once('^') else {
+            continue;
+        };
+        if !before.is_empty() && !before.ends_with(char::is_whitespace) {
+            continue;
+        }
+        if markdown::is_block_id(id) && !ids.iter().any(|seen| seen == id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
 /// `#tags` from prose lines: a `#` at the start of a line or after
 /// whitespace/`(`/`[`, followed by tag characters and containing at
 /// least one letter or underscore (so `# Heading`, `##x`, URL fragments
@@ -647,6 +674,7 @@ fn extract_wikilinks(line: &str, links: &mut Vec<(usize, Link)>) {
             };
             let (target, fragment, block_fragment) = split_fragment(target_part.trim());
             if !target.is_empty() || fragment.is_some() {
+                let embed = rest[..open].ends_with('!') && !rest[..open].ends_with("\\!");
                 links.push((
                     offset + open,
                     Link {
@@ -655,6 +683,7 @@ fn extract_wikilinks(line: &str, links: &mut Vec<(usize, Link)>) {
                         fragment,
                         block_fragment,
                         wikilink: true,
+                        embed,
                     },
                 ));
             }
@@ -705,6 +734,7 @@ fn extract_markdown_links(line: &str, links: &mut Vec<(usize, Link)>) {
                         fragment,
                         block_fragment,
                         wikilink: false,
+                        embed: false,
                     },
                 ));
             }
@@ -936,6 +966,27 @@ mod tests {
         assert_eq!(links[2].fragment.as_deref(), Some("Section"));
         assert_eq!(links[3].fragment.as_deref(), Some("block1"));
         assert!(links.iter().all(|l| l.wikilink));
+        // Only the `![[Image Note]]` is an embed.
+        let embeds: Vec<bool> = links.iter().map(|l| l.embed).collect();
+        assert_eq!(embeds, [false, false, false, false, true, false]);
+    }
+
+    #[test]
+    fn block_ids_extract_trailing_and_standalone_anchors() {
+        let lines = prose(
+            "A paragraph ^para-1\n\n- a list item ^item_2\n\n| a | b |\n^table1\n\n\
+             not 2^10, nor ^id with trailing words, nor [[Note#^linked]]\n\n```\n^fenced\n```\n",
+        );
+        assert_eq!(extract_block_ids(&lines), ["para-1", "item_2", "table1"]);
+
+        // And an indexed note is findable by the anchors it carries.
+        let entry = IndexedNote::parse(
+            PathBuf::from("/v/Note.md"),
+            "Note".into(),
+            "A paragraph ^para-1\n",
+        );
+        assert_eq!(entry.block_ids, ["para-1"]);
+        assert_eq!(entry.search_rank("para-1"), Some(1));
     }
 
     #[test]

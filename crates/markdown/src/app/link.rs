@@ -65,6 +65,27 @@ pub trait Links: 'static {
         None
     }
 
+    /// What an embed alone in its block paints: `![[note]]` transcluded,
+    /// `![[image.png]]` shown. The link's URL is the embed's
+    /// [`crate::Wikilink::to_url`] spelling, `display` is the text written
+    /// for it — an alias, or an image's width — and `block` is its block's
+    /// index in the document, for element ids. `None` leaves the embed
+    /// painted as the link it otherwise is.
+    ///
+    /// The element sits inside [`crate::render::PAINTED_CONTEXT`], like a
+    /// bookmark card. A press it does not stop reaches the editor; a
+    /// double press asks the editor for the caret (see
+    /// [`crate::Editing::activate`]), which is how the embed is edited.
+    fn embed(
+        _link: Link<'_>,
+        _display: &str,
+        _block: usize,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<AnyElement> {
+        None
+    }
+
     /// The card shown while the pointer rests on the link, in a tooltip:
     /// nothing in it scrolls or takes a press. `None` shows nothing.
     fn hover(link: Link<'_>, _window: &mut Window, cx: &mut App) -> Option<AnyElement> {
@@ -83,6 +104,7 @@ struct Installed {
     open: fn(Link<'_>, &mut Window, &mut App),
     preview: fn(Link<'_>, &App) -> Option<Preview>,
     card: fn(Link<'_>, Form, &mut Window, &mut App) -> Option<AnyElement>,
+    embed: fn(Link<'_>, &str, usize, &mut Window, &mut App) -> Option<AnyElement>,
     hover: fn(Link<'_>, &mut Window, &mut App) -> Option<AnyElement>,
 }
 
@@ -94,6 +116,7 @@ impl Installed {
             open: L::open,
             preview: L::preview,
             card: L::card,
+            embed: L::embed,
             hover: L::hover,
         }
     }
@@ -124,6 +147,16 @@ pub(crate) fn card(
     cx: &mut App,
 ) -> Option<AnyElement> {
     (Installed::get(cx).card)(link, form, window, cx)
+}
+
+pub(crate) fn embed(
+    link: Link<'_>,
+    display: &str,
+    block: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    (Installed::get(cx).embed)(link, display, block, window, cx)
 }
 
 pub(crate) fn hover(link: Link<'_>, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
