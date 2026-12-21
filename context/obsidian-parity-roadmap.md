@@ -221,9 +221,9 @@
 
 ### Plugin system (Obsidian's moat — decide strategy early)
 
-- [ ] **Plugin API design doc** — WASM plugins (sandboxed, capability-based) vs native Rust dylib vs JS runtime. WASM fits Rust + safety story. Decide before building. _(M for design)_
-- [ ] **Plugin host v1** — load plugin, register commands, ribbon icons, settings tab, markdown post-processors, editor extensions. _(L)_
-- [ ] **Plugin registry / browser** — discover, install, update, enable/disable, safe mode. _(L)_
+- [x] **Plugin API design doc** — `context/plugin-api.md` (Wave 6): QuickJS via rquickjs chosen over WASM/dylib (JS authors, tiny embed, gpui-shell pattern without the M0 crate); capability model, sandbox, GPUI Kit decision input (stay Bezel).
+- [x] **Plugin host v1** — Wave 6: `<vault>/.mindvault/plugins/<id>/` manifest+main.js, per-plugin QuickJS runtime, commands (palette), ribbon, host-rendered settings, markdown post-processors + fence handlers, example plugin. Editor extensions/panels are v2 (declarative element protocol first).
+- [ ] **Plugin registry / browser** — discover, install, update, enable/disable, safe mode. _(L)_ Wave 6 landed discover/enable/disable/safe mode + install-example in Settings → Plugins; registry/browser/update remain.
 - [ ] **Obsidian plugin compatibility layer** — run Obsidian's JS plugins unmodified (huge effort, huge payoff; others are attempting this). Evaluate feasibility spike first. _(L)_
 - [ ] **Theme system for users** — user themes as files (CSS-like or TOML tokens), theme browser, install from repo. Bundled themes exist; user themes don't. _(M)_
 - [ ] **CSS snippets equivalent** — user style overrides file(s) with live reload. _(M)_
@@ -277,7 +277,7 @@ Obsidian is Electron; MindVault is native Rust/GPUI. Win on speed, safety, and g
 - [ ] **No account, no subscription, open formats** — `.canvas` JSON Canvas, `.base`-compatible, plain markdown; import/export without lock-in. Say it loudly. _(S)_
 - [ ] **Keyboard-first power UX** — command palette + rebindable everything + vim mode + which-key style chord hints. _(M)_
 - [ ] **Multi-window done right** — new-window exists; make windows share one vault model/index instead of reloading vault per window _(verify current behaviour)_. _(M)_
-- [ ] **Plugin safety story** — sandboxed WASM plugins with declared permissions (Obsidian plugins run unsandboxed JS with full FS access). _(L, with plugin host)_
+- [x] **Plugin safety story** — Wave 6: sandboxed QuickJS (not WASM; see design doc), declared ∩ granted permissions enforced per call, disabled by default, network off + no network API in v1, safe mode, memory/stack/deadline limits, note-embedded JS never evaluated.
 - [ ] **Battery/memory footprint** — measure and publish; native app should idle in tens of MB, not hundreds. _(S)_
 
 ---
@@ -323,8 +323,8 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [ ] **Navigator explorer mode** — folder tree + note list with previews. _(M)_
 
 ### P3 / evaluate
-- [ ] **GPUI Kit migration spike** — official gpui 0.3 + gpui-component/base/shell vs bezel-gpui fork; measure breakage before Bases/dock work. _(M spike)_
-- [ ] **Extension system** — JS (QuickJS/gpui-shell) or WASM plugins, capability-gated; enables DataviewJS-class features. _(L)_
+- [ ] **GPUI Kit migration spike** — official gpui 0.3 + gpui-component/base/shell vs bezel-gpui fork; measure breakage before Bases/dock work. _(M spike)_ Wave 6 decision input in `context/plugin-api.md` §7: stay on Bezel (Bases/dock/canvas/terminal already landed there; gpui-shell is M0); compile-against-Kit spike only if Bezel stalls or AccessKit blocks release.
+- [x] **Extension system** — Wave 6: own QuickJS host on rquickjs (gpui-shell pattern), capability-gated. DataviewJS-class note JS still never runs; plugin fence handlers/post-processors cover the extension use case.
 - [ ] **AI panel (BYO key)** — chat over vault, local-first options. _(L, product decision)_
 - [ ] **Remote sync targets** — S3/WebDAV (Remotely Save parity), after recovery/watcher hardening. _(L)_
 
@@ -389,9 +389,16 @@ Obsidian 1.15.1, settings-heavy). W11 uses INDEX.md side-by-side.
 Verified not duplicates of items above (native menus already in
 Appearance settings; pinned tabs ≠ pinned palette commands).
 
-- [ ] **Keychain / secrets store** — OS-keychain-backed store for plugin/
+- [x] **Keychain / secrets store** — OS-keychain-backed store for plugin/
       MCP/AI API keys, never plaintext in vault; settings page + plugin
-      API access capability-gated. _(M, W6 plugin runtime / W12)_
+      API access capability-gated. _(M, W6 plugin runtime / W12)_ MVP
+      landed Wave 6 with the plugin host: `secrets.rs` over the OS
+      keychain (keyring crate), namespaced per plugin+vault, `secrets`
+      permission never auto-granted, key-name index only in vault state,
+      no plaintext/file fallback. W12 remainder: passphrase-encrypted
+      local fallback + unlock UX, global key-name index, rotation/expiry
+      prompts, per-secret access confirmation, app/MCP/AI keys on the
+      same store (see `context/plugin-api.md` §8).
 - [ ] **Slow-startup diagnostic + hardware-acceleration toggle** —
       notify + breakdown when startup is slow; GPU accel on/off setting
       with warning. _(S-M, W6.5/W13)_
