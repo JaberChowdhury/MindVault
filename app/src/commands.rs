@@ -83,6 +83,9 @@ actions!(
         CmdShowProperties,
         CmdGraphGlobal,
         CmdGraphLocal,
+        CmdGraphControls,
+        CmdGraphAnimate,
+        CmdGraphFit,
         CmdNewCanvas,
         CmdOpenCanvas,
         CmdToggleLeftSidebar,
@@ -495,6 +498,36 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::GitGraph,
         CmdGraphLocal
+    ),
+    command!(
+        "graph-controls",
+        "Toggle graph controls",
+        "View",
+        "Show or hide the graph filters, groups, display and forces panel",
+        "graph filters forces legend relations",
+        None,
+        glyph::GitGraph,
+        CmdGraphControls
+    ),
+    command!(
+        "graph-animate",
+        "Animate graph",
+        "View",
+        "Replay the graph reveal, hub notes first",
+        "graph timelapse replay",
+        None,
+        glyph::GitGraph,
+        CmdGraphAnimate
+    ),
+    command!(
+        "graph-fit",
+        "Fit graph to view",
+        "View",
+        "Zoom and pan so the whole graph fits the pane",
+        "graph zoom frame",
+        None,
+        glyph::GitGraph,
+        CmdGraphFit
     ),
     command!(
         "new-canvas",
@@ -1371,6 +1404,9 @@ where
     let root = on!(root, CmdShowProperties, "show-properties");
     let root = on!(root, CmdGraphGlobal, "graph-global");
     let root = on!(root, CmdGraphLocal, "graph-local");
+    let root = on!(root, CmdGraphControls, "graph-controls");
+    let root = on!(root, CmdGraphAnimate, "graph-animate");
+    let root = on!(root, CmdGraphFit, "graph-fit");
     let root = on!(root, CmdNewCanvas, "new-canvas");
     let root = on!(root, CmdOpenCanvas, "open-canvas");
     let root = on!(root, CmdToggleLeftSidebar, "toggle-left-sidebar");

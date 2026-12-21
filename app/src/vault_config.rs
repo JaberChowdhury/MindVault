@@ -189,6 +189,10 @@ pub(crate) struct VaultState {
     /// request, so revoking access takes effect at once.
     #[serde(default)]
     pub(crate) mcp: McpSettings,
+    /// Graph pane settings (filters, groups, forces, display) for
+    /// this vault; written through on every graph control change.
+    #[serde(default)]
+    pub(crate) graph: crate::graph::GraphSettings,
 }
 
 impl Default for VaultState {
@@ -213,6 +217,7 @@ impl Default for VaultState {
             workspaces: Vec::new(),
             active_workspace: None,
             mcp: McpSettings::default(),
+            graph: crate::graph::GraphSettings::default(),
         }
     }
 }

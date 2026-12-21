@@ -9,11 +9,14 @@
 //! with one deliberate difference: where backlinks collect *every* note
 //! sharing a name, a graph edge needs a single endpoint, so an ambiguous
 //! name resolves deterministically to the candidate with the shortest
-//! path (then lexicographically smallest). Edges are undirected and
-//! deduplicated; self-links are dropped. Links whose target matches no
-//! note are counted in [`Graph::unresolved`] rather than drawn as phantom
-//! nodes, and links to attachments (images, PDFs, …) are ignored — they
-//! are not notes and not unresolved note links either.
+//! path (then lexicographically smallest). Edges keep their direction
+//! ([`Graph::directed_edges`], for arrows and the relations panel) and
+//! are deduplicated; self-links are dropped. Links whose target matches
+//! no note become [`NodeKind::Unresolved`] nodes (hidden by the
+//! "existing only" filter), links to attachments (images, PDFs, …)
+//! become [`NodeKind::Attachment`] nodes, and each distinct `#tag`
+//! becomes a [`NodeKind::Tag`] node — the view's filters decide which
+//! kinds are drawn, Obsidian-style.
 //!
 //! Layout is Fruchterman–Reingold with a deterministic seed: nodes start
 //! on a golden-angle spiral (jittered by a hash of their path, so the
@@ -34,13 +37,34 @@ use crate::vault_index::VaultIndex;
 /// hid (see [`Graph::capped`]) instead of grinding to a halt.
 pub(crate) const MAX_GRAPH_NODES: usize = 500;
 
-/// One note in the graph.
+/// What a graph node is. Only `Note` nodes are files in the vault;
+/// the rest are link/tag targets the filters can show or hide.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum NodeKind {
+    #[default]
+    Note,
+    /// A link target no note answers to yet.
+    Unresolved,
+    /// A non-markdown link target (`pic.png`, `report.pdf`, …).
+    Attachment,
+    /// A `#tag` carried by one or more notes.
+    Tag,
+}
+
+/// One node in the graph.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GraphNode {
+    /// The note's path; for non-note nodes a synthetic path holding
+    /// just the display name (never opened as a file).
     pub(crate) path: PathBuf,
     pub(crate) title: String,
     /// Undirected degree within this graph (after any filtering).
     pub(crate) degree: usize,
+    pub(crate) kind: NodeKind,
+    /// Tags on the note (no leading `#`); for a tag node, its own tag.
+    pub(crate) tags: Vec<String>,
+    /// Vault-relative folder (`""` = vault root, also for non-notes).
+    pub(crate) folder: String,
 }
 
 /// An undirected note graph. Nodes are kept sorted by path through
@@ -50,6 +74,9 @@ pub(crate) struct Graph {
     pub(crate) nodes: Vec<GraphNode>,
     /// Deduplicated undirected edges as `(min, max)` node indices, sorted.
     pub(crate) edges: Vec<(usize, usize)>,
+    /// Deduplicated directed edges `(source, target)`, sorted: who
+    /// links to whom. Drives arrows and incoming/outgoing relations.
+    pub(crate) directed_edges: Vec<(usize, usize)>,
     /// Adjacency lists, parallel to `nodes`, each sorted.
     adjacency: Vec<Vec<usize>>,
     /// Distinct `(source, target)` links that matched no note.
@@ -61,10 +88,16 @@ pub(crate) struct Graph {
 impl Graph {
     fn from_parts(
         mut nodes: Vec<GraphNode>,
-        edges: Vec<(usize, usize)>,
+        directed_edges: Vec<(usize, usize)>,
         unresolved: usize,
         total_notes: usize,
     ) -> Self {
+        let edges: Vec<(usize, usize)> = directed_edges
+            .iter()
+            .map(|&(a, b)| (a.min(b), a.max(b)))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         let mut adjacency = vec![Vec::new(); nodes.len()];
         for &(a, b) in &edges {
             if a < nodes.len() && b < nodes.len() && a != b {
@@ -80,6 +113,7 @@ impl Graph {
         Self {
             nodes,
             edges,
+            directed_edges,
             adjacency,
             unresolved,
             total_notes,
@@ -120,44 +154,114 @@ impl Graph {
             }
         }
 
-        let mut edges: BTreeSet<(usize, usize)> = BTreeSet::new();
-        let mut unresolved: HashSet<(usize, String)> = HashSet::new();
+        // Directed note->note edges, plus the non-note targets seen
+        // along the way, keyed for deduplication with a display name.
+        let mut directed: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut unresolved_targets: Vec<(String, String)> = Vec::new(); // (key, display)
+        let mut attachment_targets: Vec<(String, String)> = Vec::new();
+        let mut pending: Vec<(usize, NodeKind, String)> = Vec::new(); // (source, kind, key)
         for (source, entry) in entries.iter().enumerate() {
             for link in &entry.links {
-                let Some(target) = resolve_link(
-                    link.target.trim(),
+                let raw = link.target.trim();
+                if let Some(target) = resolve_link(
+                    raw,
                     link.wikilink,
                     &entry.path,
                     &by_name,
                     &by_path,
                     &entries,
-                ) else {
-                    // External, attachment and empty targets are not
-                    // unresolved note links; resolve_link already
-                    // filtered those into `Resolution::Ignored`.
-                    if let Some(normalized) = unresolved_key(link.target.trim()) {
-                        unresolved.insert((source, normalized));
+                ) {
+                    if target != source {
+                        directed.insert((source, target));
                     }
-                    continue;
-                };
-                if target != source {
-                    edges.insert((source.min(target), source.max(target)));
+                } else if let Some((key, display)) = attachment_key(raw) {
+                    if !attachment_targets.iter().any(|(k, _)| *k == key) {
+                        attachment_targets.push((key.clone(), display));
+                    }
+                    pending.push((source, NodeKind::Attachment, key));
+                } else if let Some(key) = unresolved_key(raw) {
+                    if !unresolved_targets.iter().any(|(k, _)| *k == key) {
+                        unresolved_targets.push((key.clone(), display_target(raw)));
+                    }
+                    pending.push((source, NodeKind::Unresolved, key));
                 }
+                // External / anchor / empty targets are not graph nodes.
+            }
+            for tag in &entry.tags {
+                pending.push((source, NodeKind::Tag, tag.to_lowercase()));
             }
         }
 
-        let nodes = entries
+        let root = index.root().map(Path::to_path_buf);
+        let mut nodes: Vec<GraphNode> = entries
             .iter()
             .map(|entry| GraphNode {
                 path: entry.path.clone(),
                 title: entry.title.clone(),
                 degree: 0,
+                kind: NodeKind::Note,
+                tags: entry.tags.clone(),
+                folder: root
+                    .as_deref()
+                    .and_then(|root| entry.path.strip_prefix(root).ok())
+                    .and_then(|relative| relative.parent())
+                    .map(|parent| parent.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default(),
             })
             .collect();
+
+        // Phantom nodes after the notes, sorted by kind then name so
+        // seeding stays deterministic. Tags are collected from the
+        // pending list (display = the tag as first written).
+        let mut tag_targets: Vec<(String, String)> = Vec::new();
+        for (source, kind, key) in &pending {
+            if *kind == NodeKind::Tag && !tag_targets.iter().any(|(k, _)| k == key) {
+                let display = entries[*source]
+                    .tags
+                    .iter()
+                    .find(|tag| tag.to_lowercase() == *key)
+                    .cloned()
+                    .unwrap_or_else(|| key.clone());
+                tag_targets.push((key.clone(), display));
+            }
+        }
+        let unresolved_count = unresolved_targets.len();
+        let mut phantom_index: HashMap<(NodeKind, String), usize> = HashMap::new();
+        for (kind, targets) in [
+            (NodeKind::Unresolved, unresolved_targets),
+            (NodeKind::Attachment, attachment_targets),
+            (NodeKind::Tag, tag_targets),
+        ] {
+            let mut targets = targets;
+            targets.sort_by(|a, b| a.0.cmp(&b.0));
+            for (key, display) in targets {
+                phantom_index.insert((kind, key), nodes.len());
+                nodes.push(GraphNode {
+                    path: PathBuf::from(&display),
+                    title: match kind {
+                        NodeKind::Tag => format!("#{display}"),
+                        _ => display.clone(),
+                    },
+                    degree: 0,
+                    kind,
+                    tags: if kind == NodeKind::Tag {
+                        vec![display]
+                    } else {
+                        Vec::new()
+                    },
+                    folder: String::new(),
+                });
+            }
+        }
+        for (source, kind, key) in pending {
+            if let Some(&target) = phantom_index.get(&(kind, key)) {
+                directed.insert((source, target));
+            }
+        }
         Self::from_parts(
             nodes,
-            edges.into_iter().collect(),
-            unresolved.len(),
+            directed.into_iter().collect(),
+            unresolved_count,
             total_notes,
         )
     }
@@ -209,35 +313,114 @@ impl Graph {
         self.subgraph(&keep)
     }
 
+    /// Incoming / outgoing / all neighbours of one node, by title.
+    /// Incoming = notes linking here, outgoing = targets linked from
+    /// here (any kind); neighbours is the undirected union.
+    pub(crate) fn relations(&self, node: usize) -> Relations {
+        let mut incoming: Vec<usize> = Vec::new();
+        let mut outgoing: Vec<usize> = Vec::new();
+        for &(a, b) in &self.directed_edges {
+            if b == node && a != node {
+                incoming.push(a);
+            }
+            if a == node && b != node {
+                outgoing.push(b);
+            }
+        }
+        let by_title = |list: &mut Vec<usize>| {
+            list.sort_by(|&a, &b| {
+                self.nodes[a]
+                    .title
+                    .to_lowercase()
+                    .cmp(&self.nodes[b].title.to_lowercase())
+                    .then_with(|| self.nodes[a].path.cmp(&self.nodes[b].path))
+            });
+            list.dedup();
+        };
+        by_title(&mut incoming);
+        by_title(&mut outgoing);
+        let mut neighbours = self.neighbours(node).to_vec();
+        by_title(&mut neighbours);
+        Relations {
+            incoming,
+            outgoing,
+            neighbours,
+        }
+    }
+
     /// Keep notes whose title or path contains `query`
     /// (case-insensitive) plus their direct neighbours, so a match
     /// still shows its context. With `show_orphans` false, degree-0
     /// notes are dropped — except ones the query itself matched, so
     /// searching for an orphan by name still finds it.
+    #[cfg(test)] // convenience wrapper exercised by tests; the view uses filtered_with
     pub(crate) fn filtered(&self, query: &str, show_orphans: bool) -> Graph {
+        self.filtered_with(
+            query,
+            &GraphFilters {
+                show_orphans,
+                show_tags: false,
+                show_attachments: false,
+                existing_only: true,
+            },
+        )
+    }
+
+    /// [`Graph::filtered`] with the full Obsidian filter set: search
+    /// text, orphans, tag nodes, attachment nodes, and existing-only
+    /// (hide unresolved targets). A search match keeps its neighbours
+    /// for context; kind filters apply to matches and neighbours
+    /// alike, and orphanhood is judged within the kind-visible set
+    /// (a note linked only to a hidden tag node is an orphan here).
+    pub(crate) fn filtered_with(&self, query: &str, filters: &GraphFilters) -> Graph {
+        let kind_visible = |node: &GraphNode| match node.kind {
+            NodeKind::Note => true,
+            NodeKind::Unresolved => !filters.existing_only,
+            NodeKind::Attachment => filters.show_attachments,
+            NodeKind::Tag => filters.show_tags,
+        };
+        // Degree within the kind-visible set, for the orphans rule.
+        let visible_degree: Vec<usize> = (0..self.nodes.len())
+            .map(|i| {
+                self.neighbours(i)
+                    .iter()
+                    .filter(|&&j| kind_visible(&self.nodes[j]))
+                    .count()
+            })
+            .collect();
         let query = query.trim().to_lowercase();
         let mut keep: BTreeSet<usize> = BTreeSet::new();
         if query.is_empty() {
-            keep.extend(0..self.nodes.len());
-            if !show_orphans {
-                keep.retain(|&i| self.nodes[i].degree > 0);
+            keep.extend((0..self.nodes.len()).filter(|&i| kind_visible(&self.nodes[i])));
+            if !filters.show_orphans {
+                keep.retain(|&i| visible_degree[i] > 0);
             }
         } else {
             let mut matched: Vec<usize> = Vec::new();
             for (i, node) in self.nodes.iter().enumerate() {
-                if node.title.to_lowercase().contains(&query)
-                    || node.path.to_string_lossy().to_lowercase().contains(&query)
+                if kind_visible(node)
+                    && (node.title.to_lowercase().contains(&query)
+                        || node.path.to_string_lossy().to_lowercase().contains(&query)
+                        || node
+                            .tags
+                            .iter()
+                            .any(|tag| tag.to_lowercase().contains(query.trim_start_matches('#'))))
                 {
                     matched.push(i);
                 }
             }
             for &i in &matched {
                 keep.insert(i);
-                keep.extend(self.neighbours(i).iter().copied());
+                keep.extend(
+                    self.neighbours(i)
+                        .iter()
+                        .copied()
+                        .filter(|&j| kind_visible(&self.nodes[j])),
+                );
             }
-            if !show_orphans {
+            if !filters.show_orphans {
                 let matched: HashSet<usize> = matched.into_iter().collect();
-                keep.retain(|&i| self.nodes[i].degree > 0 || matched.contains(&i));
+                keep.retain(|&i| visible_degree[i] > 0 || matched.contains(&i));
             }
         }
         self.subgraph(&keep)
@@ -284,13 +467,12 @@ impl Graph {
             .iter()
             .filter_map(|&old| self.nodes.get(old).cloned())
             .collect();
-        let edges = self
-            .edges
+        let directed = self
+            .directed_edges
             .iter()
             .filter_map(|&(a, b)| Some((*remap.get(&a)?, *remap.get(&b)?)))
-            .map(|(a, b)| (a.min(b), a.max(b)))
             .collect();
-        Graph::from_parts(nodes, edges, self.unresolved, self.total_notes)
+        Graph::from_parts(nodes, directed, self.unresolved, self.total_notes)
     }
 }
 
@@ -328,6 +510,33 @@ const ATTACHMENT_EXTENSIONS: &[&str] = &[
 fn unresolved_key(raw: &str) -> Option<String> {
     let normalized = normalize_target(raw)?;
     Some(normalized)
+}
+
+/// `(key, display)` when `raw` points at an attachment file, else
+/// `None`. The key is the lowercased file name, so `img/pic.png` and
+/// `pic.png` are one node.
+fn attachment_key(raw: &str) -> Option<(String, String)> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.contains("://") || raw.starts_with('#') {
+        return None;
+    }
+    let decoded = percent_decode(raw);
+    let file_name = decoded.rsplit(['/', '\\']).next().unwrap_or_default();
+    let (_, ext) = file_name.rsplit_once('.')?;
+    if ATTACHMENT_EXTENSIONS.contains(&ext.to_lowercase().as_str()) {
+        Some((file_name.to_lowercase(), file_name.to_string()))
+    } else {
+        None
+    }
+}
+
+/// How an unresolved target is labelled: as written, minus any
+/// `#fragment` / `^block` suffix and `.md` extension.
+fn display_target(raw: &str) -> String {
+    let raw = raw.trim();
+    let raw = raw.split('#').next().unwrap_or(raw);
+    let raw = raw.split('^').next().unwrap_or(raw);
+    strip_md_extension(raw.trim()).to_string()
 }
 
 fn normalize_target(raw: &str) -> Option<String> {
@@ -468,6 +677,255 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
+/// The Obsidian graph filter set (search text is passed separately).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct GraphFilters {
+    pub(crate) show_orphans: bool,
+    pub(crate) show_tags: bool,
+    pub(crate) show_attachments: bool,
+    /// Hide unresolved link targets.
+    pub(crate) existing_only: bool,
+}
+
+/// One node's relations, as node indices sorted by title.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Relations {
+    pub(crate) incoming: Vec<usize>,
+    pub(crate) outgoing: Vec<usize>,
+    pub(crate) neighbours: Vec<usize>,
+}
+
+/// How nodes are coloured into groups (Obsidian's Groups section).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum GroupBy {
+    None,
+    #[default]
+    Folder,
+    Tag,
+}
+
+impl GroupBy {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            GroupBy::None => "None",
+            GroupBy::Folder => "Folder",
+            GroupBy::Tag => "Tag",
+        }
+    }
+}
+
+/// The group a note belongs to under `by`, if any. Non-notes never
+/// group (they keep their kind colour); an untagged note under
+/// `GroupBy::Tag` is ungrouped.
+pub(crate) fn group_key(node: &GraphNode, by: GroupBy) -> Option<String> {
+    if node.kind != NodeKind::Note {
+        return None;
+    }
+    match by {
+        GroupBy::None => None,
+        GroupBy::Folder => Some(if node.folder.is_empty() {
+            "(vault root)".to_string()
+        } else {
+            node.folder.clone()
+        }),
+        GroupBy::Tag => node.tags.first().map(|tag| format!("#{tag}")),
+    }
+}
+
+/// One colour group in the legend.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ColorGroup {
+    pub(crate) key: String,
+    pub(crate) count: usize,
+    /// Hue in `0.0..1.0`, from a fixed palette by sorted-key rank so
+    /// a group keeps its colour as counts change.
+    pub(crate) hue: f32,
+}
+
+/// Distinct, colourblind-tolerant-ish hues cycled by group rank.
+pub(crate) const GROUP_HUES: [f32; 10] =
+    [0.58, 0.08, 0.36, 0.75, 0.13, 0.92, 0.50, 0.25, 0.66, 0.02];
+
+/// The colour groups present in `graph`, most populous first (ties
+/// by key). Hues are assigned by sorted-key rank, not by count, so
+/// colours are stable when a note is added.
+pub(crate) fn color_groups(graph: &Graph, by: GroupBy) -> Vec<ColorGroup> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for node in &graph.nodes {
+        if let Some(key) = group_key(node, by) {
+            match counts.iter_mut().find(|(k, _)| *k == key) {
+                Some((_, count)) => *count += 1,
+                None => counts.push((key, 1)),
+            }
+        }
+    }
+    counts.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut groups: Vec<ColorGroup> = counts
+        .into_iter()
+        .enumerate()
+        .map(|(rank, (key, count))| ColorGroup {
+            key,
+            count,
+            hue: GROUP_HUES[rank % GROUP_HUES.len()],
+        })
+        .collect();
+    groups.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.key.cmp(&b.key)));
+    groups
+}
+
+/// Persisted graph settings (per vault, in `.mindvault/state.json`):
+/// filters, grouping, forces and display. Every control in the graph
+/// pane writes through immediately; [`GraphSettings::sanitized`]
+/// clamps hand-edited or stale values on load.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct GraphSettings {
+    pub(crate) show_orphans: bool,
+    pub(crate) show_tags: bool,
+    pub(crate) show_attachments: bool,
+    pub(crate) existing_only: bool,
+    /// Directional arrows on links.
+    pub(crate) arrows: bool,
+    pub(crate) group_by: GroupBy,
+    /// Local-graph depth, 1..=3.
+    pub(crate) depth: usize,
+    /// Centre gravity multiplier, 0..=2.
+    pub(crate) center_force: f32,
+    /// Node repulsion multiplier, 0.2..=3.
+    pub(crate) repel_force: f32,
+    /// Preferred link length multiplier, 0.4..=2.5.
+    pub(crate) link_distance: f32,
+    /// Link attraction multiplier, 0..=2.
+    pub(crate) link_strength: f32,
+    /// Node radius multiplier, 0.5..=2.
+    pub(crate) node_size: f32,
+    /// Link stroke multiplier, 0.5..=3.
+    pub(crate) link_thickness: f32,
+    /// Label fade threshold, 0 (always labelled) ..= 1 (only zoomed in).
+    pub(crate) label_fade: f32,
+}
+
+impl Default for GraphSettings {
+    fn default() -> Self {
+        Self {
+            show_orphans: true,
+            show_tags: false,
+            show_attachments: false,
+            existing_only: false,
+            arrows: true,
+            group_by: GroupBy::default(),
+            depth: 1,
+            center_force: 1.0,
+            repel_force: 1.0,
+            link_distance: 1.0,
+            link_strength: 1.0,
+            node_size: 1.0,
+            link_thickness: 1.0,
+            label_fade: 0.45,
+        }
+    }
+}
+
+impl GraphSettings {
+    pub(crate) fn filters(&self) -> GraphFilters {
+        GraphFilters {
+            show_orphans: self.show_orphans,
+            show_tags: self.show_tags,
+            show_attachments: self.show_attachments,
+            existing_only: self.existing_only,
+        }
+    }
+
+    pub(crate) fn forces(&self) -> Forces {
+        Forces {
+            center: self.center_force,
+            repel: self.repel_force,
+            link_distance: self.link_distance,
+            link_strength: self.link_strength,
+        }
+    }
+
+    /// Clamp every field to its slider range; non-finite values fall
+    /// back to the default for that field.
+    pub(crate) fn sanitized(mut self) -> Self {
+        let defaults = Self::default();
+        let clamp = |value: f32, fallback: f32, lo: f32, hi: f32| {
+            if value.is_finite() {
+                value.clamp(lo, hi)
+            } else {
+                fallback
+            }
+        };
+        self.depth = self.depth.clamp(1, 3);
+        self.center_force = clamp(self.center_force, defaults.center_force, 0.0, 2.0);
+        self.repel_force = clamp(self.repel_force, defaults.repel_force, 0.2, 3.0);
+        self.link_distance = clamp(self.link_distance, defaults.link_distance, 0.4, 2.5);
+        self.link_strength = clamp(self.link_strength, defaults.link_strength, 0.0, 2.0);
+        self.node_size = clamp(self.node_size, defaults.node_size, 0.5, 2.0);
+        self.link_thickness = clamp(self.link_thickness, defaults.link_thickness, 0.5, 3.0);
+        self.label_fade = clamp(self.label_fade, defaults.label_fade, 0.0, 1.0);
+        self
+    }
+}
+
+/// Force multipliers for the layout simulation (Obsidian's Forces).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Forces {
+    pub(crate) center: f32,
+    pub(crate) repel: f32,
+    pub(crate) link_distance: f32,
+    pub(crate) link_strength: f32,
+}
+
+impl Default for Forces {
+    fn default() -> Self {
+        Self {
+            center: 1.0,
+            repel: 1.0,
+            link_distance: 1.0,
+            link_strength: 1.0,
+        }
+    }
+}
+
+/// Label opacity for a node at `zoom`: fades in as you zoom past a
+/// threshold set by the label-fade slider (0 = always visible,
+/// 1 = only deep zoom). Hubs (degree ≥ 6) fade in earlier, the way
+/// Obsidian keeps big nodes labelled.
+pub(crate) fn label_alpha(zoom: f32, fade: f32, degree: usize) -> f32 {
+    let threshold = 0.25 + fade.clamp(0.0, 1.0) * 1.75;
+    let hub_bonus = if degree >= 6 { 0.45 } else { 0.0 };
+    ((zoom + hub_bonus - (threshold - 0.35)) / 0.7).clamp(0.0, 1.0)
+}
+
+/// Arrowhead triangle `[tip, wing, wing]` for a directed link drawn
+/// from `from` to `to` (screen coordinates), stopping at the target
+/// node's edge (`target_radius` + gap). `None` when the nodes are
+/// too close to show a head.
+pub(crate) fn arrow_head(
+    from: (f32, f32),
+    to: (f32, f32),
+    target_radius: f32,
+) -> Option<[(f32, f32); 3]> {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let dist = (dx * dx + dy * dy).sqrt();
+    let gap = target_radius + 2.0;
+    if !dist.is_finite() || dist < gap + 9.0 {
+        return None;
+    }
+    let (ux, uy) = (dx / dist, dy / dist);
+    let tip = (to.0 - ux * gap, to.1 - uy * gap);
+    let (length, half_width) = (8.0, 3.4);
+    let base = (tip.0 - ux * length, tip.1 - uy * length);
+    let (px, py) = (-uy, ux);
+    Some([
+        tip,
+        (base.0 + px * half_width, base.1 + py * half_width),
+        (base.0 - px * half_width, base.1 - py * half_width),
+    ])
+}
+
 // ---- force-directed layout ----------------------------------------------
 
 /// Layout space is a square this many units across, centred on the
@@ -485,6 +943,7 @@ pub(crate) struct Simulation {
     pinned: Option<usize>,
     iteration: usize,
     max_iterations: usize,
+    forces: Forces,
 }
 
 impl Simulation {
@@ -492,6 +951,10 @@ impl Simulation {
     /// jittered by a hash of each node's path. `pinned` (the local
     /// graph's centre) starts — and stays — at the origin.
     pub(crate) fn new(graph: &Graph, pinned: Option<usize>) -> Self {
+        Self::with_forces(graph, pinned, Forces::default())
+    }
+
+    pub(crate) fn with_forces(graph: &Graph, pinned: Option<usize>, forces: Forces) -> Self {
         let n = graph.nodes.len();
         let positions = graph
             .nodes
@@ -512,6 +975,17 @@ impl Simulation {
             pinned: pinned.filter(|&p| p < n),
             iteration: 0,
             max_iterations: if n <= 1 { 0 } else { MAX_ITERATIONS },
+            forces,
+        }
+    }
+
+    /// Apply new force multipliers and reheat partway, so moving a
+    /// Forces slider visibly re-settles the layout from where it is
+    /// instead of restarting (or doing nothing once settled).
+    pub(crate) fn set_forces(&mut self, forces: Forces) {
+        self.forces = forces;
+        if self.max_iterations > 0 {
+            self.iteration = self.iteration.min(self.max_iterations / 3);
         }
     }
 
@@ -564,7 +1038,7 @@ impl Simulation {
                     self.positions[i].1 - self.positions[j].1,
                 );
                 let (dx, dy, dist) = direction(dx, dy, i, j);
-                let force = (k * k) / dist;
+                let force = (k * k) / dist * self.forces.repel;
                 displacement[i].0 += dx * force;
                 displacement[i].1 += dy * force;
                 displacement[j].0 -= dx * force;
@@ -582,7 +1056,8 @@ impl Simulation {
                 self.positions[a].1 - self.positions[b].1,
             );
             let (dx, dy, dist) = direction(dx, dy, a, b);
-            let force = (dist * dist) / k;
+            let force = (dist * dist) / (k * self.forces.link_distance.max(0.05))
+                * self.forces.link_strength;
             displacement[a].0 -= dx * force;
             displacement[a].1 -= dy * force;
             displacement[b].0 += dx * force;
@@ -595,8 +1070,8 @@ impl Simulation {
                 continue;
             }
             // Gravity toward the centre, proportional to distance.
-            displacement[i].0 -= self.positions[i].0 * GRAVITY;
-            displacement[i].1 -= self.positions[i].1 * GRAVITY;
+            displacement[i].0 -= self.positions[i].0 * GRAVITY * self.forces.center;
+            displacement[i].1 -= self.positions[i].1 * GRAVITY * self.forces.center;
 
             let (dx, dy) = displacement[i];
             let length = (dx * dx + dy * dy).sqrt();
@@ -895,6 +1370,185 @@ mod tests {
         let mut sim = Simulation::new(&graph, Some(1));
         sim.settle(&graph);
         assert_eq!(sim.positions()[1], (0.0, 0.0));
+    }
+
+    #[test]
+    fn directed_edges_and_relations() {
+        let index = index_with(&[
+            ("Hub.md", "[[Alpha]] [[Beta]]"),
+            ("Alpha.md", "[[Hub]]"),
+            ("Beta.md", ""),
+            ("Gamma.md", "[[Hub]]"),
+        ]);
+        let graph = Graph::build(&index);
+        let hub = graph
+            .nodes
+            .iter()
+            .position(|n| n.title == "Hub")
+            .unwrap_or(usize::MAX);
+        let rel = graph.relations(hub);
+        let names = |list: &[usize]| -> Vec<&str> {
+            list.iter()
+                .map(|&i| graph.nodes[i].title.as_str())
+                .collect()
+        };
+        assert_eq!(names(&rel.incoming), vec!["Alpha", "Gamma"]);
+        assert_eq!(names(&rel.outgoing), vec!["Alpha", "Beta"]);
+        assert_eq!(names(&rel.neighbours), vec!["Alpha", "Beta", "Gamma"]);
+        // Undirected edges dedupe the mutual Hub<->Alpha link.
+        assert_eq!(graph.edges.len(), 3);
+        assert_eq!(graph.directed_edges.len(), 4);
+    }
+
+    #[test]
+    fn phantom_nodes_and_kind_filters() {
+        let index = index_with(&[
+            (
+                "Projects/Alpha.md",
+                "#work [[Beta]] [[Missing Note]] ![[diagram.png]]",
+            ),
+            ("Projects/Beta.md", "#work #home"),
+            ("Home.md", "#home [[Alpha]]"),
+        ]);
+        let graph = Graph::build(&index);
+        assert_eq!(graph.total_notes, 3);
+        assert_eq!(graph.unresolved, 1);
+        let kinds: Vec<NodeKind> = graph.nodes.iter().map(|n| n.kind).collect();
+        assert!(kinds.contains(&NodeKind::Unresolved));
+        assert!(kinds.contains(&NodeKind::Attachment));
+        assert_eq!(kinds.iter().filter(|k| **k == NodeKind::Tag).count(), 2);
+        // Folder recorded vault-relative; root notes get "".
+        let alpha = graph.nodes.iter().find(|n| n.title == "Alpha");
+        assert_eq!(alpha.map(|n| n.folder.as_str()), Some("Projects"));
+
+        let base = GraphFilters {
+            show_orphans: true,
+            show_tags: false,
+            show_attachments: false,
+            existing_only: true,
+        };
+        assert_eq!(
+            titles(&graph.filtered_with("", &base)),
+            vec!["Alpha", "Beta", "Home"]
+        );
+        let everything = GraphFilters {
+            show_tags: true,
+            show_attachments: true,
+            existing_only: false,
+            ..base
+        };
+        let all = graph.filtered_with("", &everything);
+        assert_eq!(all.nodes.len(), 7);
+        assert!(titles(&all).contains(&"#work"));
+        assert!(titles(&all).contains(&"Missing Note"));
+        assert!(titles(&all).contains(&"diagram.png"));
+        // Search by tag finds tagged notes plus their neighbours.
+        let by_tag = graph.filtered_with("#home", &base);
+        assert!(titles(&by_tag).contains(&"Beta"));
+        assert!(titles(&by_tag).contains(&"Home"));
+    }
+
+    #[test]
+    fn color_groups_by_folder_and_tag() {
+        let index = index_with(&[
+            ("Projects/Alpha.md", "#work"),
+            ("Projects/Beta.md", "#work"),
+            ("Home.md", "#home"),
+            ("Loose.md", ""),
+        ]);
+        let graph = Graph::build(&index);
+        let notes_only = graph.filtered("", true);
+        let by_folder = color_groups(&notes_only, GroupBy::Folder);
+        assert_eq!(by_folder[0].key, "Projects");
+        assert_eq!(by_folder[0].count, 2);
+        assert!(
+            by_folder
+                .iter()
+                .any(|g| g.key == "(vault root)" && g.count == 2)
+        );
+        // Hues differ between groups and are palette values.
+        assert_ne!(by_folder[0].hue, by_folder[1].hue);
+        assert!(GROUP_HUES.contains(&by_folder[0].hue));
+        let by_tag = color_groups(&notes_only, GroupBy::Tag);
+        assert_eq!(by_tag[0].key, "#work");
+        assert_eq!(by_tag.len(), 2); // untagged Loose is ungrouped
+        assert!(color_groups(&notes_only, GroupBy::None).is_empty());
+    }
+
+    #[test]
+    fn label_alpha_fades_with_zoom_and_hubs() {
+        assert_eq!(label_alpha(0.2, 1.0, 0), 0.0);
+        assert_eq!(label_alpha(3.0, 1.0, 0), 1.0);
+        assert_eq!(label_alpha(0.2, 0.0, 0), 1.0);
+        // Monotonic in zoom; hubs visible earlier than leaves.
+        assert!(label_alpha(1.0, 0.5, 0) < label_alpha(1.4, 0.5, 0));
+        assert!(label_alpha(0.8, 0.5, 9) > label_alpha(0.8, 0.5, 0));
+    }
+
+    #[test]
+    fn arrow_head_geometry() {
+        let head = arrow_head((0.0, 0.0), (100.0, 0.0), 5.0).unwrap_or([(0.0, 0.0); 3]);
+        assert!((head[0].0 - 93.0).abs() < 0.01); // tip stops at node edge + gap
+        assert!(head[1].1 > 0.0 && head[2].1 < 0.0); // wings straddle the line
+        assert!(arrow_head((0.0, 0.0), (10.0, 0.0), 5.0).is_none()); // too close
+        assert!(arrow_head((0.0, 0.0), (0.0, 0.0), 5.0).is_none());
+    }
+
+    #[test]
+    fn settings_sanitize_and_roundtrip() {
+        let mut settings = GraphSettings {
+            depth: 99,
+            repel_force: f32::NAN,
+            node_size: 50.0,
+            label_fade: -1.0,
+            ..GraphSettings::default()
+        };
+        settings = settings.sanitized();
+        assert_eq!(settings.depth, 3);
+        assert_eq!(settings.repel_force, 1.0);
+        assert_eq!(settings.node_size, 2.0);
+        assert_eq!(settings.label_fade, 0.0);
+        let json = serde_json::to_string(&settings).unwrap_or_default();
+        let back: GraphSettings = serde_json::from_str(&json).unwrap_or_default();
+        assert_eq!(back, settings);
+        // Old/partial state files still load with defaults.
+        let partial: GraphSettings =
+            serde_json::from_str(r#"{"show_tags":true}"#).unwrap_or_default();
+        assert!(partial.show_tags);
+        assert!(partial.arrows);
+    }
+
+    #[test]
+    fn forces_change_layout() {
+        let index = index_with(&[
+            ("A.md", "[[B]]"),
+            ("B.md", "[[C]]"),
+            ("C.md", "[[D]]"),
+            ("D.md", "[[A]]"),
+            ("E.md", ""),
+            ("F.md", ""),
+        ]);
+        let graph = Graph::build(&index).filtered("", true);
+        let spread = |forces: Forces| {
+            let mut sim = Simulation::with_forces(&graph, None, forces);
+            sim.settle(&graph);
+            sim.positions()
+                .iter()
+                .map(|&(x, y)| (x * x + y * y).sqrt())
+                .sum::<f32>()
+        };
+        let calm = spread(Forces::default());
+        let repelled = spread(Forces {
+            repel: 3.0,
+            ..Forces::default()
+        });
+        let centred = spread(Forces {
+            center: 2.0,
+            repel: 0.2,
+            ..Forces::default()
+        });
+        assert!(repelled > calm, "repel {repelled} vs calm {calm}");
+        assert!(centred < calm, "centred {centred} vs calm {calm}");
     }
 
     #[test]
