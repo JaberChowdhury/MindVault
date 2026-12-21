@@ -506,16 +506,21 @@ fn render_body(
     theme: &Theme,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
-    let canvas = render_canvas(app, state, theme, cx);
-    if !state.show_controls {
-        return canvas;
-    }
-    stack::row()
+    // The canvas fills the body absolutely and the controls panel
+    // overlays its right edge (Obsidian-style): a flex row here let
+    // the tall scroll panel stretch the row past the pane, which
+    // pushed the canvas centre off-screen.
+    let mut body = gpui::div()
         .flex_1()
         .min_h_0()
-        .child(gpui::div().flex_1().min_w_0().flex().child(canvas))
-        .child(render_controls(state, theme, cx))
-        .into_any_element()
+        .min_w_0()
+        .relative()
+        .overflow_hidden()
+        .child(render_canvas(app, state, theme, cx));
+    if state.show_controls {
+        body = body.child(render_controls(state, theme, cx));
+    }
+    body.into_any_element()
 }
 
 fn render_canvas(
@@ -768,10 +773,8 @@ fn render_canvas(
 
     gpui::div()
         .id("graph-body")
-        .flex_1()
-        .min_h_0()
-        .min_w_0()
-        .relative()
+        .absolute()
+        .inset_0()
         .overflow_hidden()
         .font_family(theme.font_sans.clone())
         .cursor(if dragging {
@@ -815,9 +818,8 @@ fn render_canvas(
 
 fn empty(theme: &Theme, title: &'static str, copy: &'static str) -> AnyElement {
     stack::column()
-        .flex_1()
-        .min_h_0()
-        .min_w_0()
+        .absolute()
+        .inset_0()
         .items_center()
         .justify_center()
         .px(px(24.0))
@@ -1162,9 +1164,12 @@ fn render_controls(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp>
 
     gpui::div()
         .id("graph-controls-panel")
+        .absolute()
+        .top(px(0.0))
+        .right(px(0.0))
+        .bottom(px(0.0))
         .w(px(264.0))
-        .flex_none()
-        .min_h_0()
+        .bg(theme.sidebar_bg())
         .overflow_y_scroll()
         .border_l_1()
         .border_color(theme.border_faint)
