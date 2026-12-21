@@ -3,7 +3,7 @@
 use super::*;
 
 /// A markdown prefix typed at the start of a block, and what it turns it into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shortcut {
     Heading(u8),
     Bullet,
@@ -12,6 +12,9 @@ pub enum Shortcut {
     Quote,
     Code,
     Rule,
+    /// `[^label]: ` — the label is the prefix's, carried because the
+    /// prefix itself is stripped before the block turns.
+    FootnoteDefinition(String),
 }
 
 impl Doc {
@@ -40,6 +43,10 @@ impl Doc {
                 height: None,
             },
             Shortcut::Rule => BlockKind::Rule,
+            Shortcut::FootnoteDefinition(label) => BlockKind::FootnoteDefinition {
+                label,
+                text: text(),
+            },
         };
         self.set_kind(ix, kind);
     }
@@ -69,10 +76,43 @@ pub fn shortcut(text: &str) -> Option<(Shortcut, usize)> {
         ("```", Shortcut::Code),
         ("---", Shortcut::Rule),
     ];
+    if let Some((label, len)) = footnote_definition_prefix(text) {
+        return Some((Shortcut::FootnoteDefinition(label.to_string()), len));
+    }
     PREFIXES
         .iter()
         .find(|(prefix, _)| text.starts_with(prefix))
-        .map(|(prefix, shortcut)| (*shortcut, prefix.len()))
+        .map(|(prefix, shortcut)| (shortcut.clone(), prefix.len()))
+}
+
+/// A `[^label]: ` prefix: its label and the bytes it occupies. The label
+/// is what a footnote label may hold — no whitespace, no brackets — so
+/// typing the colon and space is what commits it, the way the space after
+/// `##` commits a heading.
+fn footnote_definition_prefix(text: &str) -> Option<(&str, usize)> {
+    let rest = text.strip_prefix("[^")?;
+    let end = rest.find("]: ")?;
+    let label = &rest[..end];
+    (!label.is_empty()
+        && !label
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '[' | ']')))
+    .then_some((label, end + 5))
+}
+
+/// A footnote reference just typed, ending at the caret: the range it
+/// covers and its label. Unlike the delimiter rules above, nothing is
+/// removed — the spelling is the text a [`Mark::FootnoteRef`] stands over,
+/// so typing the closing bracket is what marks it.
+pub fn footnote_rule(text: &str, caret: usize) -> Option<(Range<usize>, String)> {
+    let head = text.get(..caret)?;
+    let open = head.rfind("[^")?;
+    let label = head[open + 2..].strip_suffix(']')?;
+    (!label.is_empty()
+        && !label
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '[' | ']')))
+    .then(|| (open..caret, label.to_string()))
 }
 
 /// A closing inline delimiter just typed, and the run it closes.

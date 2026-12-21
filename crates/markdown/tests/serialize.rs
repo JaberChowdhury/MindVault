@@ -220,6 +220,8 @@ fn a_destination_with_a_space_keeps_its_angles() {
                 url: "/My Notes/shot.png".to_string(),
                 alt: Text::plain("alt".to_string()),
                 width: None,
+                title: None,
+                reference: None,
             })
             .into(),
         ],

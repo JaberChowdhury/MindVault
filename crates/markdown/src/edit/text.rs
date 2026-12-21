@@ -23,8 +23,9 @@ impl Text {
             } else if at < span.range.end
                 || (at == span.range.end
                     && match span.mark {
-                        // A mention is a chip: typing after it is prose.
-                        Mark::Mention { .. } => false,
+                        // A mention is a chip, and a footnote reference is
+                        // its label's spelling: typing after either is prose.
+                        Mark::Mention { .. } | Mark::FootnoteRef(_) => false,
                         // A wikilink's display is editable text, so a word
                         // character typed at its end with text still to come
                         // is the alias being edited (`[[Roadmap]] now` grows
@@ -170,7 +171,10 @@ impl Text {
         self.marks.retain(|span| {
             span.range.end <= len
                 && (!span.range.is_empty()
-                    || matches!(span.mark, Mark::Image(_) | Mark::Wikilink(_)))
+                    || matches!(
+                        span.mark,
+                        Mark::Image(_) | Mark::Wikilink(_) | Mark::Link(_) | Mark::FootnoteRef(_)
+                    ))
         });
 
         // A code span is atomic: nothing can start or stop inside one. A mark
@@ -264,8 +268,12 @@ impl Text {
                     && b.range.start <= a.range.end
                     && !matches!(
                         a.mark,
-                        Mark::Image(_) | Mark::Mention { .. } | Mark::Wikilink(_)
+                        Mark::Image(_)
+                            | Mark::Mention { .. }
+                            | Mark::Wikilink(_)
+                            | Mark::FootnoteRef(_)
                     )
+                    && !matches!(&a.mark, Mark::Link(target) if target.reference.is_some())
                 {
                     merged = Some((
                         other,

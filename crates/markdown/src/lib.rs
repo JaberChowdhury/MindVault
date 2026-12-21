@@ -60,8 +60,9 @@ pub use app::{
     typography::Typography,
 };
 pub use doc::{
-    Align, Block, BlockKind, Doc, Form, Mark, MarkSpan, Part, QuoteKind, Quoted, SharedBlock, Text,
-    Wikilink, is_block_id,
+    Align, Block, BlockKind, Doc, Form, LinkTarget, Mark, MarkSpan, Part, QuoteKind, Quoted,
+    RefStyle, Reference, SharedBlock, Text, Wikilink, footnote_label, footnote_url, is_block_id,
+    normalize_label,
 };
 pub use edit::{Shortcut, Splice, shortcut};
 #[cfg(feature = "gpui")]

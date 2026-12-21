@@ -361,3 +361,42 @@ pub(super) fn settle(text: &mut Text, marks: &Marks) {
         .sort_by_key(|span| (span.range.start, std::cmp::Reverse(span.range.end)));
     text.marks.retain(|span| !span.range.is_empty());
 }
+
+/// A string the lift passed through — a link definition's title, which has
+/// no event for [`literal`] to protect — with its sentinels spelled back as
+/// the delimiters they stand for.
+pub(super) fn unsettle(s: &str, marks: &Marks) -> String {
+    if !s.contains(OPEN) && !s.contains(CLOSE) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut open: Vec<&str> = Vec::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            OPEN => match chars
+                .next()
+                .and_then(tag_index)
+                .and_then(|ix| marks.index(ix))
+            {
+                Some(entry) => {
+                    open.push(&entry.delimiter);
+                    out.push_str(&entry.delimiter);
+                }
+                None => out.push(OPEN),
+            },
+            // A close whose open stood outside this string has no stack to
+            // answer it; the first registered delimiter is the best guess,
+            // and writing one back at all is what keeps the bytes.
+            CLOSE => match open
+                .pop()
+                .or_else(|| marks.sorted().first().map(|entry| entry.delimiter.as_ref()))
+            {
+                Some(delimiter) => out.push_str(delimiter),
+                None => out.push(CLOSE),
+            },
+            _ => out.push(c),
+        }
+    }
+    out
+}

@@ -420,6 +420,20 @@ impl Editor {
         else {
             return Vec::new();
         };
+        // A footnote reference keeps its spelling as its text, so the
+        // closing bracket marks it where it stands instead of collapsing
+        // delimiters away. Already marked is already done.
+        if let Some((range, label)) = edit::footnote_rule(&text.text, at.offset) {
+            let mark = Mark::FootnoteRef(label);
+            if !text
+                .marks
+                .iter()
+                .any(|span| span.range == range && span.mark == mark)
+            {
+                self.doc.edit().edit_at(at, |text| text.toggle(range, mark));
+            }
+            return Vec::new();
+        }
         let Some((open, inner, mark)) = edit::inline_rule(&text.text, at.offset) else {
             return Vec::new();
         };
