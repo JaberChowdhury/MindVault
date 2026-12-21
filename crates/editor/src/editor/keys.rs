@@ -47,6 +47,7 @@ actions!(
         Copy,
         Cut,
         Paste,
+        PastePlain,
         Undo,
         Redo,
         ToggleBold,
@@ -147,6 +148,8 @@ pub fn bindings(cx: &App) -> Vec<KeyBinding> {
             KeyBinding::new("cmd-c", Copy, ctx),
             KeyBinding::new("cmd-x", Cut, ctx),
             KeyBinding::new("cmd-v", Paste, ctx),
+            // Obsidian's paste-without-formatting chord.
+            KeyBinding::new("cmd-shift-v", PastePlain, ctx),
             KeyBinding::new("cmd-z", Undo, ctx),
             KeyBinding::new("cmd-shift-z", Redo, ctx),
             KeyBinding::new("cmd-b", ToggleBold, ctx),
@@ -197,6 +200,8 @@ pub fn bindings(cx: &App) -> Vec<KeyBinding> {
             KeyBinding::new("ctrl-c", Copy, ctx),
             KeyBinding::new("ctrl-x", Cut, ctx),
             KeyBinding::new("ctrl-v", Paste, ctx),
+            // Obsidian's paste-without-formatting chord.
+            KeyBinding::new("ctrl-shift-v", PastePlain, ctx),
             KeyBinding::new("ctrl-z", Undo, ctx),
             KeyBinding::new("ctrl-shift-z", Redo, ctx),
             KeyBinding::new("ctrl-y", Redo, ctx),

@@ -225,6 +225,15 @@ impl NotesApp {
             "toggle-fold" | "fold-all" | "unfold-all" | "fold-more" | "fold-less" => {
                 self.fold_command(id, cx)
             }
+            "paste-as-plain-text" => {
+                if let Some(open) = self.active_open() {
+                    let editor = open.editor.clone();
+                    editor.update(cx, |editor, cx| editor.paste_plain(cx));
+                    cx.notify();
+                } else {
+                    self.show_notice("Open a note first", cx);
+                }
+            }
             "find-in-note" => self.open_find(false, cx),
             "replace-in-note" => self.open_find(true, cx),
             "find-next" => self.find_step(1, cx),

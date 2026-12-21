@@ -42,6 +42,7 @@ pub mod math;
 #[cfg(feature = "gpui")]
 pub mod paint;
 pub mod parse;
+pub mod paste_html;
 pub mod quote;
 pub mod raw_html;
 #[cfg(feature = "gpui")]
