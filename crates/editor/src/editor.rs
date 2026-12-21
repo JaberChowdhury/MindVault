@@ -34,6 +34,7 @@ mod anchors;
 mod blocks;
 mod caret;
 mod clipboard;
+mod folding;
 pub(crate) mod image;
 mod input;
 pub mod keys;
@@ -46,15 +47,16 @@ mod sync;
 mod table;
 mod typing;
 
+pub use folding::FoldSettings;
 pub use keys::init;
 use keys::{
     Backspace, Copy, Cut, DecreaseTextSize, Delete, DeleteToHome, DeleteWordLeft, DeleteWordRight,
-    Dismiss, DocumentEnd, DocumentStart, Down, DuplicateBlock, End, Home, IncreaseTextSize, Indent,
-    InsertParagraph, KillLine, Left, MoveBlockDown, MoveBlockUp, Outdent, Paste, Redo, RemoveBlock,
-    ResetTextSize, Right, SelectAll, SelectDocumentEnd, SelectDocumentStart, SelectDown, SelectEnd,
-    SelectHome, SelectLeft, SelectRight, SelectUp, SelectWordLeft, SelectWordRight, SoftBreak,
-    SplitBlock, ToggleBold, ToggleCode, ToggleHighlight, ToggleItalic, ToggleStrike, Undo, Up,
-    WordLeft, WordRight,
+    Dismiss, DocumentEnd, DocumentStart, Down, DuplicateBlock, End, FoldAll, FoldLess, FoldMore,
+    Home, IncreaseTextSize, Indent, InsertParagraph, KillLine, Left, MoveBlockDown, MoveBlockUp,
+    Outdent, Paste, Redo, RemoveBlock, ResetTextSize, Right, SelectAll, SelectDocumentEnd,
+    SelectDocumentStart, SelectDown, SelectEnd, SelectHome, SelectLeft, SelectRight, SelectUp,
+    SelectWordLeft, SelectWordRight, SoftBreak, SplitBlock, ToggleBold, ToggleCode, ToggleFold,
+    ToggleHighlight, ToggleItalic, ToggleStrike, Undo, UnfoldAll, Up, WordLeft, WordRight,
 };
 
 pub const CONTEXT: &str = "BezelEditor";
@@ -86,6 +88,10 @@ pub enum EditorEvent {
     /// The pointer came over an anchor's painted text, or left it: `None`
     /// over none, and when the pointer leaves the editor.
     AnchorHovered(Option<AnchorId>),
+    /// The folded sections changed — a chevron, a fold command, or an
+    /// edit carrying a root to a new block. A host persisting folds per
+    /// note re-reads [`Editor::folded_blocks`] on this.
+    FoldsChanged,
     /// The editor switched between the document and its source, which a host
     /// lighting its own toggle has no other way to hear about — the switch can
     /// come from an undo as well as from the button.
@@ -351,6 +357,10 @@ pub struct Editor {
     /// Which of the editor's own affordances paint. The app's, so one document
     /// can carry the lot and another none of it.
     chrome: Chrome,
+    /// Blocks folded shut, by root index. View state: not in the
+    /// history, not in the document. See `folding.rs`.
+    folded: std::collections::BTreeSet<usize>,
+    fold_settings: FoldSettings,
     placeholder: Option<SharedString>,
     /// In [`Mode::Source`] `doc` is one fenced block holding the markdown, so
     /// every operation below that is about *blocks* asks [`Editor::blocks`]
@@ -501,6 +511,8 @@ impl Editor {
             source_view: None,
             source_spans: None,
             chrome: Chrome::default(),
+            folded: std::collections::BTreeSet::new(),
+            fold_settings: FoldSettings::default(),
             placeholder: None,
             focus_handle: cx.focus_handle(),
             marked: None,
@@ -693,6 +705,12 @@ impl Editor {
 
     fn select_revealing(&mut self, selection: Selection, reveal: Reveal, cx: &mut Context<Self>) {
         self.selection = selection.clamp(&self.doc);
+        // A jump into a folded section — an outline click, a find hit —
+        // opens the folds hiding its target rather than landing a caret
+        // in a block that is not painted.
+        if self.reveal_caret_block() {
+            cx.emit(EditorEvent::FoldsChanged);
+        }
         self.run.interrupt();
         self.reveal = Some(reveal);
         self.caret_moved();

@@ -108,7 +108,15 @@ impl Editor {
         to: impl FnOnce(Cursor, &Doc) -> Cursor,
         cx: &mut Context<Self>,
     ) {
-        let head = to(self.selection.head, &self.doc).clamp(&self.doc);
+        let from = self.selection.head;
+        let head = to(from, &self.doc).clamp(&self.doc);
+        // A collapsed caret never lands in a folded section; extending
+        // a selection over one is deliberate and stays allowed.
+        let head = if extend {
+            head
+        } else {
+            self.skip_hidden(from, head)
+        };
         self.head_to(head, extend);
         cx.notify();
     }
@@ -248,6 +256,10 @@ impl Editor {
                 anchor.map(delta);
             }
         }
+        // Fold roots ride the same deltas anchors do, and an edit that
+        // lands the caret inside a fold — Enter at the end of a folded
+        // heading — opens it rather than typing into the dark.
+        let folds_changed = self.remap_folds(&deltas) | self.reveal_caret_block();
         // Deleting the last block is the other way to an empty document, and
         // the caret belongs at the start of whatever replaces it.
         let mut replaced = false;
@@ -271,6 +283,9 @@ impl Editor {
         self.reveal = Some(Reveal::Nearest);
         self.caret_moved();
         cx.emit(EditorEvent::Changed);
+        if folds_changed {
+            cx.emit(EditorEvent::FoldsChanged);
+        }
         cx.notify();
     }
 
@@ -357,7 +372,13 @@ impl Editor {
                 } else {
                     head.up(&self.doc)
                 };
-                self.head_to(to.clamp(&self.doc), extend);
+                let to = to.clamp(&self.doc);
+                let to = if extend {
+                    to
+                } else {
+                    self.skip_hidden(head, to)
+                };
+                self.head_to(to, extend);
                 // The column outlives the trip to either end, so coming back
                 // retraces the path.
                 self.goal = Some(x);

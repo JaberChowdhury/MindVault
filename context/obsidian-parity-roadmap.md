@@ -153,9 +153,9 @@
 - [ ] **Obsidian comments** — `%% hidden %%` not rendered in preview. _(S)_
 - [ ] **Highlight `==text==`** — verify mark exists (Custom marks registry may cover); wire syntax + rendering. _(S)_
 - [ ] **Callouts: Obsidian syntax** — GFM alerts exist; add Obsidian `[!note] Title`, foldable `[!note]-`, custom callout types. _(M)_
-- [ ] **Find & replace in note** — "Find..." currently focuses vault search; "Replace..." is dead. In-document find bar with highlight, next/prev, replace/all. _(M)_
-- [ ] **Heading folding** — fold/unfold sections in editor; fold all/unfold all commands. _(M)_
-- [ ] **List folding + indent guides** — fold nested lists; show indent guides. _(M)_
+- [x] **Find & replace in note** — "Find..." currently focuses vault search; "Replace..." is dead. In-document find bar with highlight, next/prev, replace/all. _(M)_
+- [x] **Heading folding** — fold/unfold sections in editor; fold all/unfold all commands. _(M)_ Wave 7: chevrons on hover/caret/folded, ellipsis pill, Toggle fold / Fold all / Unfold all / Fold more / Fold less commands (unbound by default like Obsidian, rebindable), Settings → Editor Fold heading/Fold indent toggles write-through, folds persisted per note in `.mindvault/state.json`. Source mode does not fold (blocks view only).
+- [x] **List folding + indent guides** — fold nested lists; show indent guides. _(M)_ Wave 7: indent folding for nested lists/continuations, Show indentation guides toggle (Obsidian Editor settings), caret motion skips hidden blocks.
 - [x] **Table editor** — add/remove row/column, move row/column, sort by column, tab navigation, alignment controls. Tables render; editing depth _(verify)_. _(M)_
 - [ ] **Task management** — toggle checkbox hotkey, due dates/priorities syntax, global task query view (Obsidian Tasks parity is community, but core checkbox handling must be solid). _(M)_
 

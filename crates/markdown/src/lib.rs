@@ -33,6 +33,7 @@
 pub mod app;
 pub mod doc;
 pub mod edit;
+pub mod fold;
 #[cfg(feature = "gpui")]
 pub mod fence;
 pub mod html;
@@ -64,6 +65,7 @@ pub use doc::{
     Wikilink, is_block_id,
 };
 pub use edit::{Shortcut, Splice, shortcut};
+pub use fold::{FoldKind, FoldOptions};
 #[cfg(feature = "gpui")]
 pub use fence::{BlockRenderer, Fence, Rewrite, highlight::Highlighter};
 pub use html::{Html, html};

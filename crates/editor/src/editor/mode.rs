@@ -66,6 +66,11 @@ impl Editor {
         });
         self.dismiss_menus();
         self.switch(mode);
+        // Back in blocks, the caret the source carried may sit inside a
+        // folded section; open it rather than hiding the caret.
+        if self.reveal_caret_block() {
+            cx.emit(EditorEvent::FoldsChanged);
+        }
         self.run.landed(EditKind::Structure, self.selection);
         self.reveal = Some(Reveal::Nearest);
         self.caret_moved();

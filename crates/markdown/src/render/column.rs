@@ -51,6 +51,8 @@ impl Guess {
 pub(super) struct Column {
     pub(super) layouts: BlockLayouts,
     pub(super) keys: Rc<[u64]>,
+    /// Blocks a fold hides: no height, never built, indices unchanged.
+    pub(super) hidden: Rc<[bool]>,
     pub(super) gaps: Rc<[Pixels]>,
     pub(super) guesses: Rc<[Guess]>,
     pub(super) keep: Vec<usize>,
@@ -62,18 +64,34 @@ pub(super) struct Column {
 
 impl Column {
     fn heights(&self, width: Pixels) -> Vec<Pixels> {
-        heights(&self.layouts, &self.keys, &self.guesses, width)
+        heights(
+            &self.layouts,
+            &self.keys,
+            &self.guesses,
+            &self.hidden,
+            width,
+        )
     }
 }
 
-fn heights(layouts: &BlockLayouts, keys: &[u64], guesses: &[Guess], width: Pixels) -> Vec<Pixels> {
+fn heights(
+    layouts: &BlockLayouts,
+    keys: &[u64],
+    guesses: &[Guess],
+    hidden: &[bool],
+    width: Pixels,
+) -> Vec<Pixels> {
     keys.iter()
         .zip(guesses)
         .enumerate()
         .map(|(ix, (key, guess))| {
-            layouts
-                .height(ix, *key)
-                .unwrap_or_else(|| guess.height(width))
+            if hidden.get(ix).copied().unwrap_or(false) {
+                px(0.0)
+            } else {
+                layouts
+                    .height(ix, *key)
+                    .unwrap_or_else(|| guess.height(width))
+            }
         })
         .collect()
 }
@@ -104,18 +122,21 @@ impl Element for Column {
     ) -> (LayoutId, ()) {
         let mut style = Style::default();
         style.size.width = relative(1.0).into();
-        let (layouts, keys, gaps, guesses) = (
+        let (layouts, keys, gaps, guesses, hidden) = (
             self.layouts.clone(),
             self.keys.clone(),
             self.gaps.clone(),
             self.guesses.clone(),
+            self.hidden.clone(),
         );
         let layout = window.request_measured_layout(style, move |known, available, _, _| {
             let width = known.width.unwrap_or(match available.width {
                 AvailableSpace::Definite(width) => width,
                 AvailableSpace::MinContent | AvailableSpace::MaxContent => px(0.0),
             });
-            let blocks: Pixels = heights(&layouts, &keys, &guesses, width).into_iter().sum();
+            let blocks: Pixels = heights(&layouts, &keys, &guesses, &hidden, width)
+                .into_iter()
+                .sum();
             size(width, blocks + gaps.iter().copied().sum::<Pixels>())
         });
         (layout, ())
@@ -153,7 +174,9 @@ impl Element for Column {
                 .place(bounds.origin, Vec::new(), self.item_of.clone());
             return Vec::new();
         }
-        let revealed = reveal.map(|reveal| (self.item_of)(reveal.range.ordered().0).min(count - 1));
+        let revealed = reveal
+            .map(|reveal| (self.item_of)(reveal.range.ordered().0).min(count - 1))
+            .filter(|ix| !self.hidden.get(*ix).copied().unwrap_or(false));
         let heights = self.heights(width);
         let mut tops = Vec::with_capacity(count);
         let mut y = px(0.0);
@@ -180,8 +203,15 @@ impl Element for Column {
             .find(|ix| bottom(*ix) > from)
             .unwrap_or(first);
 
-        let mut built: Vec<usize> = (first..=last).collect();
-        built.extend(self.keep.iter().copied().filter(|ix| *ix < count));
+        let mut built: Vec<usize> = (first..=last)
+            .filter(|ix| !self.hidden.get(*ix).copied().unwrap_or(false))
+            .collect();
+        built.extend(
+            self.keep
+                .iter()
+                .copied()
+                .filter(|ix| *ix < count && !self.hidden.get(*ix).copied().unwrap_or(false)),
+        );
         built.extend(revealed);
         built.sort_unstable();
         built.dedup();
