@@ -789,6 +789,7 @@ impl NotesApp {
         self.capturing_command.is_some()
             || self.settings.open
             || self.palette_open
+            || self.switcher_open
             || self.capture.open
             || self.find_is_open()
             || self.template_picker_open

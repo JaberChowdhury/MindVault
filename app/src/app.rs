@@ -188,10 +188,10 @@ struct Folder {
 /// are listed in the explorer but are not notes: they never enter search,
 /// the vault index, or tabs. `folder` indexes [`NotesApp::folders`].
 pub(crate) struct AttachmentFile {
-    name: String,
+    pub(crate) name: String,
     pub(crate) path: PathBuf,
     folder: Option<usize>,
-    kind: crate::attachments::Kind,
+    pub(crate) kind: crate::attachments::Kind,
 }
 
 /// One open tab's editing state. The document is shared with the editor and
@@ -610,8 +610,6 @@ pub struct NotesApp {
     pub(crate) index: crate::vault_index::VaultIndex,
     /// Bumped on every vault switch so a stale background build is dropped.
     index_generation: u64,
-    /// True while the background build for the current vault is running.
-    index_building: bool,
     /// Paths changed while a build was running; reconciled from disk
     /// when the build lands so its snapshot cannot clobber them.
     index_pending: HashSet<PathBuf>,
@@ -691,6 +689,15 @@ pub struct NotesApp {
     /// field and active row of the app-layer fuzzy palette.
     pub(crate) palette_open: bool,
     pub(crate) palette: crate::commands::PaletteState,
+    /// Quick switcher overlay state (see `switcher.rs`): the query
+    /// field, active row, and the entry snapshot taken on open.
+    pub(crate) switcher_open: bool,
+    pub(crate) switcher: crate::switcher::SwitcherState,
+    /// Files opened through the quick switcher, most recent first
+    /// (per-vault state; written through on every switcher open).
+    pub(crate) recent_files: Vec<PathBuf>,
+    /// True while the vault index build runs (switcher footer note).
+    pub(crate) index_building: bool,
     /// Find/replace bar state (see `find_replace.rs`).
     pub(crate) find: crate::find_replace::FindState,
     /// Persisted hotkey overrides + ribbon pins (global state).
@@ -855,6 +862,14 @@ impl NotesApp {
         cx.subscribe(&palette.query, |this, _, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 this.palette.active = 0;
+                cx.notify();
+            }
+        })
+        .detach();
+        let switcher = crate::switcher::SwitcherState::new(cx);
+        cx.subscribe(&switcher.query, |this, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                this.switcher.active = 0;
                 cx.notify();
             }
         })
@@ -1255,6 +1270,9 @@ impl NotesApp {
             graph_filter,
             palette_open: false,
             palette,
+            switcher_open: false,
+            switcher,
+            recent_files: Vec::new(),
             find,
             hotkey_overrides: crate::commands::Overrides::new(),
             pinned_commands: Vec::new(),
@@ -1413,6 +1431,16 @@ impl NotesApp {
         }
         if std::env::var_os("SHOT_PALETTE").is_some() {
             this.palette_open = true;
+        }
+        // SHOT_SWITCHER=<query> opens the quick switcher seeded with
+        // the query (empty value: the recent-files list), for the
+        // shot example. The snapshot refreshes itself once the vault
+        // index build lands, so SHOT_SETTLE_MS shows aliases/headings.
+        if let Ok(query) = std::env::var("SHOT_SWITCHER") {
+            this.switcher_open = true;
+            this.switcher
+                .query
+                .update(cx, |field, cx| field.set_content(query, cx));
         }
         if std::env::var_os("SHOT_HOTKEYS").is_some() {
             this.settings.open = true;
@@ -2074,6 +2102,7 @@ impl NotesApp {
             cx,
             &crate::commands::clean_overrides(&global.hotkey_overrides),
         );
+        crate::switcher::bind(cx);
         // Document zoom: one point per Ctrl/Cmd +/- press, over a
         // range that covers the font-size sliders plus the zoom
         // adjustment (see `fonts.rs`). The adjustment itself is
@@ -2283,6 +2312,41 @@ impl Render for NotesApp {
             .on_action(cx.listener(Self::cancel_property_action))
             .on_action(cx.listener(Self::on_submit_capture))
             .on_action(cx.listener(Self::on_submit_template_prompt))
+            .on_action(
+                cx.listener(|this, _: &crate::switcher::SwitcherNext, _, cx| {
+                    this.switcher_step(1, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::switcher::SwitcherPrevious, _, cx| {
+                    this.switcher_step(-1, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::switcher::SwitcherConfirm, window, cx| {
+                    this.switcher_confirm(crate::switcher::OpenMode::Current, window, cx)
+                }),
+            )
+            .on_action(cx.listener(
+                |this, _: &crate::switcher::SwitcherConfirmNewTab, window, cx| {
+                    this.switcher_confirm(crate::switcher::OpenMode::NewTab, window, cx)
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::switcher::SwitcherConfirmSplit, window, cx| {
+                    this.switcher_confirm(crate::switcher::OpenMode::SplitRight, window, cx)
+                },
+            ))
+            .on_action(
+                cx.listener(|this, _: &crate::switcher::SwitcherCreate, window, cx| {
+                    this.switcher_create(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::switcher::SwitcherDismiss, _, cx| {
+                    this.close_switcher(cx)
+                }),
+            )
             .on_action(cx.listener(Self::on_find_next))
             .on_action(cx.listener(Self::on_find_previous))
             .on_action(cx.listener(Self::on_close_find))
@@ -2326,6 +2390,9 @@ impl Render for NotesApp {
         }
         if self.palette_open {
             frame = frame.child(crate::commands::render_palette(self, &theme, cx));
+        }
+        if self.switcher_open {
+            frame = frame.child(crate::switcher::render_switcher(self, &theme, cx));
         }
         if self.template_picker_open {
             frame = frame.child(crate::templates::render_picker(self, &theme, cx));
