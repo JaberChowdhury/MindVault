@@ -81,9 +81,9 @@
 - [x] **Vault index** — background indexer over all notes: content, links, tags, headings, frontmatter; incremental on file change. This unlocks search, backlinks, graph, tags, properties, Bases. _(L — the single most important architectural piece)_
 - [ ] **Rename/move must update links** — renaming or moving a note breaks every `[[link]]` to it; Obsidian rewrites them. Requires index + link rewriting. _(M)_
 - [ ] **Wikilinks as real links** — no wikilink support in crates/markdown or crates/editor (no `[[...]]` parsing, no click-to-open, no autocomplete). Backlinks only string-match the syntax. Parse `[[note]]`, `[[note|alias]]`, `[[note#heading]]`, `[[note#^block]]`; click navigates; `[[` autocomplete. _(L)_
-- [ ] **Attachments in explorer** — vault scan only collects `.md`; images/PDFs/audio in the vault are invisible. Show all files (with type icons), open non-md in viewer/default app. _(M)_
-- [ ] **Image paste/drop actually stores files** — editor has an ImageStore hook but the app never installs one and never sets editor base dir, so pasted/dropped images have nowhere to go _(verify)_. Install store writing to vault attachments folder, insert relative link. _(M)_
-- [ ] **Relative image/link resolution** — resolve `![](../img.png)` and md links against note location/vault root. _(M, with above)_
+- [x] **Attachments in explorer** — vault scan only collects `.md`; images/PDFs/audio in the vault are invisible. Show all files (with type icons), open non-md in viewer/default app. _(M)_
+- [x] **Image paste/drop actually stores files** — editor has an ImageStore hook but the app never installs one and never sets editor base dir, so pasted/dropped images have nowhere to go _(verify)_. Install store writing to vault attachments folder, insert relative link. _(M)_
+- [x] **Relative image/link resolution** — resolve `![](../img.png)` and md links against note location/vault root. _(M, with above)_
 - [x] **Multiple vaults** — one vault at a time, no vault switcher/list of recent vaults. Obsidian users keep several. _(M)_
 - [x] **Per-vault config** — settings/state are global (`~/.config/mindvault/state.json`); Obsidian stores `.obsidian/` per vault so config travels with the vault. Move vault-scoped state into `<vault>/.mindvault/`. _(M)_
 
