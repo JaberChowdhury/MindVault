@@ -247,7 +247,7 @@ fn split_side(theme: &Theme, side: Option<&DiffSide>) -> AnyElement {
             row_bg(theme, s.kind),
             s.no,
             s.kind,
-            s.text.as_str(),
+            s.text.as_ref(),
             s.highlights.as_slice(),
         ),
         None => (
@@ -327,7 +327,7 @@ fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) 
                 row_bg(theme, s.kind),
                 s.no,
                 s.kind,
-                s.text.as_str(),
+                s.text.as_ref(),
                 s.highlights.as_slice(),
             ),
             None => (
@@ -369,7 +369,7 @@ fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) 
                 row_bg(theme, s.kind),
                 s.no,
                 s.kind,
-                s.text.as_str(),
+                s.text.as_ref(),
                 s.highlights.as_slice(),
             ),
             None => (
