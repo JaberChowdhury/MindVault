@@ -60,6 +60,16 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Whether MindVault can open this file itself (Obsidian's
+    /// "supported" set): notes are not attachments, and of the rest
+    /// canvases, bases, images, PDFs, audio and video open in-app.
+    /// Archives and everything else are "unsupported" — the explorer
+    /// can hide them (Settings → General), and clicking one hands it
+    /// to the system's default application.
+    pub fn is_supported(self) -> bool {
+        !matches!(self, Kind::Archive | Kind::Other)
+    }
+
     /// A short human name, for the preview header and notices.
     pub fn label(self) -> &'static str {
         match self {

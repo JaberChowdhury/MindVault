@@ -239,6 +239,12 @@ impl Editor {
         if let Some(at) = at {
             self.selection = Selection::at(at.clamp(&self.doc));
         }
+        if drop.markdown.is_empty() {
+            // A folder (or folder-only selection) dragged onto the
+            // document: it has no markdown spelling, insert nothing.
+            cx.notify();
+            return;
+        }
         let markdown = drop.markdown.clone();
         self.edit(EditKind::Insert, cx, |this| {
             let splice = this

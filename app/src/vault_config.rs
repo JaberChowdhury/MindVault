@@ -256,6 +256,29 @@ pub(crate) struct VaultState {
     pub(crate) right_tab: Option<String>,
     #[serde(default)]
     pub(crate) sort_alpha: bool,
+    /// Explorer sort mode id (`name-asc` / `name-desc` / `manual`,
+    /// see `explorer_ops::SortMode`). `None` in state files from
+    /// before sort modes: restore falls back to `sort_alpha`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) explorer_sort: Option<String>,
+    /// Manual explorer order: vault-relative keys in the user's
+    /// order (see `explorer_ops::manual_reorder`).
+    #[serde(default)]
+    pub(crate) explorer_manual_order: Vec<String>,
+    /// Show files MindVault cannot open itself (archives, unknown
+    /// types) in the explorer. On by default, as the explorer has
+    /// always listed every file.
+    #[serde(default = "default_true")]
+    pub(crate) show_unsupported_files: bool,
+    /// Reveal the active file in the explorer whenever it changes
+    /// (expand its folders, move the tree cursor). Off by default.
+    #[serde(default)]
+    pub(crate) auto_reveal_active_file: bool,
+    /// Excluded-file patterns for this vault (see
+    /// `explorer_ops::is_excluded`): matching files are hidden from
+    /// the explorer and left out of the index and search.
+    #[serde(default)]
+    pub(crate) excluded_files: Vec<String>,
     /// Attachments folder, vault-relative (or absolute). `None` means
     /// the default `attachments/` inside the vault.
     #[serde(default)]
@@ -358,6 +381,11 @@ impl Default for VaultState {
             right_width: default_right_width(),
             right_tab: None,
             sort_alpha: false,
+            explorer_sort: None,
+            explorer_manual_order: Vec::new(),
+            show_unsupported_files: true,
+            auto_reveal_active_file: false,
+            excluded_files: Vec::new(),
             attachments_folder: None,
             templates_folder: None,
             templater_allow_execution: false,
@@ -804,6 +832,8 @@ pub(crate) fn load_vault_state(
     state.open_tabs.truncate(1000);
     state.bookmarked.truncate(20_000);
     state.expanded.truncate(20_000);
+    state.explorer_manual_order.truncate(20_000);
+    state.excluded_files = crate::explorer_ops::sanitize_patterns(&state.excluded_files);
     state.workspaces.truncate(256);
     let cap_layout = |layout: &mut crate::layout::Layout| {
         let cap_pane = |pane: &mut crate::layout::PaneLayout| {

@@ -1456,6 +1456,46 @@ fn mode_button(
         .into_any_element()
 }
 
+/// Explorer sort mode as three chips, like the tab-width picker.
+fn explorer_sort_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    use crate::explorer_ops::SortMode;
+    let current = app.explorer_sort();
+    let mut row = stack::row().gap(px(6.0));
+    for (mode, label) in [
+        (SortMode::NameAsc, "A\u{2192}Z"),
+        (SortMode::NameDesc, "Z\u{2192}A"),
+        (SortMode::Manual, "Manual"),
+    ] {
+        let active = mode == current;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        let text = if active {
+            theme.on_accent
+        } else {
+            theme.text_muted
+        };
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("explorer-sort-{}", mode.id())))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .text_size(px(13.0))
+                .text_color(text)
+                .hover(move |s| s.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.set_explorer_sort(mode, cx)))
+                .child(label),
+        );
+    }
+    row.into_any_element()
+}
+
 fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let git_enabled = app.settings().git_integration_enabled;
     let vault_path = app
@@ -1552,6 +1592,44 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 "search-sort-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_search_sort(cx)),
             ),
+        ))
+        .child(group_title(theme, "File explorer"))
+        .child(setting_row(
+            theme,
+            "Sort order",
+            "How files and folders are ordered in the explorer. Manual order is yours: drag a file onto a sibling to reorder it, or use Move up/down in a row's context menu. The explorer header button cycles the same modes.",
+            explorer_sort_picker(app, theme, cx),
+        ))
+        .child(setting_row(
+            theme,
+            "Show unsupported files",
+            "Show files MindVault cannot open itself (archives and unknown types) in the explorer. Clicking one opens it in the system's default application. Notes, canvases, bases, images, PDFs, audio and video always show.",
+            toggle_switch(
+                theme,
+                app.show_unsupported_files(),
+                "show-unsupported-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_show_unsupported_files(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Auto-reveal active file",
+            "Expand the active file's folders and highlight it in the explorer whenever you navigate to a note.",
+            toggle_switch(
+                theme,
+                app.auto_reveal_active_file(),
+                "auto-reveal-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_auto_reveal_active_file(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Excluded files",
+            "Comma-separated patterns for this vault, e.g. \u{201c}archive, *.tmp, drafts/**\u{201d}. Matching files and folders are hidden from the explorer and left out of the index and search. A plain name matches at any depth; * stays within one path segment, ** spans segments.",
+            gpui::div()
+                .w(px(220.0))
+                .child(app.excluded_field())
+                .into_any_element(),
         ))
         .child(group_title(theme, "Saving"))
         .child(setting_row(
