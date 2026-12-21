@@ -132,6 +132,14 @@ pub(crate) struct VaultState {
     /// the default `attachments/` inside the vault.
     #[serde(default)]
     pub(crate) attachments_folder: Option<String>,
+    /// Templates folder, vault-relative (or absolute). `None` means
+    /// the default `Templates/` inside the vault.
+    #[serde(default)]
+    pub(crate) templates_folder: Option<String>,
+    /// Daily/weekly/monthly/quarterly/yearly note configuration
+    /// (enabled, folder, filename format, template per period).
+    #[serde(default)]
+    pub(crate) periodic: crate::periodic::PeriodicConfig,
 }
 
 impl Default for VaultState {
@@ -150,6 +158,8 @@ impl Default for VaultState {
             right_tab: None,
             sort_alpha: false,
             attachments_folder: None,
+            templates_folder: None,
+            periodic: crate::periodic::PeriodicConfig::default(),
         }
     }
 }
