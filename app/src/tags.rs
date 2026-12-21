@@ -98,7 +98,7 @@ pub(crate) fn aggregate<'a>(per_note: impl IntoIterator<Item = &'a [String]>) ->
 
     // Build the tree from the flat counts, parents before children.
     let mut paths: Vec<&(String, usize)> = counts.values().collect();
-    paths.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    paths.sort_by_key(|a| a.0.to_lowercase());
     let mut roots: Vec<TagNode> = Vec::new();
     for (path, count) in paths {
         insert(&mut roots, "", path, *count);
@@ -139,7 +139,7 @@ fn insert(nodes: &mut Vec<TagNode>, prefix: &str, path: &str, count: usize) {
 }
 
 fn sort_nodes(nodes: &mut [TagNode]) {
-    nodes.sort_by(|a, b| a.label.to_lowercase().cmp(&b.label.to_lowercase()));
+    nodes.sort_by_key(|a| a.label.to_lowercase());
     for node in nodes {
         sort_nodes(&mut node.children);
     }
