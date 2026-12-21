@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// What a secure field paints in place of each character: `NSSecureTextField`'s
+/// bullet.
+pub const BULLET: char = '\u{2022}';
+
 /// UTF-16 offset (what the platform IME speaks) → byte offset.
 pub fn offset_from_utf16(text: &str, offset: usize) -> usize {
     let mut utf8_offset = 0;
@@ -72,10 +76,8 @@ pub fn next_boundary(text: &str, offset: usize) -> usize {
 /// Whether an edit continues the group the last one opened, rather than
 /// starting an undo step of its own.
 ///
-/// Two conditions, both structural: the same kind of edit, landing where the
-/// last one left the caret. Deliberately not "within N milliseconds" — a time
-/// threshold is a number nobody has measured, and adjacency is what actually
-/// distinguishes a run of typing from a fresh thought somewhere else.
+/// It does when it is the same kind of edit, landing where the last one left
+/// the caret. Time between edits plays no part.
 pub fn joins_group(last: Option<(EditKind, usize)>, kind: EditKind, at: usize) -> bool {
     last.is_some_and(|(last_kind, offset)| last_kind == kind && at == offset)
 }
@@ -84,11 +86,10 @@ pub fn joins_group(last: Option<(EditKind, usize)>, kind: EditKind, at: usize) -
 ///
 /// CRLF is folded to LF whatever the shape: `shape_text` splits on `\n` alone,
 /// so a surviving `\r` shapes as a glyph and puts every offset after it out by
-/// one. A single-line field then keeps the text but not the breaks — a pasted
-/// newline becomes a space rather than silently truncating what was pasted.
+/// one. A single-line field then keeps the text but not the breaks: a pasted
+/// newline becomes a space.
 ///
-/// The invariant this buys: a [`Shape::Line`] field's content never contains a
-/// newline, so nothing downstream has to ask whether it might.
+/// A [`Shape::Line`] field's content never contains a newline.
 pub fn normalize(text: &str, shape: Shape) -> String {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     if shape.is_multiline() {
@@ -258,4 +259,19 @@ impl Shown {
         }
         shown.saturating_add_signed(shift)
     }
+}
+
+/// What a secure field paints for `text`: one [`BULLET`] per grapheme, and
+/// where each grapheme lines up with its bullet.
+pub fn masked(text: &str) -> (String, Shown) {
+    let mut shown = String::with_capacity(text.len());
+    let pairs: Vec<_> = text
+        .grapheme_indices(true)
+        .map(|(at, grapheme)| {
+            let from = shown.len();
+            shown.push(BULLET);
+            (at..at + grapheme.len(), from..shown.len())
+        })
+        .collect();
+    (shown, Shown::new(pairs))
 }

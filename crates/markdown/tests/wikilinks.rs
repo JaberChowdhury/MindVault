@@ -172,7 +172,7 @@ fn editing_the_display_text_makes_an_alias() {
     // Type inside the link: the target stands, the display becomes an alias.
     text.insert(11, "s");
     let doc = markdown::Doc {
-        blocks: vec![markdown::Block::new(BlockKind::Paragraph(text))],
+        blocks: vec![markdown::Block::new(BlockKind::Paragraph(text)).into()],
     };
     assert_eq!(serialize(&doc), "see [[Roadmap|Roadmaps]] now");
 }
@@ -182,7 +182,7 @@ fn typing_after_a_wikilink_is_prose_after_it() {
     let mut text = paragraph("see [[Roadmap]]");
     text.insert(text.text.len(), "!");
     let doc = markdown::Doc {
-        blocks: vec![markdown::Block::new(BlockKind::Paragraph(text))],
+        blocks: vec![markdown::Block::new(BlockKind::Paragraph(text)).into()],
     };
     assert_eq!(serialize(&doc), "see [[Roadmap]]!");
 }

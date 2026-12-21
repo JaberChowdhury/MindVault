@@ -129,7 +129,7 @@ impl Editor {
                     let removed = this.selection;
                     let before = this.doc.blocks.len();
                     let table = Doc {
-                        blocks: vec![Block::new(kind)],
+                        blocks: vec![Block::new(kind).into()],
                     };
                     let head = this.doc.edit().splice(removed, table);
                     this.selection = Selection::at(head.clamp(&this.doc));

@@ -8,6 +8,8 @@ use crate::{AppExt as _, context_menu::SecondaryPress as _};
 pub(super) fn display_text(field: &TextField) -> (chip::Chipped, bool) {
     if field.content.is_empty() {
         (chip::Chipped::plain(field.placeholder.clone()), true)
+    } else if field.secure {
+        (chip::Chipped::masked(&field.content), false)
     } else {
         (chip::chipped(&field.content, &field.chips), false)
     }
@@ -232,14 +234,9 @@ impl Render for TextField {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The only place the blink starts: `caret_moved` drops the task, so the
         // next render brings it back in phase, solid beat first.
-        if self.focus_handle.is_focused(_window) && cx.caret_blink() {
-            if self.blink.is_none() {
-                self.start_blink(cx);
-            }
-        } else {
-            self.blink = None;
-            self.caret_on = true;
-        }
+        let focused = self.focus_handle.is_focused(_window);
+        self.blink
+            .run(focused, |field: &mut Self| &mut field.blink, cx);
         let theme = Theme::of(cx);
         let mut key_context = gpui::KeyContext::default();
         key_context.add(KEY_CONTEXT);
@@ -252,13 +249,13 @@ impl Render for TextField {
         let field = cx.entity().downgrade();
         div()
             .id(&self.focus_handle)
-            .role(if self.shape.is_multiline() {
-                gpui::Role::MultilineTextInput
-            } else {
-                gpui::Role::TextInput
+            .role(match (self.secure, self.shape.is_multiline()) {
+                (true, _) => gpui::Role::PasswordInput,
+                (false, true) => gpui::Role::MultilineTextInput,
+                (false, false) => gpui::Role::TextInput,
             })
             .when_some(self.label.clone(), |el, label| el.aria_label(label))
-            .aria_value(self.content.clone())
+            .when(!self.secure, |el| el.aria_value(self.content.clone()))
             .aria_placeholder(self.placeholder.clone())
             .on_a11y_action(gpui::AccessibleAction::SetValue, move |data, _, cx| {
                 if let Some(gpui::accesskit::ActionData::Value(value)) = data {
@@ -310,8 +307,8 @@ impl Render for TextField {
             .when(self.shape == Shape::Fill, |field| field.h_full())
             .when(self.frame, |field| {
                 field
-                    .px(px(10.0))
-                    .py(px(7.0))
+                    .px(px(FRAME_PAD_X))
+                    .py(px(FRAME_PAD_Y))
                     .rounded(px(Theme::button_radius()))
                     .bg(theme.input_bg)
                     .border_1()
@@ -321,14 +318,19 @@ impl Render for TextField {
                         theme.border
                     })
             })
-            .when(self.mono, |field| {
-                field.font_family(theme.font_mono.clone())
-            })
             .text_size(px(self.metrics.size()))
             .font_weight(self.metrics.weight)
             .line_height(px(self.metrics.line_height()))
             .text_color(self.text_color.unwrap_or(theme.text))
             .child(TextFieldElement { field: cx.entity() })
+            .when_some(self.trailing.clone(), |field, trailing| {
+                field
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(Theme::SPACE))
+                    .child(div().flex_none().child(trailing(self, _window, cx)))
+            })
             .children(self.edit_menu(_window, cx))
     }
 }
@@ -705,7 +707,7 @@ impl Element for TextFieldElement {
         cx: &mut App,
     ) {
         let focus_handle = self.field.read(cx).focus_handle.clone();
-        let caret_on = self.field.read(cx).caret_on;
+        let caret_on = self.field.read(cx).blink.on;
         window.handle_input(
             &focus_handle,
             ElementInputHandler::new(bounds, self.field.clone()),
@@ -781,7 +783,9 @@ impl Element for TextFieldElement {
             }
 
             for (slot, glyph) in &prepaint.glyphs {
-                let Some(data) = glyph.data() else { continue };
+                let (Some(data), Some(key)) = (glyph.data(), glyph.key()) else {
+                    continue;
+                };
                 let (Some(start), Some(end)) = (
                     position_for_offset(&lines, slot.start, line_height),
                     position_for_offset(&lines, slot.end, line_height),
@@ -793,11 +797,10 @@ impl Element for TextFieldElement {
                     origin + start + gpui::point(px(0.), (line_height - side) / 2.),
                     gpui::size(side, side),
                 );
-                let path = SharedString::from(format!("field-glyph-{:p}", data.as_ptr()));
                 window
                     .paint_svg(
                         bounds,
-                        path,
+                        key,
                         Some(data),
                         gpui::TransformationMatrix::unit(),
                         prepaint.glyph_color,

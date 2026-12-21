@@ -32,7 +32,7 @@ use std::rc::Rc;
 use theme::{TextStyle, Theme, Typeset};
 use ui::{
     icons::glyph,
-    tooltip::Tooltip,
+    tooltip::{Tooltip, TooltipExt as _},
     widgets::{ButtonStyle, Buttons as _},
 };
 
@@ -689,7 +689,7 @@ fn controls(
             .icon_button(icon, ButtonStyle::Ghost, None)
             .id(SharedString::from(format!("{id}-{name}")))
             .when(!enabled, |el| el.opacity(0.4))
-            .tooltip(move |window, cx| Tooltip::text(tip, window, cx))
+            .with_tooltip(move |window, cx| Tooltip::text(tip, window, cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
