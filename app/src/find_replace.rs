@@ -938,7 +938,7 @@ mod tests {
         let (frontmatter, body) = crate::frontmatter::split(source);
         let found = replacements(&body, "cat", "dog", options(false, false, false)).unwrap();
         assert_eq!(found.len(), 2);
-        let mut edited = body.clone();
+        let mut edited = body;
         for (range, text) in found.into_iter().rev() {
             edited.replace_range(range, &text);
         }

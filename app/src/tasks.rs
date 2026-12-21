@@ -1223,7 +1223,7 @@ pub(crate) fn toggle_line(line: &str, today: NaiveDate) -> Option<Vec<String>> {
     let parsed = parse_line(line)?;
     match parsed.status {
         Status::Done | Status::Cancelled => uncomplete_line(line),
-        _ => complete_line(line, today),
+        Status::Todo | Status::InProgress | Status::Other(_) => complete_line(line, today),
     }
 }
 
@@ -2250,10 +2250,12 @@ mod tests {
             vec!["Epsilon"]
         );
 
+        // Reverse due: undated tasks come first (plugin behaviour),
+        // tie-broken by path/line, then latest due date.
         let query = parse_query("sort by due reverse");
         assert_eq!(
-            descriptions(&run_query(vault(), &query, today))[0],
-            "Epsilon"
+            descriptions(&run_query(vault(), &query, today)),
+            vec!["Gamma", "Delta", "Epsilon", "Alpha", "Beta"]
         );
     }
 
