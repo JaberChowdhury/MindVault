@@ -9258,7 +9258,12 @@ impl NotesApp {
             }
         };
         let source = self.notes.get(note)?.source.clone();
-        let offset = offset.min(source.len());
+        // The offset comes from the editor's serialization; clamp it to
+        // a char boundary so slicing can never panic on multi-byte text.
+        let mut offset = offset.min(source.len());
+        while offset > 0 && !source.is_char_boundary(offset) {
+            offset -= 1;
+        }
         Some((note, source[..offset].matches('\n').count()))
     }
 
@@ -11412,7 +11417,7 @@ impl NotesApp {
                             self.left_open,
                         )
                         .id("toggle-left")
-                        .tooltip(|window, cx| Tooltip::text("Toggle left sidebar", window, cx))
+                        .tooltip(shell::command_tip("Toggle left sidebar", "toggle-left-sidebar", &self.hotkey_overrides))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.left_open = !this.left_open;
                             this.persist_state(cx);
@@ -11518,7 +11523,7 @@ impl NotesApp {
                     .child(
                         shell::icon(theme, painter, "toggle-right-top", glyph::PanelRight, self.right_open)
                             .id("toggle-right-top")
-                            .tooltip(|window, cx| Tooltip::text("Toggle right sidebar", window, cx))
+                            .tooltip(shell::command_tip("Toggle right sidebar", "toggle-right-sidebar", &self.hotkey_overrides))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.right_open = !this.right_open;
                                 this.persist_state(cx);
@@ -11586,6 +11591,7 @@ impl NotesApp {
                     tabs::State::Resting | tabs::State::Front => Close::OnHover,
                 },
             )
+            .tooltip(shell::command_tip("Close tab", "close-tab", &self.hotkey_overrides))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.focus_pane(visual_second, cx);
                 this.close(note, cx);
@@ -11641,6 +11647,7 @@ impl NotesApp {
             let title = format!("History: {}", state.title);
             let key = SharedString::from("version-history-tab");
             let close = tabs::close(theme, key.clone(), Close::Always)
+                .tooltip(|window, cx| Tooltip::text("Close version history", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| this.close_version_history(cx)));
             let label = Label::new(title).with_close(close);
             let tab_state = if self.history_tab_active {
@@ -11666,7 +11673,7 @@ impl NotesApp {
             false,
         )
         .id(SharedString::from(format!("tab-new-note-{pane}")))
-        .tooltip(|window, cx| Tooltip::text("New note", window, cx))
+        .tooltip(shell::command_tip("New note", "new-note", &self.hotkey_overrides))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.focus_pane(visual_second, cx);
             this.add_note(cx);
@@ -11694,12 +11701,26 @@ impl NotesApp {
         let links = self.right_open && self.right_tab == RightTab::Links;
         let painter = self.painter;
 
-        let item = |id: &'static str, icon: &'static [u8], active: bool, tip: &'static str| {
+        // Every ribbon button names itself and, where its command is
+        // bound, shows the effective chord (rebinding moves the hint).
+        let overrides = &self.hotkey_overrides;
+        let item = |id: &'static str,
+                    icon: &'static [u8],
+                    active: bool,
+                    tip: &'static str,
+                    command: Option<&'static str>| {
+            let chord = command
+                .and_then(crate::commands::command)
+                .and_then(|command| crate::commands::effective_chord(command, overrides))
+                .map(|chord| chord.display());
             shell::icon(theme, painter, id, icon, active)
                 .id(id)
                 .w(px(34.0))
                 .h(px(32.0))
-                .tooltip(move |window, cx| Tooltip::text(tip, window, cx))
+                .tooltip(move |window, cx| match &chord {
+                    Some(chord) => Tooltip::with_keystroke(tip, chord.clone(), window, cx),
+                    None => Tooltip::text(tip, window, cx),
+                })
         };
 
         let mut rail = shell::rail()
@@ -11708,7 +11729,7 @@ impl NotesApp {
             .gap(px(3.0))
             .py(px(8.0))
             .bg(theme.sidebar_bg())
-            .child(item("ribbon-files", glyph::Files, files, "Files").on_click(
+            .child(item("ribbon-files", glyph::Files, files, "Files", Some("show-files")).on_click(
                 cx.listener(|this, _, _, cx| {
                     if this.left_open && this.left_view == LeftView::Files {
                         this.left_open = false;
@@ -11721,16 +11742,16 @@ impl NotesApp {
                 }),
             ))
             .child(
-                item("ribbon-search", glyph::Search, search, "Search")
+                item("ribbon-search", glyph::Search, search, "Search", Some("show-search"))
                     .on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx))),
             )
             .child(
-                item("ribbon-bookmarks", glyph::Bookmark, bookmarks, "Bookmarks").on_click(
+                item("ribbon-bookmarks", glyph::Bookmark, bookmarks, "Bookmarks", Some("show-bookmarks")).on_click(
                     cx.listener(|this, _, _, cx| this.show_in_left(LeftView::Bookmarks, cx)),
                 ),
             )
             .child(
-                item("ribbon-graph", glyph::GitGraph, self.graph.is_some(), "Graph view")
+                item("ribbon-graph", glyph::GitGraph, self.graph.is_some(), "Graph view", Some("graph-global"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_graph(crate::graph_view::GraphMode::Global, cx)
                     })),
@@ -11741,10 +11762,11 @@ impl NotesApp {
                     glyph::SquareDashed,
                     self.canvas_pane.is_some(),
                     "New canvas",
+                    Some("new-canvas"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
             )
-            .child(item("ribbon-daily", glyph::CalendarDays, false, "Daily note").on_click(
+            .child(item("ribbon-daily", glyph::CalendarDays, false, "Daily note", Some("daily-note")).on_click(
                 cx.listener(|this, _, _, cx| this.open_daily_note(cx)),
             ))
             .child(
@@ -11752,16 +11774,13 @@ impl NotesApp {
                     "ribbon-quick-capture",
                     glyph::Zap,
                     self.capture.open,
-                    if cfg!(target_os = "macos") {
-                        "Quick capture (Cmd+Shift+Q)"
-                    } else {
-                        "Quick capture (Ctrl+Shift+Q)"
-                    },
+                    "Quick capture",
+                    Some("quick-capture"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_quick_capture(cx))),
             )
             .child(
-                item("ribbon-command", glyph::Command, self.palette_open, "Command palette")
+                item("ribbon-command", glyph::Command, self.palette_open, "Command palette", Some("open-command-palette"))
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
             );
 
@@ -11780,14 +11799,29 @@ impl NotesApp {
                     .id(SharedString::from(format!("ribbon-pinned-{id}")))
                     .w(px(34.0))
                     .h(px(32.0))
-                    .tooltip(move |window, cx| Tooltip::text(command.title, window, cx))
+                    .tooltip({
+                        let chord = crate::commands::effective_chord(
+                            command,
+                            &self.hotkey_overrides,
+                        )
+                        .map(|chord| chord.display());
+                        move |window, cx| match &chord {
+                            Some(chord) => Tooltip::with_keystroke(
+                                command.title,
+                                chord.clone(),
+                                window,
+                                cx,
+                            ),
+                            None => Tooltip::text(command.title, window, cx),
+                        }
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.run_command(id, window, cx)
                     })),
                 );
             }
         }
-        rail = rail.child(item("ribbon-calendar", glyph::CalendarDays, calendar, "Calendar").on_click(
+        rail = rail.child(item("ribbon-calendar", glyph::CalendarDays, calendar, "Calendar", Some("show-calendar")).on_click(
                     cx.listener(|this, _, _, cx| {
                         if this.left_open && this.left_view == LeftView::Calendar {
                             this.left_open = false;
@@ -11800,12 +11834,12 @@ impl NotesApp {
                 ),
             )
             .child(
-                item("ribbon-templates", glyph::CopyPlus, false, "Insert template").on_click(
+                item("ribbon-templates", glyph::CopyPlus, false, "Insert template", Some("insert-template")).on_click(
                     cx.listener(|this, _, _, cx| this.open_template_picker(cx)),
                 ),
             );
 
-        rail.child(item("ribbon-outline", glyph::ListTree, outline, "Outline").on_click(
+        rail.child(item("ribbon-outline", glyph::ListTree, outline, "Outline", Some("show-outline")).on_click(
                 cx.listener(|this, _, _, cx| {
                     if this.right_open && this.right_tab == RightTab::Outline {
                         this.right_open = false;
@@ -11816,7 +11850,7 @@ impl NotesApp {
                     cx.notify();
                 }),
             ))
-            .child(item("ribbon-backlinks", glyph::Link2, backlinks, "Backlinks").on_click(
+            .child(item("ribbon-backlinks", glyph::Link2, backlinks, "Backlinks", Some("show-backlinks")).on_click(
                 cx.listener(|this, _, _, cx| {
                     if this.right_open && this.right_tab == RightTab::Backlinks {
                         this.right_open = false;
@@ -11832,6 +11866,7 @@ impl NotesApp {
                 glyph::ArrowRight,
                 links,
                 "Links: outgoing & unlinked mentions",
+                None,
             ).on_click(
                 cx.listener(|this, _, _, cx| {
                     if this.right_open && this.right_tab == RightTab::Links {
@@ -11843,7 +11878,7 @@ impl NotesApp {
                     cx.notify();
                 }),
             ))
-            .child(item("ribbon-tags", glyph::Tag, tags, "Tags").on_click(
+            .child(item("ribbon-tags", glyph::Tag, tags, "Tags", Some("show-tags")).on_click(
                 cx.listener(|this, _, _, cx| {
                     if this.left_open && this.left_view == LeftView::Tags {
                         this.left_open = false;
@@ -11861,19 +11896,20 @@ impl NotesApp {
                     glyph::LayoutGrid,
                     self.workspace_switcher_open,
                     "Workspaces",
+                    Some("manage-workspaces"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
             )
             .child(
-                item("ribbon-vaults", glyph::Vault, false, "Switch vault")
+                item("ribbon-vaults", glyph::Vault, false, "Switch vault", Some("switch-vault"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_vault_switcher(cx))),
             )
             .child(
-                item("ribbon-settings", glyph::Settings, false, "Settings")
+                item("ribbon-settings", glyph::Settings, false, "Settings", Some("open-settings"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
             )
             .child(
-                item("ribbon-help", glyph::CircleQuestionMark, false, "Help")
+                item("ribbon-help", glyph::CircleQuestionMark, false, "Help", Some("open-help"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
             )
             .into_any_element()
@@ -11946,25 +11982,25 @@ impl NotesApp {
             .child(
                 shell::icon(theme, painter, "sidebar-open-vault", glyph::FolderOpen, false)
                     .id("sidebar-open-vault")
-                    .tooltip(|window, cx| Tooltip::text("Open vault", window, cx))
+                    .tooltip(shell::command_tip("Open vault", "open-vault", &self.hotkey_overrides))
                     .on_click(cx.listener(|this, _, window, cx| this.open_vault_picker(window, cx))),
             )
             .child(
                 shell::icon(theme, painter, "sidebar-new-note", glyph::SquarePen, false)
                     .id("sidebar-new-note")
-                    .tooltip(|window, cx| Tooltip::text("New note", window, cx))
+                    .tooltip(shell::command_tip("New note", "new-note", &self.hotkey_overrides))
                     .on_click(cx.listener(|this, _, _, cx| this.add_note(cx))),
             )
             .child(
                 shell::icon(theme, painter, "sidebar-new-canvas", glyph::SquareDashed, false)
                     .id("sidebar-new-canvas")
-                    .tooltip(|window, cx| Tooltip::text("New canvas", window, cx))
+                    .tooltip(shell::command_tip("New canvas", "new-canvas", &self.hotkey_overrides))
                     .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
             )
             .child(
                 shell::icon(theme, painter, "sidebar-new-folder", glyph::FolderPlus, false)
                     .id("sidebar-new-folder")
-                    .tooltip(|window, cx| Tooltip::text("New folder", window, cx))
+                    .tooltip(shell::command_tip("New folder", "new-folder", &self.hotkey_overrides))
                     .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
             )
             .child(
@@ -12532,7 +12568,7 @@ impl NotesApp {
             .child(
                 shell::icon(theme, painter, "history-back", glyph::ArrowLeft, back)
                     .id("history-back")
-                    .tooltip(|window, cx| Tooltip::text("Navigate back", window, cx))
+                    .tooltip(shell::command_tip("Navigate back", "go-back", &self.hotkey_overrides))
                     .when(back, |button| {
                         button.on_click(cx.listener(|this, _, _, cx| this.back(cx)))
                     }),
@@ -12540,7 +12576,7 @@ impl NotesApp {
             .child(
                 shell::icon(theme, painter, "history-forward", glyph::ArrowRight, forward)
                     .id("history-forward")
-                    .tooltip(|window, cx| Tooltip::text("Navigate forward", window, cx))
+                    .tooltip(shell::command_tip("Navigate forward", "go-forward", &self.hotkey_overrides))
                     .when(forward, |button| {
                         button.on_click(cx.listener(|this, _, _, cx| this.forward(cx)))
                     }),
@@ -12558,7 +12594,7 @@ impl NotesApp {
                     ),
                 )
                 .id("tab-local-graph")
-                .tooltip(|window, cx| Tooltip::text("Local graph", window, cx))
+                .tooltip(shell::command_tip("Local graph", "graph-local", &self.hotkey_overrides))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open_graph(crate::graph_view::GraphMode::Local, cx)
                 })),
@@ -12566,7 +12602,7 @@ impl NotesApp {
             .child(
                 shell::icon(theme, painter, "tab-source", glyph::Code, source)
                     .id("tab-source")
-                    .tooltip(|window, cx| Tooltip::text("Toggle source/reading view", window, cx))
+                    .tooltip(shell::command_tip("Toggle source/reading view", "toggle-source-mode", &self.hotkey_overrides))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx))),
             )
             .children(kanban_toggle)
@@ -12925,6 +12961,9 @@ impl NotesApp {
                                     false,
                                 )
                                 .id("workspace-switcher-close")
+                                .tooltip(|window, cx| {
+                                    Tooltip::text("Close workspace switcher", window, cx)
+                                })
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.close_workspace_switcher(cx)),
                                 ),
@@ -14503,6 +14542,7 @@ impl NotesApp {
                     .child(
                         shell::icon(theme, painter, "help-close", glyph::X, false)
                             .id("help-close")
+                            .tooltip(|window, cx| Tooltip::text("Close help", window, cx))
                             .on_click(cx.listener(|this, _, _, cx| this.close_help(cx))),
                     ),
             )
@@ -14695,7 +14735,7 @@ impl NotesApp {
             ))
             .child(
                 shell::item(theme, "status-mode")
-                    .tooltip(|window, cx| Tooltip::text("Toggle source/reading view", window, cx))
+                    .tooltip(shell::command_tip("Toggle source/reading view", "toggle-source-mode", &self.hotkey_overrides))
                     .px(px(3.0))
                     .child(match source_mode {
                         true => "Source mode",
