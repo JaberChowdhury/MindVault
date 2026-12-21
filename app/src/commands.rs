@@ -95,6 +95,7 @@ actions!(
         CmdOpenHelp,
         CmdToggleAutosave,
         CmdToggleGit,
+        CmdToggleStats,
     ]
 );
 
@@ -564,6 +565,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Clock,
         CmdToggleAutosave
+    ),
+    command!(
+        "toggle-performance-overlay",
+        "Toggle performance overlay",
+        "View",
+        "Show or hide the FPS / CPU / GPU / memory meter",
+        "fps cpu gpu memory stats developer perf meter",
+        None,
+        glyph::Zap,
+        CmdToggleStats
     ),
     command!(
         "toggle-git-integration",
@@ -1055,6 +1066,7 @@ where
     let root = on!(root, CmdOpenHotkeys, "open-hotkeys");
     let root = on!(root, CmdOpenHelp, "open-help");
     let root = on!(root, CmdToggleAutosave, "toggle-autosave");
+    let root = on!(root, CmdToggleStats, "toggle-performance-overlay");
     on!(root, CmdToggleGit, "toggle-git-integration")
 }
 

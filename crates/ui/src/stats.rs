@@ -82,7 +82,12 @@ impl Stats {
             since: Instant::now(),
             cpu_since: cpu_time(),
             gpu_since: None,
-            reading: Reading::default(),
+            // Sample memory up front so the first frame already shows
+            // a real figure instead of a dash until the first tick.
+            reading: Reading {
+                mem: memory(),
+                ..Reading::default()
+            },
         }
     }
 }
@@ -278,7 +283,25 @@ fn memory() -> Option<u64> {
     (read != 0).then_some(counters.WorkingSetSize as u64)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+/// Resident set size from `/proc/self/status` (`VmRSS`, in KiB) —
+/// the figure `top` prints in its RES column. MindVault local patch:
+/// upstream has no Linux arm, so the meter read a dash there.
+#[cfg(target_os = "linux")]
+fn memory() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status.lines().find_map(|line| {
+        let kib: u64 = line
+            .strip_prefix("VmRSS:")?
+            .trim()
+            .strip_suffix("kB")?
+            .trim()
+            .parse()
+            .ok()?;
+        kib.checked_mul(1024)
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn memory() -> Option<u64> {
     None
 }

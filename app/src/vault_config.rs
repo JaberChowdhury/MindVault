@@ -58,6 +58,11 @@ pub(crate) struct GlobalState {
     pub(crate) recent_vaults: Vec<String>,
     #[serde(default)]
     pub(crate) readable_line_length: bool,
+    /// Developer performance overlay (FPS/CPU/GPU/MEM meter). Off by
+    /// default; toggled from Settings or the command palette and
+    /// written through immediately like every other preference.
+    #[serde(default)]
+    pub(crate) show_stats: bool,
     #[serde(default = "default_glass_opacity")]
     pub(crate) glass_opacity: u8,
     #[serde(default)]
@@ -87,6 +92,7 @@ impl Default for GlobalState {
             vault_path: None,
             recent_vaults: Vec::new(),
             readable_line_length: false,
+            show_stats: false,
             glass_opacity: default_glass_opacity(),
             theme_name: None,
             autosave_enabled: true,

@@ -213,7 +213,7 @@ struct PaintNode {
     radius: f32,
     fill: gpui::Hsla,
     ring: Option<gpui::Hsla>,
-    label: Option<(String, gpui::Hsla)>,
+    label: Option<(SharedString, gpui::Hsla)>,
 }
 
 struct PaintEdge {
@@ -526,7 +526,7 @@ fn render_body(
                 } else {
                     theme.text_muted
                 };
-                (title, color)
+                (SharedString::from(title), color)
             });
             Some(PaintNode {
                 pos,
@@ -598,7 +598,7 @@ fn render_body(
                         strikethrough: None,
                     };
                     if let Ok(lines) = window.text_system().shape_text(
-                        SharedString::from(label.clone()),
+                        label.clone(),
                         px(11.0),
                         &[run],
                         None,

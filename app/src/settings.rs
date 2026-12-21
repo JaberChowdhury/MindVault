@@ -70,6 +70,9 @@ pub struct SettingsState {
     pub tab: SettingsTab,
     pub glass_opacity: u8,
     pub autosave_enabled: bool,
+    /// Developer performance overlay (see `perf.rs`). Persisted in
+    /// the global state; written through on toggle.
+    pub show_stats: bool,
     pub git_integration_enabled: bool,
     pub diff_view_mode: String,
     pub diff_show_commits: bool,
@@ -85,6 +88,7 @@ impl Default for SettingsState {
             tab: SettingsTab::Appearance,
             glass_opacity: 65,
             autosave_enabled: true,
+            show_stats: false,
             git_integration_enabled: true,
             diff_view_mode: "split".to_string(),
             diff_show_commits: true,
@@ -468,6 +472,18 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 .w(px(220.0))
                 .child(app.attachments_field())
                 .into_any_element(),
+        ))
+        .child(group_title(theme, "Developer"))
+        .child(setting_row(
+            theme,
+            "Performance overlay",
+            "Show a draggable FPS / CPU / GPU / memory meter over the workspace. GPU reads as unavailable where the platform does not measure it. Also available as the Toggle performance overlay command.",
+            toggle_switch(
+                theme,
+                app.settings().show_stats,
+                "show-stats-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_stats(cx)),
+            ),
         ))
         .child(group_title(theme, "Git integration"))
         .child(setting_row(
