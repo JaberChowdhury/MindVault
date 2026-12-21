@@ -106,6 +106,8 @@ actions!(
         CmdMonthlyNote,
         CmdQuarterlyNote,
         CmdYearlyNote,
+        CmdCreateTask,
+        CmdEditTask,
     ]
 );
 
@@ -583,6 +585,26 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Clock,
         CmdToggleAutosave
+    ),
+    command!(
+        "create-task",
+        "Create task",
+        "Tasks",
+        "Add a task with a due date to the active note",
+        "todo checkbox due",
+        None,
+        glyph::Check,
+        CmdCreateTask
+    ),
+    command!(
+        "edit-task",
+        "Edit task",
+        "Tasks",
+        "Edit the task under the caret (description, priority, due date)",
+        "todo checkbox due",
+        None,
+        glyph::SquarePen,
+        CmdEditTask
     ),
     command!(
         "toggle-git-integration",
@@ -1267,6 +1289,8 @@ where
             this.palette_confirm(window, cx)
         }))
         .on_action(cx.listener(|this, _: &PaletteDismiss, _, cx| this.close_palette(cx)));
+    let root = on!(root, CmdCreateTask, "create-task");
+    let root = on!(root, CmdEditTask, "edit-task");
     root
 }
 

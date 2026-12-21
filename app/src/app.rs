@@ -470,6 +470,8 @@ pub struct NotesApp {
     /// (theme install, field contents) never write half-restored
     /// state back over the files being restored from.
     restoring_state: bool,
+    /// Create/edit task dialog, when open (see `tasks.rs`).
+    pub(crate) task_dialog: Option<crate::tasks::TaskDialog>,
     /// The Links pane's rows as last computed (see [`LinksCacheKey`]).
     /// Interior mutability because painting takes `&self`.
     links_cache: std::cell::RefCell<Option<LinksCache>>,
@@ -807,6 +809,7 @@ impl NotesApp {
             capture,
             persist_ready: false,
             restoring_state: false,
+            task_dialog: None,
             links_cache: std::cell::RefCell::new(None),
         };
         // PDF export numeric fields write through on every change,
@@ -841,6 +844,9 @@ impl NotesApp {
             }
         });
         // Wikilink clicks and the `[[` popup reach this app through here.
+        // The ```tasks fence renderer (claims the one block-renderer
+        // slot; other languages paint as code).
+        crate::tasks::install(wikilink_handle.clone(), cx);
         crate::wikilinks::install(wikilink_handle, cx);
         // While Settings → Hotkeys is capturing a chord, keystrokes are
         // intercepted before any binding can fire them (rebinding Ctrl+S
@@ -936,6 +942,8 @@ impl NotesApp {
                     .update(cx, |field, cx| field.set_content(query, cx));
             }
             this.open_find(true, cx);
+        if std::env::var_os("MINDVAULT_OPEN_CREATE_TASK").is_some() {
+            this.open_create_task(cx);
         }
         this
     }
@@ -1383,6 +1391,8 @@ impl NotesApp {
                 };
                 self.show_notice(state, cx);
             }
+            "create-task" => self.open_create_task(cx),
+            "edit-task" => self.open_edit_task_at_cursor(cx),
             other => self.show_notice(format!("Unknown command: {other}"), cx),
         }
     }
@@ -2487,11 +2497,42 @@ impl NotesApp {
             if !event.edited() {
                 return;
             }
+            let before = this.notes[note].source.clone();
             if let Some(open) = this.open.get(&note) {
                 this.notes[note].source = open.document.read(cx).source();
             }
             this.on_note_edited(note, cx);
             this.find_note_edited(note, cx);
+            // A checkbox flip stamps (or un-stamps) the Tasks done
+            // date. Deferred: applying inside the document's own
+            // event would re-enter it, and the recompute against the
+            // then-current text keeps typing done meanwhile intact.
+            if crate::tasks::stamp_toggles(
+                &before,
+                &this.notes[note].source,
+                crate::tasks::today(),
+            )
+            .is_some()
+            {
+                cx.spawn(async move |this, cx| {
+                    this.update(cx, |this, cx| {
+                        let Some(current) =
+                            this.notes.get(note).map(|note| note.source.clone())
+                        else {
+                            return;
+                        };
+                        if let Some(stamped) = crate::tasks::stamp_toggles(
+                            &before,
+                            &current,
+                            crate::tasks::today(),
+                        ) {
+                            this.apply_task_source(note, &stamped, cx);
+                        }
+                    })
+                    .ok();
+                })
+                .detach();
+            }
         })
         .detach();
         self.open.insert(
@@ -6672,6 +6713,84 @@ impl NotesApp {
                 }
             })
             .collect()
+    }
+
+    // ---- tasks (see `tasks.rs`) -------------------------------------------
+
+    pub(crate) fn task_notice(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.show_notice(message, cx);
+    }
+
+    pub(crate) fn ensure_task_note_open(&mut self, note: usize, cx: &mut Context<Self>) {
+        self.ensure_open(note, cx);
+    }
+
+    /// Replace a note's body through its editor document: one undo
+    /// step, dirty/autosave/index exactly as a typed edit. `false`
+    /// when the note or its document is gone.
+    pub(crate) fn apply_task_source(
+        &mut self,
+        note: usize,
+        new_source: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.ensure_open(note, cx);
+        let Some(open) = self.open.get(&note) else {
+            return false;
+        };
+        let document = open.document.clone();
+        let (revision, current) = {
+            let document = document.read(cx);
+            (document.revision(), document.source())
+        };
+        let Some(edit) = editor::SourceEdit::between(&current, new_source) else {
+            return true;
+        };
+        document
+            .update(cx, |document, cx| document.apply(revision, &[edit], cx))
+            .is_ok()
+    }
+
+    /// Open the note a task lives in (by path, else untitled title).
+    pub(crate) fn open_task_note(
+        &mut self,
+        path: Option<&Path>,
+        title: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let found = match path {
+            Some(path) => self.note_index_for_path(path),
+            None => self
+                .notes
+                .iter()
+                .position(|note| note.path.is_none() && note.title == title),
+        };
+        match found {
+            Some(note) => self.show(note, cx),
+            None => self.show_notice("That task's note is no longer in the vault", cx),
+        }
+    }
+
+    /// The active note and the 0-based body line the caret is on.
+    pub(crate) fn active_cursor_line(&self, cx: &App) -> Option<(usize, usize)> {
+        let note = self.active_note()?;
+        let open = self.open.get(&note)?;
+        let selection = open.editor.read(cx).selection();
+        let offset = match open.editor.read(cx).mode() {
+            Mode::Source => selection.head.offset,
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                let (_source, offsets) = markdown::serialize_at_many(
+                    open.document.read(cx).doc(),
+                    &[selection.head],
+                    &marks,
+                );
+                offsets.first().copied().flatten()?
+            }
+        };
+        let source = self.notes.get(note)?.source.clone();
+        let offset = offset.min(source.len());
+        Some((note, source[..offset].matches('\n').count()))
     }
 
     /// A clicked wikilink: open the note it names (creating it when it does
@@ -11687,6 +11806,9 @@ impl Render for NotesApp {
         }
         if self.capture.open {
             frame = frame.child(crate::quick_capture::render(self, &theme, cx));
+        }
+        if self.task_dialog.is_some() {
+            frame = frame.child(crate::tasks::render_dialog(self, &theme, cx));
         }
         frame
     }
