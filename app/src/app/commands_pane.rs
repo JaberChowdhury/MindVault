@@ -160,6 +160,12 @@ impl NotesApp {
             "toggle-bookmark" => {
                 self.with_active_note(cx, |this, note, cx| this.toggle_bookmark(note, cx))
             }
+            "bookmark-heading" => self.bookmark_active_heading(cx),
+            "bookmark-block" => self.bookmark_active_block(cx),
+            "bookmark-search" => self.bookmark_current_search(cx),
+            "bookmark-folder" => self.bookmark_active_folder(cx),
+            "bookmark-all-tabs" => self.bookmark_all_tabs(cx),
+            "new-bookmark-group" => self.new_bookmark_group(cx),
             "copy-note-path" => {
                 self.with_active_note(cx, |this, note, cx| this.copy_note_path(note, cx))
             }

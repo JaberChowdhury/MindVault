@@ -156,6 +156,7 @@ impl NotesApp {
                 self.notes[note].folder = self.ensure_folder_for_path(&change.path);
                 self.refresh_editor_base(note, cx);
                 self.folds_renamed(from, &change.path);
+                self.bookmarks_rewritten(from, &change.path);
                 self.missing.remove(&note);
                 self.index_rename_path(from, &change.path);
                 // A rename done outside the app gets the same link
@@ -463,12 +464,8 @@ impl NotesApp {
             .filter(|(i, _)| self.expanded.contains(i))
             .filter_map(|(_, f)| f.path.as_deref().map(&relativize))
             .collect();
-        let bookmarked = self
-            .notes
-            .iter()
-            .filter(|n| self.bookmarked.contains(&n.id))
-            .filter_map(|n| n.path.as_deref().map(&relativize))
-            .collect();
+        // Legacy mirror: file bookmarks only, for downgrade compat.
+        let bookmarked = self.bookmarks.file_paths();
         let active_note = self
             .active_note()
             .and_then(|i| self.notes.get(i))
@@ -551,6 +548,7 @@ impl NotesApp {
                     vault_path: None,
                     expanded,
                     bookmarked,
+                    bookmarks: self.bookmarks.clone(),
                     active_note,
                     open_tabs,
                     left_open: self.left_open,
@@ -620,6 +618,13 @@ impl NotesApp {
                 glyph::Pin
             })
             .disabled(count == 0),
+            menu::Item::action(format!(
+                "Bookmark {} tab{}",
+                count,
+                if count == 1 { "" } else { "s" }
+            ))
+            .with_icon(glyph::Bookmark)
+            .disabled(count == 0),
             menu::Item::action("Close all"),
             menu::Item::Separator,
         ];
@@ -655,10 +660,11 @@ impl NotesApp {
             3 => self.close_pane(cx),
             5 => self.toggle_stacked_tabs(cx),
             6 => self.toggle_pin_active_tab(cx),
+            7 => self.bookmark_all_tabs(cx),
             // Close all (both panes, pinned tabs kept)
-            7 => self.close_all_tabs(cx),
-            i if i >= 9 => {
-                let tab_index = i - 9;
+            8 => self.close_all_tabs(cx),
+            i if i >= 10 => {
+                let tab_index = i - 10;
                 if let Some(note) = self
                     .tabs
                     .tabs()
@@ -1244,17 +1250,11 @@ impl NotesApp {
                 }
             }
 
-            let bookmarked: Vec<PathBuf> = state.bookmarked.iter().map(|p| resolve(p)).collect();
-            self.bookmarked.clear();
-            for note in &self.notes {
-                if note
-                    .path
-                    .as_ref()
-                    .is_some_and(|path| bookmarked.contains(path))
-                {
-                    self.bookmarked.insert(note.id);
-                }
-            }
+            // Bookmarks++ store (legacy paths already migrated into
+            // it by `load_vault_state`); the note-id set is derived.
+            self.bookmarks = state.bookmarks.clone();
+            self.bookmark_rename = None;
+            self.sync_bookmarked_set();
 
             // Restore open tabs in order.
             if !state.open_tabs.is_empty() {
@@ -1324,17 +1324,6 @@ impl NotesApp {
         }
     }
 
-    pub(super) fn toggle_bookmark(&mut self, note: usize, cx: &mut Context<Self>) {
-        let Some(id) = self.note_id(note) else {
-            return;
-        };
-        if !self.bookmarked.remove(&id) {
-            self.bookmarked.insert(id);
-        }
-        self.persist_state(cx);
-        cx.notify();
-    }
-
     pub(super) fn explorer_menu_items(&self, key: ExplorerMenu) -> Vec<menu::Item> {
         match key {
             ExplorerMenu::Note(_note) => {
@@ -1345,7 +1334,12 @@ impl NotesApp {
                     menu::Item::Separator,
                     menu::Item::action("Make a copy").with_icon(glyph::CopyPlus),
                     menu::Item::action("Move file to...").with_icon(glyph::FolderInput),
-                    menu::Item::action("Bookmark").with_icon(glyph::Bookmark),
+                    menu::Item::action("Bookmark")
+                        .with_icon(glyph::Bookmark)
+                        .checked(
+                            self.note_id(_note)
+                                .is_some_and(|id| self.bookmarked.contains(&id)),
+                        ),
                     menu::Item::action("Merge entire file with...").with_icon(glyph::Merge),
                     menu::Item::action("Copy markdown to clipboard").with_icon(glyph::Copy),
                     menu::Item::Separator,
@@ -1401,6 +1395,14 @@ impl NotesApp {
                 items.push(
                     menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
                 );
+                items.push(
+                    menu::Item::action("Bookmark")
+                        .with_icon(glyph::Bookmark)
+                        .checked(self.attachments.get(index).is_some_and(|a| {
+                            self.bookmarks
+                                .contains_file(&self.bookmark_rel_path(&a.path))
+                        })),
+                );
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Set icon...").with_icon(glyph::Sparkles));
                 items.push(
@@ -1436,6 +1438,19 @@ impl NotesApp {
                         menu::Item::action("Reveal in file manager").with_icon(glyph::FolderOpen),
                     );
                     items.push(menu::Item::action("Copy path").with_icon(glyph::Copy));
+                    items.push(
+                        menu::Item::action("Bookmark folder")
+                            .with_icon(glyph::Bookmark)
+                            .checked(
+                                self.folders
+                                    .get(folder)
+                                    .and_then(|f| f.path.as_ref())
+                                    .is_some_and(|path| {
+                                        self.bookmarks
+                                            .contains_folder(&self.bookmark_rel_path(path))
+                                    }),
+                            ),
+                    );
                 }
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("New note").with_icon(glyph::FilePlus));
@@ -1557,7 +1572,8 @@ impl NotesApp {
                         ));
                     }
                     i if i == shift + 4 => self.reveal_in_file_manager(&path, cx),
-                    i if i == shift + 6 => {
+                    i if i == shift + 5 => self.bookmark_attachment(attachment_index, cx),
+                    i if i == shift + 7 => {
                         let label = path
                             .file_name()
                             .and_then(|name| name.to_str())
@@ -1565,7 +1581,7 @@ impl NotesApp {
                             .to_string();
                         self.open_icon_picker(Some(&path), label, false, window, cx);
                     }
-                    i if i == shift + 7 => {
+                    i if i == shift + 8 => {
                         self.remove_icon_for_path(Some(&path), cx);
                     }
                     _ => {}
@@ -1578,7 +1594,7 @@ impl NotesApp {
                     .and_then(|f| f.path.as_ref())
                     .is_some();
                 // no path:  [Expand/Collapse, sep, New note, New canvas, New base, sep, Open vault..., sep, Delete, sep, Set icon, Remove icon]
-                // has path: [Expand/Collapse, sep, Reveal, Copy path, sep, New note, New canvas, New base, sep, Open vault..., sep, Delete, sep, Set icon, Remove icon]
+                // has path: [Expand/Collapse, sep, Reveal, Copy path, Bookmark folder, sep, New note, New canvas, New base, sep, Open vault..., sep, Delete, sep, Set icon, Remove icon]
                 match (index, has_path) {
                     (0, _) => self.toggle_folder(folder, cx),
                     (2, true) => {
@@ -1593,12 +1609,13 @@ impl NotesApp {
                             ));
                         }
                     }
-                    (2, false) | (5, true) => self.add_note(cx),
-                    (3, false) | (6, true) => self.create_canvas_in(Some(folder), cx),
-                    (4, false) | (7, true) => self.create_base_in(Some(folder), cx),
-                    (6, false) | (9, true) => self.open_vault_picker(window, cx),
-                    (8, false) | (11, true) => self.request_delete_folder(folder, cx),
-                    (10, false) | (13, true) => {
+                    (4, true) => self.bookmark_folder(folder, cx),
+                    (2, false) | (6, true) => self.add_note(cx),
+                    (3, false) | (7, true) => self.create_canvas_in(Some(folder), cx),
+                    (4, false) | (8, true) => self.create_base_in(Some(folder), cx),
+                    (6, false) | (10, true) => self.open_vault_picker(window, cx),
+                    (8, false) | (12, true) => self.request_delete_folder(folder, cx),
+                    (10, false) | (14, true) => {
                         let path = self.folders.get(folder).and_then(|f| f.path.clone());
                         let label = self
                             .folders
@@ -1607,7 +1624,7 @@ impl NotesApp {
                             .unwrap_or_else(|| "Folder".to_string());
                         self.open_icon_picker(path.as_deref(), label, true, window, cx);
                     }
-                    (11, false) | (14, true) => {
+                    (11, false) | (15, true) => {
                         let path = self.folders.get(folder).and_then(|f| f.path.clone());
                         self.remove_icon_for_path(path.as_deref(), cx);
                     }
@@ -1871,6 +1888,7 @@ impl NotesApp {
         self.notes[note].folder = self.folder_for_path(&new_path);
         self.refresh_editor_base(note, cx);
         self.folds_renamed(&old_path, &new_path);
+        self.bookmarks_rewritten(&old_path, &new_path);
         self.icon_renamed(&old_path, &new_path);
         self.index_rename_path(&old_path, &new_path);
         self.move_note_snapshots(&old_path, &new_path);
@@ -2059,6 +2077,7 @@ impl NotesApp {
         self.notes[note].folder = self.folder_for_path(&new_path);
         self.refresh_editor_base(note, cx);
         self.folds_renamed(&old_path, &new_path);
+        self.bookmarks_rewritten(&old_path, &new_path);
         self.index_rename_path(&old_path, &new_path);
         self.move_note_snapshots(&old_path, &new_path);
         self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);

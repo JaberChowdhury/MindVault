@@ -1488,7 +1488,7 @@ impl NotesApp {
         let body = match self.left_view {
             LeftView::Files => self.files_tree(theme, window, cx),
             LeftView::Search => self.search_panel(theme, cx),
-            LeftView::Bookmarks => self.bookmarks_panel(theme, cx),
+            LeftView::Bookmarks => self.bookmarks_panel(theme, window, cx),
             LeftView::Tags => self.tags_panel(theme, cx),
             LeftView::Calendar => crate::calendar_view::render(self, theme, cx),
             LeftView::Git => self.render_git_panel(theme, cx),
@@ -1593,7 +1593,20 @@ impl NotesApp {
                                     TreeKind::Note(note) => this
                                         .note_id(note)
                                         .is_some_and(|id| this.bookmarked.contains(&id)),
-                                    TreeKind::Folder(_) | TreeKind::Attachment(_) => false,
+                                    TreeKind::Folder(folder) => this
+                                        .folders
+                                        .get(folder)
+                                        .and_then(|f| f.path.as_ref())
+                                        .is_some_and(|path| {
+                                            this.bookmarks
+                                                .contains_folder(&this.bookmark_rel_path(path))
+                                        }),
+                                    TreeKind::Attachment(index) => {
+                                        this.attachments.get(index).is_some_and(|a| {
+                                            this.bookmarks
+                                                .contains_file(&this.bookmark_rel_path(&a.path))
+                                        })
+                                    }
                                 };
                                 let id = match entry.kind {
                                     TreeKind::Folder(folder) => ("folder", folder),
@@ -2002,6 +2015,22 @@ impl NotesApp {
                 shell::icon(
                     theme,
                     self.painter,
+                    "search-bookmark",
+                    glyph::Bookmark,
+                    false,
+                )
+                .id("search-bookmark")
+                .tooltip(shell::command_tip(
+                    "Bookmark this search",
+                    "bookmark-search",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.bookmark_current_search(cx))),
+            )
+            .child(
+                shell::icon(
+                    theme,
+                    self.painter,
                     "search-context-toggle",
                     glyph::FileText,
                     self.settings.search_show_context,
@@ -2035,64 +2064,6 @@ impl NotesApp {
                     .px(px(6.0))
                     .pb(px(6.0))
                     .child(body),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn bookmarks_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let mut notes: Vec<usize> = self
-            .bookmarked
-            .iter()
-            .copied()
-            .filter_map(|id| self.note_index(id))
-            .collect();
-        notes.sort_by(|a, b| {
-            self.notes[*a]
-                .title
-                .to_lowercase()
-                .cmp(&self.notes[*b].title.to_lowercase())
-        });
-
-        if notes.is_empty() {
-            return stack::column()
-                .flex_1()
-                .min_h_0()
-                .items_center()
-                .justify_center()
-                .child(theme.empty_state(
-                    glyph::Bookmark,
-                    "No bookmarks",
-                    "Right-click a note and choose Bookmark.",
-                ))
-                .into_any_element();
-        }
-
-        stack::column()
-            .flex_1()
-            .min_h_0()
-            .child(
-                scroll::pane("bezel-bookmarks", Axes::Vertical)
-                    .flex_1()
-                    .min_h_0()
-                    .p(px(6.0))
-                    .child(
-                        stack::column()
-                            .gap(px(1.0))
-                            .children(notes.into_iter().map(|note| {
-                                let active = self.active_note() == Some(note);
-                                shell::item(theme, ("bookmark", note))
-                                    .h(px(shell::TREE_ROW))
-                                    .gap(px(8.0))
-                                    .px(px(8.0))
-                                    .child(theme.icon(glyph::Bookmark).size(px(14.0)).text_color(
-                                        if active { theme.text } else { theme.text_muted },
-                                    ))
-                                    .child(shell::line(self.notes[note].title.clone()))
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| this.show(note, cx)),
-                                    )
-                            })),
-                    ),
             )
             .into_any_element()
     }
@@ -3355,7 +3326,8 @@ impl NotesApp {
             .gap(px(1.0))
             .children(headings.into_iter().map(|(block, level, text)| {
                 let is_first = level == 1;
-                theme
+                let heading_text = text.clone();
+                let row = theme
                     .nav_row(
                         None,
                         text,
@@ -3384,7 +3356,28 @@ impl NotesApp {
                     })
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.jump_to(block, window, cx)),
+                    );
+                stack::row()
+                    .gap(px(2.0))
+                    .items_center()
+                    .child(gpui::div().flex_1().min_w_0().child(row))
+                    .child(
+                        shell::icon(
+                            theme,
+                            self.painter,
+                            format!("outline-bookmark-{block}"),
+                            glyph::Bookmark,
+                            false,
+                        )
+                        .id(("outline-bookmark", block))
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .tooltip(|window, cx| Tooltip::text("Bookmark this heading", window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.bookmark_heading(note, &heading_text, cx)
+                        })),
                     )
+                    .into_any_element()
             }))
             .into_any_element()
     }

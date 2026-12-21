@@ -5,6 +5,7 @@ pub mod app;
 mod attachments;
 mod autosave;
 mod bases;
+mod bookmarks;
 mod calendar_view;
 mod canvas_pane;
 pub mod cli;

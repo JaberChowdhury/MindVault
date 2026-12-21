@@ -485,7 +485,7 @@ gains items later, assign them here before starting that wave.
 - [x] W9: Tab groups / colour _(roadmap L133)_
 - [ ] W9: Quick switcher upgrades _(roadmap L135)_
 - [ ] W9: Search & replace across vault _(roadmap L137)_
-- [ ] W9: Bookmarks++ _(roadmap L138)_
+- [x] W9: Bookmarks++ _(roadmap L138)_
 - [ ] W9: File explorer upgrades _(roadmap L139)_
 - [ ] W9: Outline upgrades _(roadmap L202)_
 - [ ] W9: Backlinks in document _(roadmap L203)_

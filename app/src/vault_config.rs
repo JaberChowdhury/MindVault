@@ -229,8 +229,15 @@ pub(crate) struct VaultState {
     pub(crate) vault_path: Option<String>,
     #[serde(default)]
     pub(crate) expanded: Vec<String>,
+    /// Legacy file bookmarks (note paths). Mirrored from
+    /// `bookmarks` on save for downgrade compatibility; on load any
+    /// path not yet in `bookmarks` is migrated into it losslessly.
     #[serde(default)]
     pub(crate) bookmarked: Vec<String>,
+    /// Bookmarks++ store: files, headings, blocks, searches, folders
+    /// and groups (see `bookmarks.rs`). Per vault, write-through.
+    #[serde(default)]
+    pub(crate) bookmarks: crate::bookmarks::BookmarkStore,
     #[serde(default)]
     pub(crate) active_note: Option<String>,
     #[serde(default)]
@@ -341,6 +348,7 @@ impl Default for VaultState {
             vault_path: None,
             expanded: Vec::new(),
             bookmarked: Vec::new(),
+            bookmarks: crate::bookmarks::BookmarkStore::default(),
             active_note: None,
             open_tabs: Vec::new(),
             left_open: true,
@@ -380,6 +388,7 @@ impl VaultState {
         let relativize = |stored: &str| relativize(vault, Path::new(stored));
         self.expanded = self.expanded.iter().map(|p| relativize(p)).collect();
         self.bookmarked = self.bookmarked.iter().map(|p| relativize(p)).collect();
+        self.bookmarks.relativize(vault);
         self.open_tabs = self.open_tabs.iter().map(|p| relativize(p)).collect();
         self.recent_files = self.recent_files.iter().map(|p| relativize(p)).collect();
         self.active_note = self.active_note.as_deref().map(relativize);
@@ -784,6 +793,14 @@ pub(crate) fn load_vault_state(
     // Bound hostile/runaway collections before restore walks them:
     // a state file inside the byte cap can still claim 500k open
     // tabs. Real workspaces are orders of magnitude below these.
+    // Bookmarks: stored paths are vault-relative; legacy absolute
+    // paths relativize here, then any legacy `bookmarked` path not
+    // yet in the store migrates in (lossless, order preserved) and
+    // the legacy field is re-mirrored from the store.
+    state.relativize_paths(vault);
+    state.bookmarks.sanitize();
+    state.bookmarks.merge_legacy(&state.bookmarked.clone());
+    state.bookmarked = state.bookmarks.file_paths();
     state.open_tabs.truncate(1000);
     state.bookmarked.truncate(20_000);
     state.expanded.truncate(20_000);
@@ -1340,6 +1357,43 @@ mod tests {
         assert_eq!(state.active_note.as_deref(), Some("a.md"));
         assert_eq!(state.left_width, default_left_width());
         assert!(state.open_tabs.is_empty());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn legacy_bookmarked_paths_migrate_into_bookmark_store() {
+        let root = temp_dir("bookmarks-migrate");
+        let vault = root.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        // Old build: only the flat `bookmarked` list (one absolute).
+        write(
+            &vault_state_file(&vault),
+            &format!(
+                r#"{{"bookmarked": ["sub/a.md", {:?}, "sub/a.md"]}}"#,
+                vault.join("b.md").to_string_lossy()
+            ),
+        );
+        let (state, _) = load_vault_state(&vault, None);
+        assert_eq!(state.bookmarks.file_paths(), ["sub/a.md", "b.md"]);
+        assert_eq!(state.bookmarked, ["sub/a.md", "b.md"]);
+
+        // New store round-trips (group + search) and the legacy
+        // mirror keeps only the file bookmarks.
+        let mut state = state;
+        state
+            .bookmarks
+            .add(crate::bookmarks::BookmarkTarget::Search {
+                query: "tag:#todo".to_string(),
+            });
+        let group = state.bookmarks.create_group(Some("Reading"));
+        let first = state.bookmarks.iter().next().unwrap().id;
+        assert!(state.bookmarks.move_to_group(&first, Some(&group)));
+        state.bookmarked = state.bookmarks.file_paths();
+        save_vault_state(&vault, &state);
+        let (loaded, _) = load_vault_state(&vault, None);
+        assert_eq!(loaded.bookmarks, state.bookmarks);
+        // Display order: root file first, grouped file after.
+        assert_eq!(loaded.bookmarked, ["b.md", "sub/a.md"]);
         std::fs::remove_dir_all(&root).ok();
     }
 
