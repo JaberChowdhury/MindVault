@@ -120,7 +120,7 @@
 - [x] **Unique note creator** — timestamped/Zettelkasten ID notes in a chosen folder. _(S)_
 - [ ] **Note composer** — extract selection to new note; merge notes (merge exists; add extract + heading-aware split). _(M)_
 - [ ] **Random note** — open a random note (command + ribbon). _(S)_
-- [ ] **Slash commands in editor** — slash menu exists in editor crate; ensure app exposes full set (callouts, templates, date/time, etc.) _(verify coverage)_. _(S)_
+- [x] **Slash commands in editor** — slash menu exists in editor crate; ensure app exposes full set (callouts, templates, date/time, etc.) _(verify coverage)_. _(S)_ (Wave 8)
 
 ### Workspace & navigation
 
@@ -167,21 +167,21 @@
 
 - [x] **Vim mode** — modal editing in editor crate; big Obsidian power-user feature. _(L)_ — Wave 7 subset (see **Vim mode (subset)** below): normal/insert/visual, motions/operators/counts, status-bar indicator, Settings toggle; not full Vim (no macros/registers/ex commands).
 - [x] **Spellcheck** — underline + suggestions, dictionary selection, ignore list. _(M)_ — Wave 7: wavy underlines in live preview (Bezel `Annotation::Misspelled`), right-click suggestions + ignore, bundled offline en_US/en_GB dictionaries via `spellbook`, Settings → Editor toggle/dictionary (global, write-through, on by default), per-vault ignore list. Gaps: English only, source mode unchecked, no grammar.
-- [ ] **Typewriter / focus mode** — centred caret line, dim unfocused paragraphs. _(M)_
-- [ ] **Readable line length setting wired** — toggle exists in menu; settings row is decorative and hardcoded. Unify. _(S)_
-- [ ] **Line numbers in source mode** — settings row exists (planned). _(S)_
-- [ ] **Strict line breaks setting** — settings row exists (planned); parser must honour. _(M)_
-- [ ] **Font settings** — editor/reading/monospace font family + size, zoom (Ctrl +/-/0) persisted. _(M)_
-- [ ] **Tab/indent settings** — tab width, indent with tabs/spaces, auto-pair brackets/quotes toggle. _(S)_
-- [ ] **Auto-pair markdown** — typing `**`, `[[`, `==`, `$` inserts closing pair, selection wrapping. _(M)_
-- [ ] **Smart lists** — Enter continues/renumbers, Tab/Shift-Tab indent, task continuation. _(verify current behaviour)_ _(S)_
-- [ ] **Paste URL over selection → link**; paste markdown/HTML rich text conversion. _(M)_
-- [ ] **Drag-and-drop blocks** — reorder paragraphs/lists by handle; drag files from explorer into editor as links/embeds. _(M)_
-- [ ] **Multi-cursor / column selection** _(verify editor crate support)_. _(M)_
-- [ ] **Word count goals / selection stats** — status bar has words/chars; add selection count, reading time, goal progress. _(S)_
-- [ ] **RTL / complex script support** — bidi text, IME correctness audit. _(M)_
-- [ ] **Emoji picker** — `:` shortcode autocomplete. _(S)_
-- [ ] **Insert date/time commands** with format setting. _(S)_
+- [x] **Typewriter / focus mode** — centred caret line, dim unfocused paragraphs. _(M)_ (Wave 8)
+- [x] **Readable line length setting wired** — toggle exists in menu; settings row is decorative and hardcoded. Unify. _(S)_ (Wave 8)
+- [x] **Line numbers in source mode** — settings row exists (planned). _(S)_ (Wave 8)
+- [x] **Strict line breaks setting** — settings row exists (planned); parser must honour. _(M)_ (Wave 8)
+- [x] **Font settings** — editor/reading/monospace font family + size, zoom (Ctrl +/-/0) persisted. _(M)_ (Wave 8)
+- [x] **Tab/indent settings** — tab width, indent with tabs/spaces, auto-pair brackets/quotes toggle. _(S)_ (Wave 8)
+- [x] **Auto-pair markdown** — typing `**`, `[[`, `==`, `$` inserts closing pair, selection wrapping. _(M)_ (Wave 8)
+- [x] **Smart lists** — Enter continues/renumbers, Tab/Shift-Tab indent, task continuation. _(verify current behaviour)_ _(S)_ (Wave 8)
+- [x] **Paste URL over selection → link**; paste markdown/HTML rich text conversion. _(M)_ (Wave 8)
+- [x] **Drag-and-drop blocks** — reorder paragraphs/lists by handle; drag files from explorer into editor as links/embeds. _(M)_ (Wave 8)
+- [x] **Multi-cursor / column selection** _(verify editor crate support)_. _(M)_ (Wave 8)
+- [x] **Word count goals / selection stats** — status bar has words/chars; add selection count, reading time, goal progress. _(S)_ (Wave 8)
+- [x] **RTL / complex script support** — bidi text, IME correctness audit. _(M)_ (Wave 8)
+- [x] **Emoji picker** — `:` shortcode autocomplete. _(S)_ (Wave 8)
+- [x] **Insert date/time commands** with format setting. _(S)_ (Wave 8)
 
 ### Reading & rendering
 

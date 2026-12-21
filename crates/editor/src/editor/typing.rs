@@ -20,6 +20,7 @@ impl Editor {
     pub(super) fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
         if self.insert_multi(text, cx) {
             return;
+        }
         // Auto-pairing answers a single typed character before it
         // lands: step over a closing half already there, wrap a
         // selection, or carry the closing half in with the opening.

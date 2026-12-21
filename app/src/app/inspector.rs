@@ -1677,6 +1677,8 @@ impl NotesApp {
                         .text_color(theme.accent)
                         .child(format!("{}%", self.fonts.zoom_percent()))
                         .on_click(cx.listener(|this, _, _, cx| this.reset_zoom(cx))),
+                )
+            })
             .when_some(crate::writing::reading_time(words), |bar, reading| {
                 bar.child(shell::text(TextStyle::Caption, theme.text_muted, reading))
             })

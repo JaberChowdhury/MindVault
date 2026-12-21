@@ -295,8 +295,6 @@ impl Editor {
         if !self.applying_multi {
             self.clear_extra();
         }
-        let joins =
-            self.run.joins(kind, self.selection) && self.document.read(cx).history.can_undo();
         // An edit that lands while a composition is under way —
         // its commit, its cancellation, a backspace the platform
         // let through — records the state from before the

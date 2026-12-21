@@ -9,7 +9,7 @@ use ui::input::{composition_selection, offset_to_utf16, range_from_utf16, range_
 use crate::{
     anchor::Delta,
     document::Change,
-    editor::{Editor, EditorEvent, Reveal},
+    editor::{Editor, EditorEvent},
 };
 
 impl Editor {
