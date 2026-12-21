@@ -518,6 +518,10 @@ impl NotesApp {
             show_stats: self.settings.show_stats,
             search_show_context: self.settings.search_show_context,
             search_sort_title: self.settings.search_sort_title,
+            indent_use_tabs: self.settings.indent_use_tabs,
+            indent_tab_width: self.settings.indent_tab_width,
+            auto_pair: self.settings.auto_pair,
+            strict_line_breaks: self.settings.strict_line_breaks,
             spellcheck_enabled: self.settings.spellcheck_enabled,
             spellcheck_dictionary: self.settings.spellcheck_dictionary.id().to_string(),
             word_goal: self.settings.word_goal,
@@ -898,6 +902,17 @@ impl NotesApp {
         self.settings.show_stats = global.show_stats;
         self.settings.search_show_context = global.search_show_context;
         self.settings.search_sort_title = global.search_sort_title;
+        self.settings.indent_use_tabs = global.indent_use_tabs;
+        self.settings.indent_tab_width = global.indent_tab_width.clamp(1, 8);
+        self.settings.auto_pair = global.auto_pair;
+        self.settings.strict_line_breaks = global.strict_line_breaks;
+        <App as markdown::AppExt>::set_parse_options(
+            cx,
+            markdown::ParseOptions {
+                strict_line_breaks: global.strict_line_breaks,
+            },
+        );
+        self.apply_indent_settings(cx);
         self.settings.spellcheck_enabled = global.spellcheck_enabled;
         self.settings.spellcheck_dictionary =
             crate::spellcheck::DictionaryKind::from_id(&global.spellcheck_dictionary);

@@ -460,17 +460,21 @@ impl Editor {
         cx.notify();
     }
 
-    /// Shift-tab in the source: take back up to one [`INDENT`] of the spaces
-    /// before the caret, and nothing else — a line that is not indented has
-    /// nothing to give.
+    /// Shift-tab in the source, where line outdenting had nothing
+    /// to take: take back up to one indent unit of the whitespace
+    /// before the caret, and nothing else.
     pub(super) fn unindent(&mut self, cx: &mut Context<Self>) {
         let at = self.cursor();
         let Some(text) = self.caret_text() else {
             return;
         };
         let before = &text.text[..at.offset];
-        let width = before.len() - before.trim_end_matches(' ').len();
-        let width = width.min(INDENT.len());
+        let width = if before.ends_with('\t') {
+            1
+        } else {
+            let spaces = before.len() - before.trim_end_matches(' ').len();
+            spaces.min(self.indent_settings.unit().len())
+        };
         if width == 0 {
             return;
         }

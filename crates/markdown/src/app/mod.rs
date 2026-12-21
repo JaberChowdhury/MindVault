@@ -58,6 +58,15 @@ pub trait AppExt {
     /// Whether math currently paints typeset.
     fn math_rendering(&self) -> bool;
 
+    /// Installs the dialect documents are read and written in —
+    /// strict line breaks, for now. Documents take it at
+    /// construction, like the marks; one already open keeps the
+    /// dialect it was read in until its host re-reads it.
+    fn set_parse_options(&mut self, options: crate::ParseOptions);
+
+    /// The dialect new documents are read and written in.
+    fn parse_options(&self) -> crate::ParseOptions;
+
     /// Reads highlight languages.
     fn highlight_languages(&self) -> &[gpui::SharedString];
 
@@ -136,6 +145,15 @@ impl AppExt for App {
         crate::render::math::rendering(self)
     }
 
+    fn set_parse_options(&mut self, options: crate::ParseOptions) {
+        self.set_global(InstalledParseOptions(options));
+    }
+
+    fn parse_options(&self) -> crate::ParseOptions {
+        self.try_global::<InstalledParseOptions>()
+            .map_or_else(crate::ParseOptions::default, |held| held.0)
+    }
+
     fn highlight_languages(&self) -> &[gpui::SharedString] {
         crate::fence::highlight::languages(self)
     }
@@ -156,3 +174,7 @@ impl AppExt for App {
         crate::source::style::SourceStyle::of(self)
     }
 }
+
+struct InstalledParseOptions(crate::ParseOptions);
+
+impl gpui::Global for InstalledParseOptions {}

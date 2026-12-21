@@ -128,9 +128,20 @@ pub fn footnote_rule(text: &str, caret: usize) -> Option<(Range<usize>, String)>
 /// Returns the opening delimiter's range and the text between it and the caret;
 /// the closing delimiter is `inner.end..caret`.
 pub fn inline_rule(text: &str, caret: usize) -> Option<(Range<usize>, Range<usize>, Mark)> {
+    inline_rule_with(text, caret, &crate::Marks::default())
+}
+
+/// [`inline_rule`] with the app's own marks — typing the closing
+/// `==` of a highlight collapses it the way `**` collapses, where
+/// the app registered the delimiter.
+pub fn inline_rule_with(
+    text: &str,
+    caret: usize,
+    marks: &crate::Marks,
+) -> Option<(Range<usize>, Range<usize>, Mark)> {
     let head = text.get(..caret)?;
     // Longest first — `**` is bold, and only what is left of it is italic.
-    for (delimiter, mark) in [
+    let mut delimiters: Vec<(&str, Mark)> = vec![
         ("**", Mark::Bold),
         ("__", Mark::Bold),
         ("~~", Mark::Strike),
@@ -139,7 +150,12 @@ pub fn inline_rule(text: &str, caret: usize) -> Option<(Range<usize>, Range<usiz
         ("`", Mark::Code),
         ("_", Mark::Italic),
         ("*", Mark::Italic),
-    ] {
+    ];
+    for entry in marks.sorted() {
+        delimiters.push((&entry.delimiter, Mark::Custom(entry.name.to_string())));
+    }
+    delimiters.sort_by_key(|(delimiter, _)| std::cmp::Reverse(delimiter.len()));
+    for (delimiter, mark) in delimiters {
         let Some(closes) = head.strip_suffix(delimiter) else {
             continue;
         };

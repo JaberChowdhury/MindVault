@@ -5,7 +5,9 @@ use std::{ops::Range, rc::Rc};
 use crate::{
     doc::{Block, BlockKind, Doc, SharedBlock},
     marks::Marks,
-    parse::{parse_at_many, parse_ranges_with, parse_with},
+    parse::{
+        ParseOptions, parse_at_many_with_options, parse_ranges_with_options, parse_with_options,
+    },
     select::Cursor,
     serialize::{Layout, sentinel, sentinel_index, write_gap_after, write_one, write_one_as},
 };
@@ -30,6 +32,11 @@ pub struct Synced {
     layout: Layout,
     ranges: Vec<Range<usize>>,
     marks: Marks,
+    /// The dialect the text is read and written in — see
+    /// [`ParseOptions`]. Fixed at construction, like the marks: a
+    /// document that changed dialect between a read and a write
+    /// would rewrite itself.
+    options: ParseOptions,
     /// Whether the text may define a link reference, which every block reads
     /// wherever it stands, so no window can be read alone.
     references: bool,
@@ -37,8 +44,13 @@ pub struct Synced {
 
 impl Synced {
     pub fn new(text: impl Into<String>, marks: &Marks) -> Self {
+        Self::with_options(text, marks, ParseOptions::default())
+    }
+
+    /// [`Synced::new`] under `options`.
+    pub fn with_options(text: impl Into<String>, marks: &Marks, options: ParseOptions) -> Self {
         let text = text.into();
-        let parsed = parse_ranges_with(&text, marks);
+        let parsed = parse_ranges_with_options(&text, marks, options);
         let written = parsed.doc.blocks.clone();
         Self {
             layout: Layout::of(&written),
@@ -48,7 +60,13 @@ impl Synced {
             references: defines_references(&text),
             text,
             marks: marks.clone(),
+            options,
         }
+    }
+
+    /// The options this document is read and written under.
+    pub fn options(&self) -> ParseOptions {
+        self.options
     }
 
     pub fn text(&self) -> &str {
@@ -112,7 +130,14 @@ impl Synced {
             let mut chunks = Vec::with_capacity(e - s);
             for ix in s..e {
                 let at = out.len();
-                write_one(&mut out, &self.written, &layout, ix, &self.marks);
+                write_one(
+                    &mut out,
+                    &self.written,
+                    &layout,
+                    ix,
+                    &self.marks,
+                    self.options,
+                );
                 chunks.push(at..out.len());
             }
             if e == n_new {
@@ -134,8 +159,8 @@ impl Synced {
                 &self.text[snap(&self.text, &self.ranges, before)..start],
                 &self.text[end..snap(&self.text, &self.ranges, old_ix(after))],
             );
-            if parse_with(&region, &self.marks)
-                == normalized(&self.written[before..after], &self.marks)
+            if parse_with_options(&region, &self.marks, self.options)
+                == normalized(&self.written[before..after], &self.marks, self.options)
             {
                 self.splice(start..end, &out, s..old_ix(e), chunks);
                 break;
@@ -173,7 +198,14 @@ impl Synced {
         let mut chunks = Vec::with_capacity(end - first);
         for ix in first..end {
             let at = out.len();
-            write_one(&mut out, &self.written, layout, ix, &self.marks);
+            write_one(
+                &mut out,
+                &self.written,
+                layout,
+                ix,
+                &self.marks,
+                self.options,
+            );
             chunks.push(at..out.len());
         }
         if end == n {
@@ -199,7 +231,8 @@ impl Synced {
             return false;
         }
         let region = format!("{}{out}{}", &self.text[head..start], &self.text[stop..tail]);
-        if parse_with(&region, &self.marks) != normalized(&self.written[before..after], &self.marks)
+        if parse_with_options(&region, &self.marks, self.options)
+            != normalized(&self.written[before..after], &self.marks, self.options)
         {
             return false;
         }
@@ -213,7 +246,7 @@ impl Synced {
             return;
         }
         if self.ranges.is_empty() || self.references || defines_references(text) {
-            *self = Self::new(text, &self.marks);
+            *self = Self::with_options(text, &self.marks, self.options);
             return;
         }
         let (old, new) = (self.text.as_bytes(), text.as_bytes());
@@ -255,7 +288,7 @@ impl Synced {
             };
             let start = snap(&self.text, &self.ranges, before);
             let end = shifted(snap(&self.text, &self.ranges, after));
-            let parsed = parse_ranges_with(&text[start..end], &self.marks);
+            let parsed = parse_ranges_with_options(&text[start..end], &self.marks, self.options);
             let (blocks, ranges) = (parsed.doc.blocks, parsed.block_ranges);
             let (lead, trail) = (s - before, after - e);
             let fits = blocks.len() >= lead + trail;
@@ -275,7 +308,7 @@ impl Synced {
                 break (blocks[keep.clone()].to_vec(), ranges[keep].to_vec(), start);
             }
             if before == 0 && after == n {
-                *self = Self::new(text, &self.marks);
+                *self = Self::with_options(text, &self.marks, self.options);
                 return;
             }
             if !leads {
@@ -341,14 +374,14 @@ impl Synced {
                     _ => self.bounds().at_or_before(s - 1),
                 };
                 let after = self.bounds().after(e);
-                let expected = normalized(&self.written[before..after], &self.marks);
+                let expected = normalized(&self.written[before..after], &self.marks, self.options);
                 let reads = |written: &str| {
                     let region = format!(
                         "{}{written}{}",
                         &self.text[snap(&self.text, &self.ranges, before)..start],
                         &self.text[end..snap(&self.text, &self.ranges, after)],
                     );
-                    parse_with(&region, &self.marks) == expected
+                    parse_with_options(&region, &self.marks, self.options) == expected
                 };
                 let (mut written, mut chunks, mut found) = self.write_at(s..e, at, &which);
                 let mut settled = reads(&written);
@@ -464,7 +497,15 @@ impl Synced {
                         .map(|&placed| (placed, raw.len())),
                 );
             }
-            write_one_as(&mut raw, text, &blocks, &layout, ix, &self.marks);
+            write_one_as(
+                &mut raw,
+                text,
+                &blocks,
+                &layout,
+                ix,
+                &self.marks,
+                self.options,
+            );
         }
         bounds.push(raw.len());
 
@@ -500,7 +541,7 @@ impl Synced {
     pub fn cursors(&self, offsets: &[usize]) -> Vec<Option<Cursor>> {
         let n = self.ranges.len();
         if n == 0 || self.references {
-            return parse_at_many(&self.text, offsets, &self.marks).1;
+            return parse_at_many_with_options(&self.text, offsets, &self.marks, self.options).1;
         }
         let start_of = |ix: usize| snap(&self.text, &self.ranges, ix);
         let mut out = vec![None; offsets.len()];
@@ -520,8 +561,12 @@ impl Synced {
             let mut e = self.bounds().after(block);
             out[ix] = loop {
                 let (start, end) = (start_of(s), start_of(e));
-                let (doc, found) =
-                    parse_at_many(&self.text[start..end], &[offset - start], &self.marks);
+                let (doc, found) = parse_at_many_with_options(
+                    &self.text[start..end],
+                    &[offset - start],
+                    &self.marks,
+                    self.options,
+                );
                 let reads = found[0].is_some()
                     && doc.blocks.len() == e - s
                     && doc
@@ -536,7 +581,13 @@ impl Synced {
                     });
                 }
                 if s == 0 && e == n {
-                    break parse_at_many(&self.text, &[offset], &self.marks).1[0];
+                    break parse_at_many_with_options(
+                        &self.text,
+                        &[offset],
+                        &self.marks,
+                        self.options,
+                    )
+                    .1[0];
                 }
                 s = match s {
                     0 => 0,
@@ -748,11 +799,11 @@ fn gap_start(text: &str, ranges: &[Range<usize>], ix: usize) -> Option<usize> {
 }
 
 /// `blocks` as the parser would read them back once written.
-fn normalized(blocks: &[SharedBlock], marks: &Marks) -> Doc {
+fn normalized(blocks: &[SharedBlock], marks: &Marks, options: ParseOptions) -> Doc {
     let mut doc = Doc {
         blocks: blocks.to_vec(),
     };
-    doc.normalize_with(marks);
+    doc.normalize_with_options(marks, options);
     doc
 }
 
