@@ -69,6 +69,12 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Vim normal/visual mode takes no typed text. Keystrokes are
+        // already stopped by the interceptor; this covers the paths
+        // that bypass it (IME commits, dictation, web paste).
+        if self.vim.enabled && self.vim.mode != crate::editor::vim::VimMode::Insert {
+            return;
+        }
         // A whole URL arriving in one insert is a paste whatever delivered it,
         // and on the web it is the only shape one arrives in: the browser's
         // clipboard cannot be read synchronously, so gpui hands the DOM paste
@@ -111,6 +117,9 @@ impl EntityInputHandler for Editor {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.vim.enabled && self.vim.mode != crate::editor::vim::VimMode::Insert {
+            return;
+        }
         if let Some(range) = range
             .and_then(|range| {
                 self.caret_text()

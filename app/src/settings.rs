@@ -108,6 +108,10 @@ pub struct SettingsState {
     /// relative to the vault root (see `excalidraw.rs`). Per vault,
     /// written through on edit like the attachments folder.
     pub drawings_folder: String,
+    /// Vim modal editing (global, write-through; off by default).
+    /// Applied to every open editor on toggle; the mode indicator
+    /// lives in the status bar.
+    pub vim_enabled: bool,
 }
 
 impl Default for SettingsState {
@@ -128,6 +132,7 @@ impl Default for SettingsState {
             search_show_context: true,
             search_sort_title: false,
             drawings_folder: crate::excalidraw::DEFAULT_FOLDER.to_string(),
+            vim_enabled: false,
         }
     }
 }
@@ -1475,6 +1480,17 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 app.readable_line_length(),
                 "readable-line-length-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_readable_line_length(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Vim key bindings",
+            "Modal editing in the editor: normal, insert and visual modes (hjkl, w/b/e, gg/G, dd/yy/p, counts, u and Ctrl+R). Esc returns to normal mode; the current mode shows in the status bar.",
+            toggle_switch(
+                theme,
+                app.vim_enabled(),
+                "vim-mode-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_vim_mode(cx)),
             ),
         ))
         .child(crate::quick_capture::settings_section(app, theme, cx))

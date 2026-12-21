@@ -58,6 +58,10 @@ pub(crate) struct GlobalState {
     pub(crate) recent_vaults: Vec<String>,
     #[serde(default)]
     pub(crate) readable_line_length: bool,
+    /// Vim modal editing in the editor (Settings -> Editor). Off by
+    /// default, like Obsidian's; written through on toggle.
+    #[serde(default)]
+    pub(crate) vim_enabled: bool,
     /// Developer performance overlay (FPS/CPU/GPU/MEM meter). Off by
     /// default; toggled from Settings or the command palette and
     /// written through immediately like every other preference.
@@ -111,6 +115,7 @@ impl Default for GlobalState {
             vault_path: None,
             recent_vaults: Vec::new(),
             readable_line_length: false,
+            vim_enabled: false,
             show_stats: false,
             search_show_context: true,
             search_sort_title: false,
@@ -969,6 +974,7 @@ mod tests {
             vault_path: Some("/vaults/notes".to_string()),
             recent_vaults: vec!["/vaults/notes".to_string()],
             readable_line_length: true,
+            vim_enabled: true,
             glass_opacity: 42,
             theme_name: Some("DBDelve Light Glass".to_string()),
             autosave_enabled: false,
@@ -999,6 +1005,7 @@ mod tests {
         assert_eq!(loaded.theme_name.as_deref(), Some("DBDelve Light Glass"));
         assert_eq!(loaded.glass_opacity, 42);
         assert!(loaded.readable_line_length);
+        assert!(loaded.vim_enabled);
         assert!(!loaded.autosave_enabled);
         assert!(!loaded.git_integration_enabled);
         assert_eq!(loaded.diff_view_mode, "unified");
