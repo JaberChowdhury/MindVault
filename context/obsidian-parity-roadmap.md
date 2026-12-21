@@ -133,7 +133,7 @@
 - [ ] **Tab groups / colour** _(verify Obsidian parity need)_ — optional. _(S)_
 - [x] **Rebindable hotkeys** — settings UI to capture chords, conflict detection, persisted; hotkeys tab becomes real. _(M, needs command registry)_
 - [ ] **Quick switcher upgrades** — fuzzy ranking, headings (`#`), aliases, recent files, create-on-Enter for missing note. _(M)_
-- [ ] **Search operators** — Obsidian query syntax: `path:`, `file:`, `tag:`, `line:`, `section:`, `task:`, `task-todo:`, regex `/.../`, negation, OR, exact phrase, property search `[key:value]`. _(L)_
+- [x] **Search operators** — Obsidian query syntax: `path:`, `file:`, `content:`, `tag:`, `line:`, `section:`, `task:`, `task-todo:`, `task-done:`, regex `/.../flags`, negation, OR, grouping, exact phrase, property search `[key:value]`/`[key]`/`[key:]`. Ranked results with highlighted snippets, ↑/↓+Enter, context/sort toggles persisted. See `docs/search.md`. (Wave 6)
 - [ ] **Search & replace across vault** — with preview + per-file confirm. _(M)_
 - [ ] **Bookmarks++** — bookmark headings, blocks, searches, folders, not just notes; bookmark groups. "Bookmark N tabs" menu item works. _(M)_
 - [ ] **File explorer upgrades** — drag-and-drop move (verify current drag is reorder-only), multi-select, folder note/index, manual sort order, show unsupported files toggle, excluded-files setting, auto-reveal active file setting. _(M)_
@@ -309,7 +309,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [x] **Dataview DQL** — ```dataview LIST/TABLE/TASK/CALENDAR, inline fields, inline expressions over vault index. _(L, with Bases)_ (Wave 5)
 - [x] **Kanban boards** — Kanban-plugin markdown format, drag cards/columns. _(M-L)_ (Wave 5)
 - [ ] **Git panel** — stage/commit/pull/push, auto-commit opt-in, branch switcher (Git plugin parity). _(M)_
-- [ ] **Ranked search** — fuzzy + BM25, PDF text; evaluate tantivy (Omnisearch parity). _(M)_
+- [x] **Ranked search** — fuzzy + BM25 over the vault index (tantivy evaluated and rejected: ~30 crates + segment store, still no Obsidian operators; see `docs/search.md`), prefix matching, PDF text extraction (dependency-free FlateDecode + text operators; encrypted/scanned/CID-font PDFs are name-only), incremental + persisted index (`.mindvault/search-index.json`, watcher-driven). CLI + MCP search share the engine. (Wave 6)
 
 ### P2
 - [ ] **Commander** — pin commands to ribbon/titlebar/statusbar, macros. _(S-M, needs registry)_

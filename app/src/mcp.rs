@@ -85,6 +85,8 @@ pub struct McpServer {
     vault: PathBuf,
     index: VaultIndex,
     fingerprint: u64,
+    /// Ranked-search engine, synced incrementally per fingerprint.
+    search_engine: crate::search::SearchEngine,
 }
 
 impl McpServer {
@@ -101,6 +103,7 @@ impl McpServer {
             vault,
             index,
             fingerprint,
+            search_engine: crate::search::SearchEngine::default(),
         })
     }
 
@@ -283,24 +286,42 @@ impl McpServer {
 
     // ---- tools ------------------------------------------------------
 
-    fn search_notes(&self, args: &Value) -> Result<Value, String> {
+    fn search_notes(&mut self, args: &Value) -> Result<Value, String> {
         let query = required_str(args, "query")?;
         if query.trim().is_empty() {
             return Err("query must not be empty".to_string());
         }
         let limit = optional_usize(args, "limit", 20, 100)?;
-        let needle = query.trim().to_lowercase();
-        let paths = self.index.search(query);
-        let total = paths.len();
-        let results: Vec<Value> = paths
+        // Ranked search with Obsidian operators (see `search.rs`):
+        // BM25 over notes + extracted PDF text, synced incrementally
+        // whenever the vault fingerprint moved.
+        let hits = crate::search::search_vault(
+            &mut self.search_engine,
+            self.fingerprint,
+            &self.vault,
+            &self.index,
+            query,
+            usize::MAX,
+        )?;
+        let total = hits.len();
+        let results: Vec<Value> = hits
             .into_iter()
             .take(limit)
-            .map(|path| {
-                let entry = self.index.get(&path);
+            .map(|hit| {
+                let entry = self.index.get(&hit.path);
                 json!({
-                    "path": self.relative(&path),
-                    "title": entry.map(|e| e.title.clone()).unwrap_or_default(),
-                    "snippet": entry.map(|e| snippet(e, &needle)).unwrap_or_default(),
+                    "path": hit.rel_path,
+                    "title": hit.title,
+                    "score": hit.score,
+                    "kind": match hit.kind {
+                        crate::search::DocKind::Pdf => "pdf",
+                        crate::search::DocKind::Note => "note",
+                    },
+                    "snippet": hit
+                        .snippets
+                        .first()
+                        .map(|s| s.text.clone())
+                        .unwrap_or_default(),
                     "tags": entry.map(|e| e.tags.clone()).unwrap_or_default(),
                 })
             })
@@ -847,13 +868,15 @@ fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "search_notes",
             "title": "Search notes",
-            "description": "Full-text search over every markdown note in the vault \
-                (title, aliases, tags, headings, frontmatter and body; title \
-                matches rank first). Returns vault-relative paths with a snippet.",
+            "description": "Ranked full-text search (BM25) over every note in the vault \
+                plus extracted PDF text. Supports Obsidian operators: path:, file:, \
+                tag:, line:, section:, task:, task-todo:, task-done:, /regex/, \
+                -negation, OR, \"exact phrase\", [property:value]. Returns \
+                vault-relative paths with score and snippet, best first.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string", "description": "Text to search for (case-insensitive substring)." },
+                    "query": { "type": "string", "description": "Search query (terms, or Obsidian operators; see tool description)." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 },
                 },
                 "required": ["query"],
@@ -1075,60 +1098,6 @@ fn ensure_parent_inside(vault: &Path, path: &Path) -> Result<(), String> {
         return Err("path resolves outside the vault".to_string());
     }
     Ok(())
-}
-
-/// A one-line excerpt around the first match, or the note's first
-/// prose line when the match was in the title/tags/headings.
-fn snippet(entry: &IndexedNote, needle_lower: &str) -> String {
-    let sources = std::iter::once(entry.body.as_str()).chain(entry.frontmatter.as_deref());
-    for source in sources {
-        for line in source.lines() {
-            if crate::vault_index::contains_lower(line, needle_lower) {
-                return excerpt(line.trim(), needle_lower);
-            }
-        }
-    }
-    entry
-        .body
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| excerpt(line, needle_lower))
-        .unwrap_or_default()
-}
-
-fn excerpt(line: &str, needle_lower: &str) -> String {
-    const MAX_CHARS: usize = 200;
-    let chars: Vec<char> = line.chars().collect();
-    if chars.len() <= MAX_CHARS {
-        return line.to_string();
-    }
-    // Centre the window on the match (char-wise, so lowercasing a
-    // character into several cannot skew byte offsets).
-    let lower: Vec<char> = line.to_lowercase().chars().collect();
-    let needle: Vec<char> = needle_lower.chars().collect();
-    let at = if needle.is_empty() {
-        0
-    } else {
-        lower
-            .windows(needle.len())
-            .position(|window| window == needle.as_slice())
-            .unwrap_or(0)
-    };
-    let start = at
-        .saturating_sub(MAX_CHARS / 3)
-        .min(chars.len() - MAX_CHARS);
-    let window: String = chars[start..start + MAX_CHARS].iter().collect();
-    format!(
-        "{}{}{}",
-        if start > 0 { "…" } else { "" },
-        window.trim(),
-        if start + MAX_CHARS < chars.len() {
-            "…"
-        } else {
-            ""
-        }
-    )
 }
 
 fn flatten_tags(nodes: &[crate::tags::TagNode], out: &mut Vec<Value>) {
