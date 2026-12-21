@@ -191,6 +191,8 @@ struct SnapshotBrowser {
     entries: Vec<crate::recovery::SnapshotEntry>,
     /// Feedback line inside the dialog (snapshot taken / why not).
     message: Option<String>,
+}
+
 /// One property value being edited in the properties pane. One field
 /// at a time: clicking a value swaps it for this field, enter (or the
 /// check button) commits, escape (or the cross) cancels.
