@@ -976,8 +976,9 @@ impl NotesApp {
             }
         });
         // Wikilink clicks and the `[[` popup reach this app through here.
-        // The ```tasks fence renderer (claims the one block-renderer
-        // slot; other languages paint as code).
+        // The ```tasks fence renderer, which claims the one
+        // block-renderer slot and chains dataview to dataview.rs;
+        // other languages paint as code.
         crate::tasks::install(wikilink_handle.clone(), cx);
         crate::wikilinks::install(wikilink_handle, cx);
         // While Settings → Hotkeys is capturing a chord, keystrokes are
