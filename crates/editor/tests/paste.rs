@@ -5,7 +5,7 @@ use gpui::{
     App, AppContext as _, ClipboardEntry, ClipboardItem, ClipboardString, Entity, EntityId,
     ExternalPaths, Focusable, Global, TestAppContext, VisualTestContext,
 };
-use markdown::{BlockKind, Part, Selection};
+use markdown::{BlockKind, Cursor, Part, Selection};
 
 #[cfg(target_os = "macos")]
 const PRIMARY: &str = "cmd";
@@ -215,4 +215,129 @@ fn declining_the_handler_preserves_media_priority_and_source_fallback(cx: &mut T
         );
         assert_eq!(source(&editor, &mut visual), expected);
     }
+}
+
+fn select(editor: &Entity<Editor>, from: usize, to: usize, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.select(
+                Selection::new(
+                    Cursor::new(0, Part::Body, from),
+                    Cursor::new(0, Part::Body, to),
+                ),
+                cx,
+            )
+        })
+    });
+}
+
+#[gpui::test]
+fn a_url_pasted_over_a_selection_links_it(cx: &mut TestAppContext) {
+    let (editor, mut visual) = open("click here now", Mode::Blocks, cx);
+    select(&editor, 0, 10, &mut visual);
+    paste(
+        ClipboardItem::new_string("https://example.com".into()),
+        &mut visual,
+    );
+    assert_eq!(
+        source(&editor, &mut visual),
+        "[click here](https://example.com) now"
+    );
+    // A second URL over the linked words replaces the target; it does
+    // not unlink them, which is what a toggle would do.
+    select(&editor, 0, 10, &mut visual);
+    paste(
+        ClipboardItem::new_string("https://example.org".into()),
+        &mut visual,
+    );
+    assert_eq!(
+        source(&editor, &mut visual),
+        "[click here](https://example.org) now"
+    );
+}
+
+#[gpui::test]
+fn plain_markdown_pastes_as_blocks(cx: &mut TestAppContext) {
+    let (editor, mut visual) = open("", Mode::Blocks, cx);
+    paste(
+        ClipboardItem::new_string("# Head\n\n- one\n- two".into()),
+        &mut visual,
+    );
+    assert_eq!(source(&editor, &mut visual), "# Head\n\n- one\n- two");
+}
+
+#[gpui::test]
+fn html_pastes_as_sanitized_markdown(cx: &mut TestAppContext) {
+    let (editor, mut visual) = open("", Mode::Blocks, cx);
+    paste(
+        ClipboardItem::new_string(
+            "<h2>Head</h2><p>A <strong>bold</strong> \
+             <a href=\"https://example.com\" onclick=\"evil()\">link</a></p>\
+             <script>alert(1)</script><ul><li>one</li></ul>"
+                .into(),
+        ),
+        &mut visual,
+    );
+    assert_eq!(
+        source(&editor, &mut visual),
+        "## Head\n\nA **bold** [link](https://example.com)\n\n- one"
+    );
+    // In a fence the same fragment is code, and stays as written.
+    let (editor, mut visual) = open("```\n\n```", Mode::Blocks, cx);
+    paste(ClipboardItem::new_string("<p>hi</p>".into()), &mut visual);
+    assert_eq!(source(&editor, &mut visual), "```\n<p>hi</p>\n```");
+}
+
+#[gpui::test]
+fn paste_plain_takes_the_text_as_written(cx: &mut TestAppContext) {
+    let (editor, mut visual) = open("click here now", Mode::Blocks, cx);
+    // A URL over a selection does not link it.
+    select(&editor, 0, 10, &mut visual);
+    visual.update(|_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("https://example.com".into()))
+    });
+    visual.simulate_keystrokes(&format!("{PRIMARY}-shift-v"));
+    assert_eq!(source(&editor, &mut visual), "https://example.com now");
+    // Markdown and HTML are not interpreted either.
+    let (editor, mut visual) = open("", Mode::Blocks, cx);
+    visual.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("<p>**hi**</p>".into())));
+    visual.simulate_keystrokes(&format!("{PRIMARY}-shift-v"));
+    // The words land unmarked; the serializer escapes them so the file
+    // reads back as the same literal text, not as markup.
+    visual.update(|_, cx| {
+        let text = editor.read(cx).doc().blocks[0].text_at(Part::Body).unwrap();
+        assert_eq!(text.text, "<p>**hi**</p>");
+        assert!(text.marks.is_empty());
+    });
+    assert_eq!(source(&editor, &mut visual), "\\<p>\\*\\*hi\\*\\*\\</p>");
+}
+
+#[gpui::test]
+fn a_pasted_picture_is_stored_and_embedded(cx: &mut TestAppContext) {
+    let (editor, mut visual) = open("", Mode::Blocks, cx);
+    visual.update(|_, cx| {
+        cx.set_image_store(ImageStore {
+            keep: |source, _, _, _| match source {
+                Source::Bytes(_) => Some("attachments/Pasted image 1.png".into()),
+                Source::File(_) => None,
+            },
+            ..ImageStore::default()
+        });
+    });
+    paste(
+        ClipboardItem {
+            entries: vec![
+                ClipboardEntry::Image(gpui::Image::from_bytes(
+                    gpui::ImageFormat::Png,
+                    vec![1, 2, 3],
+                )),
+                ClipboardEntry::String(ClipboardString::new("screenshot.png".into())),
+            ],
+        },
+        &mut visual,
+    );
+    assert_eq!(
+        source(&editor, &mut visual),
+        "![](<attachments/Pasted image 1.png>)"
+    );
 }

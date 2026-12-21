@@ -99,9 +99,35 @@ impl Editor {
         self.paste_markdown(&source, cx);
     }
 
+    /// Paste without formatting — Obsidian's Ctrl+Shift+V. The
+    /// clipboard's text lands exactly as written: markdown is not
+    /// parsed, a URL does not link the selection, HTML is not
+    /// converted, and the app's paste handler is not consulted. A
+    /// clipboard carrying only a picture or files has no plain text
+    /// to give, so it pastes nothing; plain means plain.
+    pub fn paste_plain(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.paste_literal(&text, cx);
+        }
+    }
+
     fn paste_markdown(&mut self, source: &str, cx: &mut Context<Self>) {
         if self.in_fence() {
             return self.paste_literal(source, cx);
+        }
+        // Rich text: an HTML fragment converts to sanitized markdown
+        // first (see `markdown::paste_html` — gpui's clipboard has no
+        // HTML flavour yet, so this is the fragment that arrived as
+        // text), then pastes by the same rules as markdown. A fragment
+        // of pure machinery — a script, a stylesheet — converts to
+        // nothing and pastes nothing, rather than spelling itself into
+        // the note. Paste-as-plain is how the markup itself gets in.
+        if markdown::paste_html::looks_like_html(source) {
+            let converted = markdown::paste_html::html_to_markdown(source);
+            if !converted.is_empty() {
+                self.paste_markdown(&converted, cx);
+            }
+            return;
         }
         // A spreadsheet copy is tab-separated cells. Tabs are the signal —
         // commas alone are prose too often to hijack — and a grid pasted
@@ -186,8 +212,17 @@ impl Editor {
             return self.paste_literal(&url, cx);
         }
         // The one paste people expect to *not* overwrite what they chose.
+        // Set, not toggle: a URL pasted over already-linked words
+        // retargets the link instead of removing it.
         if !self.selection.is_collapsed() {
-            return self.toggle_mark(Mark::Link(markdown::LinkTarget::inline(url)), cx);
+            if !self.blocks() {
+                return;
+            }
+            let selection = self.selection;
+            return self.edit(EditKind::Structure, cx, |this| {
+                this.doc.edit().set_link(selection, &url);
+                vec![]
+            });
         }
         // A card needs a block with nothing else in it; a chip needs a body or
         // a cell to sit in. A fence holds its URL literally and offers neither.

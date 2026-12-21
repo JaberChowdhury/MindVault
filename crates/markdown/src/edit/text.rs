@@ -79,11 +79,28 @@ impl Text {
         if self.covered_by(&range, &mark) {
             self.marks = std::mem::take(&mut self.marks)
                 .into_iter()
-                .flat_map(|span| subtract(span, &range, &mark))
+                .flat_map(|span| subtract(span, &range, |held| *held == mark))
                 .collect();
         } else {
             self.marks.push(MarkSpan { range, mark });
         }
+        self.normalize_marks();
+    }
+
+    /// Put `mark` over `range`, replacing whatever mark of its kind was
+    /// there. A link pasted over linked words retargets them; the
+    /// toggle would unlink them instead, which is never what a paste
+    /// means.
+    pub fn set_mark(&mut self, range: Range<usize>, mark: Mark, replaces: fn(&Mark) -> bool) {
+        let range = self.clamp(range);
+        if range.is_empty() {
+            return;
+        }
+        self.marks = std::mem::take(&mut self.marks)
+            .into_iter()
+            .flat_map(|span| subtract(span, &range, replaces))
+            .collect();
+        self.marks.push(MarkSpan { range, mark });
         self.normalize_marks();
     }
 
@@ -323,9 +340,10 @@ impl Text {
     }
 }
 
-/// `span` minus `range`, when they share a mark — zero, one or two pieces.
-fn subtract(span: MarkSpan, range: &Range<usize>, mark: &Mark) -> Vec<MarkSpan> {
-    if span.mark != *mark || span.range.end <= range.start || span.range.start >= range.end {
+/// `span` minus `range`, when its mark is one being taken away — zero,
+/// one or two pieces.
+fn subtract(span: MarkSpan, range: &Range<usize>, taken: impl Fn(&Mark) -> bool) -> Vec<MarkSpan> {
+    if !taken(&span.mark) || span.range.end <= range.start || span.range.start >= range.end {
         return vec![span];
     }
     let mut out = Vec::new();

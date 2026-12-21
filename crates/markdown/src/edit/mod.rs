@@ -751,6 +751,21 @@ impl Doc {
         }
     }
 
+    /// Link a selection to `url`, replacing any link already there.
+    /// What pasting a URL over chosen words means — including over
+    /// words that are already a link, whose target simply changes.
+    pub fn set_link(&mut self, selection: Selection, url: &str) {
+        for (at, range) in self.spans(selection) {
+            if matches!(at.part, Part::Code | Part::Caption) {
+                continue;
+            }
+            let mark = Mark::Link(crate::doc::LinkTarget::inline(url.to_string()));
+            self.edit_at(at, |text| {
+                text.set_mark(range, mark, |held| matches!(held, Mark::Link(_)))
+            });
+        }
+    }
+
     /// The marks a selection carries throughout — what a toolbar paints as lit.
     ///
     /// Collapsed, it answers with the marks the next character typed here would
