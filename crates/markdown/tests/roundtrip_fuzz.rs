@@ -100,10 +100,14 @@ fn fragment(rng: &mut Rng, sentinel: &str) -> String {
         format!("{} Heading {sentinel}", "#".repeat(level)),
         format!("A paragraph mentioning {sentinel} with **bold {sentinel}** and *italic* text."),
         format!("Inline `code {sentinel}` and ~~struck {sentinel}~~ and ==marked {sentinel}==."),
-        format!("A [link {sentinel}](https://example.com/{sentinel}) and <https://example.org/{sentinel}>."),
+        format!(
+            "A [link {sentinel}](https://example.com/{sentinel}) and <https://example.org/{sentinel}>."
+        ),
         format!("Wikilink [[Note {sentinel}]] and alias [[Target {sentinel}|shown {sentinel}]]."),
         format!("Embed ![[image-{sentinel}.png]] and ![[Other {sentinel}#Section]]."),
-        format!("- bullet {sentinel}\n- second {sentinel}\n  - nested {sentinel}\n    - deep {sentinel}"),
+        format!(
+            "- bullet {sentinel}\n- second {sentinel}\n  - nested {sentinel}\n    - deep {sentinel}"
+        ),
         format!("1. first {sentinel}\n2. second {sentinel}\n3. third {sentinel}"),
         format!("- [ ] open task {sentinel}\n- [x] done task {sentinel}"),
         format!("> quoted {sentinel}\n> more quote {sentinel}"),
@@ -117,7 +121,7 @@ fn fragment(rng: &mut Rng, sentinel: &str) -> String {
         format!("Block id paragraph {sentinel} ^{sentinel}"),
         format!("Comment %% hidden {sentinel} %% visible {sentinel}."),
         format!("Math $x_{sentinel}$ inline and block:\n\n$$\ny_{sentinel} = 2\n$$"),
-        format!("---"),
+        "---".to_string(),
         format!("Setext {sentinel}\n==="),
         format!("Setext two {sentinel}\n---"),
         format!("Escaped \\*not italic {sentinel}\\* and \\[not a link {sentinel}\\]."),
@@ -131,7 +135,9 @@ fn fragment(rng: &mut Rng, sentinel: &str) -> String {
         format!("- item {sentinel}\n\n  continuation paragraph {sentinel}"),
         format!("**bold [link {sentinel}](https://example.com) inside**"),
         format!("***both {sentinel}*** and ___also {sentinel}___"),
-        format!("Reference [text {sentinel}][ref-{sentinel}] link.\n\n[ref-{sentinel}]: https://example.com/{sentinel}"),
+        format!(
+            "Reference [text {sentinel}][ref-{sentinel}] link.\n\n[ref-{sentinel}]: https://example.com/{sentinel}"
+        ),
     ];
     fragments[rng.below(fragments.len())].clone()
 }
@@ -184,9 +190,9 @@ const SEEDS: &[&str] = &[
 ];
 
 const SOUP: &[char] = &[
-    '#', '*', '_', '`', '~', '=', '-', '+', '>', '[', ']', '(', ')', '!', '|', '\\', '<', '>',
-    '/', ':', '.', ',', ' ', '\n', '\t', 'a', 'b', 'x', '1', '2', '^', '$', '%', '{', '}', '@',
-    '"', '\'', '&', ';',
+    '#', '*', '_', '`', '~', '=', '-', '+', '>', '[', ']', '(', ')', '!', '|', '\\', '<', '>', '/',
+    ':', '.', ',', ' ', '\n', '\t', 'a', 'b', 'x', '1', '2', '^', '$', '%', '{', '}', '@', '"',
+    '\'', '&', ';',
 ];
 
 fn mutated(rng: &mut Rng) -> String {

@@ -1,0 +1,2529 @@
+//! `NotesApp` methods: vault changes.
+//! Split mechanically from `app.rs` (Wave 7 architecture);
+//! the methods are unchanged, only their visibility widened to
+//! `pub(super)` so sibling modules and `app.rs` can call them.
+
+use super::*;
+
+impl NotesApp {
+    // ---- external changes ------------------------------------------------
+
+    /// Start (or replace) the filesystem watcher for `root` and spawn the
+    /// loop that drains its debounced batches into the GPUI update cycle.
+    pub(super) fn start_watcher(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.watcher_generation += 1;
+        let generation = self.watcher_generation;
+        self.watcher = None;
+        match crate::watcher::VaultWatcher::start(&root, self.own_writes.clone()) {
+            Ok(watcher) => {
+                self.watcher = Some(watcher);
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(300))
+                            .await;
+                        let keep = this
+                            .update(cx, |this, cx| {
+                                if this.watcher_generation != generation {
+                                    return false;
+                                }
+                                this.drain_watcher(cx);
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !keep {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(error) => {
+                self.watcher_status = Some(format!("File watching unavailable: {error}"));
+            }
+        }
+    }
+
+    pub(super) fn drain_watcher(&mut self, cx: &mut Context<Self>) {
+        if let Some(watcher) = &self.watcher {
+            while let Some(batch) = watcher.try_recv_batch() {
+                self.watcher_queue.extend(batch);
+            }
+        }
+        if self.watcher_queue.is_empty() {
+            return;
+        }
+        // Coalesce queued duplicates by path (latest kind wins,
+        // first position kept): a storm that touches one file
+        // repeatedly across debounce windows re-indexes it once.
+        // Bounded slice per 300ms tick so a 1k-file storm spreads
+        // over ticks instead of one long UI freeze; each change
+        // re-reads/re-parses its note on this thread.
+        const MAX_CHANGES_PER_TICK: usize = 250;
+        let mut seen: HashMap<PathBuf, usize> = HashMap::new();
+        let mut coalesced: Vec<crate::watcher::VaultChange> = Vec::new();
+        for change in self.watcher_queue.drain(..) {
+            match seen.get(&change.path) {
+                Some(&slot) => coalesced[slot].kind = change.kind,
+                None => {
+                    seen.insert(change.path.clone(), coalesced.len());
+                    coalesced.push(change);
+                }
+            }
+        }
+        let mut changed = false;
+        let mut rest = coalesced.into_iter();
+        for change in rest.by_ref().take(MAX_CHANGES_PER_TICK) {
+            changed |= self.handle_external_change(change, cx);
+        }
+        self.watcher_queue.extend(rest);
+        if changed {
+            // Git status + state persist are per-drain costs (git
+            // status alone measured 124ms on a 10k-untracked repo);
+            // run them once the storm has fully drained, not per
+            // slice.
+            if self.watcher_queue.is_empty() {
+                self.refresh_git_status(cx);
+                self.persist_state(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn note_index_for_path(&self, path: &Path) -> Option<usize> {
+        self.notes
+            .iter()
+            .position(|n| n.path.as_deref() == Some(path))
+    }
+
+    /// Folder index for `path`'s parent, creating explorer folders for any
+    /// directories the vault scan has not seen (e.g. a new subfolder).
+    pub(super) fn ensure_folder_for_path(&mut self, path: &Path) -> Option<usize> {
+        let vault = self.vault_path.clone()?;
+        let relative = path.parent()?.strip_prefix(&vault).ok()?.to_path_buf();
+        let mut current: Option<usize> = None;
+        let mut current_path = vault;
+        for component in relative.components() {
+            let std::path::Component::Normal(name) = component else {
+                return current;
+            };
+            current_path.push(name);
+            if let Some(index) = self
+                .folders
+                .iter()
+                .position(|f| f.path.as_deref() == Some(current_path.as_path()))
+            {
+                current = Some(index);
+            } else {
+                self.folders.push(Folder {
+                    name: name.to_string_lossy().to_string(),
+                    path: Some(current_path.clone()),
+                    parent: current,
+                });
+                current = Some(self.folders.len() - 1);
+                if let Some(index) = current {
+                    self.expanded.insert(index);
+                }
+            }
+        }
+        current
+    }
+
+    /// Apply one debounced external change. Returns whether anything the
+    /// user can see changed. A dirty note is never overwritten and its file
+    /// is never written here: that becomes a conflict for the user to
+    /// resolve from the banner.
+    pub(super) fn handle_external_change(
+        &mut self,
+        change: crate::watcher::VaultChange,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::watcher::{ChangeAction, ChangeKind, NoteState, decide_action};
+
+        if let ChangeKind::Renamed { from } = &change.kind {
+            if let Some(note) = self.note_index_for_path(from) {
+                let link_candidates = self.link_rewrite_candidates(from);
+                if let Some(hash) = self.disk_hashes.remove(from) {
+                    self.disk_hashes.insert(change.path.clone(), hash);
+                }
+                self.notes[note].title = change
+                    .path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or(&self.notes[note].title)
+                    .to_string();
+                self.notes[note].path = Some(change.path.clone());
+                self.notes[note].folder = self.ensure_folder_for_path(&change.path);
+                self.refresh_editor_base(note, cx);
+                self.missing.remove(&note);
+                self.index_rename_path(from, &change.path);
+                // A rename done outside the app gets the same link
+                // rewriting as one done inside it (our own renames are
+                // suppressed by `own_writes`, so this cannot double-fire).
+                self.rewrite_links_for_rename(link_candidates, from, &change.path, cx);
+                return true;
+            }
+        }
+
+        let note = self.note_index_for_path(&change.path);
+        let state = NoteState {
+            known: note.is_some(),
+            dirty: note.is_some_and(|n| self.dirty.contains(&n)),
+            open: note.is_some_and(|n| self.open.contains_key(&n)),
+        };
+        match decide_action(&change, state) {
+            ChangeAction::Reload => note.is_some_and(|n| self.reload_note_from_disk(n, cx, false)),
+            ChangeAction::Conflict => {
+                let Some(note) = note else { return false };
+                // A touch that left the bytes identical is not a conflict.
+                if crate::watcher::disk_hash(&change.path)
+                    == self.disk_hashes.get(&change.path).copied()
+                {
+                    return false;
+                }
+                self.conflicts.insert(note);
+                // The index tracks what is on disk; the unsaved buffer is
+                // covered by the in-memory search/backlink fallback, and
+                // keeping mine re-indexes on save.
+                self.index_path_from_disk(&change.path);
+                self.watcher_status = Some(format!(
+                    "\u{201c}{}\u{201d} changed on disk; your unsaved edits are kept.",
+                    self.notes[note].title
+                ));
+                true
+            }
+            ChangeAction::MarkMissing => {
+                let Some(note) = note else { return false };
+                self.conflicts.remove(&note);
+                self.missing.insert(note);
+                self.index_remove_path(&change.path);
+                self.watcher_status = Some(format!(
+                    "\u{201c}{}\u{201d} was deleted or moved on disk; your buffer is kept.",
+                    self.notes[note].title
+                ));
+                true
+            }
+            ChangeAction::RemoveFromExplorer => {
+                let Some(note) = note else { return false };
+                self.disk_hashes.remove(&change.path);
+                self.delete_note(note, cx);
+                true
+            }
+            ChangeAction::AddToExplorer => {
+                if !change.path.is_file() {
+                    return false;
+                }
+                let folder = self.ensure_folder_for_path(&change.path);
+                if let Some(hash) = crate::watcher::disk_hash(&change.path) {
+                    self.disk_hashes.insert(change.path.clone(), hash);
+                }
+                self.index_path_from_disk(&change.path);
+                self.notes.push(Note {
+                    id: NoteId::next(),
+                    title: change
+                        .path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or("Untitled")
+                        .to_string(),
+                    source: String::new(),
+                    frontmatter: None,
+                    folder,
+                    path: Some(change.path),
+                });
+                true
+            }
+            ChangeAction::UpdatePath | ChangeAction::Ignore => false,
+        }
+    }
+
+    /// Reload a note from disk. With `discard_dirty` this is the conflict
+    /// banner's reload action; without it, a file whose bytes match the
+    /// baseline is left alone (a bare touch).
+    pub(super) fn reload_note_from_disk(
+        &mut self,
+        note: usize,
+        cx: &mut Context<Self>,
+        discard_dirty: bool,
+    ) -> bool {
+        let Some(path) = self.notes.get(note).and_then(|n| n.path.clone()) else {
+            return false;
+        };
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            self.missing.insert(note);
+            return true;
+        };
+        let hash = crate::watcher::content_hash(raw.as_bytes());
+        if !discard_dirty && self.disk_hashes.get(&path) == Some(&hash) {
+            return self.missing.remove(&note);
+        }
+        self.index_path_from_disk(&path);
+        self.disk_hashes.insert(path, hash);
+        let (frontmatter, body) = frontmatter::split(&raw);
+        self.notes[note].frontmatter = frontmatter;
+        self.notes[note].source = body;
+        self.dirty.remove(&note);
+        self.conflicts.remove(&note);
+        self.missing.remove(&note);
+        if self.drop_open(note, cx).is_some() {
+            self.ensure_open(note, cx);
+            if self.active_note() == Some(note) {
+                self.pending_focus = self.note_id(note);
+            }
+        }
+        // Discarding the dirty buffer (conflict reload) must also drop
+        // its crash-recovery entry.
+        self.schedule_recovery_sync(cx);
+        true
+    }
+
+    /// Write a note to its file, refusing to silently overwrite an external
+    /// edit: if the bytes on disk differ from the baseline this note was
+    /// loaded/saved at, the save is refused and the note is flagged as a
+    /// conflict unless `force` (the banner's keep-mine action).
+    pub(super) fn write_note_to_disk(
+        &mut self,
+        note: usize,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::watcher::{SaveDecision, save_decision};
+        self.commit(note, cx);
+        let Some(path) = self.notes.get(note).and_then(|n| n.path.clone()) else {
+            return false;
+        };
+        let baseline = self.disk_hashes.get(&path).copied();
+        let current = crate::watcher::disk_hash(&path);
+        if save_decision(baseline, current, force) == SaveDecision::RefuseChangedOnDisk {
+            self.conflicts.insert(note);
+            self.watcher_status = Some(format!(
+                "\u{201c}{}\u{201d} changed on disk \u{2014} save refused so neither version is lost.",
+                self.notes[note].title
+            ));
+            cx.notify();
+            return false;
+        }
+        self.ensure_loaded(note);
+        let source = self.notes[note].full_source();
+        // Snapshot the version being overwritten (on the keep-mine /
+        // recreate paths this is the external edit or the last copy).
+        let previous = std::fs::read_to_string(&path).ok();
+        let hash = crate::watcher::content_hash(source.as_bytes());
+        self.own_writes.record_write(&path, hash);
+        match crate::save::atomic_write(&path, &source) {
+            Ok(()) => {
+                if let Some(previous) = previous.filter(|old| *old != source) {
+                    self.snapshot_previous_version(&path, &previous);
+                }
+                self.disk_hashes.insert(path, hash);
+                self.dirty.remove(&note);
+                self.autosave.cancel(note);
+                self.index_note_content(note);
+                self.conflicts.remove(&note);
+                self.missing.remove(&note);
+                self.save_error = None;
+                self.save_status = None;
+                self.schedule_recovery_sync(cx);
+                true
+            }
+            Err(error) => {
+                self.watcher_status = Some(format!(
+                    "Could not save \u{201c}{}\u{201d}: {error}",
+                    self.notes[note].title
+                ));
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// Banner over the editor for a conflicted or missing active note, with
+    /// the two resolutions. Neither side is touched until one is picked.
+    pub(super) fn conflict_banner(
+        &self,
+        theme: &Theme,
+        note: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let title = self.notes.get(note)?.title.clone();
+        let bar = stack::row()
+            .flex_none()
+            .w_full()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(12.0))
+            .py(px(8.0))
+            .bg(theme.surface_raised)
+            .border_b_1()
+            .border_color(theme.warning);
+        if self.conflicts.contains(&note) {
+            Some(
+                bar.child(
+                    shell::text(
+                        TextStyle::Callout,
+                        theme.warning,
+                        format!(
+                            "\u{201c}{title}\u{201d} changed on disk while you have unsaved edits. Neither version has been overwritten."
+                        ),
+                    )
+                    .flex_1(),
+                )
+                .child(
+                    theme
+                        .button("Reload from disk", ButtonStyle::Secondary, None)
+                        .id("conflict-reload")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.reload_note_from_disk(note, cx, true);
+                            this.watcher_status = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    theme
+                        .button("Keep mine (overwrite)", ButtonStyle::Prominent, None)
+                        .id("conflict-keep-mine")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.write_note_to_disk(note, true, cx) {
+                                this.watcher_status = None;
+                                this.refresh_git_status(cx);
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+            )
+        } else if self.missing.contains(&note) {
+            Some(
+                bar.child(
+                    shell::text(
+                        TextStyle::Callout,
+                        theme.warning,
+                        format!(
+                            "\u{201c}{title}\u{201d} was deleted or moved on disk. Your buffer is kept."
+                        ),
+                    )
+                    .flex_1(),
+                )
+                .child(
+                    theme
+                        .button("Recreate file", ButtonStyle::Prominent, None)
+                        .id("missing-recreate")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.write_note_to_disk(note, true, cx) {
+                                this.watcher_status = None;
+                                this.refresh_git_status(cx);
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    theme
+                        .button("Close tab", ButtonStyle::Secondary, None)
+                        .id("missing-close")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close(note, cx);
+                        })),
+                )
+                .into_any_element(),
+            )
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn reveal_in_file_manager(&self, path: &Path, cx: &App) {
+        cx.reveal_path(path);
+    }
+
+    /// Write-through entry point for settings surfaces outside this
+    /// module (PDF export dialog): every change persists immediately.
+    pub(crate) fn persist_settings(&self, cx: &App) {
+        self.persist_state(cx);
+    }
+
+    pub(crate) fn persist_state(&self, cx: &App) {
+        // Never write before the saved state has been restored, and
+        // never write half-restored state back during restore: both
+        // would stamp defaults over the user's real settings (the
+        // startup default-theme install used to do exactly that).
+        if !self.persist_ready || self.restoring_state {
+            return;
+        }
+        // Vault-scoped paths are stored vault-relative so the config in
+        // `<vault>/.mindvault/` travels with the vault folder.
+        let relativize = |path: &Path| match self.vault_path.as_deref() {
+            Some(vault) => crate::vault_config::relativize(vault, path),
+            None => path.to_string_lossy().to_string(),
+        };
+        let expanded = self
+            .folders
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.expanded.contains(i))
+            .filter_map(|(_, f)| f.path.as_deref().map(&relativize))
+            .collect();
+        let bookmarked = self
+            .notes
+            .iter()
+            .filter(|n| self.bookmarked.contains(&n.id))
+            .filter_map(|n| n.path.as_deref().map(&relativize))
+            .collect();
+        let active_note = self
+            .active_note()
+            .and_then(|i| self.notes.get(i))
+            .and_then(|n| n.path.as_deref().map(&relativize));
+        let open_tabs = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|id| self.note_index(*id))
+            .filter_map(|i| self.notes.get(i))
+            .filter_map(|n| n.path.as_deref().map(&relativize))
+            .collect::<Vec<_>>();
+        let pdf = crate::vault_config::PersistedPdfState {
+            theme: Some(self.pdf_export.theme.to_string()),
+            page_size: Some(self.pdf_export.page_size.label().to_string()),
+            orientation: Some(self.pdf_export.orientation.label().to_string()),
+            align: Some(self.pdf_export.align.label().to_string()),
+            toc: self.pdf_export.toc,
+            body_font: Some(self.pdf_export.body_font.clone()),
+            code_font: Some(self.pdf_export.code_font.clone()),
+            font_size: Some(self.pdf_export.font_size.read(cx).content().to_string()),
+            line_height: Some(self.pdf_export.line_height.read(cx).content().to_string()),
+            margin_top: Some(self.pdf_export.margin_top.read(cx).content().to_string()),
+            margin_right: Some(self.pdf_export.margin_right.read(cx).content().to_string()),
+            margin_bottom: Some(self.pdf_export.margin_bottom.read(cx).content().to_string()),
+            margin_left: Some(self.pdf_export.margin_left.read(cx).content().to_string()),
+        };
+        // Global: app-level prefs + last vault + recent vaults.
+        crate::vault_config::save_global(&crate::vault_config::GlobalState {
+            vault_path: self
+                .vault_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string()),
+            recent_vaults: self
+                .recent_vaults
+                .iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect(),
+            readable_line_length: self.readable_line_length,
+            show_stats: self.settings.show_stats,
+            search_show_context: self.settings.search_show_context,
+            search_sort_title: self.settings.search_sort_title,
+            glass_opacity: self.settings.glass_opacity,
+            theme_name: Some(self.theme_name.to_string()),
+            autosave_enabled: self.settings.autosave_enabled,
+            git_integration_enabled: self.settings.git_integration_enabled,
+            diff_view_mode: self.settings.diff_view_mode.clone(),
+            diff_show_commits: self.settings.diff_show_commits,
+            pdf,
+            hotkey_overrides: self.hotkey_overrides.clone(),
+            pinned_commands: self.pinned_commands.clone(),
+            custom_theme: self.custom_theme.clone(),
+            saved_themes: self.saved_themes.clone(),
+            active_custom_theme: self.active_custom_theme.clone(),
+        });
+        // Vault-scoped: workspace + panel state into `<vault>/.mindvault/`.
+        if let Some(vault) = self.vault_path.as_deref() {
+            crate::vault_config::save_vault_state(
+                vault,
+                &crate::vault_config::VaultState {
+                    vault_path: None,
+                    expanded,
+                    bookmarked,
+                    active_note,
+                    open_tabs,
+                    left_open: self.left_open,
+                    left_width: self.left_width,
+                    left_view: Some(self.left_view_name().into()),
+                    right_open: self.right_open,
+                    right_width: self.right_width,
+                    right_tab: Some(self.right_tab_name().into()),
+                    sort_alpha: self.sort_alpha,
+                    attachments_folder: Some(self.settings.attachments_folder.clone()),
+                    drawings_folder: Some(self.settings.drawings_folder.clone()),
+                    templates_folder: Some(self.templates_folder.clone()),
+                    templater_allow_execution: self.templater_allow_execution,
+                    periodic: self.periodic.clone(),
+                    // Live layout auto-saved on every change, plus
+                    // this vault's named workspaces.
+                    layout: Some(self.capture_layout(&relativize)),
+                    workspaces: self.workspaces.clone(),
+                    active_workspace: self.active_workspace.clone(),
+                    mcp: crate::vault_config::McpSettings {
+                        enabled: self.settings.mcp_enabled,
+                        allow_write: self.settings.mcp_allow_write,
+                    },
+                    graph: self.graph_settings.clone(),
+                    file_icons: self.file_icons.clone(),
+                    git_auto_commit: self.settings.git_auto_commit.clone(),
+                    terminal_open: self.terminal.open,
+                    terminal_height: self.terminal.height,
+                    linter: self.linter.clone(),
+                    plugins: self.plugin_settings.clone(),
+                },
+            );
+        }
+    }
+
+    pub(super) fn tabs_menu_items(&self) -> Vec<menu::Item> {
+        let count = self.tabs.tabs().len();
+        let split = self.split.is_some();
+        let mut items = vec![
+            menu::Item::action("Split right").with_icon(glyph::PanelRight),
+            menu::Item::action("Split down").with_icon(glyph::PanelBottom),
+            menu::Item::action("Focus other pane")
+                .with_icon(glyph::ArrowRightLeft)
+                .disabled(!split),
+            menu::Item::action("Close pane")
+                .with_icon(glyph::X)
+                .disabled(!split),
+            menu::Item::Separator,
+            menu::Item::action("Close all"),
+            menu::Item::Separator,
+        ];
+        for &id in self.tabs.tabs() {
+            let active = self.tabs.active() == Some(&id);
+            let title = self
+                .note_index(id)
+                .and_then(|note| self.notes.get(note))
+                .map(|n| n.title.clone())
+                .unwrap_or_else(|| "Untitled".to_string());
+            items.push(menu::Item::action(title).checked(active));
+        }
+        if count == 0 {
+            items.push(menu::Item::action("No open tabs").disabled(true));
+        }
+        items
+    }
+
+    pub(super) fn handle_tabs_menu(&mut self, path: &[usize], cx: &mut Context<Self>) {
+        let Some(index) = path.first().copied() else {
+            return;
+        };
+        match index {
+            0 => self.split_pane(crate::layout::SplitAxis::Right, cx),
+            1 => self.split_pane(crate::layout::SplitAxis::Down, cx),
+            2 => self.focus_other_pane(cx),
+            3 => self.close_pane(cx),
+            5 => {
+                // Close all (both panes)
+                for note in self.all_tab_notes() {
+                    self.close(note, cx);
+                }
+            }
+            i if i >= 7 => {
+                let tab_index = i - 7;
+                if let Some(note) = self
+                    .tabs
+                    .tabs()
+                    .get(tab_index)
+                    .copied()
+                    .and_then(|id| self.note_index(id))
+                {
+                    self.show(note, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn editor_menu_items(&self, cx: &App) -> Vec<menu::Item> {
+        let has_note = self.active_note().is_some();
+        let has_path = self
+            .active_note()
+            .and_then(|n| self.notes.get(n))
+            .and_then(|n| n.path.as_ref())
+            .is_some();
+        let bookmarked = self
+            .active_note_id()
+            .is_some_and(|id| self.bookmarked.contains(&id));
+        let source_mode = self
+            .active_open()
+            .map(|open| open.editor.read(cx).mode() == Mode::Source)
+            .unwrap_or(false);
+        let _ = (has_note, has_path);
+        vec![
+            menu::Item::action("Readable line length")
+                .with_icon(glyph::TextWrap)
+                .checked(self.readable_line_length),
+            menu::Item::Separator,
+            menu::Item::action("Backlinks in document").with_icon(glyph::Link2),
+            menu::Item::action("Add file property").with_icon(glyph::Plus),
+            menu::Item::action("Reading view")
+                .with_icon(glyph::BookOpen)
+                .checked(!source_mode),
+            menu::Item::action("Source mode")
+                .with_icon(glyph::Code)
+                .checked(source_mode),
+            menu::Item::Separator,
+            menu::Item::action("Open in new window").with_icon(glyph::ExternalLink),
+            menu::Item::action("Split right").with_icon(glyph::PanelRight),
+            menu::Item::action("Split down").with_icon(glyph::PanelBottom),
+            menu::Item::action("Focus other pane")
+                .with_icon(glyph::ArrowRightLeft)
+                .disabled(self.split.is_none()),
+            menu::Item::action("Close pane")
+                .with_icon(glyph::X)
+                .disabled(self.split.is_none()),
+            menu::Item::Separator,
+            menu::Item::action("Rename...").with_icon(glyph::Pencil),
+            menu::Item::action("Move file to...").with_icon(glyph::FolderInput),
+            menu::Item::action("Bookmark")
+                .with_icon(glyph::Bookmark)
+                .checked(bookmarked),
+            menu::Item::action("Merge entire file with...").with_icon(glyph::Merge),
+            menu::Item::action("Copy markdown to clipboard").with_icon(glyph::Copy),
+            menu::Item::action("Export to PDF...").with_icon(glyph::FileDown),
+            menu::Item::Separator,
+            menu::Item::action("Search notes...").with_icon(glyph::Search),
+            menu::Item::Separator,
+            menu::Item::action("Copy path").with_icon(glyph::Copy),
+            menu::Item::action("Open version history").with_icon(glyph::Clock),
+            menu::Item::action("File recovery (snapshots)...").with_icon(glyph::RotateCcw),
+            menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
+            menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
+            menu::Item::action("Reveal file in navigation").with_icon(glyph::FolderSearch),
+            menu::Item::Separator,
+            menu::Item::action("Delete file").with_icon(glyph::Trash),
+            menu::Item::Separator,
+            menu::Item::action("Insert template...").with_icon(glyph::CopyPlus),
+            menu::Item::action("New note from template...").with_icon(glyph::FilePlus),
+            menu::Item::action("Open daily note").with_icon(glyph::CalendarDays),
+            menu::Item::action("Previous period note").with_icon(glyph::ChevronLeft),
+            menu::Item::action("Next period note").with_icon(glyph::ChevronRight),
+        ]
+    }
+
+    pub(super) fn handle_editor_menu(
+        &mut self,
+        path: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = path.first().copied() else {
+            return;
+        };
+        match index {
+            0 => {
+                self.readable_line_length = !self.readable_line_length;
+                self.persist_state(cx);
+                cx.notify();
+            }
+            2 => {
+                self.show_in_right(RightTab::Backlinks, cx);
+            }
+            3 => {
+                self.start_add_property(cx);
+            }
+            4 => {
+                self.set_editor_mode(Mode::Blocks, cx);
+            }
+            5 => {
+                self.set_editor_mode(Mode::Source, cx);
+            }
+            7 => {
+                if let Some(note) = self.active_note() {
+                    self.open_note_in_new_window(note, window, cx);
+                }
+            }
+            8 => {
+                self.split_pane(crate::layout::SplitAxis::Right, cx);
+            }
+            9 => {
+                self.split_pane(crate::layout::SplitAxis::Down, cx);
+            }
+            10 => {
+                self.focus_other_pane(cx);
+            }
+            11 => {
+                self.close_pane(cx);
+            }
+            14 => {
+                if let Some(note) = self.active_note() {
+                    self.prompt_rename_note(note, window, cx);
+                }
+            }
+            15 => {
+                if let Some(note) = self.active_note() {
+                    self.move_note_to_folder_picker(note, window, cx);
+                }
+            }
+            16 => {
+                if let Some(note) = self.active_note() {
+                    self.toggle_bookmark(note, cx);
+                }
+            }
+            17 => {
+                if let Some(note) = self.active_note() {
+                    self.merge_note_with_picker(note, window, cx);
+                }
+            }
+            18 => {
+                if let Some(note) = self.active_note() {
+                    self.copy_markdown_to_clipboard(note, cx);
+                }
+            }
+            19 => {
+                self.open_pdf_export(cx);
+            }
+            21 => {
+                self.focus_search(window, cx);
+            }
+            23 => {
+                if let Some(note) = self.active_note() {
+                    self.copy_note_path(note, cx);
+                }
+            }
+            24 => {
+                if let Some(note) = self.active_note() {
+                    self.open_version_history_for_note(note, cx);
+                }
+            }
+            25 => {
+                if let Some(note) = self.active_note() {
+                    self.open_snapshot_browser(note, cx);
+                }
+            }
+            26 => {
+                if let Some(note) = self.active_note() {
+                    self.open_note_in_default_app(note, cx);
+                }
+            }
+            27 => {
+                if let Some(note) = self.active_note() {
+                    self.reveal_note_in_system_explorer(note, cx);
+                }
+            }
+            28 => {
+                self.left_open = true;
+                self.left_view = LeftView::Files;
+                if let Some(note) = self.active_note() {
+                    self.reveal_note_in_tree(note);
+                }
+                self.persist_state(cx);
+                cx.notify();
+            }
+            30 => {
+                if let Some(note) = self.active_note() {
+                    self.request_delete_note(note, cx);
+                }
+            }
+            // The picker offers both Insert and New note per template.
+            32 | 33 => {
+                self.open_template_picker(cx);
+            }
+            34 => {
+                self.open_daily_note(cx);
+            }
+            35 => {
+                self.period_nav(-1, cx);
+            }
+            36 => {
+                self.period_nav(1, cx);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        let Some(note) = self.active_note() else {
+            return;
+        };
+        let Some(open) = self.open.get(&note) else {
+            return;
+        };
+        open.editor
+            .update(cx, |editor, cx| editor.set_mode(mode, cx));
+        cx.notify();
+    }
+
+    pub(super) fn reveal_note_in_tree(&mut self, note: usize) {
+        let mut folder = self.notes.get(note).and_then(|n| n.folder);
+        while let Some(f) = folder {
+            self.expanded.insert(f);
+            folder = self.folders.get(f).and_then(|f| f.parent);
+        }
+        let rows = self.tree_rows();
+        if let Some(index) = rows
+            .iter()
+            .position(|r| matches!(r.kind, TreeKind::Note(n) if n == note))
+        {
+            self.tree_cursor = index;
+        }
+    }
+
+    pub(super) fn restore_persisted_state(
+        &mut self,
+        global: &crate::vault_config::GlobalState,
+        vault_state: Option<&crate::vault_config::VaultState>,
+        cx: &mut Context<Self>,
+    ) {
+        self.restoring_state = true;
+        // App-level preferences come from the global state file.
+        self.readable_line_length = global.readable_line_length;
+        self.settings.show_stats = global.show_stats;
+        self.settings.search_show_context = global.search_show_context;
+        self.settings.search_sort_title = global.search_sort_title;
+        self.settings.glass_opacity = global.glass_opacity.clamp(0, 100);
+        self.settings.autosave_enabled = global.autosave_enabled;
+        self.autosave.set_enabled(global.autosave_enabled);
+        self.settings.git_integration_enabled = global.git_integration_enabled;
+        self.settings.diff_view_mode = global.diff_view_mode.clone();
+        self.settings.diff_show_commits = global.diff_show_commits;
+        self.hotkey_overrides = crate::commands::clean_overrides(&global.hotkey_overrides);
+        self.pinned_commands = crate::commands::clean_pinned(&global.pinned_commands);
+        self.custom_theme = global.custom_theme.clone();
+        self.custom_theme.sanitize();
+        self.saved_themes = global.saved_themes.clone();
+        for saved in &mut self.saved_themes {
+            saved.sanitize();
+        }
+        self.active_custom_theme = global.active_custom_theme.clone();
+        if let Some(active) = self.active_custom_theme.clone() {
+            self.theme_name_field
+                .update(cx, |field, cx| field.set_content(active, cx));
+        }
+        // Install (family + custom overrides + radius + font size)
+        // without persisting: restore must not write state back
+        // over the file it is still reading other fields from.
+        let theme_name = global
+            .theme_name
+            .as_deref()
+            .filter(|name| crate::themes::find_def(name).is_some())
+            .map(str::to_string)
+            .unwrap_or_else(|| self.theme_name.to_string());
+        self.install_theme_inner(&theme_name, cx, false);
+        self.sync_theme_pickers(cx);
+
+        // PDF export settings
+        if let Some(v) = global.pdf.theme.as_deref() {
+            self.pdf_export.theme = match v {
+                "default" => "default",
+                "github" => "github",
+                "academic" => "academic",
+                "minimal" => "minimal",
+                "compact" => "compact",
+                "modern" => "modern",
+                _ => self.pdf_export.theme,
+            };
+        }
+        if let Some(v) = global.pdf.page_size.as_deref() {
+            if let Some(ps) = crate::pdf_export::PageSize::ALL
+                .into_iter()
+                .find(|p| p.label() == v)
+            {
+                self.pdf_export.page_size = ps;
+            }
+        }
+        if let Some(v) = global.pdf.orientation.as_deref() {
+            if let Some(o) = crate::pdf_export::Orientation::ALL
+                .into_iter()
+                .find(|p| p.label() == v)
+            {
+                self.pdf_export.orientation = o;
+            }
+        }
+        if let Some(v) = global.pdf.align.as_deref() {
+            if let Some(a) = crate::pdf_export::Align::ALL
+                .into_iter()
+                .find(|p| p.label() == v)
+            {
+                self.pdf_export.align = a;
+            }
+        }
+        self.pdf_export.toc = global.pdf.toc;
+        if let Some(v) = &global.pdf.body_font {
+            if !v.trim().is_empty() {
+                self.pdf_export.body_font = v.clone();
+            }
+        }
+        if let Some(v) = &global.pdf.code_font {
+            if !v.trim().is_empty() {
+                self.pdf_export.code_font = v.clone();
+            }
+        }
+        let pdf = &mut self.pdf_export;
+        if let Some(v) = &global.pdf.font_size {
+            pdf.font_size
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
+        if let Some(v) = &global.pdf.line_height {
+            pdf.line_height
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
+        if let Some(v) = &global.pdf.margin_top {
+            pdf.margin_top
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
+        if let Some(v) = &global.pdf.margin_right {
+            pdf.margin_right
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
+        if let Some(v) = &global.pdf.margin_bottom {
+            pdf.margin_bottom
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
+        if let Some(v) = &global.pdf.margin_left {
+            pdf.margin_left
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
+
+        // Workspace + panel state come from this vault's own
+        // `.mindvault/state.json` (already migrated from the legacy
+        // global file on first open, same-vault only). Stored paths
+        // are vault-relative; legacy absolute paths still resolve.
+        let Some(state) = vault_state else {
+            // No vault (or no vault state): MCP capabilities are off,
+            // never carried over from a previously open vault.
+            self.settings.mcp_enabled = false;
+            self.settings.mcp_allow_write = false;
+            self.linter = crate::linter::LinterConfig::default();
+            self.settings.git_auto_commit = crate::git::GitAutoCommitSettings::default();
+            self.graph_settings = crate::graph::GraphSettings::default();
+            self.restoring_state = false;
+            self.persist_ready = true;
+            self.split = None;
+            self.split_editor = None;
+            self.workspaces.clear();
+            self.active_workspace = None;
+            self.file_icons.clear();
+            self.icon_target = None;
+            self.terminal.open = false;
+            // No vault state: plugin decisions never carry over from
+            // a previously open vault.
+            self.plugin_settings = crate::plugins::PluginVaultSettings::default();
+            self.reload_plugins(cx);
+            self.refresh_git_status(cx);
+            self.arm_git_auto_commit_timer(cx);
+            return;
+        };
+        self.file_icons = state.file_icons.clone();
+        crate::iconize::sanitize(&mut self.file_icons);
+        self.icon_target = None;
+        self.terminal.open = state.terminal_open;
+        self.terminal.height = state.terminal_height.clamp(120.0, 720.0);
+        self.workspaces = state
+            .workspaces
+            .iter()
+            .map(|workspace| crate::layout::Workspace {
+                name: workspace.name.clone(),
+                layout: workspace.layout.clone().sanitized(),
+            })
+            .collect();
+        self.active_workspace = state.active_workspace.clone();
+        self.settings.mcp_enabled = state.mcp.enabled;
+        self.settings.mcp_allow_write = state.mcp.allow_write;
+        self.linter = state.linter.clone();
+        self.linter.sanitize();
+        self.settings.git_auto_commit = state.git_auto_commit.clone().sanitized();
+        self.plugin_settings = state.plugins.clone();
+        self.left_open = state.left_open;
+        self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.right_open = state.right_open;
+        self.right_width = state.right_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.sort_alpha = state.sort_alpha;
+        self.attachments_folder = state.attachments_folder.clone();
+        // The settings text field mirrors the vault-scoped value;
+        // setting the setting first makes the field-change echo a no-op.
+        let attachments_folder = state
+            .attachments_folder
+            .clone()
+            .unwrap_or_else(|| crate::attachments::DEFAULT_FOLDER.to_string());
+        self.settings.attachments_folder = attachments_folder.clone();
+        self.attachments_field
+            .update(cx, |field, cx| field.set_content(attachments_folder, cx));
+        let drawings_folder = state
+            .drawings_folder
+            .clone()
+            .unwrap_or_else(|| crate::excalidraw::DEFAULT_FOLDER.to_string());
+        self.settings.drawings_folder = drawings_folder.clone();
+        self.drawings_field
+            .update(cx, |field, cx| field.set_content(drawings_folder, cx));
+        // Templates folder + periodic config, same echo-safe pattern:
+        // config first, then the fields that mirror it.
+        self.templates_folder = state
+            .templates_folder
+            .clone()
+            .unwrap_or_else(|| crate::templates::DEFAULT_FOLDER.to_string());
+        let templates_folder = self.templates_folder.clone();
+        self.templates_field
+            .update(cx, |field, cx| field.set_content(templates_folder, cx));
+        self.templater_allow_execution = state.templater_allow_execution;
+        self.template_prompt = None;
+        self.periodic = state.periodic.clone();
+        self.graph_settings = state.graph.clone().sanitized();
+        if let Some(graph) = &mut self.graph {
+            graph.settings = self.graph_settings.clone();
+        }
+        self.sync_periodic_fields(cx);
+        self.rebuild_period_template_comboboxes(cx);
+        self.left_view = match state.left_view.as_deref() {
+            Some("search") => LeftView::Search,
+            Some("bookmarks") => LeftView::Bookmarks,
+            Some("tags") => LeftView::Tags,
+            Some("calendar") => LeftView::Calendar,
+            Some("git") => LeftView::Git,
+            _ => LeftView::Files,
+        };
+        self.right_tab = match state.right_tab.as_deref() {
+            Some("backlinks") => RightTab::Backlinks,
+            Some("links") => RightTab::Links,
+            Some("properties") => RightTab::Properties,
+            _ => RightTab::Outline,
+        };
+
+        if let Some(vault) = self.vault_path.clone() {
+            let resolve = |stored: &str| crate::vault_config::resolve_stored_path(&vault, stored);
+            let expanded: Vec<PathBuf> = state.expanded.iter().map(|p| resolve(p)).collect();
+            self.expanded.clear();
+            for (i, folder) in self.folders.iter().enumerate() {
+                if folder
+                    .path
+                    .as_ref()
+                    .is_some_and(|path| expanded.contains(path))
+                {
+                    self.expanded.insert(i);
+                }
+            }
+
+            let bookmarked: Vec<PathBuf> = state.bookmarked.iter().map(|p| resolve(p)).collect();
+            self.bookmarked.clear();
+            for note in &self.notes {
+                if note
+                    .path
+                    .as_ref()
+                    .is_some_and(|path| bookmarked.contains(path))
+                {
+                    self.bookmarked.insert(note.id);
+                }
+            }
+
+            // Restore open tabs in order.
+            if !state.open_tabs.is_empty() {
+                self.tabs = Strip::new();
+                self.clear_open(cx);
+                self.dirty.clear();
+                self.autosave.cancel_all();
+                self.history.clear();
+                self.history_at = 0;
+                for tab_path in &state.open_tabs {
+                    let resolved = resolve(tab_path);
+                    if let Some((i, _)) = self
+                        .notes
+                        .iter()
+                        .enumerate()
+                        .find(|(_, n)| n.path.as_deref() == Some(resolved.as_path()))
+                    {
+                        self.ensure_open(i, cx);
+                        if let Some(id) = self.note_id(i) {
+                            self.tabs.open(id);
+                        }
+                    }
+                }
+            }
+
+            if let Some(active) = state.active_note.as_deref().map(resolve) {
+                if let Some((i, _)) = self
+                    .notes
+                    .iter()
+                    .enumerate()
+                    .find(|(_, n)| n.path.as_deref() == Some(active.as_path()))
+                    && let Some(id) = self.note_id(i)
+                {
+                    self.tabs.open(id);
+                    self.ensure_open(i, cx);
+                    self.history.clear();
+                    self.history.push(id);
+                    self.history_at = 0;
+                    self.pending_focus = Some(id);
+                }
+            } else if let Some(active) = self.active_note() {
+                self.ensure_open(active, cx);
+                self.pending_focus = self.active_note_id();
+            }
+
+            // Split panes + sidebars from the auto-saved layout,
+            // when present; older state files restore via the
+            // legacy open_tabs/active_note path above.
+            if let Some(layout) = &state.layout {
+                self.apply_layout(layout, cx);
+            } else {
+                self.split = None;
+                self.split_editor = None;
+            }
+        }
+
+        self.restoring_state = false;
+        self.persist_ready = true;
+        // Plugins load last: onload sees the restored vault, and any
+        // settings data it writes persists through the normal path.
+        self.reload_plugins(cx);
+        self.refresh_git_status(cx);
+        self.arm_git_auto_commit_timer(cx);
+        if self.left_view == LeftView::Git {
+            self.refresh_git_panel(cx);
+        }
+    }
+
+    pub(super) fn toggle_bookmark(&mut self, note: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.note_id(note) else {
+            return;
+        };
+        if !self.bookmarked.remove(&id) {
+            self.bookmarked.insert(id);
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(super) fn explorer_menu_items(&self, key: ExplorerMenu) -> Vec<menu::Item> {
+        match key {
+            ExplorerMenu::Note(_note) => {
+                vec![
+                    menu::Item::action("Open in new tab").with_icon(glyph::Plus),
+                    menu::Item::action("Open to the right").with_icon(glyph::PanelRight),
+                    menu::Item::action("Open in new window").with_icon(glyph::ExternalLink),
+                    menu::Item::Separator,
+                    menu::Item::action("Make a copy").with_icon(glyph::CopyPlus),
+                    menu::Item::action("Move file to...").with_icon(glyph::FolderInput),
+                    menu::Item::action("Bookmark").with_icon(glyph::Bookmark),
+                    menu::Item::action("Merge entire file with...").with_icon(glyph::Merge),
+                    menu::Item::action("Copy markdown to clipboard").with_icon(glyph::Copy),
+                    menu::Item::Separator,
+                    menu::Item::action("Copy path").with_icon(glyph::Copy),
+                    menu::Item::action("Open version history").with_icon(glyph::Clock),
+                    menu::Item::action("File recovery (snapshots)...").with_icon(glyph::RotateCcw),
+                    menu::Item::Separator,
+                    menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
+                    menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
+                    menu::Item::Separator,
+                    menu::Item::action("Rename...").with_icon(glyph::Pencil),
+                    menu::Item::action("Delete")
+                        .with_icon(glyph::Trash)
+                        .danger(),
+                    menu::Item::Separator,
+                    menu::Item::action("Set icon...").with_icon(glyph::Sparkles),
+                    menu::Item::action("Remove icon")
+                        .with_icon(glyph::X)
+                        .disabled(
+                            !self.has_own_icon(
+                                self.notes.get(_note).and_then(|n| n.path.as_deref()),
+                            ),
+                        ),
+                ]
+            }
+            ExplorerMenu::Attachment(index) => {
+                let is_image = self
+                    .attachments
+                    .get(index)
+                    .is_some_and(|a| a.kind == crate::attachments::Kind::Image);
+                let is_canvas = self
+                    .attachments
+                    .get(index)
+                    .is_some_and(|a| a.kind == crate::attachments::Kind::Canvas);
+                let is_base = self
+                    .attachments
+                    .get(index)
+                    .is_some_and(|a| a.kind == crate::attachments::Kind::Base);
+                let mut items = Vec::new();
+                if is_image {
+                    items.push(menu::Item::action("Preview").with_icon(glyph::Image));
+                }
+                if is_canvas {
+                    items.push(menu::Item::action("Open canvas").with_icon(glyph::SquareDashed));
+                }
+                if is_base {
+                    items.push(menu::Item::action("Open base").with_icon(glyph::Table));
+                }
+                items.push(menu::Item::action("Open in default app").with_icon(glyph::AppWindow));
+                items.push(menu::Item::Separator);
+                items.push(menu::Item::action("Copy markdown link").with_icon(glyph::Link2));
+                items.push(menu::Item::action("Copy path").with_icon(glyph::Copy));
+                items.push(
+                    menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
+                );
+                items.push(menu::Item::Separator);
+                items.push(menu::Item::action("Set icon...").with_icon(glyph::Sparkles));
+                items.push(
+                    menu::Item::action("Remove icon")
+                        .with_icon(glyph::X)
+                        .disabled(
+                            !self.has_own_icon(
+                                self.attachments.get(index).map(|a| a.path.as_path()),
+                            ),
+                        ),
+                );
+                items
+            }
+            ExplorerMenu::Folder(folder) => {
+                let expanded = self.expanded.contains(&folder);
+                let mut items = vec![
+                    menu::Item::action(if expanded { "Collapse" } else { "Expand" }).with_icon(
+                        if expanded {
+                            glyph::ChevronDown
+                        } else {
+                            glyph::ChevronRight
+                        },
+                    ),
+                ];
+                if self
+                    .folders
+                    .get(folder)
+                    .and_then(|f| f.path.as_ref())
+                    .is_some()
+                {
+                    items.push(menu::Item::Separator);
+                    items.push(
+                        menu::Item::action("Reveal in file manager").with_icon(glyph::FolderOpen),
+                    );
+                    items.push(menu::Item::action("Copy path").with_icon(glyph::Copy));
+                }
+                items.push(menu::Item::Separator);
+                items.push(menu::Item::action("New note").with_icon(glyph::FilePlus));
+                items.push(menu::Item::action("New canvas").with_icon(glyph::SquareDashed));
+                items.push(menu::Item::action("New base").with_icon(glyph::Table));
+                items.push(menu::Item::Separator);
+                items.push(menu::Item::action("Open vault...").with_icon(glyph::Folder));
+                items.push(menu::Item::Separator);
+                items.push(
+                    menu::Item::action("Delete")
+                        .with_icon(glyph::Trash)
+                        .danger(),
+                );
+                items.push(menu::Item::Separator);
+                items.push(menu::Item::action("Set icon...").with_icon(glyph::Sparkles));
+                items.push(
+                    menu::Item::action("Remove icon")
+                        .with_icon(glyph::X)
+                        .disabled(!self.has_own_icon(
+                            self.folders.get(folder).and_then(|f| f.path.as_deref()),
+                        )),
+                );
+                items
+            }
+        }
+    }
+
+    pub(super) fn handle_explorer_menu(
+        &mut self,
+        key: ExplorerMenu,
+        path: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(&index) = path.first() else {
+            return;
+        };
+        match key {
+            ExplorerMenu::Note(note) => {
+                // Menu order (see explorer_menu_items):
+                // 0 Open in new tab, 1 Open to the right, 2 Open in new window,
+                // 3 sep, 4 Make a copy, 5 Move file to..., 6 Bookmark,
+                // 7 Merge entire file with..., 8 Copy markdown to clipboard,
+                // 9 sep, 10 Copy path, 11 Open version history,
+                // 12 File recovery (snapshots)..., 13 sep,
+                // 14 Open in default app, 15 Show in system explorer,
+                // 16 sep, 17 Rename..., 18 Delete
+                match index {
+                    0 => self.show(note, cx),
+                    1 => self.open_note_to_right(note, cx),
+                    2 => self.open_note_in_new_window(note, window, cx),
+                    4 => self.duplicate_note(note, cx),
+                    5 => self.move_note_to_folder_picker(note, window, cx),
+                    6 => self.toggle_bookmark(note, cx),
+                    7 => self.merge_note_with_picker(note, window, cx),
+                    8 => self.copy_markdown_to_clipboard(note, cx),
+                    10 => self.copy_note_path(note, cx),
+                    11 => self.open_version_history_for_note(note, cx),
+                    12 => self.open_snapshot_browser(note, cx),
+                    14 => self.open_note_in_default_app(note, cx),
+                    15 => self.reveal_note_in_system_explorer(note, cx),
+                    17 => self.prompt_rename_note(note, window, cx),
+                    18 => self.request_delete_note(note, cx),
+                    20 => {
+                        let path = self.note_path(note);
+                        let label = self.note_title(note);
+                        self.open_icon_picker(path.as_deref(), label, false, window, cx);
+                    }
+                    21 => {
+                        let path = self.note_path(note);
+                        self.remove_icon_for_path(path.as_deref(), cx);
+                    }
+                    _ => {}
+                }
+            }
+            ExplorerMenu::Attachment(attachment_index) => {
+                // Menu order (see explorer_menu_items): images get a
+                // leading Preview row, shifting the rest by one. `index`
+                // is the menu row, `attachment_index` the file.
+                let Some(attachment) = self.attachments.get(attachment_index) else {
+                    return;
+                };
+                let path = attachment.path.clone();
+                let is_image = attachment.kind == crate::attachments::Kind::Image;
+                let is_canvas = attachment.kind == crate::attachments::Kind::Canvas;
+                let is_base = attachment.kind == crate::attachments::Kind::Base;
+                let shift = usize::from(is_image || is_canvas || is_base);
+                match index {
+                    0 if is_image || is_canvas || is_base => {
+                        self.open_attachment(attachment_index, cx)
+                    }
+                    i if i == shift => self.open_path_in_default_app(&path, cx),
+                    i if i == shift + 2 => {
+                        // Link relative to the active note (or vault root),
+                        // so it can be pasted straight into that note.
+                        let from = self
+                            .active_note()
+                            .and_then(|note| self.note_dir(note))
+                            .or_else(|| self.vault_path.clone());
+                        let link = from
+                            .as_deref()
+                            .and_then(|from| crate::attachments::relative_link(from, &path))
+                            .unwrap_or_else(|| path.display().to_string());
+                        let name = path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("attachment");
+                        let markdown = if is_image {
+                            format!("![{name}]({link})")
+                        } else {
+                            format!("[{name}]({link})")
+                        };
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
+                        self.show_notice("Markdown link copied to clipboard", cx);
+                    }
+                    i if i == shift + 3 => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                            path.display().to_string(),
+                        ));
+                    }
+                    i if i == shift + 4 => self.reveal_in_file_manager(&path, cx),
+                    i if i == shift + 6 => {
+                        let label = path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("attachment")
+                            .to_string();
+                        self.open_icon_picker(Some(&path), label, false, window, cx);
+                    }
+                    i if i == shift + 7 => {
+                        self.remove_icon_for_path(Some(&path), cx);
+                    }
+                    _ => {}
+                }
+            }
+            ExplorerMenu::Folder(folder) => {
+                let has_path = self
+                    .folders
+                    .get(folder)
+                    .and_then(|f| f.path.as_ref())
+                    .is_some();
+                // no path:  [Expand/Collapse, sep, New note, New canvas, New base, sep, Open vault..., sep, Delete, sep, Set icon, Remove icon]
+                // has path: [Expand/Collapse, sep, Reveal, Copy path, sep, New note, New canvas, New base, sep, Open vault..., sep, Delete, sep, Set icon, Remove icon]
+                match (index, has_path) {
+                    (0, _) => self.toggle_folder(folder, cx),
+                    (2, true) => {
+                        if let Some(path) = self.folders.get(folder).and_then(|f| f.path.clone()) {
+                            self.reveal_in_file_manager(&path, cx);
+                        }
+                    }
+                    (3, true) => {
+                        if let Some(path) = self.folders.get(folder).and_then(|f| f.path.clone()) {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                path.display().to_string(),
+                            ));
+                        }
+                    }
+                    (2, false) | (5, true) => self.add_note(cx),
+                    (3, false) | (6, true) => self.create_canvas_in(Some(folder), cx),
+                    (4, false) | (7, true) => self.create_base_in(Some(folder), cx),
+                    (6, false) | (9, true) => self.open_vault_picker(window, cx),
+                    (8, false) | (11, true) => self.request_delete_folder(folder, cx),
+                    (10, false) | (13, true) => {
+                        let path = self.folders.get(folder).and_then(|f| f.path.clone());
+                        let label = self
+                            .folders
+                            .get(folder)
+                            .map(|f| f.name.clone())
+                            .unwrap_or_else(|| "Folder".to_string());
+                        self.open_icon_picker(path.as_deref(), label, true, window, cx);
+                    }
+                    (11, false) | (14, true) => {
+                        let path = self.folders.get(folder).and_then(|f| f.path.clone());
+                        self.remove_icon_for_path(path.as_deref(), cx);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub(super) fn note_path(&self, note: usize) -> Option<PathBuf> {
+        self.notes.get(note).and_then(|n| n.path.clone())
+    }
+
+    pub(super) fn note_title(&self, note: usize) -> String {
+        self.notes
+            .get(note)
+            .map(|n| n.title.clone())
+            .unwrap_or_else(|| "Untitled".into())
+    }
+
+    /// Obsidian's "Open to the right": the note opens in the right
+    /// pane, splitting first when there is only one pane.
+    pub(super) fn open_note_to_right(&mut self, note: usize, cx: &mut Context<Self>) {
+        match &self.split {
+            None => self.split_pane(crate::layout::SplitAxis::Right, cx),
+            Some(split) if !split.focused_second => self.focus_pane(true, cx),
+            Some(_) => {}
+        }
+        self.show(note, cx);
+    }
+
+    pub(super) fn open_note_in_new_window(
+        &mut self,
+        note: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let vault = self.vault_path.clone();
+        let note_path = self.note_path(note);
+        let bounds = gpui::Bounds::centered(None, gpui::size(px(1200.0), px(800.0)), cx);
+        let client_frame = cfg!(any(target_os = "linux", target_os = "freebsd"));
+        let window_background = match client_frame {
+            true => gpui::WindowBackgroundAppearance::Transparent,
+            false => Theme::of(cx).window_background_appearance(),
+        };
+        cx.open_window(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
+                window_decorations: client_frame.then_some(gpui::WindowDecorations::Client),
+                titlebar: Some(gpui::TitlebarOptions {
+                    appears_transparent: true,
+                    traffic_light_position: Some(gpui::point(px(9.0), px(9.0))),
+                    ..Default::default()
+                }),
+                window_background,
+                ..Default::default()
+            },
+            move |window, cx| {
+                theme::appearance::observe_window(window, cx).detach();
+                window.request_a11y_tree(true);
+                let view = cx.new(|cx| {
+                    let mut app = NotesApp::new(cx);
+                    if let Some(vault) = vault.clone() {
+                        app.load_vault_from_path(vault, cx);
+                    }
+                    if let Some(path) = note_path.clone() {
+                        if let Some((i, _)) = app
+                            .notes
+                            .iter()
+                            .enumerate()
+                            .find(|(_, n)| n.path.as_ref() == Some(&path))
+                        {
+                            app.show(i, cx);
+                        }
+                    }
+                    app
+                });
+                let theme = Theme::of(cx);
+                let appearance = match (theme.window_background_appearance(), client_frame) {
+                    (gpui::WindowBackgroundAppearance::Opaque, true) => {
+                        gpui::WindowBackgroundAppearance::Transparent
+                    }
+                    (appearance, _) => appearance,
+                };
+                window.set_background_appearance(appearance);
+                window.set_background_blur(theme.window_blur.into());
+                view
+            },
+        )
+        .detach_and_log_err(cx);
+    }
+
+    pub(super) fn copy_note_path(&mut self, note: usize, cx: &mut Context<Self>) {
+        let text = self
+            .note_path(note)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| self.note_title(note));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+    }
+
+    pub(super) fn open_note_in_default_app(&mut self, note: usize, cx: &mut Context<Self>) {
+        if let Some(path) = self.note_path(note) {
+            let _ = cx.open_with_system(&path);
+        }
+    }
+
+    pub(super) fn reveal_note_in_system_explorer(&mut self, note: usize, cx: &mut Context<Self>) {
+        if let Some(path) = self.note_path(note) {
+            self.reveal_in_file_manager(&path, cx);
+        }
+    }
+
+    pub(super) fn copy_markdown_to_clipboard(&mut self, note: usize, cx: &mut Context<Self>) {
+        // There is no publish service; the menu item says what this does:
+        // save the latest content to disk when possible, then copy the
+        // markdown to the clipboard.
+        self.commit(note, cx);
+        self.ensure_loaded(note);
+        let full_source = self.notes[note].full_source();
+        if self.note_path(note).is_some() {
+            self.write_note_to_disk(note, false, cx);
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(full_source));
+        self.persist_state(cx);
+        self.show_notice("Markdown copied to clipboard", cx);
+    }
+
+    pub(super) fn unique_note_path(&self, dir: &Path, stem: &str) -> PathBuf {
+        let mut candidate = dir.join(format!("{stem}.md"));
+        let mut n = 2usize;
+        while candidate.exists()
+            || self
+                .notes
+                .iter()
+                .any(|n| n.path.as_ref() == Some(&candidate))
+        {
+            candidate = dir.join(format!("{stem} {n}.md"));
+            n += 1;
+        }
+        candidate
+    }
+
+    pub(super) fn duplicate_note(&mut self, note: usize, cx: &mut Context<Self>) {
+        self.commit(note, cx);
+        self.ensure_loaded(note);
+        let source = self.notes[note].source.clone();
+        let note_frontmatter = self.notes[note].frontmatter.clone();
+        let full_source = self.notes[note].full_source();
+        let title = self.note_title(note);
+        let folder = self.notes[note].folder;
+        let (new_title, new_path) = if let Some(path) = self.note_path(note) {
+            let dir = path.parent().unwrap_or_else(|| Path::new("."));
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(&title);
+            let copy_stem = format!("{stem} copy");
+            let new_path = self.unique_note_path(dir, &copy_stem);
+            let new_title = new_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(&copy_stem)
+                .to_string();
+            let hash = crate::watcher::content_hash(full_source.as_bytes());
+            self.own_writes.record_write(&new_path, hash);
+            if self.apply_save_result(
+                &new_path,
+                crate::save::atomic_write(&new_path, &full_source),
+            ) {
+                self.disk_hashes.insert(new_path.clone(), hash);
+                (new_title, Some(new_path))
+            } else {
+                (format!("{title} copy"), None)
+            }
+        } else {
+            (format!("{title} copy"), None)
+        };
+
+        let id = self.notes.len();
+        self.notes.push(Note {
+            id: NoteId::next(),
+            title: new_title,
+            source,
+            frontmatter: note_frontmatter,
+            folder,
+            path: new_path,
+        });
+        self.index_note_content(id);
+        self.show(id, cx);
+    }
+
+    pub(super) fn move_note_to_folder_picker(
+        &mut self,
+        note: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.note_path(note) else {
+            return;
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Move file to folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(dest_dir) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.move_note_to_dir(note, path, dest_dir, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn move_note_to_dir(
+        &mut self,
+        note: usize,
+        old_path: PathBuf,
+        dest_dir: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(file_name) = old_path.file_name() else {
+            return;
+        };
+        let new_path = dest_dir.join(file_name);
+        if new_path == old_path {
+            return;
+        }
+        // Gather link-rewrite candidates while the index still knows the
+        // note by its old name/path.
+        let link_candidates = self.link_rewrite_candidates(&old_path);
+        self.commit(note, cx);
+        self.own_writes.record_rename(
+            &old_path,
+            &new_path,
+            self.disk_hashes.get(&old_path).copied(),
+        );
+        if std::fs::rename(&old_path, &new_path).is_err() {
+            // Cross-device fallback.
+            if std::fs::copy(&old_path, &new_path).is_ok() {
+                let _ = std::fs::remove_file(&old_path);
+            } else {
+                return;
+            }
+        }
+        if let Some(hash) = self.disk_hashes.remove(&old_path) {
+            self.disk_hashes.insert(new_path.clone(), hash);
+        }
+        self.missing.remove(&note);
+        self.notes[note].path = Some(new_path.clone());
+        self.notes[note].title = new_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&self.notes[note].title)
+            .to_string();
+        // Re-map folder if destination is inside a known vault folder.
+        self.notes[note].folder = self.folder_for_path(&new_path);
+        self.refresh_editor_base(note, cx);
+        self.icon_renamed(&old_path, &new_path);
+        self.index_rename_path(&old_path, &new_path);
+        self.move_note_snapshots(&old_path, &new_path);
+        self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);
+        self.schedule_recovery_sync(cx);
+        self.refresh_git_status(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(super) fn folder_for_path(&self, path: &Path) -> Option<usize> {
+        let parent = path.parent()?;
+        self.folders
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                let fp = f.path.as_ref()?;
+                if parent == fp { Some(i) } else { None }
+            })
+            .next_back()
+    }
+
+    pub(super) fn merge_note_with_picker(
+        &mut self,
+        note: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit(note, cx);
+        self.ensure_loaded(note);
+        // Append the body only: the target keeps its own frontmatter at
+        // the top of the file, and the source note itself is kept, so
+        // its properties are not lost.
+        let source = self.notes[note].source.clone();
+        let title = self.note_title(note);
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Merge entire file with...".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(target) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let mut merged = std::fs::read_to_string(&target).unwrap_or_default();
+                if !merged.ends_with('\n') && !merged.is_empty() {
+                    merged.push('\n');
+                }
+                merged.push_str("\n\n");
+                merged.push_str(&source);
+                let merged_hash = crate::watcher::content_hash(merged.as_bytes());
+                this.own_writes.record_write(&target, merged_hash);
+                if this.apply_save_result(&target, crate::save::atomic_write(&target, &merged)) {
+                    this.disk_hashes.insert(target.clone(), merged_hash);
+                    // If target is an open/known note, refresh it.
+                    if let Some((i, _)) = this
+                        .notes
+                        .iter()
+                        .enumerate()
+                        .find(|(_, n)| n.path.as_ref() == Some(&target))
+                    {
+                        this.conflicts.remove(&i);
+                        this.missing.remove(&i);
+                        let (merged_frontmatter, merged_body) = frontmatter::split(&merged);
+                        this.notes[i].frontmatter = merged_frontmatter;
+                        this.notes[i].source = merged_body;
+                        this.index_note_content(i);
+                        if this.open.contains_key(&i) {
+                            // Recreate the open document/editor to reflect merged content.
+                            this.drop_open(i, cx);
+                            this.dirty.remove(&i);
+                            this.ensure_open(i, cx);
+                            this.pending_focus = this.note_id(i);
+                        }
+                    } else {
+                        // Add merged target as note if it's markdown.
+                        let name = target
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Merged note")
+                            .to_string();
+                        let folder = this.folder_for_path(&target);
+                        let id = this.notes.len();
+                        let (merged_frontmatter, merged_body) = frontmatter::split(&merged);
+                        this.notes.push(Note {
+                            id: NoteId::next(),
+                            title: name,
+                            source: merged_body,
+                            frontmatter: merged_frontmatter,
+                            folder,
+                            path: Some(target),
+                        });
+                        this.index_note_content(id);
+                        this.show(id, cx);
+                    }
+                }
+                // Keep source note; user asked for merge action, not delete.
+                let _ = title;
+                this.persist_state(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn prompt_rename_note(
+        &mut self,
+        note: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // No built-in text prompt API; use a path save prompt to choose new filename/location.
+        // This gives the user a native rename-like picker.
+        let Some(old_path) = self.note_path(note) else {
+            return;
+        };
+        let dir = old_path
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let suggested = old_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("note.md")
+            .to_string();
+        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(new_path))) = receiver.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.rename_note_to_path(note, old_path, new_path, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn rename_note_to_path(
+        &mut self,
+        note: usize,
+        old_path: PathBuf,
+        mut new_path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        if new_path.extension().is_none() {
+            new_path.set_extension("md");
+        }
+        if new_path == old_path {
+            return;
+        }
+        let link_candidates = self.link_rewrite_candidates(&old_path);
+        self.commit(note, cx);
+        self.ensure_loaded(note);
+        let source = self.notes[note].full_source();
+        self.own_writes.record_rename(
+            &old_path,
+            &new_path,
+            Some(crate::watcher::content_hash(source.as_bytes())),
+        );
+        // Ensure content exists at destination.
+        if std::fs::rename(&old_path, &new_path).is_err() {
+            if !self.apply_save_result(&new_path, crate::save::atomic_write(&new_path, &source)) {
+                cx.notify();
+                return;
+            }
+            let _ = std::fs::remove_file(&old_path);
+        }
+        self.disk_hashes.remove(&old_path);
+        if let Some(hash) = crate::watcher::disk_hash(&new_path) {
+            self.disk_hashes.insert(new_path.clone(), hash);
+        }
+        self.missing.remove(&note);
+        self.notes[note].path = Some(new_path.clone());
+        self.notes[note].title = new_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&self.notes[note].title)
+            .to_string();
+        self.notes[note].folder = self.folder_for_path(&new_path);
+        self.refresh_editor_base(note, cx);
+        self.index_rename_path(&old_path, &new_path);
+        self.move_note_snapshots(&old_path, &new_path);
+        self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);
+        self.schedule_recovery_sync(cx);
+        self.refresh_git_status(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    // ---- delete: confirm first, then the OS trash ------------------------
+
+    pub(super) fn set_status(&mut self, message: String, is_error: bool) {
+        self.status_message = Some((message, is_error));
+    }
+
+    /// Ask before deleting a note. Every delete entry point (explorer and
+    /// editor context menus) lands here; nothing is removed until the
+    /// dialog's Delete button calls [`Self::confirm_delete`].
+    pub(super) fn request_delete_note(&mut self, note: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.notes.get(note) else {
+            return;
+        };
+        self.pending_delete = Some(PendingDelete {
+            kind: PendingDeleteKind::Note(note),
+            name: entry.title.clone(),
+            path: entry.path.clone(),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn request_delete_folder(&mut self, folder: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.folders.get(folder) else {
+            return;
+        };
+        if entry.path.is_some() && entry.path == self.vault_path {
+            self.set_status("The vault folder itself cannot be deleted.".into(), true);
+            cx.notify();
+            return;
+        }
+        self.pending_delete = Some(PendingDelete {
+            kind: PendingDeleteKind::Folder(folder),
+            name: entry.name.clone(),
+            path: entry.path.clone(),
+        });
+        cx.notify();
+    }
+
+    pub(super) fn cancel_delete(&mut self, cx: &mut Context<Self>) {
+        if self.pending_delete.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_delete.take() else {
+            return;
+        };
+        // Indices may have shifted while the dialog was up; only delete the
+        // exact note/folder the dialog named.
+        let still_same = match pending.kind {
+            PendingDeleteKind::Note(note) => self
+                .notes
+                .get(note)
+                .is_some_and(|n| n.path == pending.path && n.title == pending.name),
+            PendingDeleteKind::Folder(folder) => self
+                .folders
+                .get(folder)
+                .is_some_and(|f| f.path == pending.path && f.name == pending.name),
+        };
+        if !still_same {
+            self.set_status(
+                format!(
+                    "\u{201c}{}\u{201d} changed while the dialog was open; nothing was deleted.",
+                    pending.name
+                ),
+                true,
+            );
+            cx.notify();
+            return;
+        }
+        match pending.kind {
+            PendingDeleteKind::Note(note) => self.delete_note(note, cx),
+            PendingDeleteKind::Folder(folder) => {
+                self.delete_folder(folder, cx);
+                self.snapshot_browser = None;
+                self.schedule_recovery_sync(cx);
+            }
+        }
+    }
+
+    /// The folder indices under `folder` (itself included) and the notes in
+    /// any of them.
+    pub(super) fn folder_subtree(&self, folder: usize) -> (HashSet<usize>, HashSet<usize>) {
+        let mut folders = HashSet::new();
+        let mut stack = vec![folder];
+        while let Some(current) = stack.pop() {
+            if !folders.insert(current) {
+                continue;
+            }
+            for (index, entry) in self.folders.iter().enumerate() {
+                if entry.parent == Some(current) {
+                    stack.push(index);
+                }
+            }
+        }
+        let notes = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| note.folder.is_some_and(|f| folders.contains(&f)))
+            .map(|(index, _)| index)
+            .collect();
+        (folders, notes)
+    }
+
+    /// Delete a confirmed note: move its file to the OS trash (never a
+    /// permanent delete), then close its tab and drop it from the vault.
+    /// On any failure the note is kept and the error lands in the status bar.
+    pub(super) fn delete_note(&mut self, note: usize, cx: &mut Context<Self>) {
+        if note >= self.notes.len() {
+            return;
+        }
+        let title = self.notes[note].title.clone();
+        let path = self.note_path(note);
+        let had_path = path.is_some();
+        self.commit(note, cx);
+        if let Some(path) = path.as_ref() {
+            // Write unsaved changes first so the trashed copy is the latest
+            // version, not the stale one already on disk.
+            if self.dirty.contains(&note) {
+                self.ensure_loaded(note);
+                if let Err(error) = crate::save::atomic_write(path, &self.notes[note].full_source())
+                {
+                    self.set_status(
+                        format!(
+                            "Could not save \u{201c}{title}\u{201d} before deleting it: {error}"
+                        ),
+                        true,
+                    );
+                    cx.notify();
+                    return;
+                }
+                self.dirty.remove(&note);
+            }
+            self.own_writes.record_removal(path);
+            self.disk_hashes.remove(path);
+            // Already gone (external delete via watcher): nothing to trash.
+            if std::fs::symlink_metadata(path).is_ok()
+                && let Err(error) = crate::trash::move_to_trash(path)
+            {
+                self.set_status(
+                    format!("Could not move \u{201c}{title}\u{201d} to the trash: {error}"),
+                    true,
+                );
+                cx.notify();
+                return;
+            }
+        }
+        if let Some(path) = path.as_ref() {
+            self.index_remove_path(path);
+        }
+        // Tabs, history and bookmarks name the note by id: prune the
+        // id and every survivor is untouched. (This used to rebuild
+        // all three collections with shifted indices.)
+        let id = self.notes[note].id;
+        self.tabs.close(&id);
+        self.prune_other_pane(&HashSet::from([id]));
+        self.drop_open(note, cx);
+        self.dirty.remove(&note);
+        self.bookmarked.remove(&id);
+        self.history.retain(|held| *held != id);
+        if self.history.is_empty() {
+            self.history_at = 0;
+        } else {
+            self.history_at = self.history_at.min(self.history.len() - 1);
+        }
+        if self.close_guard_armed == Some(id) {
+            self.close_guard_armed = None;
+        }
+        if self
+            .split_editor
+            .as_ref()
+            .is_some_and(|(cached, _)| *cached == id)
+        {
+            self.split_editor = None;
+        }
+        if self.pending_focus == Some(id) {
+            self.pending_focus = self.tabs.active().copied();
+        }
+
+        // Remove the note. The remaining index-keyed collections
+        // (open editors, dirty/conflict/missing/lint sets, autosave
+        // deadlines) still renumber — they are the next NoteId
+        // migration step (see `crate::note_id`).
+        self.notes.remove(note);
+        let shift = |n: usize| {
+            if n == note {
+                None
+            } else if n > note {
+                Some(n - 1)
+            } else {
+                Some(n)
+            }
+        };
+        self.open = std::mem::take(&mut self.open)
+            .into_iter()
+            .filter_map(|(k, v)| shift(k).map(|k| (k, v)))
+            .collect();
+        for set in [
+            &mut self.dirty,
+            &mut self.conflicts,
+            &mut self.missing,
+            &mut self.lint_suppressed,
+        ] {
+            *set = set.iter().copied().filter_map(shift).collect();
+        }
+        self.autosave.shift_after_removal(note);
+        if self.tree_cursor >= self.notes.len() && !self.notes.is_empty() {
+            self.tree_cursor = self.notes.len() - 1;
+        }
+        if let Some(active) = self.tabs.active().copied() {
+            self.pending_focus = Some(active);
+        }
+        self.set_status(
+            if had_path {
+                format!("Moved \u{201c}{title}\u{201d} to the trash")
+            } else {
+                format!("Discarded \u{201c}{title}\u{201d}")
+            },
+            false,
+        );
+        // Indices shifted: a snapshot dialog naming a note index would
+        // now point at a different note. Its snapshots stay on disk.
+        self.snapshot_browser = None;
+        self.schedule_recovery_sync(cx);
+        self.refresh_git_status(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Delete a confirmed folder. A folder on disk is trashed whole, with
+    /// every note and subfolder in it; a virtual folder (no path) is only
+    /// removed from the explorer and its children move up to its parent.
+    /// On any failure nothing is removed and the error lands in the status bar.
+    pub(super) fn delete_folder(&mut self, folder: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.folders.get(folder) else {
+            return;
+        };
+        let name = entry.name.clone();
+        let path = entry.path.clone();
+        let parent = entry.parent;
+        if path.is_some() && path == self.vault_path {
+            self.set_status("The vault folder itself cannot be deleted.".into(), true);
+            cx.notify();
+            return;
+        }
+        let (removed_folders, removed_notes) = if path.is_some() {
+            self.folder_subtree(folder)
+        } else {
+            (HashSet::from([folder]), HashSet::new())
+        };
+        if let Some(path) = path.as_ref() {
+            // Save dirty notes in the subtree so their trashed copies are
+            // the latest versions.
+            for &note in &removed_notes {
+                if !self.dirty.contains(&note) {
+                    continue;
+                }
+                self.commit(note, cx);
+                if let Some(note_path) = self.note_path(note) {
+                    self.ensure_loaded(note);
+                    if let Err(error) =
+                        crate::save::atomic_write(&note_path, &self.notes[note].full_source())
+                    {
+                        self.set_status(
+                            format!(
+                                "Could not save \u{201c}{}\u{201d} before deleting the folder: {error}",
+                                self.notes[note].title
+                            ),
+                            true,
+                        );
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+            self.own_writes.record_removal(path);
+            self.disk_hashes.retain(|p, _| !p.starts_with(path));
+            if self.index_building {
+                // Reconciled from disk when the build lands (the files
+                // will be gone, so their entries drop out).
+                for &note in &removed_notes {
+                    if let Some(note_path) = self.note_path(note) {
+                        self.index_pending.insert(note_path);
+                    }
+                }
+            }
+            self.index.remove_prefix(path);
+            if let Err(error) = crate::trash::move_to_trash(path) {
+                self.set_status(
+                    format!("Could not move folder \u{201c}{name}\u{201d} to the trash: {error}"),
+                    true,
+                );
+                cx.notify();
+                return;
+            }
+        } else {
+            for child in &mut self.folders {
+                if child.parent == Some(folder) {
+                    child.parent = parent;
+                }
+            }
+            for note in &mut self.notes {
+                if note.folder == Some(folder) {
+                    note.folder = parent;
+                }
+            }
+            for attachment in &mut self.attachments {
+                if attachment.folder == Some(folder) {
+                    attachment.folder = parent;
+                }
+            }
+        }
+        self.remove_notes_and_folders(&removed_notes, &removed_folders);
+        self.set_status(
+            if path.is_some() {
+                format!("Moved folder \u{201c}{name}\u{201d} to the trash")
+            } else {
+                format!("Removed folder \u{201c}{name}\u{201d}")
+            },
+            false,
+        );
+        self.refresh_git_status(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Drop the given notes/folders and remap every index that pointed at
+    /// the survivors (tabs, open editors, history, expansion, focus).
+    pub(super) fn remove_notes_and_folders(
+        &mut self,
+        removed_notes: &HashSet<usize>,
+        removed_folders: &HashSet<usize>,
+    ) {
+        let note_map: HashMap<usize, usize> = (0..self.notes.len())
+            .filter(|index| !removed_notes.contains(index))
+            .enumerate()
+            .map(|(new, old)| (old, new))
+            .collect();
+        let folder_map: HashMap<usize, usize> = (0..self.folders.len())
+            .filter(|index| !removed_folders.contains(index))
+            .enumerate()
+            .map(|(new, old)| (old, new))
+            .collect();
+
+        // Ids of the removed notes, captured before the vec is
+        // rebuilt: tab/history/bookmark pruning is by id, so
+        // survivors need no remapping at all.
+        let removed_ids: HashSet<NoteId> = removed_notes
+            .iter()
+            .filter_map(|old| self.notes.get(*old))
+            .map(|note| note.id)
+            .collect();
+        let mut notes = Vec::new();
+        for (old, mut note) in std::mem::take(&mut self.notes).into_iter().enumerate() {
+            if removed_notes.contains(&old) {
+                continue;
+            }
+            note.folder = note.folder.and_then(|f| folder_map.get(&f).copied());
+            notes.push(note);
+        }
+        self.notes = notes;
+
+        let mut folders = Vec::new();
+        for (old, mut folder) in std::mem::take(&mut self.folders).into_iter().enumerate() {
+            if removed_folders.contains(&old) {
+                continue;
+            }
+            folder.parent = folder.parent.and_then(|f| folder_map.get(&f).copied());
+            folders.push(folder);
+        }
+        self.folders = folders;
+
+        self.attachments.retain(|attachment| {
+            attachment
+                .folder
+                .is_none_or(|folder| !removed_folders.contains(&folder))
+        });
+        for attachment in &mut self.attachments {
+            attachment.folder = attachment.folder.and_then(|f| folder_map.get(&f).copied());
+        }
+        if let Some(preview) = &self.attachment_preview {
+            if !self.attachments.iter().any(|a| &a.path == preview) {
+                self.attachment_preview = None;
+            }
+        }
+
+        // Prune deleted ids from both panes; survivors keep their
+        // tabs exactly as they were.
+        for id in &removed_ids {
+            self.tabs.close(id);
+        }
+        self.prune_other_pane(&removed_ids);
+
+        // Index-keyed collections still renumber (next NoteId
+        // migration step; see `crate::note_id`). Conflicts, missing,
+        // lint suppression, autosave and the close guard were not
+        // remapped here before — a folder delete left them pointing
+        // at whichever notes inherited the indices.
+        self.open = std::mem::take(&mut self.open)
+            .into_iter()
+            .filter_map(|(note, open)| note_map.get(&note).map(|&new| (new, open)))
+            .collect();
+        for set in [
+            &mut self.dirty,
+            &mut self.conflicts,
+            &mut self.missing,
+            &mut self.lint_suppressed,
+        ] {
+            *set = set
+                .iter()
+                .filter_map(|note| note_map.get(note).copied())
+                .collect();
+        }
+        self.autosave.remap(&|note| note_map.get(&note).copied());
+        if self
+            .close_guard_armed
+            .is_some_and(|id| removed_ids.contains(&id))
+        {
+            self.close_guard_armed = None;
+        }
+        self.bookmarked.retain(|id| !removed_ids.contains(id));
+        self.history.retain(|id| !removed_ids.contains(id));
+        self.history_at = if self.history.is_empty() {
+            0
+        } else {
+            self.history_at.min(self.history.len() - 1)
+        };
+        self.expanded = self
+            .expanded
+            .iter()
+            .filter_map(|folder| folder_map.get(folder).copied())
+            .collect();
+        if self
+            .pending_focus
+            .is_some_and(|id| removed_ids.contains(&id))
+        {
+            self.pending_focus = self.tabs.active().copied();
+        }
+        let history_note = self
+            .version_history
+            .as_ref()
+            .map(|history| note_map.get(&history._note).copied());
+        match history_note {
+            Some(Some(new)) => {
+                if let Some(history) = self.version_history.as_mut() {
+                    history._note = new;
+                }
+            }
+            Some(None) => {
+                self.version_history = None;
+                self.history_tab_active = false;
+            }
+            None => {}
+        }
+        if self.tree_cursor >= self.notes.len() && !self.notes.is_empty() {
+            self.tree_cursor = self.notes.len() - 1;
+        }
+    }
+
+    /// The delete-confirmation modal, styled after the settings overlay:
+    /// scrim, dialog card, Cancel / Delete. Backdrop click and Escape
+    /// (via `on_close_settings`) cancel.
+    pub(super) fn render_delete_confirm(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(pending) = self.pending_delete.as_ref() else {
+            return gpui::div().into_any_element();
+        };
+        let (title, body, confirm_label) = match pending.kind {
+            PendingDeleteKind::Note(note) => {
+                let mut body = if pending.path.is_some() {
+                    format!(
+                        "\u{201c}{}\u{201d} will be moved to the trash. You can restore it from there until the trash is emptied.",
+                        pending.name
+                    )
+                } else {
+                    format!(
+                        "\u{201c}{}\u{201d} has not been saved to a file yet. It will be discarded.",
+                        pending.name
+                    )
+                };
+                if self.dirty.contains(&note) {
+                    body.push_str(
+                        " It has unsaved changes; the latest version will be written to the file first, so the trashed copy is current.",
+                    );
+                }
+                ("Delete note?", body, "Delete")
+            }
+            PendingDeleteKind::Folder(folder) => {
+                if pending.path.is_some() {
+                    let (_, notes) = self.folder_subtree(folder);
+                    let contents = match notes.len() {
+                        0 => "It contains no notes.".to_string(),
+                        1 => "It contains 1 note.".to_string(),
+                        count => format!("It contains {count} notes."),
+                    };
+                    (
+                        "Delete folder?",
+                        format!(
+                            "\u{201c}{}\u{201d} and everything in it will be moved to the trash. {contents} You can restore it from there until the trash is emptied.",
+                            pending.name
+                        ),
+                        "Delete",
+                    )
+                } else {
+                    (
+                        "Remove folder?",
+                        format!(
+                            "\u{201c}{}\u{201d} is not a folder on disk. It will be removed from the explorer, and anything in it will move to its parent.",
+                            pending.name
+                        ),
+                        "Remove",
+                    )
+                }
+            }
+        };
+        let hover = theme.element_hover;
+        let danger = theme.danger;
+        let danger_hover = theme.danger_muted;
+        let card = gpui::div()
+            .id("delete-confirm-card")
+            .w(px(420.0))
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface_dialog)
+            .p(px(20.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(
+                gpui::div()
+                    .text_size(px(15.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(title),
+            )
+            .child(
+                gpui::div()
+                    .text_size(px(13.0))
+                    .text_color(theme.text_muted)
+                    .child(body),
+            )
+            .child(
+                stack::row()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(
+                        gpui::div()
+                            .id("delete-confirm-cancel")
+                            .px(px(14.0))
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(theme.border)
+                            .hover(move |style| style.bg(hover))
+                            .cursor_pointer()
+                            .text_size(px(13.0))
+                            .text_color(theme.text)
+                            .child("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_delete(cx))),
+                    )
+                    .child(
+                        gpui::div()
+                            .id("delete-confirm-delete")
+                            .px(px(14.0))
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .bg(danger)
+                            .hover(move |style| style.bg(danger_hover))
+                            .cursor_pointer()
+                            .text_size(px(13.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme.on_accent)
+                            .child(confirm_label)
+                            .on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx))),
+                    ),
+            );
+        gpui::div()
+            .id("delete-confirm-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.scrim())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.cancel_delete(cx)),
+            )
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(card)
+            .into_any_element()
+    }
+
+    /// MCP master switch for the open vault. Written through to
+    /// `<vault>/.mindvault/state.json` immediately; a running
+    /// `mindvault-mcp` re-reads it on every request, so turning this
+    /// off revokes connected clients without a restart.
+    pub(crate) fn toggle_mcp_enabled(&mut self, cx: &mut Context<Self>) {
+        self.settings.mcp_enabled = !self.settings.mcp_enabled;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// MCP write capability for the open vault (see
+    /// `toggle_mcp_enabled`); write-through like every setting.
+    pub(crate) fn toggle_mcp_allow_write(&mut self, cx: &mut Context<Self>) {
+        self.settings.mcp_allow_write = !self.settings.mcp_allow_write;
+        self.persist_state(cx);
+        cx.notify();
+    }
+}

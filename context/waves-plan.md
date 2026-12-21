@@ -450,9 +450,9 @@ gains items later, assign them here before starting that wave.
 - [ ] W7: List folding + indent guides _(roadmap L158)_
 - [ ] W7: Vim mode _(roadmap L168)_
 - [ ] W7: Spellcheck _(roadmap L169)_
-- [ ] W7: Fuzz markdown round-trip _(roadmap L260)_
-- [ ] W7: Stable note identity _(roadmap L257)_
-- [ ] W7: Split app.rs _(roadmap L256)_
+- [x] W7: Fuzz markdown round-trip _(roadmap L260)_
+- [x] W7: Stable note identity _(roadmap L257)_
+- [x] W7: Split app.rs _(roadmap L256)_
 
 ### Wave 8 (16 items)
 
