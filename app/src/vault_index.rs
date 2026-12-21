@@ -305,6 +305,18 @@ impl VaultIndex {
         hits.into_iter().map(|(_, _, path)| path).collect()
     }
 
+    /// Every indexed note's path and tags, sorted by path — the Tags
+    /// pane's source (it merges in unsaved notes itself).
+    pub(crate) fn tag_entries(&self) -> Vec<(PathBuf, Vec<String>)> {
+        let mut out: Vec<(PathBuf, Vec<String>)> = self
+            .entries
+            .values()
+            .map(|entry| (entry.path.clone(), entry.tags.clone()))
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
     /// Whether the entry at `path` matches an already-lowercased needle.
     pub(crate) fn matches_path(&self, path: &Path, needle_lower: &str) -> bool {
         self.entries
