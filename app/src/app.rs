@@ -7270,7 +7270,7 @@ impl NotesApp {
                 Some((path, note.title.clone(), relative))
             })
             .collect();
-        notes.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        notes.sort_by_key(|a| a.1.to_lowercase());
         notes
     }
 
@@ -9740,7 +9740,7 @@ impl NotesApp {
                         .collect::<Vec<_>>()
                         .join(", "),
                 ),
-                _ => None,
+                OutgoingKind::Note(_) | OutgoingKind::External | OutgoingKind::SelfLink => None,
             };
             let tooltip = group
                 .destination
