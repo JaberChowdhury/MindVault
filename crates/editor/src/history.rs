@@ -68,6 +68,13 @@ impl History {
         self.snapshots.can_undo()
     }
 
+    /// Steps held each way: `(undo, redo)` (leak-check / diagnostics).
+    /// Bounded by the limit: redo only grows by popping undo, and any
+    /// new edit clears it.
+    pub fn depth(&self) -> (usize, usize) {
+        (self.snapshots.undo_len(), self.snapshots.redo_len())
+    }
+
     /// Record the state *before* an edit. `joins` leaves it to the step the
     /// last edit opened — see [`Run::joins`]. Either way the redo stack goes.
     pub fn record(

@@ -33,6 +33,15 @@ impl<S> SnapshotHistory<S> {
         !self.undo.is_empty()
     }
 
+    /// Steps currently held each way (leak-check / diagnostics).
+    pub fn undo_len(&self) -> usize {
+        self.undo.len()
+    }
+
+    pub fn redo_len(&self) -> usize {
+        self.redo.len()
+    }
+
     /// Every edit discards redo. `None` continues the caller's current group.
     pub fn record(&mut self, before: Option<S>) {
         self.redo.clear();
