@@ -144,22 +144,16 @@ impl Drawing {
         if !self.scene.is_object() {
             self.scene = empty_scene();
         }
-        let scene = self.scene.as_object_mut().map_or_else(
-            || unreachable_scene(),
-            |scene| scene,
-        );
-        scene
-            .entry("elements".to_string())
-            .or_insert_with(|| Value::Array(Vec::new()));
+        let scene = match self.scene.as_object_mut() {
+            Some(scene) => scene,
+            None => unreachable_scene(),
+        };
+        if !matches!(scene.get("elements"), Some(Value::Array(_))) {
+            scene.insert("elements".to_string(), Value::Array(Vec::new()));
+        }
         match scene.get_mut("elements") {
             Some(Value::Array(elements)) => elements,
-            _ => {
-                scene.insert("elements".to_string(), Value::Array(Vec::new()));
-                match scene.get_mut("elements") {
-                    Some(Value::Array(elements)) => elements,
-                    _ => unreachable_elements(),
-                }
-            }
+            _ => unreachable_elements(),
         }
     }
 
@@ -667,15 +661,15 @@ pub(crate) fn bump_version(object: &mut Map<String, Value>) {
 
 /// Export the scene as SVG bytes via excalidraw-render.
 pub(crate) fn export_svg(scene_json: &str) -> Result<Vec<u8>, String> {
-    render(scene_json, excalidraw_render::OutputFormat::Svg)
+    render_export(scene_json, excalidraw_render::OutputFormat::Svg)
 }
 
 /// Export the scene as PNG bytes (2×) via excalidraw-render.
 pub(crate) fn export_png(scene_json: &str) -> Result<Vec<u8>, String> {
-    render(scene_json, excalidraw_render::OutputFormat::Png)
+    render_export(scene_json, excalidraw_render::OutputFormat::Png)
 }
 
-fn render(scene_json: &str, format: excalidraw_render::OutputFormat) -> Result<Vec<u8>, String> {
+fn render_export(scene_json: &str, format: excalidraw_render::OutputFormat) -> Result<Vec<u8>, String> {
     let scene = excalidraw_render::SceneDocument::parse(scene_json.as_bytes())
         .map_err(|error| format!("scene does not parse for export: {error}"))?;
     let request = excalidraw_render::RenderRequest::builder(format)
