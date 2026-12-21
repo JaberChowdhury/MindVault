@@ -163,9 +163,14 @@ impl Graph {
         for (source, entry) in entries.iter().enumerate() {
             for link in &entry.links {
                 let raw = link.target.trim();
-                if let Some(target) =
-                    resolve_link(raw, link.wikilink, &entry.path, &by_name, &by_path, &entries)
-                {
+                if let Some(target) = resolve_link(
+                    raw,
+                    link.wikilink,
+                    &entry.path,
+                    &by_name,
+                    &by_path,
+                    &entries,
+                ) {
                     if target != source {
                         directed.insert((source, target));
                     }
@@ -348,6 +353,7 @@ impl Graph {
     /// still shows its context. With `show_orphans` false, degree-0
     /// notes are dropped — except ones the query itself matched, so
     /// searching for an orphan by name still finds it.
+    #[cfg(test)] // convenience wrapper exercised by tests; the view uses filtered_with
     pub(crate) fn filtered(&self, query: &str, show_orphans: bool) -> Graph {
         self.filtered_with(
             query,
@@ -385,9 +391,7 @@ impl Graph {
         let query = query.trim().to_lowercase();
         let mut keep: BTreeSet<usize> = BTreeSet::new();
         if query.is_empty() {
-            keep.extend(
-                (0..self.nodes.len()).filter(|&i| kind_visible(&self.nodes[i])),
-            );
+            keep.extend((0..self.nodes.len()).filter(|&i| kind_visible(&self.nodes[i])));
             if !filters.show_orphans {
                 keep.retain(|&i| visible_degree[i] > 0);
             }
@@ -672,7 +676,6 @@ fn hex_value(byte: u8) -> Option<u8> {
         _ => None,
     }
 }
-
 
 /// The Obsidian graph filter set (search text is passed separately).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1369,7 +1372,6 @@ mod tests {
         assert_eq!(sim.positions()[1], (0.0, 0.0));
     }
 
-
     #[test]
     fn directed_edges_and_relations() {
         let index = index_with(&[
@@ -1379,10 +1381,16 @@ mod tests {
             ("Gamma.md", "[[Hub]]"),
         ]);
         let graph = Graph::build(&index);
-        let hub = graph.nodes.iter().position(|n| n.title == "Hub").unwrap_or(usize::MAX);
+        let hub = graph
+            .nodes
+            .iter()
+            .position(|n| n.title == "Hub")
+            .unwrap_or(usize::MAX);
         let rel = graph.relations(hub);
         let names = |list: &[usize]| -> Vec<&str> {
-            list.iter().map(|&i| graph.nodes[i].title.as_str()).collect()
+            list.iter()
+                .map(|&i| graph.nodes[i].title.as_str())
+                .collect()
         };
         assert_eq!(names(&rel.incoming), vec!["Alpha", "Gamma"]);
         assert_eq!(names(&rel.outgoing), vec!["Alpha", "Beta"]);
@@ -1395,7 +1403,10 @@ mod tests {
     #[test]
     fn phantom_nodes_and_kind_filters() {
         let index = index_with(&[
-            ("Projects/Alpha.md", "#work [[Beta]] [[Missing Note]] ![[diagram.png]]"),
+            (
+                "Projects/Alpha.md",
+                "#work [[Beta]] [[Missing Note]] ![[diagram.png]]",
+            ),
             ("Projects/Beta.md", "#work #home"),
             ("Home.md", "#home [[Alpha]]"),
         ]);
@@ -1416,7 +1427,10 @@ mod tests {
             show_attachments: false,
             existing_only: true,
         };
-        assert_eq!(titles(&graph.filtered_with("", &base)), vec!["Alpha", "Beta", "Home"]);
+        assert_eq!(
+            titles(&graph.filtered_with("", &base)),
+            vec!["Alpha", "Beta", "Home"]
+        );
         let everything = GraphFilters {
             show_tags: true,
             show_attachments: true,
@@ -1447,7 +1461,11 @@ mod tests {
         let by_folder = color_groups(&notes_only, GroupBy::Folder);
         assert_eq!(by_folder[0].key, "Projects");
         assert_eq!(by_folder[0].count, 2);
-        assert!(by_folder.iter().any(|g| g.key == "(vault root)" && g.count == 2));
+        assert!(
+            by_folder
+                .iter()
+                .any(|g| g.key == "(vault root)" && g.count == 2)
+        );
         // Hues differ between groups and are palette values.
         assert_ne!(by_folder[0].hue, by_folder[1].hue);
         assert!(GROUP_HUES.contains(&by_folder[0].hue));
@@ -1520,8 +1538,15 @@ mod tests {
                 .sum::<f32>()
         };
         let calm = spread(Forces::default());
-        let repelled = spread(Forces { repel: 3.0, ..Forces::default() });
-        let centred = spread(Forces { center: 2.0, repel: 0.2, ..Forces::default() });
+        let repelled = spread(Forces {
+            repel: 3.0,
+            ..Forces::default()
+        });
+        let centred = spread(Forces {
+            center: 2.0,
+            repel: 0.2,
+            ..Forces::default()
+        });
         assert!(repelled > calm, "repel {repelled} vs calm {calm}");
         assert!(centred < calm, "centred {centred} vs calm {calm}");
     }
