@@ -3,6 +3,8 @@
 
 pub mod app;
 mod frontmatter;
+mod graph;
+mod graph_view;
 mod autosave;
 mod git;
 mod shell;
