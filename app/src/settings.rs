@@ -64,6 +64,7 @@ pub struct SettingsState {
     pub open: bool,
     pub tab: SettingsTab,
     pub glass_opacity: u8,
+    pub autosave_enabled: bool,
     pub git_integration_enabled: bool,
     pub diff_view_mode: String,
     pub diff_show_commits: bool,
@@ -75,6 +76,7 @@ impl Default for SettingsState {
             open: false,
             tab: SettingsTab::Appearance,
             glass_opacity: 65,
+            autosave_enabled: true,
             git_integration_enabled: true,
             diff_view_mode: "split".to_string(),
             diff_show_commits: true,
@@ -404,11 +406,24 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .vault_path()
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "No vault opened".to_string());
+    let autosave_enabled = app.settings().autosave_enabled;
     stack::column()
         .gap(px(6.0))
         .child(group_title(theme, "Vault"))
         .child(info_row(theme, "Vault name", "The name of this vault.", app.vault_name()))
         .child(info_row(theme, "Vault path", "The folder this vault is loaded from.", &vault_path))
+        .child(group_title(theme, "Saving"))
+        .child(setting_row(
+            theme,
+            "Autosave",
+            "Save dirty notes automatically after a short pause in typing. Closing a tab or window also saves first; unsaved notes that cannot be saved block the close instead of being dropped.",
+            toggle_switch(
+                theme,
+                autosave_enabled,
+                "autosave-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_autosave(cx)),
+            ),
+        ))
         .child(group_title(theme, "Git integration"))
         .child(setting_row(
             theme,
