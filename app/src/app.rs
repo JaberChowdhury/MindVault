@@ -3447,6 +3447,8 @@ impl NotesApp {
         };
         if crate::canvas_pane::is_canvas_path(&target) {
             self.open_canvas_path(target, cx);
+        } else if crate::bases::is_base_path(&target) {
+            self.open_base_path(target, cx);
         } else if let Some(note) = self.note_index_for_path(&target) {
             self.show(note, cx);
         } else if crate::attachments::classify(&target) == crate::attachments::Kind::Image

@@ -235,10 +235,7 @@ impl BaseFile {
                         .map(|(id, config)| {
                             let mut map: Vec<(String, Yaml)> = Vec::new();
                             if let Some(display) = &config.display_name {
-                                map.push((
-                                    "displayName".to_string(),
-                                    Yaml::Str(display.clone()),
-                                ));
+                                map.push(("displayName".to_string(), Yaml::Str(display.clone())));
                             }
                             map.extend(config.extra.iter().cloned());
                             (id.clone(), Yaml::Map(map))
@@ -257,21 +254,11 @@ impl BaseFile {
         text
     }
 
-    fn formula(&self, name: &str) -> Option<&str> {
-        self.formulas
-            .iter()
-            .find(|(candidate, _)| candidate == name)
-            .map(|(_, expr)| expr.as_str())
-    }
-
     /// The heading for a column: the configured `displayName`, else a
     /// prettified property id (`file.name` → `Name`,
     /// `formula.total` → `Total`, `due_date` → `Due date`).
     fn display_name(&self, column: &str) -> String {
-        if let Some((_, config)) = self
-            .properties
-            .iter()
-            .find(|(id, _)| id == column)
+        if let Some((_, config)) = self.properties.iter().find(|(id, _)| id == column)
             && let Some(display) = &config.display_name
         {
             return display.clone();
@@ -294,7 +281,10 @@ fn filter_from_yaml(value: &Yaml) -> Result<Filter, String> {
     match value {
         Yaml::Str(expr) => Ok(Filter::Expr(expr.clone())),
         Yaml::List(items) => Ok(Filter::And(
-            items.iter().map(filter_from_yaml).collect::<Result<_, _>>()?,
+            items
+                .iter()
+                .map(filter_from_yaml)
+                .collect::<Result<_, _>>()?,
         )),
         Yaml::Map(entries) if entries.len() == 1 => {
             let (key, inner) = &entries[0];
@@ -303,7 +293,11 @@ fn filter_from_yaml(value: &Yaml) -> Result<Filter, String> {
                     Yaml::List(items) => {
                         items.iter().map(filter_from_yaml).collect::<Result<_, _>>()
                     }
-                    other => Ok(vec![filter_from_yaml(other)?]),
+                    other @ (Yaml::Null
+                    | Yaml::Bool(_)
+                    | Yaml::Num(_)
+                    | Yaml::Str(_)
+                    | Yaml::Map(_)) => Ok(vec![filter_from_yaml(other)?]),
                 }
             };
             match key.as_str() {
@@ -323,7 +317,9 @@ fn filter_from_yaml(value: &Yaml) -> Result<Filter, String> {
                 )),
             }
         }
-        _ => Err("filters must be an expression or an and/or/not mapping".to_string()),
+        Yaml::Null | Yaml::Bool(_) | Yaml::Num(_) | Yaml::Map(_) => {
+            Err("filters must be an expression or an and/or/not mapping".to_string())
+        }
     }
 }
 
@@ -354,7 +350,9 @@ fn formulas_from_yaml(value: &Yaml) -> Result<Vec<(String, String)>, String> {
         .map(|(name, expr)| match expr {
             Yaml::Str(expr) => Ok((name.clone(), expr.clone())),
             Yaml::Num(raw) => Ok((name.clone(), raw.clone())),
-            _ => Err(format!("formula '{name}' must be an expression string")),
+            Yaml::Null | Yaml::Bool(_) | Yaml::List(_) | Yaml::Map(_) => {
+                Err(format!("formula '{name}' must be an expression string"))
+            }
         })
         .collect()
 }
@@ -377,7 +375,9 @@ fn properties_from_yaml(value: Yaml) -> Result<Vec<(String, PropConfig)>, String
                 }
             }
             Yaml::Null => {}
-            other => parsed.extra.push(("value".to_string(), other)),
+            other @ (Yaml::Bool(_) | Yaml::Num(_) | Yaml::Str(_) | Yaml::List(_)) => {
+                parsed.extra.push(("value".to_string(), other))
+            }
         }
         out.push((id, parsed));
     }
@@ -468,14 +468,16 @@ fn string_list(value: &Yaml) -> Vec<String> {
             .filter_map(|item| item.as_str().map(str::to_string))
             .collect(),
         Yaml::Str(single) => vec![single.clone()],
-        _ => Vec::new(),
+        Yaml::Null | Yaml::Bool(_) | Yaml::Num(_) | Yaml::Map(_) => Vec::new(),
     }
 }
 
 fn sort_list(value: &Yaml) -> Result<Vec<SortSpec>, String> {
     match value {
         Yaml::List(items) => items.iter().map(sort_spec).collect(),
-        other => Ok(vec![sort_spec(other)?]),
+        other @ (Yaml::Null | Yaml::Bool(_) | Yaml::Num(_) | Yaml::Str(_) | Yaml::Map(_)) => {
+            Ok(vec![sort_spec(other)?])
+        }
     }
 }
 
@@ -510,7 +512,9 @@ fn sort_spec(value: &Yaml) -> Result<SortSpec, String> {
             }
             Ok(spec)
         }
-        _ => Err("sort/groupBy entries must be mappings".to_string()),
+        Yaml::Null | Yaml::Bool(_) | Yaml::Num(_) | Yaml::List(_) => {
+            Err("sort/groupBy entries must be mappings".to_string())
+        }
     }
 }
 
@@ -538,7 +542,7 @@ impl Yaml {
         match self {
             Yaml::Str(text) | Yaml::Num(text) => Some(text),
             Yaml::Bool(value) => Some(if *value { "true" } else { "false" }),
-            _ => None,
+            Yaml::Null | Yaml::List(_) | Yaml::Map(_) => None,
         }
     }
 
@@ -662,7 +666,13 @@ impl YamlParser {
         indent: usize,
         number: usize,
     ) -> Result<Yaml, String> {
-        if rest == "|" || rest == ">" || rest == "|-" || rest == ">-" || rest == "|+" || rest == ">+" {
+        if rest == "|"
+            || rest == ">"
+            || rest == "|-"
+            || rest == ">-"
+            || rest == "|+"
+            || rest == ">+"
+        {
             return Ok(Yaml::Str(self.block_scalar(indent, rest.starts_with('>'))));
         }
         if !rest.is_empty() {
@@ -670,9 +680,7 @@ impl YamlParser {
         }
         match self.peek() {
             Some(next) if next.indent > indent => self.block(indent + 1),
-            Some(next) if next.indent == indent && is_list_item(&next.text) => {
-                self.list(indent)
-            }
+            Some(next) if next.indent == indent && is_list_item(&next.text) => self.list(indent),
             _ => Ok(Yaml::Null),
         }
     }
@@ -838,7 +846,9 @@ fn strip_comment(text: &str) -> &str {
 fn is_yaml_number(text: &str) -> bool {
     let body = text.strip_prefix(['-', '+']).unwrap_or(text);
     !body.is_empty()
-        && body.chars().all(|c| c.is_ascii_digit() || c == '.' || c == 'e' || c == 'E' || c == '-' || c == '+')
+        && body
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == 'e' || c == 'E' || c == '-' || c == '+')
         && body.chars().next().is_some_and(|c| c.is_ascii_digit())
         && text.parse::<f64>().is_ok()
 }
@@ -994,7 +1004,7 @@ fn write_yaml(out: &mut String, value: &Yaml, indent: usize, top: bool) {
                         out.push_str("-\n");
                         write_yaml(out, item, indent + 1, false);
                     }
-                    _ => {
+                    Yaml::Null | Yaml::Bool(_) | Yaml::Num(_) | Yaml::Str(_) | Yaml::Map(_) => {
                         out.push_str(&pad);
                         out.push_str("- ");
                         out.push_str(&yaml_scalar(item));
@@ -1003,7 +1013,7 @@ fn write_yaml(out: &mut String, value: &Yaml, indent: usize, top: bool) {
                 }
             }
         }
-        _ => {
+        Yaml::Null | Yaml::Bool(_) | Yaml::Num(_) | Yaml::Str(_) => {
             if !top {
                 out.push_str(&pad);
             }
@@ -1025,7 +1035,7 @@ fn write_yaml_value(out: &mut String, value: &Yaml, indent: usize) {
             out.push('\n');
             write_yaml(out, value, indent + 1, false);
         }
-        _ => {
+        Yaml::Null | Yaml::Bool(_) | Yaml::Num(_) | Yaml::Str(_) | Yaml::List(_) | Yaml::Map(_) => {
             out.push(' ');
             out.push_str(&yaml_scalar(value));
             out.push('\n');
@@ -1050,7 +1060,10 @@ fn yaml_scalar(value: &Yaml) -> String {
 
 fn yaml_key(key: &str) -> String {
     if key.is_empty()
-        || key.starts_with(['-', '?', ':', ',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"', '%', '@', '`', ' '])
+        || key.starts_with([
+            '-', '?', ':', ',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"', '%',
+            '@', '`', ' ',
+        ])
         || key.contains(": ")
         || key.ends_with(':')
         || key.contains(['\n', '\r', '\t'])
@@ -1067,7 +1080,10 @@ fn yaml_key(key: &str) -> String {
 fn yaml_string(text: &str) -> String {
     let needs_quotes = text.is_empty()
         || text.trim() != text
-        || matches!(text, "true" | "false" | "null" | "~" | "True" | "False" | "Null")
+        || matches!(
+            text,
+            "true" | "false" | "null" | "~" | "True" | "False" | "Null"
+        )
         || is_yaml_number(text)
         || text.starts_with([
             '-', '?', ':', ',', '[', ']', '{', '}', '#', '&', '*', '!', '|', '>', '\'', '"', '%',
@@ -1143,7 +1159,7 @@ impl Value {
             Value::Num(number) => Some(*number),
             Value::Str(text) => text.trim().parse().ok(),
             Value::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),
-            _ => None,
+            Value::Null | Value::Date(_) | Value::List(_) => None,
         }
     }
 
@@ -1151,7 +1167,7 @@ impl Value {
         match self {
             Value::Date(date) => Some(*date),
             Value::Str(text) => parse_date(text.trim()),
-            _ => None,
+            Value::Null | Value::Bool(_) | Value::Num(_) | Value::List(_) => None,
         }
     }
 }
@@ -1403,12 +1419,12 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
             tokens.push(Token::Str(text));
             continue;
         }
-        if ch.is_ascii_digit() || (ch == '.' && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit())) {
+        if ch.is_ascii_digit()
+            || (ch == '.' && chars.get(i + 1).is_some_and(|c| c.is_ascii_digit()))
+        {
             let start = i;
             let mut seen_dot = false;
-            while i < chars.len()
-                && (chars[i].is_ascii_digit() || (chars[i] == '.' && !seen_dot))
-            {
+            while i < chars.len() && (chars[i].is_ascii_digit() || (chars[i] == '.' && !seen_dot)) {
                 if chars[i] == '.' {
                     seen_dot = true;
                 }
@@ -1460,7 +1476,11 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
                 i += symbol.len();
                 tokens.push(Token::Symbol(symbol));
             }
-            None => return Err(format!("unexpected character '{ch}' in expression: {source}")),
+            None => {
+                return Err(format!(
+                    "unexpected character '{ch}' in expression: {source}"
+                ));
+            }
         }
     }
     Ok(tokens)
@@ -1503,7 +1523,10 @@ impl ExprParser {
         if self.eat_symbol(symbol) {
             Ok(())
         } else {
-            Err(format!("expected '{symbol}' in expression: {}", self.source))
+            Err(format!(
+                "expected '{symbol}' in expression: {}",
+                self.source
+            ))
         }
     }
 
@@ -1617,10 +1640,7 @@ impl ExprParser {
                 Some(Token::Ident(name)) => name.clone(),
                 _ => break,
             };
-            let is_call = matches!(
-                self.tokens.get(self.at + 2),
-                Some(Token::Symbol("("))
-            );
+            let is_call = matches!(self.tokens.get(self.at + 2), Some(Token::Symbol("(")));
             self.at += 2;
             if is_call {
                 let args = self.arguments()?;
@@ -1778,7 +1798,17 @@ fn eval_binary(left: &Expr, op: Op, right: &Expr, ctx: &Eval<'_>) -> Result<Valu
                 eval(left, ctx)?.truthy() || eval(right, ctx)?.truthy(),
             ));
         }
-        _ => {}
+        Op::Add
+        | Op::Sub
+        | Op::Mul
+        | Op::Div
+        | Op::Mod
+        | Op::Eq
+        | Op::NotEq
+        | Op::Lt
+        | Op::LtEq
+        | Op::Gt
+        | Op::GtEq => {}
     }
     let a = eval(left, ctx)?;
     let b = eval(right, ctx)?;
@@ -1795,7 +1825,16 @@ fn eval_binary(left: &Expr, op: Op, right: &Expr, ctx: &Eval<'_>) -> Result<Valu
                 Op::Lt => ordering == Ordering::Less,
                 Op::LtEq => ordering != Ordering::Greater,
                 Op::Gt => ordering == Ordering::Greater,
-                _ => ordering != Ordering::Less,
+                Op::GtEq => ordering != Ordering::Less,
+                Op::Add
+                | Op::Sub
+                | Op::Mul
+                | Op::Div
+                | Op::Mod
+                | Op::Eq
+                | Op::NotEq
+                | Op::And
+                | Op::Or => false,
             }))
         }
         Op::Add => add_values(&a, &b),
@@ -1814,8 +1853,7 @@ fn eval_binary(left: &Expr, op: Op, right: &Expr, ctx: &Eval<'_>) -> Result<Valu
                     .checked_sub_days(chrono::Days::new(days.unsigned_abs()))
                     .map(|d| {
                         if days < 0.0 {
-                            date
-                                .checked_add_days(chrono::Days::new(days.unsigned_abs()))
+                            date.checked_add_days(chrono::Days::new(days.unsigned_abs()))
                                 .unwrap_or(d)
                         } else {
                             d
@@ -1968,7 +2006,11 @@ fn eval_method(
             let pattern = if args.is_empty() {
                 "%Y-%m-%d".to_string()
             } else {
-                arg(0)?.display().replace("YYYY", "%Y").replace("MM", "%m").replace("DD", "%d")
+                arg(0)?
+                    .display()
+                    .replace("YYYY", "%Y")
+                    .replace("MM", "%m")
+                    .replace("DD", "%d")
             };
             Ok(Value::Str(date.format(&pattern).to_string()))
         }
@@ -1981,10 +2023,7 @@ fn eval_method(
             let factor = 10f64.powf(places);
             Ok(Value::Num((number * factor).round() / factor))
         }
-        _ => Err(format!(
-            "unknown method '{name}()' on {}",
-            value.display()
-        )),
+        _ => Err(format!("unknown method '{name}()' on {}", value.display())),
     }
 }
 
@@ -2020,10 +2059,7 @@ fn eval_call(name: &str, args: &[Expr], ctx: &Eval<'_>) -> Result<Value, String>
                 .ok_or_else(|| format!("date() cannot parse '{}'", value.display()))
         }
         "today" | "now" => Ok(Value::Date(chrono::Local::now().date_naive())),
-        "number" => Ok(arg(0)?
-            .as_number()
-            .map(Value::Num)
-            .unwrap_or(Value::Null)),
+        "number" => Ok(arg(0)?.as_number().map(Value::Num).unwrap_or(Value::Null)),
         "string" => Ok(Value::Str(arg(0)?.display())),
         "list" => Ok(Value::List(
             args.iter()
@@ -2063,7 +2099,9 @@ fn eval_call(name: &str, args: &[Expr], ctx: &Eval<'_>) -> Result<Value, String>
             Value::Str(text) => Ok(Value::Num(text.chars().count() as f64)),
             Value::List(items) => Ok(Value::Num(items.len() as f64)),
             Value::Null => Ok(Value::Num(0.0)),
-            other => Err(format!("length() of {}", other.display())),
+            other @ (Value::Bool(_) | Value::Num(_) | Value::Date(_)) => {
+                Err(format!("length() of {}", other.display()))
+            }
         },
         "daysBetween" => {
             let (a, b) = (arg(0)?, arg(1)?);
@@ -2176,7 +2214,8 @@ fn column_value(
         Ok(value) => value,
         Err(error) => {
             // A bare name with a dot in it is a property, not a path.
-            if parts.len() > 1 && parts[0] != "file" && parts[0] != "formula" && parts[0] != "note" {
+            if parts.len() > 1 && parts[0] != "file" && parts[0] != "formula" && parts[0] != "note"
+            {
                 return row.prop(column);
             }
             warn_once(warnings, error);
@@ -2330,7 +2369,7 @@ pub(crate) struct BasePane {
 }
 
 struct CachedQuery {
-    key: (u64, usize, u64),
+    key: (u64, usize, usize, u64),
     result: QueryResult,
 }
 
@@ -2360,7 +2399,12 @@ impl BasePane {
     /// view or the base itself changed. Painting takes `&self`, hence
     /// the interior cache (the Links pane's pattern).
     fn result(&self, app: &NotesApp) -> QueryResult {
-        let key = (app.index.revision(), self.active_view, self.version);
+        let key = (
+            app.index.revision(),
+            app.index.len(),
+            self.active_view,
+            self.version,
+        );
         if let Some(cached) = self.cache.borrow().as_ref()
             && cached.key == key
         {
@@ -2437,12 +2481,16 @@ fn note_rows(app: &NotesApp) -> Vec<NoteRow> {
                 aliases: entry.aliases.clone(),
                 props,
                 size: metadata.as_ref().map(|meta| meta.len() as f64),
-                ctime: metadata.as_ref().and_then(|meta| date_of(meta.created().ok())),
-                mtime: metadata.as_ref().and_then(|meta| date_of(meta.modified().ok())),
+                ctime: metadata
+                    .as_ref()
+                    .and_then(|meta| date_of(meta.created().ok())),
+                mtime: metadata
+                    .as_ref()
+                    .and_then(|meta| date_of(meta.modified().ok())),
             }
         })
         .collect();
-    rows.sort_by(|a, b| a.rel_path.to_lowercase().cmp(&b.rel_path.to_lowercase()));
+    rows.sort_by_key(|row| row.rel_path.to_lowercase());
     rows
 }
 
@@ -2609,7 +2657,11 @@ pub(crate) fn render(
         footer_parts.push(format!(
             "{} {}",
             result.total,
-            if result.total == 1 { "result" } else { "results" }
+            if result.total == 1 {
+                "result"
+            } else {
+                "results"
+            }
         ));
     } else {
         footer_parts.push(format!("{} of {} results", result.shown, result.total));
@@ -2619,7 +2671,10 @@ pub(crate) fn render(
             "'{view_kind}' views are not rendered yet — showing a table; the view's YAML is preserved"
         ));
     }
-    footer_parts.push("Click a row to open the note · click a heading to sort (saved to the .base file)".to_string());
+    footer_parts.push(
+        "Click a row to open the note · click a heading to sort (saved to the .base file)"
+            .to_string(),
+    );
     for warning in &result.warnings {
         footer_parts.push(format!("⚠ {warning}"));
     }
@@ -2707,13 +2762,17 @@ fn render_table(
         .iter()
         .enumerate()
         .map(|(index, column)| {
-            let numeric = result.groups.iter().flat_map(|(_, rows)| rows).any(|row| {
-                matches!(row.cells.get(index), Some(Value::Num(_)))
-            }) && result
+            let numeric = result
                 .groups
                 .iter()
                 .flat_map(|(_, rows)| rows)
-                .all(|row| matches!(row.cells.get(index), Some(Value::Num(_)) | Some(Value::Null) | None));
+                .any(|row| matches!(row.cells.get(index), Some(Value::Num(_))))
+                && result.groups.iter().flat_map(|(_, rows)| rows).all(|row| {
+                    matches!(
+                        row.cells.get(index),
+                        Some(Value::Num(_)) | Some(Value::Null) | None
+                    )
+                });
             let width = if index == 0 {
                 Width::Flex(2.0)
             } else {
@@ -2769,9 +2828,15 @@ fn render_table(
                             .child(text)
                             .into_any_element()
                     } else if text.is_empty() {
-                        div().text_color(theme.text_faint).child("—").into_any_element()
+                        div()
+                            .text_color(theme.text_faint)
+                            .child("—")
+                            .into_any_element()
                     } else {
-                        div().text_color(theme.text_muted).child(text).into_any_element()
+                        div()
+                            .text_color(theme.text_muted)
+                            .child(text)
+                            .into_any_element()
                     }
                 })
                 .collect();
@@ -2782,9 +2847,9 @@ fn render_table(
                         "base-row-{group_index}-{row_index}"
                     )))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.base_open_note(path.clone(), cx)
-                    })),
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.base_open_note(path.clone(), cx)),
+                    ),
             );
         }
         section = section.child(grid);
@@ -2835,11 +2900,7 @@ fn render_cards(
                 if column == "file.name" {
                     continue;
                 }
-                let text = row
-                    .cells
-                    .get(index)
-                    .map(Value::display)
-                    .unwrap_or_default();
+                let text = row.cells.get(index).map(Value::display).unwrap_or_default();
                 if text.is_empty() {
                     continue;
                 }
@@ -2870,9 +2931,7 @@ fn render_cards(
                     "base-card-{group_index}-{row_index}"
                 )))
                 .hover(move |s| s.bg(hover_bg))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.base_open_note(path.clone(), cx)
-                })),
+                .on_click(cx.listener(move |this, _, _, cx| this.base_open_note(path.clone(), cx))),
             );
         }
         section = section.child(grid);
@@ -2947,9 +3006,9 @@ fn render_list(
                             .text_color(theme.text_muted)
                             .child(details.join("  ·  ")),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.base_open_note(path.clone(), cx)
-                    })),
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.base_open_note(path.clone(), cx)),
+                    ),
             );
         }
         body = body.child(section);
@@ -3060,7 +3119,10 @@ views:
     fn parses_obsidian_base() {
         let base = BaseFile::parse(OBSIDIAN).unwrap();
         assert_eq!(base.formulas.len(), 2);
-        assert_eq!(base.formula("total"), Some("price * qty"));
+        assert_eq!(
+            base.formulas[0],
+            ("total".to_string(), "price * qty".to_string())
+        );
         assert_eq!(base.display_name("status"), "Status");
         assert_eq!(base.display_name("formula.total"), "Total");
         assert_eq!(base.display_name("file.name"), "Name");
@@ -3078,9 +3140,7 @@ views:
 
     #[test]
     fn round_trip_preserves_unknown_keys() {
-        let text = format!(
-            "{OBSIDIAN}futureTop:\n  nested: true\n  count: 3\n"
-        );
+        let text = format!("{OBSIDIAN}futureTop:\n  nested: true\n  count: 3\n");
         let mut base = BaseFile::parse(&text).unwrap();
         // Simulate a view edit: re-sort descending, then write.
         base.views[0].sort = vec![SortSpec {
@@ -3088,12 +3148,13 @@ views:
             ascending: false,
             extra: Vec::new(),
         }];
-        base.views[0]
-            .extra
-            .push(("columnSize".to_string(), Yaml::Map(vec![(
+        base.views[0].extra.push((
+            "columnSize".to_string(),
+            Yaml::Map(vec![(
                 "file.name".to_string(),
                 Yaml::Num("240".to_string()),
-            )])));
+            )]),
+        ));
         let written = base.to_text();
         assert!(written.contains("futureTop"), "{written}");
         assert!(written.contains("columnSize"), "{written}");
@@ -3212,7 +3273,10 @@ views:
         let rows = books();
         let dune = &rows[0];
         assert_eq!(eval_str("price * qty + 2", dune).unwrap(), Value::Num(32.0));
-        assert_eq!(eval_str("(price + qty) / 2", dune).unwrap(), Value::Num(6.5));
+        assert_eq!(
+            eval_str("(price + qty) / 2", dune).unwrap(),
+            Value::Num(6.5)
+        );
         assert_eq!(
             eval_str(r#"if(done, "Yes", "No")"#, dune).unwrap(),
             Value::Str("No".into())
@@ -3226,7 +3290,7 @@ views:
             Value::Str("Herbert — Dune".into())
         );
         assert_eq!(
-            eval_str(r#"author + "!"#, dune).unwrap(),
+            eval_str("author + \"!\"", dune).unwrap(),
             Value::Str("Herbert!".into())
         );
         // Date difference in days, and date arithmetic.
@@ -3242,7 +3306,10 @@ views:
             eval_str("due + 1", dune).unwrap(),
             Value::Date(parse_date("2027-01-01").unwrap())
         );
-        assert_eq!(eval_str("round(price / 3, 2)", dune).unwrap(), Value::Num(3.33));
+        assert_eq!(
+            eval_str("round(price / 3, 2)", dune).unwrap(),
+            Value::Num(3.33)
+        );
         assert_eq!(eval_str("max(price, qty)", dune).unwrap(), Value::Num(10.0));
         assert!(eval_str("price / 0", dune).is_err());
         assert!(eval_str("nosuchfn(1)", dune).is_err());
@@ -3304,14 +3371,20 @@ views:
                 Yaml::Bool(true)
             ])
         );
-        assert_eq!(get("d"), Yaml::Map(vec![(
-            "e".to_string(),
-            Yaml::Str("line one\nline two\n".into())
-        )]));
+        assert_eq!(
+            get("d"),
+            Yaml::Map(vec![(
+                "e".to_string(),
+                Yaml::Str("line one\nline two\n".into())
+            )])
+        );
         assert_eq!(get("f"), Yaml::Str("plain".into()));
         assert_eq!(
             get("g"),
-            Yaml::List(vec![Yaml::Str("same-indent".into()), Yaml::Str("list".into())])
+            Yaml::List(vec![
+                Yaml::Str("same-indent".into()),
+                Yaml::Str("list".into())
+            ])
         );
         // Strings that would re-read as another type get quoted.
         assert_eq!(yaml_string("true"), "\"true\"");
