@@ -351,6 +351,12 @@ pub struct NotesApp {
     prop_add: Option<PropAdd>,
     /// Focus the property field once the frame that shows it is laid out.
     focus_prop_next: bool,
+    /// The graph pane, when open (see `graph_view.rs`). It replaces
+    /// the editor area; navigating to a note closes it.
+    graph: Option<crate::graph_view::GraphState>,
+    /// The graph header's filter field. Lives here because entities
+    /// are created in `new`; the text mirrors `GraphState::query`.
+    graph_filter: Entity<TextField>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -386,6 +392,14 @@ impl NotesApp {
             if let FieldEvent::Changed(_) = event {
                 this.filter = field.read(cx).content().to_string();
                 cx.notify();
+            }
+        })
+        .detach();
+        let graph_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter notes…"));
+        cx.subscribe(&graph_filter, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let query = field.read(cx).content().to_string();
+                this.graph_filter_changed(query, cx);
             }
         })
         .detach();
@@ -520,6 +534,8 @@ impl NotesApp {
             prop_edit: None,
             prop_add: None,
             focus_prop_next: false,
+            graph: None,
+            graph_filter,
         };
         let handle = cx.entity().downgrade();
         let wikilink_handle = handle.clone();
@@ -764,6 +780,337 @@ impl NotesApp {
             self.mermaid_viewer_zoom = 1.0;
             self.mermaid_viewer_pan = gpui::Point::default();
             self.mermaid_viewer_drag = None;
+            cx.notify();
+        }
+    }
+
+
+    // ---- graph -----------------------------------------------------------
+
+    pub(crate) fn graph_state(&self) -> Option<&crate::graph_view::GraphState> {
+        self.graph.as_ref()
+    }
+
+    pub(crate) fn graph_filter_field(&self) -> &Entity<TextField> {
+        &self.graph_filter
+    }
+
+    pub(crate) fn is_index_building(&self) -> bool {
+        self.index_building
+    }
+
+    fn active_note_path(&self) -> Option<PathBuf> {
+        self.active_note()
+            .and_then(|note| self.notes.get(note))
+            .and_then(|note| note.path.clone())
+    }
+
+    /// Open the graph pane (ribbon: global; editor nav: local), or
+    /// close it when that same view is already up.
+    pub(crate) fn open_graph(
+        &mut self,
+        mode: crate::graph_view::GraphMode,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::graph_view::{GraphMode, GraphState};
+        if self.graph.as_ref().is_some_and(|state| state.mode == mode) {
+            self.graph_close(cx);
+            return;
+        }
+        if self.vault_path.is_none() {
+            self.show_notice("Open a vault to see its graph", cx);
+            return;
+        }
+        let center = match mode {
+            GraphMode::Global => self
+                .graph
+                .as_ref()
+                .and_then(|state| state.center.clone())
+                .or_else(|| self.active_note_path()),
+            GraphMode::Local => match self.active_note_path() {
+                Some(path) => Some(path),
+                None => {
+                    self.show_notice("Open a note to see its local graph", cx);
+                    return;
+                }
+            },
+        };
+        // Preserve filter/orphan/depth choices when switching views;
+        // a fresh open starts with an empty filter, field included.
+        let mut state = GraphState::new(mode, center);
+        match &self.graph {
+            Some(previous) => {
+                state.depth = previous.depth;
+                state.show_orphans = previous.show_orphans;
+                state.query = previous.query.clone();
+            }
+            None => {
+                self.graph_filter
+                    .update(cx, |field, cx| field.set_content("", cx));
+            }
+        }
+        self.graph = Some(state);
+        self.history_tab_active = false;
+        self.rebuild_graph(true, cx);
+    }
+
+    pub(crate) fn graph_close(&mut self, cx: &mut Context<Self>) {
+        if self.graph.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn graph_set_mode(
+        &mut self,
+        mode: crate::graph_view::GraphMode,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::graph_view::GraphMode;
+        if mode == GraphMode::Local {
+            // Centre on the active note; keep the previous centre
+            // when there is none (the graph pane replaced the editor,
+            // so the active note is usually the one we came from).
+            if let Some(path) = self.active_note_path()
+                && let Some(state) = &mut self.graph
+            {
+                state.center = Some(path);
+            }
+            if self
+                .graph
+                .as_ref()
+                .is_some_and(|state| state.center.is_none())
+            {
+                self.show_notice("Open a note to see its local graph", cx);
+                return;
+            }
+        }
+        if let Some(state) = &mut self.graph {
+            state.mode = mode;
+        }
+        self.rebuild_graph(true, cx);
+    }
+
+    pub(crate) fn graph_set_depth(&mut self, depth: usize, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.graph {
+            state.depth = depth.clamp(1, 2);
+        }
+        self.rebuild_graph(true, cx);
+    }
+
+    pub(crate) fn graph_toggle_orphans(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.graph {
+            state.show_orphans = !state.show_orphans;
+        }
+        self.rebuild_graph(false, cx);
+    }
+
+    pub(crate) fn graph_fit(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.graph {
+            state.fit();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn graph_refresh(&mut self, cx: &mut Context<Self>) {
+        self.rebuild_graph(false, cx);
+    }
+
+    fn graph_filter_changed(&mut self, query: String, cx: &mut Context<Self>) {
+        let changed = match &mut self.graph {
+            Some(state) if state.query != query => {
+                state.query = query;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.rebuild_graph(false, cx);
+        }
+    }
+
+    /// Rebuild the drawn graph from the vault index and restart the
+    /// layout. `reset_view` recentres pan/zoom (mode/depth changes);
+    /// a plain refresh or filter edit keeps the current framing.
+    fn rebuild_graph(&mut self, reset_view: bool, cx: &mut Context<Self>) {
+        use crate::graph::{Graph, MAX_GRAPH_NODES, Simulation};
+        use crate::graph_view::GraphMode;
+        let Some(state) = &mut self.graph else {
+            return;
+        };
+        let full = Graph::build(&self.index);
+        let scoped = match state.mode {
+            GraphMode::Global => full,
+            GraphMode::Local => match state
+                .center
+                .as_deref()
+                .and_then(|path| full.node_index(path))
+            {
+                Some(center) => full.local(center, state.depth),
+                None => full.cleared(),
+            },
+        };
+        // The orphans toggle only applies globally: in a local graph
+        // the centre may legitimately be the only, unlinked node.
+        let show_orphans = state.show_orphans || state.mode == GraphMode::Local;
+        let filtered = scoped.filtered(&state.query, show_orphans);
+        let center_in_filtered = state
+            .center
+            .as_deref()
+            .and_then(|path| filtered.node_index(path));
+        let (graph, hidden) = filtered.capped(MAX_GRAPH_NODES, center_in_filtered);
+        state.center_index = state
+            .center
+            .as_deref()
+            .and_then(|path| graph.node_index(path));
+        state.sim = Simulation::new(&graph, state.center_index);
+        state.graph = graph;
+        state.hidden_by_cap = hidden;
+        state.hovered = None;
+        state.drag = None;
+        if reset_view {
+            state.zoom = 1.0;
+            state.pan = (0.0, 0.0);
+        }
+        state.generation += 1;
+        let generation = state.generation;
+        cx.notify();
+        self.spawn_graph_settle(generation, cx);
+    }
+
+    /// Step the layout a few iterations per frame until it settles,
+    /// so a large graph animates into place instead of freezing the
+    /// UI on open. A rebuild (generation bump) or closing the pane
+    /// stops the loop.
+    fn spawn_graph_settle(&mut self, generation: u64, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let done = this
+                    .update(cx, |this, cx| {
+                        let Some(state) = &mut this.graph else {
+                            return true;
+                        };
+                        if state.generation != generation {
+                            return true;
+                        }
+                        let n = state.graph.nodes.len().max(1);
+                        // Bound per-frame layout work (~2M pair checks).
+                        let iterations = (2_000_000 / (n * n)).clamp(1, 24);
+                        let settled = state.sim.step(&state.graph, iterations);
+                        cx.notify();
+                        settled
+                    })
+                    .unwrap_or(true);
+                if done {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn graph_mouse_down(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(state) = &mut self.graph {
+            let node = state.hit_test(position);
+            state.drag = Some(crate::graph_view::Drag {
+                from: position,
+                pan: state.pan,
+                moved: false,
+                node,
+            });
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn graph_mouse_move(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        dragging: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(state) = &mut self.graph else {
+            return;
+        };
+        if let Some(drag) = state.drag {
+            if !dragging {
+                return;
+            }
+            let dx = f32::from(position.x - drag.from.x);
+            let dy = f32::from(position.y - drag.from.y);
+            if dx.abs() > 4.0 || dy.abs() > 4.0 {
+                state.drag = Some(crate::graph_view::Drag {
+                    moved: true,
+                    ..drag
+                });
+            }
+            state.pan = (drag.pan.0 + dx, drag.pan.1 + dy);
+            cx.notify();
+        } else {
+            let hovered = state.hit_test(position);
+            if hovered != state.hovered {
+                state.hovered = hovered;
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn graph_mouse_up(
+        &mut self,
+        _position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let clicked = match &mut self.graph {
+            Some(state) => state
+                .drag
+                .take()
+                .and_then(|drag| if drag.moved { None } else { drag.node }),
+            None => None,
+        };
+        if let Some(index) = clicked {
+            let path = self
+                .graph
+                .as_ref()
+                .and_then(|state| state.graph.nodes.get(index))
+                .map(|node| node.path.clone());
+            if let Some(path) = path {
+                match self.note_index_for_path(&path) {
+                    Some(note) => {
+                        self.graph = None;
+                        self.show(note, cx);
+                    }
+                    None => {
+                        self.show_notice("That note is no longer in the vault", cx);
+                        self.rebuild_graph(false, cx);
+                    }
+                }
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn graph_drag_cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.graph
+            && state.drag.take().is_some()
+        {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn graph_zoom_at(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        factor: f32,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(state) = &mut self.graph {
+            state.zoom_at(position, factor);
             cx.notify();
         }
     }
@@ -1275,6 +1622,8 @@ impl NotesApp {
         }
         if self.snapshot_browser.is_some() {
             self.close_snapshot_browser(cx);
+        if self.graph.is_some() && !self.settings.open && !self.help_open {
+            self.graph_close(cx);
             return;
         }
         self.close_settings(cx);
@@ -1495,6 +1844,8 @@ impl NotesApp {
         self.history_tab_active = false;
         self.attachment_preview = None;
         self.drain_created_attachments(cx);
+        // Navigating to a note leaves the graph pane behind it.
+        self.graph = None;
         self.ensure_open(note, cx);
         self.tabs.open(note);
         self.visit(note);
@@ -1506,6 +1857,7 @@ impl NotesApp {
     fn activate(&mut self, note: usize, cx: &mut Context<Self>) {
         self.history_tab_active = false;
         self.attachment_preview = None;
+        self.graph = None;
         self.ensure_open(note, cx);
         self.tabs.open(note);
         self.pending_focus = Some(note);
@@ -2548,6 +2900,9 @@ impl NotesApp {
                 for path in pending {
                     this.index.index_file(&path);
                 }
+                if this.graph.is_some() {
+                    this.rebuild_graph(false, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -2907,6 +3262,9 @@ impl NotesApp {
         self.history_at = 0;
         self.filter.clear();
         self.search.update(cx, |field, cx| field.set_content("", cx));
+        self.graph = None;
+        self.graph_filter
+            .update(cx, |field, cx| field.set_content("", cx));
         self.tree_cursor = 0;
         if !self.notes.is_empty() {
             self.tabs.open(0);
@@ -6232,9 +6590,9 @@ impl NotesApp {
                 ),
             )
             .child(
-                item("ribbon-graph", glyph::GitGraph, false, "Graph view (not yet implemented)")
+                item("ribbon-graph", glyph::GitGraph, self.graph.is_some(), "Graph view")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.not_yet_implemented("Graph view", cx)
+                        this.open_graph(crate::graph_view::GraphMode::Global, cx)
                     })),
             )
             .child(
@@ -6897,6 +7255,23 @@ impl NotesApp {
             )
             .child(shell::spacer())
             .child(
+                shell::icon(
+                    theme,
+                    painter,
+                    "tab-local-graph",
+                    glyph::GitGraph,
+                    matches!(
+                        self.graph.as_ref().map(|state| state.mode),
+                        Some(crate::graph_view::GraphMode::Local)
+                    ),
+                )
+                .id("tab-local-graph")
+                .tooltip(|window, cx| Tooltip::text("Local graph", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_graph(crate::graph_view::GraphMode::Local, cx)
+                })),
+            )
+            .child(
                 shell::icon(theme, painter, "tab-source", glyph::Code, source)
                     .id("tab-source")
                     .tooltip(|window, cx| Tooltip::text("Toggle source/reading view", window, cx))
@@ -6907,6 +7282,9 @@ impl NotesApp {
     }
 
     fn editor_area(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.graph.is_some() {
+            return crate::graph_view::render(self, theme, window, cx);
+        }
         if self.history_tab_active && self.version_history.is_some() {
             return self.render_version_history(theme, window, cx);
         }
