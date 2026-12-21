@@ -516,6 +516,8 @@ impl NotesApp {
             show_stats: self.settings.show_stats,
             search_show_context: self.settings.search_show_context,
             search_sort_title: self.settings.search_sort_title,
+            spellcheck_enabled: self.settings.spellcheck_enabled,
+            spellcheck_dictionary: self.settings.spellcheck_dictionary.id().to_string(),
             glass_opacity: self.settings.glass_opacity,
             theme_name: Some(self.theme_name.to_string()),
             autosave_enabled: self.settings.autosave_enabled,
@@ -568,6 +570,7 @@ impl NotesApp {
                     linter: self.linter.clone(),
                     plugins: self.plugin_settings.clone(),
                     folds: self.note_folds.clone(),
+                    spellcheck_ignored: self.spellcheck_ignored.clone(),
                 },
             );
         }
@@ -879,6 +882,10 @@ impl NotesApp {
         self.settings.show_stats = global.show_stats;
         self.settings.search_show_context = global.search_show_context;
         self.settings.search_sort_title = global.search_sort_title;
+        self.settings.spellcheck_enabled = global.spellcheck_enabled;
+        self.settings.spellcheck_dictionary =
+            crate::spellcheck::DictionaryKind::from_id(&global.spellcheck_dictionary);
+        self.spellcheck = None;
         self.settings.glass_opacity = global.glass_opacity.clamp(0, 100);
         self.settings.autosave_enabled = global.autosave_enabled;
         self.autosave.set_enabled(global.autosave_enabled);
@@ -993,6 +1000,8 @@ impl NotesApp {
             self.settings.mcp_enabled = false;
             self.settings.mcp_allow_write = false;
             self.linter = crate::linter::LinterConfig::default();
+            // No vault: its ignore list never carries over.
+            self.spellcheck_ignored.clear();
             self.settings.git_auto_commit = crate::git::GitAutoCommitSettings::default();
             self.graph_settings = crate::graph::GraphSettings::default();
             self.restoring_state = false;
@@ -1033,6 +1042,7 @@ impl NotesApp {
         self.settings.mcp_allow_write = state.mcp.allow_write;
         self.linter = state.linter.clone();
         self.linter.sanitize();
+        self.spellcheck_ignored = crate::spellcheck::sanitize_ignored(&state.spellcheck_ignored);
         self.settings.git_auto_commit = state.git_auto_commit.clone().sanitized();
         self.plugin_settings = state.plugins.clone();
         self.left_open = state.left_open;

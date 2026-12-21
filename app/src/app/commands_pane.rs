@@ -173,6 +173,15 @@ impl NotesApp {
             "toggle-source-mode" => self.toggle_source(cx),
             "toggle-readable-line-length" => self.toggle_readable_line_length(cx),
             "toggle-vim-mode" => self.toggle_vim_mode(cx),
+            "toggle-spellcheck" => {
+                self.toggle_spellcheck(cx);
+                let state = if self.settings.spellcheck_enabled {
+                    "Spellcheck on"
+                } else {
+                    "Spellcheck off"
+                };
+                self.show_notice(state, cx);
+            }
             "go-back" => self.back(cx),
             "go-forward" => self.forward(cx),
             "open-settings" => self.open_settings(cx),

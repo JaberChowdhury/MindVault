@@ -148,7 +148,8 @@ pub enum CopyButton {
     Hidden,
 }
 
-/// A range the caller wants washed, and which wash it gets.
+/// A range the caller wants marked, and how: a wash under it, or
+/// (for [`Annotation::Misspelled`]) a wavy underline.
 ///
 /// None of what a comment or a highlight *says* is here: the caller keeps it
 /// and hands over the range, the way it hands over a [`crate::Preview`]. A
@@ -171,23 +172,38 @@ pub enum Annotation {
     Match,
     /// The find hit the reader is on.
     Current,
+    /// A misspelled word. Painted as a wavy underline in the theme's
+    /// danger colour rather than a wash — the one annotation that is
+    /// not a wash. Prose text paints it; code and source lines do
+    /// not (spellcheckers exclude code, and a wash there would read
+    /// as a find hit).
+    Misspelled,
+}
+
+/// An [`Annotation`] resolved to what actually paints: a wash under
+/// the text, or a misspelling's wavy underline over it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum AnnotationPaint {
+    Wash(Hsla),
+    Misspelled(Hsla),
 }
 
 impl Annotation {
-    fn wash(
+    fn paint(
         self,
         theme: &Theme,
         highlight: crate::HighlightPaint,
         find: crate::FindPaint,
         comment: crate::CommentPaint,
-    ) -> Hsla {
+    ) -> AnnotationPaint {
         match self {
-            Self::Open => comment(theme).open,
-            Self::Resolved => comment(theme).resolved,
-            Self::Active => comment(theme).active,
-            Self::Highlight(color) => highlight(color, theme),
-            Self::Match => find(theme).0,
-            Self::Current => find(theme).1,
+            Self::Open => AnnotationPaint::Wash(comment(theme).open),
+            Self::Resolved => AnnotationPaint::Wash(comment(theme).resolved),
+            Self::Active => AnnotationPaint::Wash(comment(theme).active),
+            Self::Highlight(color) => AnnotationPaint::Wash(highlight(color, theme)),
+            Self::Match => AnnotationPaint::Wash(find(theme).0),
+            Self::Current => AnnotationPaint::Wash(find(theme).1),
+            Self::Misspelled => AnnotationPaint::Misspelled(theme.danger),
         }
     }
 }
@@ -617,13 +633,13 @@ impl<'a> Overlay<'a> {
 
     /// The annotated slices of this text, already resolved to their paint —
     /// the wash goes into a `move` closure that the theme does not travel into.
-    fn annotated(&self, len: usize, theme: &Theme) -> Vec<(Range<usize>, Hsla)> {
+    fn annotated(&self, len: usize, theme: &Theme) -> Vec<(Range<usize>, AnnotationPaint)> {
         self.annotations
             .iter()
             .filter_map(|(range, kind)| {
                 Some((
                     self.clip(*range, len)?,
-                    kind.wash(theme, self.highlight, self.find, self.comment),
+                    kind.paint(theme, self.highlight, self.find, self.comment),
                 ))
             })
             .collect()

@@ -439,7 +439,7 @@ pub struct NotesApp {
     /// document, own editor/scroll, so the two panes do not fight
     /// over one editor entity. `(note, open)`, created lazily by
     /// `ensure_split_editor`.
-    split_editor: Option<(NoteId, OpenNote)>,
+    pub(crate) split_editor: Option<(NoteId, OpenNote)>,
     /// Two-step discard guard for closing a pane with dirty notes
     /// that exist only in that pane (mirrors the tab close guard).
     pane_close_guard_armed: bool,
@@ -536,6 +536,12 @@ pub struct NotesApp {
     /// `.mindvault/state.json`; every Settings → Linter control
     /// writes through immediately.
     linter: crate::linter::LinterConfig,
+    /// Loaded spellcheck dictionary, parsed lazily on first use
+    /// and dropped when spellcheck is turned off or the dictionary
+    /// changes (see `spellcheck.rs`).
+    pub(crate) spellcheck: Option<crate::spellcheck::Checker>,
+    /// Words ignored in this vault (per-vault state), sorted.
+    pub(crate) spellcheck_ignored: Vec<String>,
     /// Notes whose next document edit is the linter formatting on
     /// save (or a vault lint about to save): the edit syncs the
     /// buffer but must not re-mark the note dirty.
@@ -1133,6 +1139,8 @@ impl NotesApp {
             graph: None,
             graph_settings: crate::graph::GraphSettings::default(),
             linter: crate::linter::LinterConfig::default(),
+            spellcheck: None,
+            spellcheck_ignored: Vec::new(),
             lint_suppressed: HashSet::new(),
             base_pane: None,
             canvas_pane: None,
@@ -1220,7 +1228,9 @@ impl NotesApp {
         // block-renderer slot and chains dataview to dataview.rs;
         // other languages paint as code.
         crate::tasks::install(wikilink_handle.clone(), cx);
-        crate::wikilinks::install(wikilink_handle, cx);
+        crate::wikilinks::install(wikilink_handle.clone(), cx);
+        // Spellcheck suggestions/ignore reach this app through here.
+        crate::spellcheck::install(wikilink_handle, cx);
         // While Settings → Hotkeys is capturing a chord, keystrokes are
         // intercepted before any binding can fire them (rebinding Ctrl+S
         // must not save). Inert the rest of the time.
@@ -1681,6 +1691,41 @@ impl NotesApp {
         }
         if std::env::var_os("SHOT_SETTINGS").is_some() {
             this.settings.open = true;
+        }
+        // SHOT_SPELLCHECK=1 seeds an in-memory note whose prose
+        // misspellings underline while its code, URL and wikilink
+        // do not, for the spellcheck screenshot. In-memory only:
+        // spellcheck is forced on with en_US and one ignored word,
+        // none of it persisted.
+        if std::env::var_os("SHOT_SPELLCHECK").is_some() {
+            this.settings.spellcheck_enabled = true;
+            this.settings.spellcheck_dictionary = crate::spellcheck::DictionaryKind::EnUs;
+            this.spellcheck = None;
+            this.spellcheck_ignored = vec!["MindVault".to_string()];
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                title: "Spellcheck".to_string(),
+                source: "# Spellcheck\n\n\
+                    Please recieve teh adress before tommorow. The colour \
+                    of the seperate folders is definately wrong, and this \
+                    sentance has a mispelling or two.\n\n\
+                    MindVault is ignored in this vault, so it stays clean. \
+                    Inline `teh` code, https://example.com/teh and \
+                    [[Teh Note]] are never checked.\n\n\
+                    ```rust\nlet teh = recieve();\n```\n\n\
+                    - [ ] Fix teh adress list\n\
+                    - Correct words stay unmarked\n"
+                    .to_string(),
+                frontmatter: Some("---\ntitle: teh frontmatter\n---\n".to_string()),
+                folder: None,
+                path: None,
+            });
+            if let Some(id) = this.note_id(note) {
+                this.tabs.open(id);
+            }
+            this.ensure_open(note, cx);
+            this.pending_focus = this.note_id(note);
         }
         this
     }
