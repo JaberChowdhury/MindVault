@@ -9,6 +9,7 @@ mod git;
 mod shell;
 mod settings;
 mod pdf_export;
+mod recovery;
 mod save;
 mod themes;
 mod trash;
