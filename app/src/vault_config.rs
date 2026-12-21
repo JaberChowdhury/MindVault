@@ -1,0 +1,661 @@
+//! Per-vault configuration and multiple-vault bookkeeping.
+//!
+//! State is split in two, mirroring Obsidian's global-vs-`.obsidian/`
+//! split:
+//!
+//! * **Global** (`~/.config/mindvault/state.json`): app-level preferences
+//!   (theme, glass opacity, autosave, git integration, diff view, PDF
+//!   export, readable line length), the last-opened vault, and the
+//!   recent-vaults list used by the vault switcher.
+//! * **Vault** (`<vault>/.mindvault/state.json`): everything that belongs
+//!   to one vault and should travel with it — open tabs, the active note,
+//!   bookmarks, expanded folders, panel layout, explorer sort, and the
+//!   attachments folder. Note/folder paths are stored vault-relative so
+//!   the config still resolves when the vault folder moves.
+//!
+//! Migration: older builds kept everything in the global file. When a
+//! vault has no `.mindvault/state.json` yet, the vault-scoped fields are
+//! copied out of the global file — but only when that file's recorded
+//! vault is this vault, so one vault's tabs never leak into another. The
+//! global file is never deleted or rewritten by migration; it stays as
+//! the fallback/backup. A corrupt vault state file is renamed aside
+//! (`state.json.bak`) rather than overwritten, and loading falls back to
+//! the global copy (same-vault only) or defaults.
+//!
+//! `.mindvault` is a hidden directory, so the vault scan, the index, and
+//! the file watcher already skip it (they skip every dot-entry); it is
+//! also named explicitly in the scan skip-list. Writes to
+//! `.mindvault/state.json` therefore never trigger watcher reload loops:
+//! the watcher only reports `.md` files outside hidden directories.
+
+use std::path::{Component, Path, PathBuf};
+
+/// The per-vault config directory, inside the vault root.
+pub(crate) const CONFIG_DIR_NAME: &str = ".mindvault";
+/// The vault-scoped state file inside [`CONFIG_DIR_NAME`].
+pub(crate) const VAULT_STATE_FILE: &str = "state.json";
+/// How many recent vaults the switcher remembers.
+pub(crate) const MAX_RECENT_VAULTS: usize = 10;
+/// Where attachments go when a vault has not configured a folder.
+pub(crate) const DEFAULT_ATTACHMENTS_FOLDER: &str = "attachments";
+
+// ---- persisted shapes ----------------------------------------------------
+
+/// App-level state: `~/.config/mindvault/state.json`.
+///
+/// Deserializes from the legacy flat state file too (unknown fields are
+/// ignored), so upgrading needs no conversion step for the global half.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct GlobalState {
+    /// The vault that was open last; reopened on startup.
+    #[serde(default)]
+    pub(crate) vault_path: Option<String>,
+    /// Recently opened vaults, most recent first.
+    #[serde(default)]
+    pub(crate) recent_vaults: Vec<String>,
+    #[serde(default)]
+    pub(crate) readable_line_length: bool,
+    #[serde(default = "default_glass_opacity")]
+    pub(crate) glass_opacity: u8,
+    #[serde(default)]
+    pub(crate) theme_name: Option<String>,
+    #[serde(default = "default_true")]
+    pub(crate) autosave_enabled: bool,
+    #[serde(default = "default_true")]
+    pub(crate) git_integration_enabled: bool,
+    #[serde(default = "default_diff_view_mode")]
+    pub(crate) diff_view_mode: String,
+    #[serde(default = "default_true")]
+    pub(crate) diff_show_commits: bool,
+    #[serde(default)]
+    pub(crate) pdf: PersistedPdfState,
+}
+
+impl Default for GlobalState {
+    fn default() -> Self {
+        Self {
+            vault_path: None,
+            recent_vaults: Vec::new(),
+            readable_line_length: false,
+            glass_opacity: default_glass_opacity(),
+            theme_name: None,
+            autosave_enabled: true,
+            git_integration_enabled: true,
+            diff_view_mode: default_diff_view_mode(),
+            diff_show_commits: true,
+            pdf: PersistedPdfState::default(),
+        }
+    }
+}
+
+/// Vault-scoped state: `<vault>/.mindvault/state.json`.
+///
+/// `expanded`, `bookmarked`, `active_note`, and `open_tabs` hold
+/// vault-relative paths (legacy absolute paths are still understood on
+/// load and rewritten relative on the next save). Also deserializes from
+/// the legacy flat global file, which is how migration reads it.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct VaultState {
+    /// Only present when parsed out of a legacy global state file, where
+    /// it records which vault the vault-scoped fields belong to. Never
+    /// written into `.mindvault/state.json`: the file's location already
+    /// says which vault it is, and a stale absolute path would break
+    /// when the vault folder moves.
+    #[serde(default, skip_serializing)]
+    pub(crate) vault_path: Option<String>,
+    #[serde(default)]
+    pub(crate) expanded: Vec<String>,
+    #[serde(default)]
+    pub(crate) bookmarked: Vec<String>,
+    #[serde(default)]
+    pub(crate) active_note: Option<String>,
+    #[serde(default)]
+    pub(crate) open_tabs: Vec<String>,
+    #[serde(default = "default_true")]
+    pub(crate) left_open: bool,
+    #[serde(default = "default_left_width")]
+    pub(crate) left_width: f32,
+    #[serde(default)]
+    pub(crate) left_view: Option<String>,
+    #[serde(default = "default_true")]
+    pub(crate) right_open: bool,
+    #[serde(default = "default_right_width")]
+    pub(crate) right_width: f32,
+    #[serde(default)]
+    pub(crate) right_tab: Option<String>,
+    #[serde(default)]
+    pub(crate) sort_alpha: bool,
+    /// Attachments folder, vault-relative (or absolute). `None` means
+    /// [`DEFAULT_ATTACHMENTS_FOLDER`] inside the vault.
+    #[serde(default)]
+    pub(crate) attachments_folder: Option<String>,
+}
+
+impl Default for VaultState {
+    fn default() -> Self {
+        Self {
+            vault_path: None,
+            expanded: Vec::new(),
+            bookmarked: Vec::new(),
+            active_note: None,
+            open_tabs: Vec::new(),
+            left_open: true,
+            left_width: default_left_width(),
+            left_view: None,
+            right_open: true,
+            right_width: default_right_width(),
+            right_tab: None,
+            sort_alpha: false,
+            attachments_folder: None,
+        }
+    }
+}
+
+impl VaultState {
+    /// Rewrite any absolute paths under `vault` to vault-relative ones,
+    /// so a migrated copy travels with the vault folder.
+    pub(crate) fn relativize_paths(&mut self, vault: &Path) {
+        let relativize = |stored: &str| relativize(vault, Path::new(stored));
+        self.expanded = self.expanded.iter().map(|p| relativize(p)).collect();
+        self.bookmarked = self.bookmarked.iter().map(|p| relativize(p)).collect();
+        self.open_tabs = self.open_tabs.iter().map(|p| relativize(p)).collect();
+        self.active_note = self.active_note.as_deref().map(relativize);
+    }
+}
+
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PersistedPdfState {
+    #[serde(default)]
+    pub(crate) theme: Option<String>,
+    #[serde(default)]
+    pub(crate) page_size: Option<String>,
+    #[serde(default)]
+    pub(crate) orientation: Option<String>,
+    #[serde(default)]
+    pub(crate) align: Option<String>,
+    #[serde(default)]
+    pub(crate) toc: bool,
+    #[serde(default)]
+    pub(crate) body_font: Option<String>,
+    #[serde(default)]
+    pub(crate) code_font: Option<String>,
+    #[serde(default)]
+    pub(crate) font_size: Option<String>,
+    #[serde(default)]
+    pub(crate) line_height: Option<String>,
+    #[serde(default)]
+    pub(crate) margin_top: Option<String>,
+    #[serde(default)]
+    pub(crate) margin_right: Option<String>,
+    #[serde(default)]
+    pub(crate) margin_bottom: Option<String>,
+    #[serde(default)]
+    pub(crate) margin_left: Option<String>,
+}
+
+fn default_glass_opacity() -> u8 {
+    65
+}
+fn default_diff_view_mode() -> String {
+    "split".to_string()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_left_width() -> f32 {
+    342.0
+}
+fn default_right_width() -> f32 {
+    250.0
+}
+
+// ---- paths ----------------------------------------------------------------
+
+/// `~/.config/mindvault/state.json` for a given home directory.
+pub(crate) fn global_state_file_in(home: &Path) -> PathBuf {
+    home.join(".config").join("mindvault").join("state.json")
+}
+
+/// The global state file for the current user, if `$HOME` is set.
+pub(crate) fn global_state_file() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| global_state_file_in(Path::new(&home)))
+}
+
+/// `<vault>/.mindvault`.
+pub(crate) fn vault_config_dir(vault: &Path) -> PathBuf {
+    vault.join(CONFIG_DIR_NAME)
+}
+
+/// `<vault>/.mindvault/state.json`.
+pub(crate) fn vault_state_file(vault: &Path) -> PathBuf {
+    vault_config_dir(vault).join(VAULT_STATE_FILE)
+}
+
+/// True for the config directory's name (any case), for skip-lists.
+pub(crate) fn is_config_dir_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case(CONFIG_DIR_NAME)
+}
+
+/// True when `path` is the vault's config directory or inside it.
+#[allow(dead_code)] // foundation API: recovery/snapshot code checks paths against it
+pub(crate) fn is_in_config_dir(vault: &Path, path: &Path) -> bool {
+    let Ok(relative) = path.strip_prefix(vault) else {
+        return false;
+    };
+    matches!(
+        relative.components().next(),
+        Some(Component::Normal(name)) if name.to_str().is_some_and(is_config_dir_name)
+    )
+}
+
+/// Store `path` relative to `vault` when it lives inside it; absolute
+/// otherwise (a path outside the vault cannot be made relative safely).
+pub(crate) fn relativize(vault: &Path, path: &Path) -> String {
+    match path.strip_prefix(vault) {
+        Ok(relative) if !relative.as_os_str().is_empty() => relative.to_string_lossy().to_string(),
+        _ => path.to_string_lossy().to_string(),
+    }
+}
+
+/// Resolve a stored path: absolute paths (legacy state) pass through,
+/// relative ones are taken from the vault root.
+pub(crate) fn resolve_stored_path(vault: &Path, stored: &str) -> PathBuf {
+    let path = Path::new(stored);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        vault.join(path)
+    }
+}
+
+/// The vault's attachments directory, honoring its configured folder.
+pub(crate) fn attachments_dir(vault: &Path, state: &VaultState) -> PathBuf {
+    match state.attachments_folder.as_deref() {
+        Some(folder) if !folder.trim().is_empty() => resolve_stored_path(vault, folder),
+        _ => vault.join(DEFAULT_ATTACHMENTS_FOLDER),
+    }
+}
+
+// ---- load / save ------------------------------------------------------------
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_vec_pretty(value)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    // Atomic so a crash cannot leave a truncated state file.
+    crate::save::atomic_write_bytes(path, &json)
+}
+
+/// Load the global state; defaults when missing or unreadable.
+pub(crate) fn load_global() -> GlobalState {
+    global_state_file()
+        .and_then(|path| read_json(&path))
+        .unwrap_or_default()
+}
+
+/// Persist the global state. Errors are swallowed like the old
+/// `save_state_file`: this runs from `&self` persist paths all over the
+/// app, and losing UI state is not losing a note.
+pub(crate) fn save_global(state: &GlobalState) {
+    if let Some(path) = global_state_file() {
+        let _ = write_json(&path, state);
+    }
+}
+
+/// Persist a vault's state into its `.mindvault/` directory.
+pub(crate) fn save_vault_state(vault: &Path, state: &VaultState) {
+    let _ = write_json(&vault_state_file(vault), state);
+}
+
+/// Where a loaded [`VaultState`] came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum VaultStateSource {
+    /// `<vault>/.mindvault/state.json` existed and parsed.
+    VaultFile,
+    /// No vault file yet: copied out of the legacy global file (which
+    /// belonged to this vault) and written into `.mindvault/`. The
+    /// global file is left untouched as a fallback/backup.
+    MigratedFromGlobal,
+    /// The vault file existed but did not parse; it was renamed aside
+    /// and the same-vault global copy (if any) was used instead.
+    GlobalFallback,
+    /// Nothing usable anywhere (new vault, or the global file belongs
+    /// to a different vault): defaults.
+    Default,
+}
+
+/// Load `vault`'s state, migrating from the legacy global file at
+/// `global_file` when the vault has no config of its own yet.
+///
+/// Never deletes or rewrites the global file, and never overwrites a
+/// corrupt vault file in place (it is renamed to `state.json.bak`,
+/// `state.json.bak.1`, … first), so no existing user state is lost.
+pub(crate) fn load_vault_state(
+    vault: &Path,
+    global_file: Option<&Path>,
+) -> (VaultState, VaultStateSource) {
+    let file = vault_state_file(vault);
+    if file.exists() {
+        if let Some(state) = read_json::<VaultState>(&file) {
+            return (state, VaultStateSource::VaultFile);
+        }
+        // Corrupt/unreadable: preserve it, then fall back.
+        backup_corrupt_file(&file);
+        return match legacy_state_for(vault, global_file) {
+            Some(state) => (state, VaultStateSource::GlobalFallback),
+            None => (VaultState::default(), VaultStateSource::GlobalFallback),
+        };
+    }
+    match legacy_state_for(vault, global_file) {
+        Some(mut state) => {
+            state.relativize_paths(vault);
+            // Write the copy now so the migration lands even if the app
+            // exits before the next persist. Global stays as backup.
+            let _ = write_json(&file, &state);
+            (state, VaultStateSource::MigratedFromGlobal)
+        }
+        None => (VaultState::default(), VaultStateSource::Default),
+    }
+}
+
+/// The vault-scoped fields from a legacy global state file, but only
+/// when that file's recorded vault is `vault` — another vault's tabs
+/// and bookmarks must never leak into this one.
+fn legacy_state_for(vault: &Path, global_file: Option<&Path>) -> Option<VaultState> {
+    let state: VaultState = read_json(global_file?)?;
+    let recorded = state.vault_path.as_deref()?;
+    if same_path(Path::new(recorded), vault) {
+        Some(state)
+    } else {
+        None
+    }
+}
+
+/// Path equality tolerant of a trailing slash; no filesystem access, so
+/// it also works for paths that no longer exist.
+fn same_path(a: &Path, b: &Path) -> bool {
+    normalize_path_key(a) == normalize_path_key(b)
+}
+
+fn normalize_path_key(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    let trimmed = text.trim_end_matches('/');
+    if trimmed.is_empty() {
+        "/".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Rename a corrupt state file aside instead of overwriting it.
+fn backup_corrupt_file(file: &Path) {
+    for n in 0..100 {
+        let backup = if n == 0 {
+            file.with_extension("json.bak")
+        } else {
+            file.with_extension(format!("json.bak.{n}"))
+        };
+        if !backup.exists() && std::fs::rename(file, &backup).is_ok() {
+            return;
+        }
+    }
+}
+
+// ---- recent vaults ----------------------------------------------------------
+
+/// Record `vault` as most-recent: deduped (trailing-slash tolerant),
+/// moved to the front, capped at [`MAX_RECENT_VAULTS`].
+pub(crate) fn record_recent(recents: &mut Vec<String>, vault: &Path) {
+    recents.retain(|recent| !same_path(Path::new(recent), vault));
+    recents.insert(0, normalize_path_key(vault));
+    recents.truncate(MAX_RECENT_VAULTS);
+}
+
+/// Forget a recent vault (the folder itself is untouched).
+pub(crate) fn remove_recent(recents: &mut Vec<String>, vault: &Path) {
+    recents.retain(|recent| !same_path(Path::new(recent), vault));
+}
+
+/// The recent vaults as paths, most recent first. Entries whose folder
+/// has moved or been deleted are kept (the switcher marks them missing)
+/// rather than silently dropped.
+pub(crate) fn recent_vault_paths(global: &GlobalState) -> Vec<PathBuf> {
+    global.recent_vaults.iter().map(PathBuf::from).collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mindvault-vault-config-{tag}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(path: &Path, contents: &str) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, contents).unwrap();
+    }
+
+    #[test]
+    fn paths_resolve_under_home_and_vault() {
+        assert_eq!(
+            global_state_file_in(Path::new("/home/user")),
+            PathBuf::from("/home/user/.config/mindvault/state.json")
+        );
+        let vault = Path::new("/vaults/notes");
+        assert_eq!(
+            vault_config_dir(vault),
+            PathBuf::from("/vaults/notes/.mindvault")
+        );
+        assert_eq!(
+            vault_state_file(vault),
+            PathBuf::from("/vaults/notes/.mindvault/state.json")
+        );
+    }
+
+    #[test]
+    fn stored_paths_are_relative_and_resolve_back() {
+        let vault = Path::new("/vaults/notes");
+        assert_eq!(
+            relativize(vault, Path::new("/vaults/notes/sub/a.md")),
+            "sub/a.md"
+        );
+        assert_eq!(
+            relativize(vault, Path::new("/elsewhere/a.md")),
+            "/elsewhere/a.md"
+        );
+        assert_eq!(
+            resolve_stored_path(vault, "sub/a.md"),
+            PathBuf::from("/vaults/notes/sub/a.md")
+        );
+        // Legacy absolute paths still resolve as themselves.
+        assert_eq!(
+            resolve_stored_path(vault, "/vaults/notes/sub/a.md"),
+            PathBuf::from("/vaults/notes/sub/a.md")
+        );
+    }
+
+    #[test]
+    fn attachments_dir_honors_configured_folder() {
+        let vault = Path::new("/vault");
+        let mut state = VaultState::default();
+        assert_eq!(
+            attachments_dir(vault, &state),
+            PathBuf::from("/vault/attachments")
+        );
+        state.attachments_folder = Some("assets/img".to_string());
+        assert_eq!(
+            attachments_dir(vault, &state),
+            PathBuf::from("/vault/assets/img")
+        );
+        state.attachments_folder = Some("/shared/img".to_string());
+        assert_eq!(attachments_dir(vault, &state), PathBuf::from("/shared/img"));
+    }
+
+    #[test]
+    fn migration_copies_same_vault_state_and_keeps_global() {
+        let root = temp_dir("migrate");
+        let vault = root.join("vault");
+        std::fs::create_dir_all(vault.join("sub")).unwrap();
+        let global = root.join("state.json");
+        // Legacy flat file: global prefs + this vault's workspace.
+        write(
+            &global,
+            &format!(
+                r#"{{
+                    "vault_path": {vault:?},
+                    "expanded": [{sub:?}],
+                    "bookmarked": [{note:?}],
+                    "active_note": {note:?},
+                    "open_tabs": [{note:?}],
+                    "left_width": 300.0,
+                    "sort_alpha": true,
+                    "theme_name": "DBDelve Light",
+                    "glass_opacity": 40
+                }}"#,
+                vault = vault.to_string_lossy(),
+                sub = vault.join("sub").to_string_lossy(),
+                note = vault.join("sub/a.md").to_string_lossy(),
+            ),
+        );
+        let global_before = std::fs::read(&global).unwrap();
+
+        let (state, source) = load_vault_state(&vault, Some(&global));
+        assert_eq!(source, VaultStateSource::MigratedFromGlobal);
+        // Paths were relativized so the config travels with the vault.
+        assert_eq!(state.open_tabs, vec!["sub/a.md".to_string()]);
+        assert_eq!(state.bookmarked, vec!["sub/a.md".to_string()]);
+        assert_eq!(state.expanded, vec!["sub".to_string()]);
+        assert_eq!(state.active_note.as_deref(), Some("sub/a.md"));
+        assert_eq!(state.left_width, 300.0);
+        assert!(state.sort_alpha);
+
+        // The copy landed in .mindvault/ and the global file is intact.
+        let copied: VaultState = read_json(&vault_state_file(&vault)).unwrap();
+        assert_eq!(copied.open_tabs, vec!["sub/a.md".to_string()]);
+        assert_eq!(std::fs::read(&global).unwrap(), global_before);
+
+        // The global half still reads its own fields from the same file.
+        let global_state: GlobalState = read_json(&global).unwrap();
+        assert_eq!(global_state.theme_name.as_deref(), Some("DBDelve Light"));
+        assert_eq!(global_state.glass_opacity, 40);
+        assert_eq!(global_state.vault_path.as_deref(), vault.to_str());
+
+        // Second load uses the vault file, not the global one.
+        let (_, source) = load_vault_state(&vault, Some(&global));
+        assert_eq!(source, VaultStateSource::VaultFile);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn migration_does_not_leak_another_vaults_state() {
+        let root = temp_dir("no-leak");
+        let vault = root.join("new-vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let global = root.join("state.json");
+        write(
+            &global,
+            r#"{"vault_path": "/somewhere/else", "open_tabs": ["/somewhere/else/a.md"]}"#,
+        );
+        let (state, source) = load_vault_state(&vault, Some(&global));
+        assert_eq!(source, VaultStateSource::Default);
+        assert!(state.open_tabs.is_empty());
+        // Nothing was written into the new vault by the failed migration.
+        assert!(!vault_state_file(&vault).exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn corrupt_vault_file_is_backed_up_and_falls_back_to_global() {
+        let root = temp_dir("corrupt");
+        let vault = root.join("vault");
+        write(&vault_state_file(&vault), "{ not json");
+        let global = root.join("state.json");
+        write(
+            &global,
+            &format!(
+                r#"{{"vault_path": {:?}, "open_tabs": ["a.md"]}}"#,
+                vault.to_string_lossy()
+            ),
+        );
+        let (state, source) = load_vault_state(&vault, Some(&global));
+        assert_eq!(source, VaultStateSource::GlobalFallback);
+        assert_eq!(state.open_tabs, vec!["a.md".to_string()]);
+        // The corrupt file was preserved, not overwritten.
+        let backup = vault_state_file(&vault).with_extension("json.bak");
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "{ not json");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn recents_dedupe_move_to_front_and_cap() {
+        let mut recents: Vec<String> = Vec::new();
+        record_recent(&mut recents, Path::new("/vaults/a"));
+        record_recent(&mut recents, Path::new("/vaults/b"));
+        record_recent(&mut recents, Path::new("/vaults/a/"));
+        assert_eq!(
+            recents,
+            vec!["/vaults/a".to_string(), "/vaults/b".to_string()]
+        );
+
+        for i in 0..MAX_RECENT_VAULTS + 5 {
+            record_recent(&mut recents, &PathBuf::from(format!("/vaults/v{i}")));
+        }
+        assert_eq!(recents.len(), MAX_RECENT_VAULTS);
+        assert_eq!(
+            recents.first().map(String::as_str),
+            Some(format!("/vaults/v{}", MAX_RECENT_VAULTS + 4).as_str())
+        );
+
+        let first = recents[0].clone();
+        remove_recent(&mut recents, Path::new(&first));
+        assert_eq!(recents.len(), MAX_RECENT_VAULTS - 1);
+    }
+
+    #[test]
+    fn config_dir_is_skipped_by_scan_rules() {
+        assert!(is_config_dir_name(".mindvault"));
+        assert!(is_config_dir_name(".MindVault"));
+        assert!(!is_config_dir_name("mindvault"));
+        let vault = Path::new("/vault");
+        assert!(is_in_config_dir(vault, Path::new("/vault/.mindvault")));
+        assert!(is_in_config_dir(
+            vault,
+            Path::new("/vault/.mindvault/state.json")
+        ));
+        assert!(!is_in_config_dir(
+            vault,
+            Path::new("/vault/sub/.mindvault/x.md")
+        ));
+        assert!(!is_in_config_dir(vault, Path::new("/vault/note.md")));
+        // The watcher ignores our own config writes, so persisting state
+        // can never loop back as an external change — even a stray .md
+        // dropped inside .mindvault is not a note.
+        assert!(crate::watcher::is_ignored_path(
+            vault,
+            &vault_state_file(vault)
+        ));
+        assert!(crate::watcher::is_ignored_path(
+            vault,
+            Path::new("/vault/.mindvault/snapshot.md")
+        ));
+    }
+}
