@@ -18,9 +18,13 @@
 //! consecutively. Each of those is a place where writing the document back out
 //! and reading it again would otherwise land somewhere new.
 //!
-//! Raw HTML is read as the text it spells. Footnotes and reference-style link
-//! definitions are not carried. A setext heading is read as a heading and
-//! serialized with `#`.
+//! Raw HTML is read through the safe subset in [`crate::raw_html`]:
+//! presentational tags become marks, containers and `<details>` become
+//! raw blocks, and anything else is preserved verbatim and painted
+//! inert — a `<script>` never runs. Obsidian `%%comments%%` and
+//! callouts are read too (see `obsidian`). Footnotes and
+//! reference-style link definitions are not carried. A setext heading
+//! is read as a heading and serialized with `#`.
 
 use pulldown_cmark::{
     Alignment, BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd,
@@ -28,13 +32,17 @@ use pulldown_cmark::{
 use std::ops::Range;
 
 use crate::{
-    doc::{Align, Block, BlockKind, Doc, Form, Mark, MarkSpan, QuoteKind, Quoted, Text, Wikilink},
+    doc::{
+        Align, Block, BlockKind, Callout, Doc, Form, Mark, MarkSpan, Part, QuoteKind, Quoted, Text,
+        Wikilink,
+    },
     marks::Marks,
     select::Cursor,
 };
 
 mod inline;
 mod lift;
+mod obsidian;
 mod state;
 
 pub use inline::*;
@@ -63,6 +71,12 @@ pub(crate) const OPTIONS: Options = Options::ENABLE_TABLES
     // as links/images whose type says wikilink, which is what lets a code
     // span or an escaped `\[[` stay literal without a second scanner.
     .union(Options::ENABLE_WIKILINKS);
+
+impl From<BlockQuoteKind> for Callout {
+    fn from(kind: BlockQuoteKind) -> Self {
+        QuoteKind::from(kind).into()
+    }
+}
 
 impl From<BlockQuoteKind> for QuoteKind {
     fn from(kind: BlockQuoteKind) -> Self {
@@ -110,10 +124,17 @@ pub fn parse_ranges_with(source: &str, marks: &Marks) -> ParsedDoc {
             doc,
         };
     }
-    let (lifted, aligned) = lift(source, marks);
-    let (mut doc, starts) = parse_spanned(&lifted);
+    // Comments first, so a registered delimiter inside one stays the
+    // literal text it is; then the marks, over what is left.
+    let (commented, comments, comment_aligned) = obsidian::lift_comments(source);
+    let (lifted, aligned) = lift(&commented, marks);
+    let (mut doc, starts) = parse_spanned_inner(&lifted);
     settle_all(&mut doc, marks);
-    let starts: Vec<usize> = starts.iter().map(|&at| unlift(&aligned, at)).collect();
+    obsidian::settle_comments(&mut doc, &comments);
+    let starts: Vec<usize> = starts
+        .iter()
+        .map(|&at| unlift(&comment_aligned, unlift(&aligned, at)))
+        .collect();
     ParsedDoc {
         block_ranges: ranges(&starts, source.len()),
         doc,
@@ -169,20 +190,66 @@ pub fn parse_with(source: &str, marks: &Marks) -> Doc {
     if marks.is_empty() {
         return parse_plain(source);
     }
-    let mut doc = parse_plain(&lift(source, marks).0);
+    let (commented, comments, _) = obsidian::lift_comments(source);
+    let mut doc = parse_spanned_inner(&lift(&commented, marks).0).0;
     settle_all(&mut doc, marks);
+    obsidian::settle_comments(&mut doc, &comments);
     doc
 }
 
 /// Turn every lifted mark in `doc` back into the mark it stands for.
 fn settle_all(doc: &mut Doc, marks: &Marks) {
     for block in &mut doc.blocks {
+        // A container merged around marked text holds the sentinels in
+        // its raw spelling; they go back to their delimiters there.
+        if let BlockKind::Html(raw) = &mut block.kind {
+            *raw = unsettle_raw(raw, marks);
+        }
+        if let Some(title) = block
+            .quote
+            .as_mut()
+            .and_then(|quote| quote.alert.as_mut())
+            .and_then(|callout| callout.title.as_mut())
+        {
+            *title = unsettle_raw(title, marks);
+        }
         for part in block.parts() {
             if let Some(text) = block.text_at_mut(part) {
                 settle(text, marks);
             }
         }
     }
+}
+
+/// Lifted-mark sentinels in a raw string, back to their delimiters.
+fn unsettle_raw(raw: &str, marks: &Marks) -> String {
+    if !raw.contains(lift::OPEN) && !raw.contains(lift::CLOSE) {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut open: Vec<usize> = Vec::new();
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            lift::OPEN => {
+                if let Some(ix) = chars.next().and_then(lift::tag_index)
+                    && let Some(entry) = marks.index(ix)
+                {
+                    out.push_str(&entry.delimiter);
+                    open.push(ix);
+                }
+            }
+            lift::CLOSE => {
+                if let Some(ix) = open.pop()
+                    && let Some(entry) = marks.index(ix)
+                {
+                    out.push_str(&entry.delimiter);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn parse_plain(source: &str) -> Doc {
@@ -194,12 +261,28 @@ fn parse_plain(source: &str) -> Doc {
 /// `renumber` rewrites numbers and adds no block, so the starts stay one per
 /// block — the invariant [`ParsedDoc::block_ranges`] rests on.
 fn parse_spanned(source: &str) -> (Doc, Vec<usize>) {
+    let (commented, comments, aligned) = obsidian::lift_comments(source);
+    let (mut doc, starts) = parse_spanned_inner(&commented);
+    obsidian::settle_comments(&mut doc, &comments);
+    let starts = starts.iter().map(|&at| unlift(&aligned, at)).collect();
+    (doc, starts)
+}
+
+/// The pulldown parse itself, with the post-passes that need no lift:
+/// callout promotion and HTML container merging. `renumber` rewrites
+/// numbers and adds no block, so the starts stay one per block — the
+/// invariant [`ParsedDoc::block_ranges`] rests on.
+fn parse_spanned_inner(source: &str) -> (Doc, Vec<usize>) {
     let mut state = ParseState::default();
     for (event, range) in Parser::new_ext(source, OPTIONS).into_offset_iter() {
         state.event(event, range);
     }
-    state.doc.renumber();
-    (state.doc, state.starts)
+    let mut doc = state.doc;
+    let mut starts = state.starts;
+    obsidian::settle_callouts(&mut doc, &mut starts, source);
+    obsidian::merge_containers(&mut doc, &mut starts);
+    doc.renumber();
+    (doc, starts)
 }
 
 /// Accumulates one run of inline content and the marks over it.
@@ -209,6 +292,15 @@ struct TextBuilder {
     marks: Vec<MarkSpan>,
     /// Indices into `marks` for the marks still open, innermost last.
     open: Vec<usize>,
+    /// HTML elements still open, innermost last: the name, and the mark
+    /// it opened where the safe subset has one. An element with no mark
+    /// (unknown, or a link whose URL is refused) is still tracked so its
+    /// closing tag is preserved beside its opening one.
+    html_open: Vec<(String, Option<usize>)>,
+    /// Inside an opaque element (`<script>` and kin): its name, the raw
+    /// spelling accumulating, and where its placeholder mark will sit.
+    /// Its content is never text.
+    opaque: Option<(String, String, usize)>,
 }
 
 impl TextBuilder {
@@ -247,8 +339,135 @@ impl TextBuilder {
         });
     }
 
+    /// Ordinary text, unless an opaque element is swallowing it.
+    fn push_text(&mut self, text: &str) {
+        match &mut self.opaque {
+            Some((_, raw, _)) => raw.push_str(text),
+            None => self.text.push_str(text),
+        }
+    }
+
+    /// A raw HTML tag where inline content goes, read through the safe
+    /// subset in [`crate::raw_html`].
+    fn html(&mut self, raw: &str) {
+        if let Some((name, accumulated, _)) = &mut self.opaque {
+            accumulated.push_str(raw);
+            let closes =
+                crate::raw_html::parse_tag(raw).is_some_and(|tag| tag.closing && &tag.name == name);
+            if closes {
+                let (_, raw, at) = self.opaque.take().unwrap_or_default();
+                self.marks.push(MarkSpan {
+                    range: at..at,
+                    mark: Mark::Html(raw),
+                });
+            }
+            return;
+        }
+        let Some(tag) = crate::raw_html::parse_tag(raw) else {
+            // An HTML comment, a doctype: preserved, painted nowhere.
+            self.raw_mark(raw);
+            return;
+        };
+        if tag.closing {
+            self.close_html(&tag.name, raw);
+            return;
+        }
+        match tag.name.as_str() {
+            "br" | "wbr" => self.text.push('\n'),
+            "hr" => self.text.push_str("\n---\n"),
+            "img" => match tag.attr("src").filter(|src| crate::raw_html::safe_url(src)) {
+                Some(src) => {
+                    let alt = tag.attr("alt").unwrap_or_default().to_string();
+                    let src = src.to_string();
+                    self.wrap(Mark::Image(src), &alt);
+                }
+                None => self.raw_mark(raw),
+            },
+            name if crate::raw_html::is_opaque(name) && !tag.self_closing => {
+                self.opaque = Some((name.to_string(), raw.to_string(), self.text.len()));
+            }
+            name => {
+                let mark = match name {
+                    "b" | "strong" => Some(Mark::Bold),
+                    "i" | "em" => Some(Mark::Italic),
+                    "s" | "del" | "strike" => Some(Mark::Strike),
+                    "u" | "ins" => Some(Mark::Underline),
+                    "sub" => Some(Mark::Subscript),
+                    "sup" => Some(Mark::Superscript),
+                    "kbd" => Some(Mark::Kbd),
+                    "code" => Some(Mark::Code),
+                    // `<mark>` is `==highlight==` by another spelling; it
+                    // writes back as the Obsidian one where the app
+                    // registered it.
+                    "mark" => Some(Mark::Custom("highlight".to_string())),
+                    "a" => tag
+                        .attr("href")
+                        .filter(|href| crate::raw_html::safe_url(href))
+                        .map(|href| Mark::Link(href.to_string())),
+                    _ => None,
+                };
+                let ix = mark.map(|mark| {
+                    self.open(mark);
+                    self.marks.len() - 1
+                });
+                if ix.is_none() {
+                    self.raw_mark(raw);
+                }
+                if !tag.self_closing {
+                    self.html_open.push((name.to_string(), ix));
+                } else if let Some(ix) = ix {
+                    self.marks[ix].range.end = self.text.len();
+                    self.open.retain(|open| *open != ix);
+                }
+            }
+        }
+    }
+
+    /// Preserve a tag exactly as written, painting nothing.
+    fn raw_mark(&mut self, raw: &str) {
+        let at = self.text.len();
+        self.marks.push(MarkSpan {
+            range: at..at,
+            mark: Mark::Html(raw.to_string()),
+        });
+    }
+
+    fn close_html(&mut self, name: &str, raw: &str) {
+        let Some(at) = self.html_open.iter().rposition(|(open, _)| open == name) else {
+            // A closing tag nothing opened: preserved like any unknown.
+            self.raw_mark(raw);
+            return;
+        };
+        let drained: Vec<(String, Option<usize>)> = self.html_open.drain(at..).collect();
+        for (_, ix) in drained.iter().rev() {
+            if let Some(ix) = ix {
+                // Close this mark and anything markdown opened inside
+                // it: `</b>` ends the bold whatever is still open.
+                while let Some(open) = self.open.pop() {
+                    self.marks[open].range.end = self.text.len();
+                    if open == *ix {
+                        break;
+                    }
+                }
+            } else {
+                self.raw_mark(raw);
+            }
+        }
+    }
+
     fn take(&mut self) -> Text {
-        self.open.clear();
+        // An element left open at the block's end (`<b>bold` with no
+        // close) still marks what it held.
+        if let Some((_, raw, at)) = self.opaque.take() {
+            self.marks.push(MarkSpan {
+                range: at..at,
+                mark: Mark::Html(raw),
+            });
+        }
+        while let Some(ix) = self.open.pop() {
+            self.marks[ix].range.end = self.text.len();
+        }
+        self.html_open.clear();
         let mut text = normalize(
             &std::mem::take(&mut self.text),
             &std::mem::take(&mut self.marks),

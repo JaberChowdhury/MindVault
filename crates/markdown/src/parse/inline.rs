@@ -231,7 +231,11 @@ pub(crate) fn normalize(text: &str, marks: &[MarkSpan]) -> Text {
         // a wikilink are the exceptions: `![](url)` is exactly a mark over
         // no alt text, and `[[note|]]` over no alias.
         .filter(|span| {
-            !span.range.is_empty() || matches!(span.mark, Mark::Image(_) | Mark::Wikilink(_))
+            !span.range.is_empty()
+                || matches!(
+                    span.mark,
+                    Mark::Image(_) | Mark::Wikilink(_) | Mark::Html(_) | Mark::Comment
+                )
         })
         .collect();
 
@@ -257,7 +261,11 @@ pub(super) fn merge_same_mark(mut marks: Vec<MarkSpan>) -> Vec<MarkSpan> {
             if a.mark == b.mark
                 && !matches!(
                     a.mark,
-                    Mark::Image(_) | Mark::Mention { .. } | Mark::Wikilink(_)
+                    Mark::Image(_)
+                        | Mark::Mention { .. }
+                        | Mark::Wikilink(_)
+                        | Mark::Html(_)
+                        | Mark::Comment
                 )
                 && a.range.start <= b.range.end
                 && b.range.start <= a.range.end

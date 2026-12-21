@@ -305,7 +305,7 @@ fn marks_at_a_caret_are_the_ones_the_next_character_would_join() {
 #[test]
 fn enter_in_a_quote_stays_in_the_quote() {
     let note = Some(Quoted {
-        alert: Some(QuoteKind::Note),
+        alert: Some(QuoteKind::Note.into()),
     });
     let mut doc = parse("> [!NOTE]\n> - one");
     let new = doc.split(0, 3);
@@ -353,15 +353,15 @@ fn toggling_a_quote() {
     let mut doc = parse("> a\n>\n> b\n\nc");
 
     // Picking another alert recolours the whole quote.
-    doc.toggle_quote(1, Some(QuoteKind::Tip));
+    doc.toggle_quote(1, Some(QuoteKind::Tip.into()));
     assert_eq!(serialize(&doc), "> [!TIP]\n> a\n>\n> b\n\nc");
 
     // Picking the one it has takes the block out.
-    doc.toggle_quote(1, Some(QuoteKind::Tip));
+    doc.toggle_quote(1, Some(QuoteKind::Tip.into()));
     assert_eq!(serialize(&doc), "> [!TIP]\n> a\n\nb\n\nc");
 
     // And a block outside a quote goes in.
-    doc.toggle_quote(2, Some(QuoteKind::Tip));
+    doc.toggle_quote(2, Some(QuoteKind::Tip.into()));
     assert_eq!(serialize(&doc), "> [!TIP]\n> a\n\nb\n\n> [!TIP]\n> c");
 }
 

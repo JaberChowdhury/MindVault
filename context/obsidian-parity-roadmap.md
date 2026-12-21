@@ -149,10 +149,10 @@
 - [ ] **Math rendering** — `$inline$` and `$$block$$` LaTeX (KaTeX-compatible). No math support at all currently. Native Rust renderer or bundled engine — decide early. _(L)_
 - [ ] **Footnotes** — parser explicitly drops footnotes/reference links (crates/markdown parse docs). Support `[^1]` + definitions + footnotes pane. _(M)_
 - [ ] **Reference-style links preserved** — currently not carried through parse/serialize; round-trip must not lose them. _(M)_
-- [ ] **Raw HTML handling** — currently read as literal text; render common HTML (details/summary, kbd, sub/sup, comments `%%...%%`). _(M)_
-- [ ] **Obsidian comments** — `%% hidden %%` not rendered in preview. _(S)_
-- [ ] **Highlight `==text==`** — verify mark exists (Custom marks registry may cover); wire syntax + rendering. _(S)_
-- [ ] **Callouts: Obsidian syntax** — GFM alerts exist; add Obsidian `[!note] Title`, foldable `[!note]-`, custom callout types. _(M)_
+- [x] **Raw HTML handling** — safe subset renders (details/summary foldable, kbd, sub/sup, u, mark, br, safe a/img, div/section/blockquote containers around markdown); unknown/script/style/iframe preserved verbatim, painted inert, never executed, stripped from HTML export. Gaps: HTML blocks atomic (edit in source mode), inline style/class not painted, HTML tables paint as text lines, CLI HTML export still pulldown-direct (no %%/callout handling). See `docs/callouts-html.md`. (Wave 7)
+- [x] **Obsidian comments** — `%% hidden %%` inline and block, hidden in preview, dimmed at the caret, literal content, preserved on save, omitted from HTML export. (Wave 7)
+- [x] **Highlight `==text==`** — Custom marks registry existed but the app never registered it; now registered + painted in `NotesApp::init`, `<mark>` reads as the same mark. (Wave 7)
+- [x] **Callouts: Obsidian syntax** — `[!type] Title`, foldable `[!note]-`/`+` (view-state fold, chevron), custom types preserved with label/icon/colour fallback, Obsidian type set + aliases, slash-menu rows, typing promotion, foldable exports as `<details>`. Gaps: fold state keyed by block index (not persisted), title is plain text (no inline formatting). (Wave 7)
 - [ ] **Find & replace in note** — "Find..." currently focuses vault search; "Replace..." is dead. In-document find bar with highlight, next/prev, replace/all. _(M)_
 - [ ] **Heading folding** — fold/unfold sections in editor; fold all/unfold all commands. _(M)_
 - [ ] **List folding + indent guides** — fold nested lists; show indent guides. _(M)_

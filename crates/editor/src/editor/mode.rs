@@ -40,7 +40,11 @@ impl Editor {
                 .blocks
                 .get(at.block)
                 .and_then(|block| crate::slash::label(&block.kind)),
-            quote: self.doc.blocks.get(at.block).and_then(|block| block.quote),
+            quote: self
+                .doc
+                .blocks
+                .get(at.block)
+                .and_then(|block| block.quote.clone()),
             fenceable: self.blocks() && fenceable(&self.doc, self.selection),
         }
     }

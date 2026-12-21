@@ -83,6 +83,50 @@ pub fn spans(source: &str) -> Vec<(Range<usize>, HighlightKind)> {
         }
     }
 
+    // Obsidian spellings pulldown does not read: `%%comments%%` colour
+    // as comments, `==highlight==` as a constant, a callout marker as
+    // an attribute. Code and HTML ranges keep the colour they have.
+    let paint_unless_code =
+        |map: &mut Vec<Option<HighlightKind>>, range: Range<usize>, kind: HighlightKind| {
+            for slot in &mut map[range.start.min(source.len())..range.end.min(source.len())] {
+                if !matches!(slot, Some(HighlightKind::String | HighlightKind::Tag)) {
+                    *slot = Some(kind);
+                }
+            }
+        };
+    let mut at = 0;
+    while at < source.len() {
+        let rest = &source[at..];
+        if rest.starts_with("%%")
+            && let Some(close) = rest[2..].find("%%")
+        {
+            paint_unless_code(&mut map, at..at + 2 + close + 2, HighlightKind::Comment);
+            at += 2 + close + 2;
+            continue;
+        }
+        if rest.starts_with("==")
+            && let Some(close) = rest[2..].find("==")
+            && close > 0
+            && !rest[2..2 + close].contains('\n')
+        {
+            paint_unless_code(&mut map, at..at + 2 + close + 2, HighlightKind::Constant);
+            at += 2 + close + 2;
+            continue;
+        }
+        at += rest.chars().next().map_or(1, char::len_utf8);
+    }
+    for (ix, line) in source.split('\n').scan(0usize, |at, line| {
+        let start = *at;
+        *at += line.len() + 1;
+        Some((start, line))
+    }) {
+        let trimmed = line.trim_start_matches([' ', '>', '\t']);
+        if crate::Callout::parse_marker(trimmed).is_some() {
+            let start = ix + (line.len() - trimmed.len());
+            paint_unless_code(&mut map, start..ix + line.len(), HighlightKind::Attribute);
+        }
+    }
+
     // Run-length encoded back out, which is what makes the result disjoint and
     // ordered however deeply the source nested.
     let mut spans: Vec<(Range<usize>, HighlightKind)> = Vec::new();
