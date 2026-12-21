@@ -476,8 +476,18 @@ fn last_written(path: &Path) -> Option<Vec<u8>> {
         .and_then(|cache| cache.get(path).cloned())
 }
 
+/// Distinct state files whose last-written bytes are remembered for
+/// dedup. One global file plus one per vault; a session that opens
+/// many vaults must not retain every vault's state bytes forever.
+/// Eviction is clear-all (like the other render caches): the cost is
+/// one redundant write per file, never correctness.
+const MAX_REMEMBERED_WRITES: usize = 16;
+
 fn remember_written(path: &Path, json: Vec<u8>) {
     if let Ok(mut cache) = written_cache().lock() {
+        if cache.len() >= MAX_REMEMBERED_WRITES && !cache.contains_key(path) {
+            cache.clear();
+        }
         cache.insert(path.to_path_buf(), json);
     }
 }
@@ -664,6 +674,22 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(path, contents).unwrap();
+    }
+
+    #[test]
+    fn remembered_writes_cache_is_capped() {
+        // Unique paths per run: the cache is process-global and other
+        // tests share it, so assert the cap, not exact contents.
+        let base = temp_dir("writecache");
+        for i in 0..(MAX_REMEMBERED_WRITES + 5) {
+            remember_written(&base.join(format!("v{i}/state.json")), vec![b'x'; 64]);
+        }
+        let cache = written_cache().lock().unwrap();
+        assert!(cache.len() <= MAX_REMEMBERED_WRITES);
+        drop(cache);
+        // The most recent entry survives (dedup still works for it).
+        let last = base.join(format!("v{}/state.json", MAX_REMEMBERED_WRITES + 4));
+        assert_eq!(last_written(&last), Some(vec![b'x'; 64]));
     }
 
     #[test]

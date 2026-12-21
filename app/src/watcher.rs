@@ -405,14 +405,44 @@ impl OwnWrites {
     }
 
     pub(crate) fn record_removal(&self, path: &Path) {
-        self.lock()
-            .removals
-            .insert(path.to_path_buf(), Instant::now());
+        self.record_removal_at(path, Instant::now());
+    }
+
+    fn record_removal_at(&self, path: &Path, now: Instant) {
+        let mut inner = self.lock();
+        // Prune on insert, like `record_write_at`: `should_suppress_at`
+        // only runs when the watcher delivers a batch, so a session
+        // that deletes/renames many files whose echoes never arrive
+        // (watcher down, vault switched) would retain every path.
+        if inner.removals.len() > 1024 {
+            inner
+                .removals
+                .retain(|_, at| now.duration_since(*at) <= OWN_WRITE_WINDOW);
+        }
+        inner.removals.insert(path.to_path_buf(), now);
     }
 
     pub(crate) fn record_rename(&self, from: &Path, to: &Path, hash: Option<u64>) {
-        let now = Instant::now();
+        self.record_rename_at(from, to, hash, Instant::now());
+    }
+
+    fn record_rename_at(&self, from: &Path, to: &Path, hash: Option<u64>, now: Instant) {
         let mut inner = self.lock();
+        if inner.renames.len() > 1024 {
+            inner
+                .renames
+                .retain(|(_, _, at)| now.duration_since(*at) <= OWN_WRITE_WINDOW);
+        }
+        if inner.removals.len() > 1024 {
+            inner
+                .removals
+                .retain(|_, at| now.duration_since(*at) <= OWN_WRITE_WINDOW);
+        }
+        if inner.writes.len() > 1024 {
+            inner
+                .writes
+                .retain(|_, (_, at)| now.duration_since(*at) <= OWN_WRITE_WINDOW);
+        }
         inner
             .renames
             .push((from.to_path_buf(), to.to_path_buf(), now));
@@ -856,6 +886,35 @@ mod tests {
         assert!(own.should_suppress(&renamed, Some(content_hash(b"x"))));
         // The from-side removal half is suppressed too.
         assert!(own.should_suppress(&change("/vault/a.md", ChangeKind::Removed), None));
+    }
+
+    #[test]
+    fn own_removals_and_renames_prune_on_record_without_watcher_echoes() {
+        // No should_suppress calls at all: recording alone must bound
+        // the maps once entries fall out of the suppression window.
+        let own = OwnWrites::default();
+        let start = Instant::now();
+        for i in 0..1100 {
+            own.record_removal_at(Path::new(&format!("/vault/gone-{i}.md")), start);
+            own.record_rename_at(
+                Path::new(&format!("/vault/from-{i}.md")),
+                Path::new(&format!("/vault/to-{i}.md")),
+                Some(i as u64),
+                start,
+            );
+        }
+        let later = start + OWN_WRITE_WINDOW + Duration::from_secs(1);
+        own.record_removal_at(Path::new("/vault/fresh.md"), later);
+        own.record_rename_at(
+            Path::new("/vault/fresh-from.md"),
+            Path::new("/vault/fresh-to.md"),
+            Some(1),
+            later,
+        );
+        let inner = own.lock();
+        assert_eq!(inner.removals.len(), 2, "stale removals pruned on record");
+        assert_eq!(inner.renames.len(), 1, "stale renames pruned on record");
+        assert_eq!(inner.writes.len(), 1, "stale writes pruned on record");
     }
 
     /// End-to-end against the real OS backend: create, modify and remove a
