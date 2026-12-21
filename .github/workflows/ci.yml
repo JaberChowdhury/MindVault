@@ -124,6 +124,41 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace --locked
 
+
+  # Markdown round-trip fuzz (Wave 7): seeded structured + mutation
+  # corpus asserting parse->serialize->parse is a fixed point with no
+  # content drops (crates/markdown/tests/roundtrip_fuzz.rs). The
+  # default case counts also run under `cargo test --workspace`;
+  # this job scales them up (still bounded: small documents, fixed
+  # seed) so drift classes that need thousands of cases surface in
+  # CI rather than in a user's vault. No GPUI system deps needed:
+  # the harness only exercises the document model, but the crate's
+  # default features pull gpui, so the deps are installed anyway.
+  markdown-fuzz:
+    name: markdown round-trip fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MV_MD_FUZZ_CASES: "10000"
+      MV_MD_FUZZ_MUTATION_CASES: "2000"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-ubuntu-latest
+      - name: Install GPUI system dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake \
+            libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libdbus-1-dev
+      - name: Round-trip fuzz (seeded, bounded)
+        run: cargo test -p bezel-markdown --test roundtrip_fuzz --locked
+
   # Wave 6.5 stress smoke: seeded L0 vault (100 notes) generated and
   # measured through the headless CLI (scan/index/search/tags/backlinks
   # + budgets + data-loss hash). Generator+CLI only, no GUI shot: the
