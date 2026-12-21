@@ -308,7 +308,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [x] **Dynamic templates** — Templater-compatible `<% tp.* %>` subset, prompts, cursor placement; clean-room, no AGPL code. _(M)_
 - [x] **Dataview DQL** — ```dataview LIST/TABLE/TASK/CALENDAR, inline fields, inline expressions over vault index. _(L, with Bases)_ (Wave 5)
 - [x] **Kanban boards** — Kanban-plugin markdown format, drag cards/columns. _(M-L)_ (Wave 5)
-- [ ] **Git panel** — stage/commit/pull/push, auto-commit opt-in, branch switcher (Git plugin parity). _(M)_
+- [x] **Git panel** — stage/commit/pull/push, auto-commit opt-in, branch switcher (Git plugin parity). _(M)_ Wave 6: left-sidebar source-control panel (git CLI backend) — staged/unstaged/untracked/conflicted lists (virtualised), stage/unstage/discard-with-confirm, commit dialog, pull/push never forced with git errors surfaced, branch switcher (Bezel combobox) + create branch, ahead/behind, merge/rebase conflict state with abort, per-file working diff (split/unified, capped with notice) + version-history entry and restore-with-confirm (pre-restore snapshot), auto-commit opt-in per vault (off/on-save/interval, Settings → General, write-through). Commands + ribbon toggle.
 - [ ] **Ranked search** — fuzzy + BM25, PDF text; evaluate tantivy (Omnisearch parity). _(M)_
 
 ### P2

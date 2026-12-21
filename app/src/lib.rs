@@ -14,6 +14,7 @@ mod graph;
 mod graph_view;
 mod autosave;
 mod git;
+mod git_panel;
 mod link_rewrite;
 mod links_pane;
 mod shell;
