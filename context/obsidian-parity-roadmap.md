@@ -97,7 +97,7 @@
 - [x] **Local graph** — graph centred on current note with depth control. _(M, after global graph)_
 - [x] **Outgoing links pane** — links from current note, incl. unresolved (not-yet-created) targets. _(M, needs index)_
 - [x] **Unlinked mentions** — plain-text mentions of the note title that could become links, with one-click linkify. _(M, needs index)_
-- [ ] **Page preview / hover popover** — hover a wikilink to preview the target note (heading/block aware). _(M)_
+- [x] **Page preview / hover popover** — hover a wikilink to preview the target note (heading/block aware). _(M)_ (Wave 9: rendered scrollable card, delay + require-Ctrl settings; read-only, click title to edit)
 - [x] **Embeds / transclusion** — `![[note]]`, `![[note#heading]]`, `![[image.png]]`, `![[file.pdf]]` rendered inline. _(L)_
 - [x] **Block references** — `^block-id` anchors and `[[note#^id]]` links/embeds. _(M)_
 - [x] **Aliases** — frontmatter `aliases:` honoured by wikilink resolution, quick switcher, graph. _(S, after properties)_
@@ -109,7 +109,7 @@
 - [x] **Properties (frontmatter) editor** — parse YAML frontmatter (after P0 preservation fix), typed fields (text/number/date/checkbox/list/tags), "Add file property" menu item works. _(L)_
 - [ ] **Properties view** — sidebar pane listing all properties in vault / current file. _(M)_
 - [x] **Tags pane** — tag tree with counts, click to filter/search; nested tags `#a/b`. Ribbon button exists but is fake. _(M, needs index)_
-- [ ] **Inline tag parsing + autocomplete** — `#tag` in text recognised, coloured, clickable; `#` completion popup. _(M)_
+- [x] **Inline tag parsing + autocomplete** — `#tag` in text recognised, coloured, clickable; `#` completion popup. _(M)_ (Wave 9: one shared scanner paints/indexes; completion landed Wave 3, verified)
 - [x] **Bases (database views)** — Obsidian's `.base` files: table/cards/list/kanban views over note properties with filters, sorts, formulas. Big but now core Obsidian. Start with table view + filters. _(L)_ (Wave 5)
 - [x] **Dataview-style queries** — if Bases is too big first, a query block (```query) listing notes by tag/property/folder. _(M)_ (Wave 5)
 
@@ -199,8 +199,8 @@
 
 - [x] **Calendar view** — month view over daily notes, click to open/create. _(M)_
 - [x] **Kanban boards** — markdown-backed boards (or via Bases kanban view). _(M)_ (Wave 5)
-- [ ] **Outline upgrades** — click scrolls (verify), fold in outline, search outline, current-heading highlight. _(S)_
-- [ ] **Backlinks in document** — embedded backlinks section at note end (menu item currently just opens pane). _(M)_
+- [x] **Outline upgrades** — click scrolls (verify), fold in outline, search outline, current-heading highlight. _(S)_ (Wave 9)
+- [x] **Backlinks in document** — embedded backlinks section at note end (menu item currently just opens pane). _(M)_ (Wave 9: linked+unlinked, collapsible, toggle setting/menu/command)
 - [ ] **Tag rename/merge** across vault. _(M)_
 - [ ] **Orphan / dead-end reports** — notes with no links in/out, broken-link report, duplicate-title report. _(M, needs index)_
 - [ ] **Vault statistics** — note/word/link/tag counts, growth chart. _(S)_
@@ -367,8 +367,9 @@ see context/bezel-sync-notes.md).
 - [ ] Virtualize explorer/search/tags with ui::list; tree via ui::tree
 - [x] Theme configuration: Brand/Tint sliders + ui::color::ColorPicker +
       set_palette custom colors, persisted global, live preview
-- [ ] Wikilink hover preview via ui::hover_card; autocomplete via editor
-      MentionSource; slash items via editor set_slash_items
+- [x] Wikilink hover preview via ui::hover_card; autocomplete via editor
+      MentionSource; slash items via editor set_slash_items (Wave 9 hover
+      card; autocomplete was already wired)
 - [x] Dataview/Tasks/Kanban fences via markdown set_block_renderer (Wave 5)
 - [x] Canvas: adopt upstream bezel-canvas (JSON Canvas import/export,
       tools, snap, minimap, mindmap) for Obsidian .canvas parity — Wave 4

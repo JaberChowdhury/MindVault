@@ -54,6 +54,7 @@ pub mod serialize;
 pub mod source;
 pub mod synced;
 pub mod tables;
+pub mod tags;
 
 #[cfg(feature = "gpui")]
 pub use app::{

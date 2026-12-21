@@ -11,7 +11,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use gpui::{App, Global, WeakEntity, Window};
+use gpui::{App, Global, WeakEntity, Window, prelude::*};
 
 use crate::app::NotesApp;
 
@@ -318,6 +318,17 @@ pub(crate) struct VaultLinks;
 
 impl markdown::Links for VaultLinks {
     fn open(link: markdown::Link<'_>, window: &mut Window, cx: &mut App) {
+        // An inline `#tag` travels as a `tag:` link (see the
+        // markdown renderer's tag paint); clicking it filters the
+        // Tags pane, as Obsidian's tag click searches the tag.
+        if let Some(tag) = link.url.strip_prefix("tag:") {
+            let host = cx.try_global::<Host>().map(|host| host.0.clone());
+            if let Some(host) = host {
+                let tag = tag.to_string();
+                host.update(cx, |app, cx| app.open_tag(&tag, cx)).ok();
+            }
+            return;
+        }
         if let Some(target) = markdown::Wikilink::from_url(link.url) {
             // Cloned out of the global first: updating the app borrows `cx`
             // mutably, which the global's borrow cannot outlive.
@@ -352,13 +363,33 @@ impl markdown::Links for VaultLinks {
         )
     }
 
-    /// A wikilink previews its target; a web link keeps the bookmark card
-    /// it had before wikilinks existed.
+    /// A wikilink previews its target; an inline `#tag` says how
+    /// much of the vault carries it; a web link keeps the bookmark
+    /// card it had before wikilinks existed.
     fn hover(
         link: markdown::Link<'_>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<gpui::AnyElement> {
+        if let Some(tag) = link.url.strip_prefix("tag:") {
+            let host = cx.try_global::<Host>().map(|host| host.0.clone())?;
+            let count = host.read_with(cx, |app, _| app.tag_note_count(tag)).ok()?;
+            let body = match count {
+                0 => "No notes carry this tag yet. Click to open the Tags pane.".to_string(),
+                1 => "1 note carries this tag. Click to see it.".to_string(),
+                n => format!("{n} notes carry this tag. Click to see them."),
+            };
+            return Some(
+                gpui::div()
+                    .child(ui::hover_card::HoverCard::summary(
+                        format!("#{tag}"),
+                        body,
+                        window,
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
+        }
         let Some(target) = markdown::Wikilink::from_url(link.url) else {
             return link
                 .is_web()
@@ -372,6 +403,23 @@ impl markdown::Links for VaultLinks {
             window,
             cx,
         )
+    }
+
+    /// The page-preview delay setting, for wikilinks only: a tag
+    /// card or a bookmark is a label, not a preview, and keeps the
+    /// tooltip's own wait.
+    fn hover_delay(link: markdown::Link<'_>, cx: &App) -> std::time::Duration {
+        if markdown::Wikilink::from_url(link.url).is_none() {
+            return std::time::Duration::ZERO;
+        }
+        let Some(host) = cx.try_global::<Host>() else {
+            return std::time::Duration::ZERO;
+        };
+        let delay_ms = host
+            .0
+            .read_with(cx, |app, _| app.settings().page_preview_delay_ms)
+            .unwrap_or(crate::link_intel::PREVIEW_BASE_DELAY_MS);
+        std::time::Duration::from_millis(crate::link_intel::preview_extra_delay_ms(delay_ms))
     }
 }
 

@@ -641,6 +641,24 @@ impl NotesApp {
         (per_note, tree)
     }
 
+    /// A clicked inline `#tag`: the Tags pane filtered to it,
+    /// descendants included — the same landing as clicking the tag
+    /// in the pane or the graph.
+    pub(crate) fn open_tag(&mut self, tag: &str, cx: &mut Context<Self>) {
+        self.selected_tag = Some(tag.trim_start_matches('#').to_string());
+        self.show_in_left(LeftView::Tags, cx);
+    }
+
+    /// Notes carrying `tag` (or a descendant), for the inline
+    /// tag's hover card. Reads the Tags pane's cached data.
+    pub(crate) fn tag_note_count(&self, tag: &str) -> usize {
+        let (per_note, _) = self.tags_data();
+        per_note
+            .iter()
+            .filter(|tags| tags.iter().any(|held| crate::tags::matches(held, tag)))
+            .count()
+    }
+
     pub(super) fn tags_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if self.vault_path.is_none() {
             return stack::column()

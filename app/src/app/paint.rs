@@ -5,6 +5,9 @@
 
 use super::*;
 
+/// The outline's folds for a note that has none yet.
+static EMPTY_FOLDS: std::sync::LazyLock<HashSet<usize>> = std::sync::LazyLock::new(HashSet::new);
+
 /// The floating copy of an explorer row being dragged into the editor:
 /// Bezel's `ui::drag` ghost label, as the entity gpui's `on_drag`
 /// wants back.
@@ -2726,11 +2729,23 @@ impl NotesApp {
         } else {
             (16.0, 120.0)
         };
+        // Backlinks in document (Wave 9): the embedded section at
+        // the note's end, inside the same scroll pane so it reads
+        // as part of the page. Source mode keeps the page pure
+        // source, as Obsidian does.
+        let backlinks_section = if self.settings.backlinks_in_document
+            && open.editor.read(cx).mode() != editor::Mode::Source
+        {
+            Some(self.backlinks_in_document_section(note, alt_editor, theme, cx))
+        } else {
+            None
+        };
         let content = stack::column()
             .w_full()
             .pt(px(pad_top))
             .pb(px(pad_bottom))
-            .child(open.editor.clone());
+            .child(open.editor.clone())
+            .children(backlinks_section);
         let content = if self.readable_line_length {
             content
                 .max_w(px(self.custom_theme.line_width))
@@ -3469,55 +3484,243 @@ impl NotesApp {
             .into_any_element()
     }
 
+    /// The heading the outline highlights: the last heading at or
+    /// above the top of the visible page when the note is scrolled,
+    /// else the heading the caret sits under. Scroll wins over the
+    /// caret because the reader may have scrolled away from it;
+    /// at the top of the note the caret is the reader's place.
+    pub(super) fn outline_current(
+        &self,
+        note: usize,
+        headings: &[crate::link_intel::Heading],
+        cx: &App,
+    ) -> Option<usize> {
+        let open = self.open.get(&note)?;
+        let editor = open.editor.read(cx);
+        let scrolled = open.scroll.offset().y < px(-1.0);
+        if scrolled {
+            let top = open.scroll.bounds().top() + px(8.0);
+            let by_scroll = headings
+                .iter()
+                .rev()
+                .find(|heading| {
+                    editor
+                        .layouts()
+                        .block_bounds(heading.block)
+                        .is_some_and(|bounds| bounds.top() <= top)
+                })
+                .map(|heading| heading.block);
+            if by_scroll.is_some() {
+                return by_scroll;
+            }
+        }
+        crate::link_intel::current_heading(headings, editor.selection().head.block)
+    }
+
+    /// Fold/unfold one heading in the outline (view state only;
+    /// the document's own folds are the editor's).
+    pub(super) fn toggle_outline_fold(
+        &mut self,
+        note: usize,
+        block: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if self.outline_folded_note != Some(note) {
+            self.outline_folded.clear();
+            self.outline_folded_note = Some(note);
+        }
+        if !self.outline_folded.remove(&block) {
+            self.outline_folded.insert(block);
+        }
+        cx.notify();
+    }
+
+    /// The outline's collapse-all: fold every heading that has
+    /// children, or unfold all when they already are.
+    pub(super) fn toggle_outline_fold_all(
+        &mut self,
+        note: usize,
+        parents: Vec<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let all_folded = self.outline_folded_note == Some(note)
+            && parents
+                .iter()
+                .all(|block| self.outline_folded.contains(block));
+        self.outline_folded_note = Some(note);
+        self.outline_folded = if all_folded {
+            HashSet::new()
+        } else {
+            parents.into_iter().collect()
+        };
+        cx.notify();
+    }
+
     pub(super) fn outline_panel(
         &self,
         note: usize,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let headings = self.outline(note, cx);
+        let headings: Vec<crate::link_intel::Heading> = self
+            .outline(note, cx)
+            .into_iter()
+            .map(|(block, level, text)| crate::link_intel::Heading { block, level, text })
+            .collect();
         if headings.is_empty() {
             return shell::hint(theme, "This note has no headings.").into_any_element();
         }
-        stack::column()
-            .gap(px(1.0))
-            .children(headings.into_iter().map(|(block, level, text)| {
-                let is_first = level == 1;
-                let heading_text = text.clone();
-                let row = theme
-                    .nav_row(
-                        None,
-                        text,
-                        RowSelection::None,
-                        motion::Fade::new(self.painter, format!("outline-{block}")),
+        let query = self.outline_filter.read(cx).content().to_string();
+        let folded = if self.outline_folded_note == Some(note) {
+            &self.outline_folded
+        } else {
+            &EMPTY_FOLDS
+        };
+        let current = self.outline_current(note, &headings, cx);
+        let rows = crate::link_intel::outline_rows(&headings, &query, folded, current);
+        // Headings a fold-all would fold: those with deeper
+        // headings under them.
+        let parents: Vec<usize> = headings
+            .iter()
+            .enumerate()
+            .filter(|(at, heading)| {
+                headings
+                    .get(at + 1)
+                    .is_some_and(|next| next.level > heading.level)
+            })
+            .map(|(_, heading)| heading.block)
+            .collect();
+        let all_folded = !parents.is_empty() && parents.iter().all(|block| folded.contains(block));
+        let mut column = stack::column().gap(px(1.0)).child(
+            stack::row()
+                .items_center()
+                .gap(px(4.0))
+                .px(px(2.0))
+                .pb(px(6.0))
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.outline_filter.clone()),
+                )
+                .child(
+                    shell::icon(
+                        theme,
+                        self.painter,
+                        "outline-fold-all",
+                        glyph::ChevronsDownUp,
+                        all_folded,
                     )
-                    .id(("outline", block))
-                    .h(px(26.0))
-                    .pl(px(8.0 + level.saturating_sub(1) as f32 * 13.0))
-                    .pr(px(8.0))
-                    .text_style(match level {
-                        1 => TextStyle::Subheadline,
-                        _ => TextStyle::Callout,
-                    })
-                    .text_color(theme.text)
-                    .when_some(Some(is_first), |row, _| {
-                        row.child(
-                            gpui::div()
-                                .w_full()
-                                .h(px(20.0))
-                                .rounded(px(4.0))
-                                .bg(theme.surface_raised)
-                                .border_1()
-                                .border_color(theme.border_faint),
+                    .id("outline-fold-all")
+                    .flex_none()
+                    .tooltip(move |window, cx| {
+                        Tooltip::text(
+                            if all_folded {
+                                "Expand all headings"
+                            } else {
+                                "Collapse all headings"
+                            },
+                            window,
+                            cx,
                         )
                     })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_outline_fold_all(note, parents.clone(), cx)
+                    })),
+                ),
+        );
+        if !query.trim().is_empty() {
+            column = column.child(shell::hint(
+                theme,
+                format!("{} of {} headings", rows.len(), headings.len()),
+            ));
+        }
+        if rows.is_empty() {
+            column = column.child(shell::hint(
+                theme,
+                format!("No headings match \"{}\"", query.trim()),
+            ));
+        }
+        for row in rows {
+            let block = row.heading.block;
+            let level = row.heading.level;
+            let text = row.heading.text.clone();
+            let tooltip = text.clone();
+            let heading_text = text.clone();
+            let (has_children, is_folded, is_current) = (row.has_children, row.folded, row.current);
+            let chevron: AnyElement = if has_children {
+                gpui::div()
+                    .id(("outline-fold", block))
+                    .flex_none()
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(|el| el.bg(theme.element_hover))
+                    .tooltip(move |window, cx| {
+                        Tooltip::text(
+                            if is_folded {
+                                "Expand section"
+                            } else {
+                                "Collapse section"
+                            },
+                            window,
+                            cx,
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_outline_fold(note, block, cx);
+                    }))
+                    .child(
+                        theme
+                            .icon(if is_folded {
+                                glyph::ChevronRight
+                            } else {
+                                glyph::ChevronDown
+                            })
+                            .size(px(12.0))
+                            .text_color(theme.text_muted),
+                    )
+                    .into_any_element()
+            } else {
+                gpui::div().flex_none().w(px(16.0)).into_any_element()
+            };
+            column = column.child(
+                stack::row()
+                    .id(("outline", block))
+                    .items_center()
+                    .gap(px(2.0))
+                    .h(px(26.0))
+                    .pl(px(4.0 + level.saturating_sub(1) as f32 * 13.0))
+                    .pr(px(8.0))
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .when(is_current, |row_el| row_el.bg(theme.element_hover))
+                    .hover(|el| el.bg(theme.element_hover))
+                    .tooltip(move |window, cx| Tooltip::text(tooltip.clone(), window, cx))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.jump_to(block, window, cx)),
                     );
-                stack::row()
-                    .gap(px(2.0))
-                    .items_center()
-                    .child(gpui::div().flex_1().min_w_0().child(row))
+                    .child(chevron)
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_style(match level {
+                                1 => TextStyle::Subheadline,
+                                _ => TextStyle::Callout,
+                            })
+                            .text_color(if is_current { theme.accent } else { theme.text })
+                            .when(is_current, |label| {
+                                label.font_weight(gpui::FontWeight::SEMIBOLD)
+                            })
+                            .child(text),
+                    )
                     .child(
                         shell::icon(
                             theme,
@@ -3529,14 +3732,389 @@ impl NotesApp {
                         .id(("outline-bookmark", block))
                         .w(px(24.0))
                         .h(px(24.0))
+                        .flex_none()
                         .tooltip(|window, cx| Tooltip::text("Bookmark this heading", window, cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
                             this.bookmark_heading(note, &heading_text, cx)
                         })),
+                    ),
+            );
+        }
+        column.into_any_element()
+    }
+
+    /// Linked mentions of `note`, grouped by the linking note:
+    /// every line that wikilinks here, from live buffers where a
+    /// note is open/dirty and the index otherwise — the same
+    /// override rule the Links pane's unlinked mentions use.
+    pub(super) fn linked_mentions(
+        &self,
+        note: usize,
+    ) -> Vec<(usize, Vec<crate::link_intel::LinkedContext>)> {
+        let Some(current) = self.notes.get(note) else {
+            return Vec::new();
+        };
+        let mut names = vec![current.title.clone()];
+        names.extend(self.note_aliases(note));
+        let mut groups = Vec::new();
+        for source in self.backlinks(note) {
+            let Some(other) = self.notes.get(source) else {
+                continue;
+            };
+            let live = self.open.contains_key(&source)
+                || self.dirty.contains(&source)
+                || other.path.is_none();
+            let body: &str = if live {
+                &other.source
+            } else if let Some(entry) = other.path.as_deref().and_then(|path| self.index.get(path))
+            {
+                &entry.body
+            } else {
+                &other.source
+            };
+            let contexts = crate::link_intel::linked_contexts(body, &names);
+            if !contexts.is_empty() {
+                groups.push((source, contexts));
+            }
+        }
+        groups
+    }
+
+    /// One collapsible sub-header of the backlinks section.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn backlinks_subheader(
+        &self,
+        id: String,
+        label: String,
+        collapsed: bool,
+        collapsible: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+        toggle: fn(&mut Self, &mut Context<Self>),
+    ) -> AnyElement {
+        let row = stack::row()
+            .id(gpui::ElementId::Name(id.into()))
+            .items_center()
+            .gap(px(4.0))
+            .px(px(6.0))
+            .pt(px(10.0))
+            .pb(px(4.0))
+            .child(
+                theme
+                    .icon(if collapsed && collapsible {
+                        glyph::ChevronRight
+                    } else {
+                        glyph::ChevronDown
+                    })
+                    .size(px(12.0))
+                    .text_color(theme.text_muted),
+            )
+            .child(shell::text(TextStyle::Callout, theme.text, label));
+        if collapsible {
+            row.cursor_pointer()
+                .hover(|el| el.bg(theme.element_hover))
+                .tooltip(move |window, cx| {
+                    Tooltip::text(if collapsed { "Expand" } else { "Collapse" }, window, cx)
+                })
+                .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)))
+                .into_any_element()
+        } else {
+            row.into_any_element()
+        }
+    }
+
+    /// Linked + unlinked mention rows for `note` — the body of the
+    /// in-document section and of the Backlinks pane, so the two
+    /// can never disagree. `suffix` keeps element ids apart when
+    /// both panes show the same note. Rows are capped for paint;
+    /// the headers always carry the true counts.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn backlink_rows(
+        &self,
+        note: usize,
+        suffix: &str,
+        collapsible: bool,
+        linked: &[(usize, Vec<crate::link_intel::LinkedContext>)],
+        data: &LinksData,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const MAX_ROWS: usize = 100;
+        let linked_total: usize = linked.iter().map(|(_, rows)| rows.len()).sum();
+        let mut column = stack::column().gap(px(1.0));
+
+        column = column.child(self.backlinks_subheader(
+            format!("backlinks-linked-{suffix}"),
+            format!("Linked mentions · {linked_total}"),
+            self.backlinks_doc_linked_collapsed,
+            collapsible,
+            theme,
+            cx,
+            |this, cx| {
+                this.backlinks_doc_linked_collapsed = !this.backlinks_doc_linked_collapsed;
+                cx.notify();
+            },
+        ));
+        if !(collapsible && self.backlinks_doc_linked_collapsed) {
+            if linked.is_empty() {
+                column = column.child(shell::hint(theme, "No notes link here yet."));
+            }
+            let mut shown = 0;
+            for (source, contexts) in linked {
+                if shown >= MAX_ROWS {
+                    break;
+                }
+                let source = *source;
+                column = column.child(
+                    shell::item(
+                        theme,
+                        gpui::ElementId::Name(format!("backlink-source-{suffix}-{source}").into()),
                     )
-                    .into_any_element()
-            }))
-            .into_any_element()
+                    .h(px(shell::TREE_ROW))
+                    .gap(px(6.0))
+                    .px(px(6.0))
+                    .child(
+                        theme
+                            .icon(glyph::FileText)
+                            .size(px(14.0))
+                            .text_color(theme.text_muted),
+                    )
+                    .child(shell::line(self.notes[source].title.clone()))
+                    .child(shell::text(
+                        TextStyle::Caption,
+                        theme.text_faint,
+                        format!("{}", contexts.len()),
+                    ))
+                    .tooltip(|window, cx| Tooltip::text("Open note", window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.show(source, cx))),
+                );
+                for context in contexts {
+                    if shown >= MAX_ROWS {
+                        break;
+                    }
+                    shown += 1;
+                    let source_title = self.notes[source].title.clone();
+                    let line = context.line;
+                    column = column.child(
+                        shell::item(
+                            theme,
+                            gpui::ElementId::Name(
+                                format!("backlink-context-{suffix}-{source}-{line}").into(),
+                            ),
+                        )
+                        .h(px(shell::TREE_ROW))
+                        .pl(px(26.0))
+                        .pr(px(6.0))
+                        .child(shell::line(context.context.clone()))
+                        .tooltip(move |window, cx| {
+                            Tooltip::text(format!("Line {line} in {source_title}"), window, cx)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| this.show(source, cx))),
+                    );
+                }
+            }
+            if linked_total > shown {
+                column = column.child(shell::hint(
+                    theme,
+                    format!("Showing the first {shown} of {linked_total} linked mentions."),
+                ));
+            }
+        }
+
+        column = column.child(self.backlinks_subheader(
+            format!("backlinks-unlinked-{suffix}"),
+            format!("Unlinked mentions · {}", data.mentions_total),
+            self.backlinks_doc_unlinked_collapsed,
+            collapsible,
+            theme,
+            cx,
+            |this, cx| {
+                this.backlinks_doc_unlinked_collapsed = !this.backlinks_doc_unlinked_collapsed;
+                cx.notify();
+            },
+        ));
+        if !(collapsible && self.backlinks_doc_unlinked_collapsed) {
+            if data.mentions.is_empty() {
+                column = column.child(shell::hint(theme, "No unlinked mentions of this note."));
+            }
+            let mut last_source: Option<usize> = None;
+            for (row, mention_row) in data.mentions.iter().take(MAX_ROWS).enumerate() {
+                let source = mention_row.source;
+                if last_source != Some(source) {
+                    last_source = Some(source);
+                    let count = data
+                        .mentions
+                        .iter()
+                        .filter(|other| other.source == source)
+                        .count();
+                    column = column.child(
+                        shell::item(
+                            theme,
+                            gpui::ElementId::Name(
+                                format!("backlink-mention-source-{suffix}-{source}").into(),
+                            ),
+                        )
+                        .h(px(shell::TREE_ROW))
+                        .gap(px(6.0))
+                        .px(px(6.0))
+                        .child(
+                            theme
+                                .icon(glyph::FileText)
+                                .size(px(14.0))
+                                .text_color(theme.text_muted),
+                        )
+                        .child(shell::line(self.notes[source].title.clone()))
+                        .child(shell::text(
+                            TextStyle::Caption,
+                            theme.text_faint,
+                            format!("{count}"),
+                        ))
+                        .tooltip(|window, cx| Tooltip::text("Open note", window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| this.show(source, cx))),
+                    );
+                }
+                let mention = mention_row.mention.clone();
+                let matched = mention.matched.clone();
+                let start = mention.start;
+                let source_title = self.notes[source].title.clone();
+                column = column.child(
+                    stack::row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .pl(px(20.0))
+                        .pr(px(2.0))
+                        .child(
+                            shell::item(
+                                theme,
+                                gpui::ElementId::Name(
+                                    format!("backlink-mention-{suffix}-{row}").into(),
+                                ),
+                            )
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(shell::TREE_ROW))
+                            .px(px(6.0))
+                            .child(shell::line(mention.context.clone()))
+                            .tooltip(move |window, cx| {
+                                Tooltip::text(
+                                    format!("Line {} in {source_title}", mention.line),
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| this.show(source, cx))),
+                        )
+                        .child(
+                            theme
+                                .button("Link", ButtonStyle::Secondary, None)
+                                .id(gpui::ElementId::Name(
+                                    format!("backlink-mention-link-{suffix}-{row}").into(),
+                                ))
+                                .tooltip(|window, cx| {
+                                    Tooltip::text("Turn this mention into a link", window, cx)
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.linkify_mention(note, source, start, matched.clone(), cx)
+                                })),
+                        ),
+                );
+            }
+            if data.mentions_total > MAX_ROWS {
+                column = column.child(shell::hint(
+                    theme,
+                    format!(
+                        "Showing the first {MAX_ROWS} of {} unlinked mentions.",
+                        data.mentions_total
+                    ),
+                ));
+            }
+        }
+        column.into_any_element()
+    }
+
+    /// The embedded backlinks section at a note's end (Obsidian's
+    /// "Backlinks in document"): a collapsible header carrying the
+    /// counts, then linked and unlinked mentions. Painted only
+    /// when the setting is on (see `document`).
+    pub(super) fn backlinks_in_document_section(
+        &self,
+        note: usize,
+        alt_editor: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let suffix = if alt_editor { "doc-alt" } else { "doc" };
+        let linked = self.linked_mentions(note);
+        let linked_total: usize = linked.iter().map(|(_, rows)| rows.len()).sum();
+        let data = self.links_data(note);
+        let unlinked_total = data.mentions_total;
+        let collapsed = self.backlinks_doc_collapsed;
+        let mut section = stack::column()
+            .mt(px(36.0))
+            .pt(px(14.0))
+            .border_t_1()
+            .border_color(theme.border_faint)
+            .child(
+                stack::row()
+                    .id(gpui::ElementId::Name(
+                        format!("backlinks-in-document-{suffix}").into(),
+                    ))
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(6.0))
+                    .py(px(4.0))
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .hover(|el| el.bg(theme.element_hover))
+                    .tooltip(move |window, cx| {
+                        Tooltip::text(
+                            if collapsed {
+                                "Expand backlinks"
+                            } else {
+                                "Collapse backlinks"
+                            },
+                            window,
+                            cx,
+                        )
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.backlinks_doc_collapsed = !this.backlinks_doc_collapsed;
+                        cx.notify();
+                    }))
+                    .child(
+                        theme
+                            .icon(if collapsed {
+                                glyph::ChevronRight
+                            } else {
+                                glyph::ChevronDown
+                            })
+                            .size(px(14.0))
+                            .text_color(theme.text_muted),
+                    )
+                    .child(
+                        theme
+                            .icon(glyph::Link2)
+                            .size(px(14.0))
+                            .text_color(theme.text_muted),
+                    )
+                    .child(shell::text(
+                        TextStyle::Subheadline,
+                        theme.text,
+                        crate::link_intel::backlinks_header(linked_total, unlinked_total),
+                    )),
+            );
+        if !collapsed {
+            if self.index_building {
+                section = section.child(shell::hint(
+                    theme,
+                    "Indexing the vault — mentions may be incomplete.",
+                ));
+            }
+            section =
+                section.child(self.backlink_rows(note, suffix, true, &linked, &data, theme, cx));
+        }
+        section.into_any_element()
     }
 
     pub(super) fn backlinks_panel(
@@ -3545,34 +4123,10 @@ impl NotesApp {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let links = self.backlinks(note);
-        if links.is_empty() {
-            return shell::hint(theme, "No backlinks to this note.").into_any_element();
-        }
-        stack::column()
-            .gap(px(1.0))
-            .children(links.into_iter().map(|link| {
-                let link_title = self.notes[link].title.clone();
-                let preview = self.notes[link]
-                    .source
-                    .lines()
-                    .next()
-                    .map(|l| l.trim())
-                    .unwrap_or_default()
-                    .chars()
-                    .take(40)
-                    .collect::<String>();
-                theme
-                    .nav_row(
-                        Some(Icon::glyph(glyph::Link2)),
-                        format!("{} (in {})", link_title, preview),
-                        RowSelection::None,
-                        motion::Fade::new(self.painter, format!("backlink-{link}")),
-                    )
-                    .id(("backlink", link))
-                    .h(px(30.0))
-                    .on_click(cx.listener(move |this, _, _, cx| this.show(link, cx)))
-            }))
-            .into_any_element()
+        // The pane and the in-document section paint the same rows;
+        // the pane's are never collapsed away.
+        let linked = self.linked_mentions(note);
+        let data = self.links_data(note);
+        self.backlink_rows(note, "pane", false, &linked, &data, theme, cx)
     }
 }

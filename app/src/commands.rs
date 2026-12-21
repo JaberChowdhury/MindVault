@@ -93,6 +93,7 @@ actions!(
         CmdShowTags,
         CmdShowOutline,
         CmdShowBacklinks,
+        CmdToggleBacklinksInDocument,
         CmdShowProperties,
         CmdGraphGlobal,
         CmdGraphLocal,
@@ -668,6 +669,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Link2,
         CmdShowBacklinks
+    ),
+    command!(
+        "toggle-backlinks-in-document",
+        "Toggle backlinks in document",
+        "View",
+        "Show linked and unlinked mentions at the end of every note",
+        "backlinks mentions document embedded",
+        None,
+        glyph::Link2,
+        CmdToggleBacklinksInDocument
     ),
     command!(
         "show-properties",
@@ -2168,6 +2179,11 @@ where
     let root = on!(root, CmdShowTags, "show-tags");
     let root = on!(root, CmdShowOutline, "show-outline");
     let root = on!(root, CmdShowBacklinks, "show-backlinks");
+    let root = on!(
+        root,
+        CmdToggleBacklinksInDocument,
+        "toggle-backlinks-in-document"
+    );
     let root = on!(root, CmdShowProperties, "show-properties");
     let root = on!(root, CmdGraphGlobal, "graph-global");
     let root = on!(root, CmdGraphLocal, "graph-local");
