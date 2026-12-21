@@ -360,7 +360,7 @@ impl NotesApp {
                     .and_then(|v| {
                         if v == "light" { Some("DBDelve Light") } else if v == "dark" { Some("DBDelve Dark") } else { None }
                     })
-                    .unwrap_or_else(|| "DBDelve Dark".into())
+                    .unwrap_or("DBDelve Dark")
             },
             settings: crate::settings::SettingsState::default(),
             pdf_export: crate::pdf_export::PdfExportState::new(cx),
@@ -1109,7 +1109,7 @@ impl NotesApp {
         };
         if let Ok(contents) = std::fs::read_to_string(&path) {
             self.disk_hashes
-                .insert(path.clone(), crate::watcher::content_hash(contents.as_bytes()));
+                .insert(path, crate::watcher::content_hash(contents.as_bytes()));
             let (frontmatter, body) = frontmatter::split(&contents);
             self.notes[note].frontmatter = frontmatter;
             self.notes[note].source = body;
@@ -1337,7 +1337,7 @@ impl NotesApp {
         self.own_writes.record_write(&path, hash);
         crate::save::atomic_write(&path, &full_source)
             .map_err(|error| format!("Could not save '{title}': {error}"))?;
-        self.disk_hashes.insert(path.clone(), hash);
+        self.disk_hashes.insert(path, hash);
         self.conflicts.remove(&note);
         self.missing.remove(&note);
         self.dirty.remove(&note);
@@ -1469,30 +1469,6 @@ impl NotesApp {
                 false
             }
         }
-    }
-
-    /// Atomically write a note's source to its file. The dirty flag
-    /// clears only when the write actually landed.
-    fn write_note(&mut self, note: usize) -> bool {
-        let Some(path) = self.note_path(note) else {
-            self.save_error = Some(format!(
-                "Save failed: {} has no file yet",
-                self.note_title(note)
-            ));
-            return false;
-        };
-        self.ensure_loaded(note);
-        let source = self.notes[note].full_source();
-        let hash = crate::watcher::content_hash(source.as_bytes());
-        self.own_writes.record_write(&path, hash);
-        let saved = self.apply_save_result(&path, crate::save::atomic_write(&path, &source));
-        if saved {
-            self.disk_hashes.insert(path.clone(), hash);
-            self.dirty.remove(&note);
-            self.autosave.cancel(note);
-            self.index_note_content(note);
-        }
-        saved
     }
 
     fn add_note(&mut self, cx: &mut Context<Self>) {
@@ -2355,7 +2331,7 @@ impl NotesApp {
         if let Some(v) = &state.pdf.margin_bottom { pdf.margin_bottom.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
         if let Some(v) = &state.pdf.margin_left { pdf.margin_left.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
 
-        let same_vault = state.vault_path.as_ref().map(|s| s.as_str())
+        let same_vault = state.vault_path.as_deref()
             == self.vault_path.as_ref().and_then(|p| p.to_str());
 
         if same_vault {
@@ -3615,7 +3591,7 @@ impl NotesApp {
 
             // Phase 2: load commits (bounded) + first diff.
             let path_bg2 = path.clone();
-            let result = this
+            let Ok(result) = this
                 .update(cx, |_this, cx| {
                     cx.background_spawn(async move {
                         let commits = crate::git::file_history(&path_bg2, 200);
@@ -3627,7 +3603,9 @@ impl NotesApp {
                         (commits, diff, parsed)
                     })
                 })
-                .unwrap();
+            else {
+                return;
+            };
 
             let (commits, diff, (rows, additions, deletions)) = result.await;
 
@@ -4116,15 +4094,12 @@ impl NotesApp {
                 || crate::vault_index::contains_lower(&note.title, &needle)
             {
                 0
-            } else if let Some(rank) = note
-                .path
-                .as_deref()
-                .and_then(|path| self.index.rank_path(path, &needle))
-            {
-                rank
             } else {
-                // Matched only via unsaved in-memory source.
-                3
+                // Matched only via the index, or unsaved in-memory source.
+                note.path
+                    .as_deref()
+                    .and_then(|path| self.index.rank_path(path, &needle))
+                    .unwrap_or(3)
             };
             ranked.push((rank, index));
         };
@@ -4190,11 +4165,12 @@ impl NotesApp {
             .blocks
             .iter()
             .enumerate()
-            .filter_map(|(index, block)| match &block.kind {
-                markdown::BlockKind::Heading { level, text } => {
+            .filter_map(|(index, block)| {
+                if let markdown::BlockKind::Heading { level, text } = &block.kind {
                     Some((index, *level, text.text.clone()))
+                } else {
+                    None
                 }
-                _ => None,
             })
             .collect()
     }
@@ -4423,7 +4399,7 @@ impl NotesApp {
                 key.clone(),
                 match state {
                     tabs::State::Focused => Close::Always,
-                    _ => Close::OnHover,
+                    tabs::State::Resting | tabs::State::Front => Close::OnHover,
                 },
             )
             .on_click(cx.listener(move |this, _, _, cx| this.close(note, cx)));

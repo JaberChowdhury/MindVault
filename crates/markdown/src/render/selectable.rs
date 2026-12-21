@@ -40,7 +40,7 @@ pub enum Pointer {
 /// it crossed the edge. [`BlockLayouts::hit`] resolves a point outside the
 /// text to the nearest line, which is what makes the off-hitbox move
 /// answerable at all.
-#[expect(
+#[allow(
     clippy::too_many_arguments,
     reason = "a document, its selection, and a gesture"
 )]

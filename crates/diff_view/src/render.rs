@@ -95,7 +95,7 @@ fn code_cell(theme: &Theme, text: &str, kind: DiffLineKind, highlights: &[std::o
 }
 
 fn hunk_row(theme: &Theme, ix: usize, header: &str) -> AnyElement {
-    let label = header.split("@@").filter(|p| !p.trim().is_empty()).next().map(|p| format!("@@ {} @@", p.trim())).unwrap_or_else(|| header.to_string());
+    let label = header.split("@@").find(|p| !p.trim().is_empty()).map(|p| format!("@@ {} @@", p.trim())).unwrap_or_else(|| header.to_string());
     let ctx = header.split("@@").nth(2).map(str::trim).filter(|s| !s.is_empty()).unwrap_or("");
     div().id(("diff-hunk", ix)).w_full().flex().items_center().gap(px(10.0)).px(px(12.0)).py(px(6.0))
         .bg(theme.accent.opacity(if theme.appearance.is_dark() { 0.10 } else { 0.07 }))

@@ -16,7 +16,7 @@ static LOCAL_FAMILIES: LazyLock<Vec<ThemeFamily>> = LazyLock::new(|| {
         include_str!("../assets/themes/dbdelve-black.toml"),
     ]
     .into_iter()
-    .map(|s| toml::from_str::<ThemeFamily>(s).expect("local theme family"))
+    .filter_map(|s| toml::from_str::<ThemeFamily>(s).ok())
     .collect()
 });
 
@@ -71,12 +71,12 @@ pub fn find_family(name: &str) -> Option<&'static ThemeFamily> {
 }
 
 pub fn build(def: &ThemeDef, glass_opacity: u8) -> Theme {
-    let family = find_family(def.family).unwrap_or_else(|| {
-        LOCAL_FAMILIES.first().expect("local theme")
-    });
-    let mut t = family.theme(def.appearance).unwrap_or_else(|| {
-        if def.appearance.is_dark() { Theme::dark() } else { Theme::light() }
-    });
+    let family = find_family(def.family).or_else(|| LOCAL_FAMILIES.first());
+    let mut t = family
+        .and_then(|family| family.theme(def.appearance))
+        .unwrap_or_else(|| {
+            if def.appearance.is_dark() { Theme::dark() } else { Theme::light() }
+        });
     t.family = Some(def.name.into());
 
     if def.glass {

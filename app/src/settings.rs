@@ -253,7 +253,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         .w(px(220.0));
     if selected_is_glass {
         slider = slider
-            .on_drag(SliderDrag(slider_id.clone()), |_, _, _, cx| cx.new(|_| gpui::Empty))
+            .on_drag(SliderDrag(slider_id), |_, _, _, cx| cx.new(|_| gpui::Empty))
             .on_drag_move(cx.listener(move |this, event: &gpui::DragMoveEvent<SliderDrag>, window, cx| {
                 let Some(f) = slider_fraction(event, "glass-opacity-slider", cx) else { return; };
                 let pct = (f * 100.0).round().clamp(0.0, 100.0) as u8;

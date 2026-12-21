@@ -8,7 +8,7 @@ use super::*;
 /// shaped unwrapped to get its max-content width, and the flex resolution does
 /// the rest. When even the floors no longer fit, the table scrolls sideways
 /// rather than crushing every column into per-character wrapping.
-#[expect(
+#[allow(
     clippy::too_many_arguments,
     reason = "a table, its overlay, and what paints them"
 )]
