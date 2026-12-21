@@ -292,6 +292,11 @@ pub struct Editing<'a> {
     /// The caret and what it has selected. `None` paints neither — a document
     /// nobody is editing.
     pub selection: Option<Selection>,
+    /// Caret shape for this document alone, overriding the app-wide
+    /// one: a modal editor paints a block caret in its normal mode
+    /// without turning every text field's caret into one. `None`
+    /// follows the app.
+    pub caret_shape: Option<ui::input::CaretShape>,
     /// The blink's lit half. A caret painted on every frame reads as frozen,
     /// and the phase belongs to whoever owns the focus.
     pub caret_on: bool,
@@ -396,6 +401,7 @@ impl Default for Editing<'_> {
     fn default() -> Self {
         Self {
             selection: None,
+            caret_shape: None,
             // Lit, so that a caller setting a selection and nothing else gets a
             // caret rather than a mystery.
             caret_on: true,
@@ -714,6 +720,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
     let theme = editing.theme(cx);
     let Editing {
         selection,
+        caret_shape,
         caret_on,
         layouts,
         annotations,
@@ -799,7 +806,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 part: Part::Body,
                 selection,
                 caret_on,
-                caret_shape: cx.caret_shape(),
+                caret_shape: caret_shape.unwrap_or_else(|| cx.caret_shape()),
                 caret_height: cx.caret_height(),
                 caret_inactive: cx.inactive_caret(),
                 window_active: window.is_window_active(),
@@ -894,6 +901,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         gaps: gaps.clone(),
         embed_capped,
         selection,
+        caret_shape,
         caret_on,
         layouts: layouts.clone(),
         annotations: annotations.to_vec(),
@@ -937,7 +945,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 part: Part::Body,
                 selection: owned.selection,
                 caret_on: owned.caret_on,
-                caret_shape: cx.caret_shape(),
+                caret_shape: owned.caret_shape.unwrap_or_else(|| cx.caret_shape()),
                 caret_height: cx.caret_height(),
                 caret_inactive: cx.inactive_caret(),
                 window_active: window.is_window_active(),
@@ -998,6 +1006,7 @@ struct Owned {
     /// [`MAX_EMBEDS_PER_DOC`], so ordinary notes allocate nothing.
     embed_capped: Rc<[bool]>,
     selection: Option<Selection>,
+    caret_shape: Option<ui::input::CaretShape>,
     caret_on: bool,
     layouts: BlockLayouts,
     annotations: Vec<(Selection, Annotation)>,

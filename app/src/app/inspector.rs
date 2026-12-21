@@ -1605,6 +1605,30 @@ impl NotesApp {
                 theme.text_muted,
                 format!("{chars} characters"),
             ))
+            .when(self.settings.vim_enabled, |bar| {
+                let (label, pending) = open.map_or(("-- NORMAL --", String::new()), |open| {
+                    let editor = open.editor.read(cx);
+                    (editor.vim_mode().label(), editor.vim_pending())
+                });
+                bar.child(
+                    shell::item(theme, "status-vim")
+                        .tooltip(|window, cx| {
+                            Tooltip::text("Vim mode (Settings -> Editor)", window, cx)
+                        })
+                        .px(px(3.0))
+                        .text_color(theme.accent)
+                        .child(if pending.is_empty() {
+                            label.to_string()
+                        } else {
+                            format!("{label} {pending}")
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.settings.open = true;
+                            this.settings.tab = crate::settings::SettingsTab::Editor;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 shell::item(theme, "status-mode")
                     .tooltip(shell::command_tip(

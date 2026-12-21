@@ -508,6 +508,7 @@ impl NotesApp {
                 .map(|p| p.to_string_lossy().to_string())
                 .collect(),
             readable_line_length: self.readable_line_length,
+            vim_enabled: self.settings.vim_enabled,
             render_math: self.settings.render_math,
             fold_heading: self.settings.fold_heading,
             fold_indent: self.settings.fold_indent,
@@ -868,6 +869,8 @@ impl NotesApp {
         self.restoring_state = true;
         // App-level preferences come from the global state file.
         self.readable_line_length = global.readable_line_length;
+        self.settings.vim_enabled = global.vim_enabled;
+        self.apply_vim_to_editors(cx);
         self.settings.render_math = global.render_math;
         self.settings.fold_heading = global.fold_heading;
         self.settings.fold_indent = global.fold_indent;

@@ -70,6 +70,10 @@ pub(crate) struct GlobalState {
     /// Obsidian's "Show indentation guides": on by default.
     #[serde(default = "default_true")]
     pub(crate) show_indent_guides: bool,
+    /// Vim modal editing in the editor (Settings -> Editor). Off by
+    /// default, like Obsidian's; written through on toggle.
+    #[serde(default)]
+    pub(crate) vim_enabled: bool,
     /// Developer performance overlay (FPS/CPU/GPU/MEM meter). Off by
     /// default; toggled from Settings or the command palette and
     /// written through immediately like every other preference.
@@ -127,6 +131,7 @@ impl Default for GlobalState {
             fold_heading: true,
             fold_indent: true,
             show_indent_guides: true,
+            vim_enabled: false,
             show_stats: false,
             search_show_context: true,
             search_sort_title: false,
@@ -991,6 +996,7 @@ mod tests {
             recent_vaults: vec!["/vaults/notes".to_string()],
             readable_line_length: true,
             render_math: false,
+            vim_enabled: true,
             glass_opacity: 42,
             theme_name: Some("DBDelve Light Glass".to_string()),
             autosave_enabled: false,
@@ -1025,6 +1031,7 @@ mod tests {
         assert_eq!(loaded.glass_opacity, 42);
         assert!(loaded.readable_line_length);
         assert!(!loaded.render_math);
+        assert!(loaded.vim_enabled);
         assert!(!loaded.autosave_enabled);
         assert!(!loaded.git_integration_enabled);
         assert_eq!(loaded.diff_view_mode, "unified");

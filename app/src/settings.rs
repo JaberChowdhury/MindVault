@@ -120,6 +120,10 @@ pub struct SettingsState {
     /// Obsidian Editor settings: vertical relationship lines between
     /// list items.
     pub show_indent_guides: bool,
+    /// Vim modal editing (global, write-through; off by default).
+    /// Applied to every open editor on toggle; the mode indicator
+    /// lives in the status bar.
+    pub vim_enabled: bool,
 }
 
 impl Default for SettingsState {
@@ -144,6 +148,7 @@ impl Default for SettingsState {
             fold_heading: true,
             fold_indent: true,
             show_indent_guides: true,
+            vim_enabled: false,
         }
     }
 }
@@ -1535,6 +1540,17 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 app.settings().show_indent_guides,
                 "indent-guides-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_indent_guides(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Vim key bindings",
+            "Modal editing in the editor: normal, insert and visual modes (hjkl, w/b/e, gg/G, dd/yy/p, counts, u and Ctrl+R). Esc returns to normal mode; the current mode shows in the status bar.",
+            toggle_switch(
+                theme,
+                app.vim_enabled(),
+                "vim-mode-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_vim_mode(cx)),
             ),
         ))
         .child(crate::quick_capture::settings_section(app, theme, cx))

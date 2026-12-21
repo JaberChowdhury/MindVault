@@ -17,6 +17,12 @@ impl Render for Editor {
         let theme = Theme::of(cx).clone();
         let layout = cx.editor_layout();
         let focused = self.focus_handle.is_focused(window);
+        // Vim's block caret in normal/visual, the bar in insert; with
+        // vim off the app-wide shape stands.
+        let caret_shape = self.vim.enabled.then_some(match self.vim.mode {
+            vim::VimMode::Insert => ui::input::CaretShape::Bar,
+            vim::VimMode::Normal | vim::VimMode::Visual => ui::input::CaretShape::Block,
+        });
         // The only place the blink starts: `caret_moved` drops the task, so the
         // next render brings it back in phase, lit beat first.
         self.blink
@@ -444,6 +450,7 @@ impl Render for Editor {
                             self.source_view(),
                             markdown::Editing {
                                 selection,
+                                caret_shape,
                                 caret_on: self.blink.on,
                                 layouts: Some(&self.layouts),
                                 annotations: &self.annotations(),
@@ -463,6 +470,7 @@ impl Render for Editor {
                             &self.doc,
                             markdown::Editing {
                                 selection,
+                                caret_shape,
                                 caret_on: self.blink.on,
                                 layouts: Some(&self.layouts),
                                 annotations: &self.annotations(),

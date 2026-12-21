@@ -99,6 +99,7 @@ actions!(
         CmdToggleRightSidebar,
         CmdToggleSource,
         CmdToggleReadableLength,
+        CmdToggleVimMode,
         CmdGoBack,
         CmdGoForward,
         CmdOpenSettings,
@@ -694,6 +695,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::TextWrap,
         CmdToggleReadableLength
+    ),
+    command!(
+        "toggle-vim-mode",
+        "Toggle Vim mode",
+        "Editor",
+        "Modal editing: normal, insert and visual modes",
+        "vim modal normal insert visual hjkl",
+        None,
+        glyph::SquarePen,
+        CmdToggleVimMode
     ),
     command!(
         "go-back",
@@ -1769,6 +1780,7 @@ where
     let root = on!(root, CmdToggleRightSidebar, "toggle-right-sidebar");
     let root = on!(root, CmdToggleSource, "toggle-source-mode");
     let root = on!(root, CmdToggleReadableLength, "toggle-readable-line-length");
+    let root = on!(root, CmdToggleVimMode, "toggle-vim-mode");
     let root = on!(root, CmdGoBack, "go-back");
     let root = on!(root, CmdGoForward, "go-forward");
     let root = on!(root, CmdOpenSettings, "open-settings");
