@@ -1684,6 +1684,69 @@ impl NotesApp {
         }
     }
 
+    /// One soak cycle (examples/leak_check.rs `--soak-minutes` /
+    /// `--cycles`): open a rotating window of notes as tabs, toggle a
+    /// marker line in the active note through the real document-edit
+    /// path (undo step + dirty + autosave-on-close), run a search,
+    /// close the oldest tabs back down, and every tenth cycle leave
+    /// the global graph open so the harness's next draw paints it
+    /// (the following cycle's `show` leaves it, as navigation does).
+    /// Content oscillates instead of growing, so retained-source
+    /// growth over a soak is the app's, not the fixture's.
+    #[doc(hidden)]
+    pub fn leak_check_cycle(&mut self, cycle: usize, cx: &mut Context<Self>) {
+        if self.notes.is_empty() {
+            return;
+        }
+        let count = self.notes.len();
+        for k in 0..3 {
+            self.show((cycle * 3 + k) % count, cx);
+        }
+        if let Some(note) = self.active_note()
+            && let Some(open) = self.open.get(&note)
+        {
+            let document = open.document.clone();
+            let (revision, current) = {
+                let document = document.read(cx);
+                (document.revision(), document.source())
+            };
+            const MARKER: &str = "\nsoak-marker\n";
+            let next = match current.strip_suffix(MARKER) {
+                Some(stripped) => stripped.to_string(),
+                None => format!("{current}{MARKER}"),
+            };
+            if let Some(edit) = editor::SourceEdit::between(&current, &next) {
+                let _ = document.update(cx, |document, cx| document.apply(revision, &[edit], cx));
+            }
+        }
+        // Search through the real engine path (sync + query), rotating
+        // terms so result sets differ per cycle.
+        const TERMS: [&str; 4] = ["quick", "vault index", "tag:perf", "Note"];
+        self.filter = TERMS[cycle % TERMS.len()].to_string();
+        let _ = self.search_results();
+        self.filter.clear();
+        // Tab churn: keep at most six tabs, closing oldest first
+        // (dirty ones save on close, autosave being on).
+        while self.tabs.tabs().len() > 6 {
+            let Some(&oldest) = self
+                .tabs
+                .tabs()
+                .iter()
+                .find(|&&note| Some(note) != self.active_note())
+            else {
+                break;
+            };
+            let before = self.tabs.tabs().len();
+            self.close(oldest, cx);
+            if self.tabs.tabs().len() >= before {
+                break; // close was guarded; do not spin
+            }
+        }
+        if cycle % 10 == 9 {
+            self.open_graph(crate::graph_view::GraphMode::Global, cx);
+        }
+    }
+
     #[doc(hidden)]
     pub fn leak_check_counts(&self, cx: &App) -> crate::perf::LeakCheckCounts {
         crate::perf::LeakCheckCounts {
@@ -1701,6 +1764,16 @@ impl NotesApp {
                 .sum(),
             history: self.history.len(),
             attachment_targets: crate::attachments::target_count(cx),
+            undo_depth: self
+                .open
+                .values()
+                .map(|open| {
+                    let (undo, redo) = open.document.read(cx).undo_depth();
+                    undo + redo
+                })
+                .sum(),
+            disk_hashes: self.disk_hashes.len(),
+            icon_cache: self.icon_cache.borrow().len(),
         }
     }
 
@@ -15602,13 +15675,22 @@ impl NotesApp {
                                 };
                                 let custom = this.resolved_icon(entry_path.as_deref());
                                 let icon: Icon = match custom.icon.as_deref() {
-                                    Some(name) => this
-                                        .icon_cache
-                                        .borrow_mut()
-                                        .entry(name.to_string())
-                                        .or_insert_with(|| Icon::named(name))
-                                        .clone()
-                                        .unwrap_or_else(|| Icon::glyph(default_icon)),
+                                    Some(name) => {
+                                        let mut cache = this.icon_cache.borrow_mut();
+                                        // Bounded: icon names come from
+                                        // vault config, so a hostile or
+                                        // huge iconize map must not grow
+                                        // this for the process lifetime.
+                                        // Clear-all costs one re-resolve.
+                                        if cache.len() >= 512 && !cache.contains_key(name) {
+                                            cache.clear();
+                                        }
+                                        cache
+                                            .entry(name.to_string())
+                                            .or_insert_with(|| Icon::named(name))
+                                            .clone()
+                                            .unwrap_or_else(|| Icon::glyph(default_icon))
+                                    }
                                     None => Icon::glyph(default_icon),
                                 };
                                 let custom_color =

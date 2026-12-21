@@ -84,7 +84,7 @@ pub fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_bytes, parse_vmrss};
+    use super::{dir_size_bytes, format_bytes, parse_vmrss, slope_verdict};
 
     #[test]
     fn vmrss_parses_kib() {
@@ -102,6 +102,46 @@ mod tests {
         assert_eq!(format_bytes(2048), "2.0 KiB");
         assert_eq!(format_bytes(3 * 1024 * 1024), "3.0 MiB");
     }
+
+    #[test]
+    fn slope_flat_is_plateau_growth_is_not() {
+        let flat = vec![100u64 << 20; 40];
+        let verdict = slope_verdict(&flat, 64.0 * 1024.0);
+        assert!(verdict.plateau);
+        assert!(verdict.slope_bytes_per_sample.abs() < 1.0);
+
+        // +1 MiB per sample: a leak, not a plateau.
+        let growing: Vec<u64> = (0..40).map(|i| (100 + i) << 20).collect();
+        let verdict = slope_verdict(&growing, 64.0 * 1024.0);
+        assert!(!verdict.plateau);
+        assert!(verdict.slope_bytes_per_sample > 900_000.0);
+
+        // Warm-up step then flat: plateau (allocator retention).
+        let mut stepped = vec![100u64 << 20; 5];
+        stepped.extend(vec![130u64 << 20; 35]);
+        assert!(slope_verdict(&stepped, 64.0 * 1024.0).plateau);
+
+        // Shrinking in allocator steps is a plateau, not growth.
+        let mut shrinking = vec![200u64 << 20; 20];
+        shrinking.extend(vec![100u64 << 20; 20]);
+        assert!(slope_verdict(&shrinking, 64.0 * 1024.0).plateau);
+
+        // Too few samples to judge: no false alarm.
+        assert!(slope_verdict(&[1, 2], 1.0).plateau);
+        assert!(slope_verdict(&[], 1.0).plateau);
+    }
+
+    #[test]
+    fn dir_size_sums_recursively_and_tolerates_missing() {
+        let dir = std::env::temp_dir().join(format!("mindvault-perf-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/b")).expect("dirs");
+        std::fs::write(dir.join("a/one"), vec![0u8; 100]).expect("write");
+        std::fs::write(dir.join("a/b/two"), vec![0u8; 23]).expect("write");
+        assert_eq!(dir_size_bytes(&dir), 123);
+        assert_eq!(dir_size_bytes(&dir.join("nope")), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// Snapshot of the app state the leak-check harness watches. Counts,
@@ -115,4 +155,100 @@ pub struct LeakCheckCounts {
     pub retained_source_bytes: usize,
     pub history: usize,
     pub attachment_targets: usize,
+    /// Undo+redo steps summed over every open document.
+    pub undo_depth: usize,
+    /// Paths with a remembered on-disk hash (conflict detection).
+    pub disk_hashes: usize,
+    /// Distinct icon names resolved so far (iconize cache).
+    pub icon_cache: usize,
+}
+
+/// Open file descriptors of this process (`/proc/self/fd` entries).
+/// `None` off Linux. A soak that leaks watcher/terminal/file handles
+/// shows up here even when RSS plateaus.
+pub fn fd_count() -> Option<usize> {
+    let entries = std::fs::read_dir("/proc/self/fd").ok()?;
+    Some(entries.count())
+}
+
+/// Total bytes of regular files under `dir`, recursively. Missing or
+/// unreadable entries count as zero — this is harness accounting for
+/// the snapshot store, not a filesystem audit. Symlinks are not
+/// followed (a snapshot dir should not contain any).
+pub fn dir_size_bytes(dir: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                stack.push(entry.path());
+            } else if kind.is_file()
+                && let Ok(meta) = entry.metadata()
+            {
+                total = total.saturating_add(meta.len());
+            }
+        }
+    }
+    total
+}
+
+/// Least-squares slope of `samples` (bytes) per sample index, plus a
+/// plateau verdict. The first quarter of samples is warm-up (allocator
+/// step, index build) and excluded from the fit when there are enough
+/// samples to spare. Plateau = |slope| under `plateau_bytes_per_sample`
+/// AND the last sample within that budget of the post-warm-up median,
+/// so a slow sawtooth that ends high still fails.
+#[derive(Clone, Copy, Debug)]
+pub struct SlopeVerdict {
+    pub slope_bytes_per_sample: f64,
+    pub plateau: bool,
+    pub fitted_samples: usize,
+}
+
+pub fn slope_verdict(samples: &[u64], plateau_bytes_per_sample: f64) -> SlopeVerdict {
+    let skip = if samples.len() >= 8 {
+        samples.len() / 4
+    } else {
+        0
+    };
+    let fitted = &samples[skip..];
+    if fitted.len() < 2 {
+        return SlopeVerdict {
+            slope_bytes_per_sample: 0.0,
+            plateau: true,
+            fitted_samples: fitted.len(),
+        };
+    }
+    let n = fitted.len() as f64;
+    let mean_x = (n - 1.0) / 2.0;
+    let mean_y = fitted.iter().map(|&v| v as f64).sum::<f64>() / n;
+    let mut num = 0.0;
+    let mut den = 0.0;
+    for (i, &v) in fitted.iter().enumerate() {
+        let dx = i as f64 - mean_x;
+        num += dx * (v as f64 - mean_y);
+        den += dx * dx;
+    }
+    let slope = if den > 0.0 { num / den } else { 0.0 };
+    let mut sorted: Vec<u64> = fitted.to_vec();
+    sorted.sort_unstable();
+    let median = sorted[sorted.len() / 2] as f64;
+    let last = *fitted.last().unwrap_or(&0) as f64;
+    // End-vs-median budget scales with the fitted span: a slope at
+    // the plateau limit over the whole run is the most drift allowed.
+    let drift_budget = plateau_bytes_per_sample * n;
+    SlopeVerdict {
+        slope_bytes_per_sample: slope,
+        // Only growth fails: a shrinking RSS (allocator returning
+        // arenas in steps, as the Wave 6.5 soak showed: 207 -> 103
+        // MiB) is the opposite of a leak.
+        plateau: slope <= plateau_bytes_per_sample && (last - median) <= drift_budget,
+        fitted_samples: fitted.len(),
+    }
 }

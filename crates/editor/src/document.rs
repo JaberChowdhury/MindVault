@@ -309,6 +309,12 @@ impl Document {
         self.revision
     }
 
+    /// Undo/redo steps currently held: `(undo, redo)`, capped at
+    /// [`crate::DEFAULT_UNDO_LIMIT`] unless set (leak-check).
+    pub fn undo_depth(&self) -> (usize, usize) {
+        self.history.depth()
+    }
+
     /// Make `edits` in the markdown at `revision`, in order, each in the text
     /// the one before it left — the form [`DocumentEvent::edits`] reports.
     ///

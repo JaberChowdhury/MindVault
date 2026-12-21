@@ -447,14 +447,20 @@ impl OwnWrites {
     }
 
     pub(crate) fn record_removal(&self, path: &Path) {
-        let now = Instant::now();
+        self.record_removal_at(path, Instant::now());
+    }
+
+    fn record_removal_at(&self, path: &Path, now: Instant) {
         let mut inner = self.lock();
         Self::prune(&mut inner, now);
         inner.removals.insert(path.to_path_buf(), now);
     }
 
     pub(crate) fn record_rename(&self, from: &Path, to: &Path, hash: Option<u64>) {
-        let now = Instant::now();
+        self.record_rename_at(from, to, hash, Instant::now());
+    }
+
+    fn record_rename_at(&self, from: &Path, to: &Path, hash: Option<u64>, now: Instant) {
         let mut inner = self.lock();
         Self::prune(&mut inner, now);
         inner
@@ -905,6 +911,35 @@ mod tests {
         assert!(own.should_suppress(&renamed, Some(content_hash(b"x"))));
         // The from-side removal half is suppressed too.
         assert!(own.should_suppress(&change("/vault/a.md", ChangeKind::Removed), None));
+    }
+
+    #[test]
+    fn own_removals_and_renames_prune_on_record_without_watcher_echoes() {
+        // No should_suppress calls at all: recording alone must bound
+        // the maps once entries fall out of the suppression window.
+        let own = OwnWrites::default();
+        let start = Instant::now();
+        for i in 0..1100 {
+            own.record_removal_at(Path::new(&format!("/vault/gone-{i}.md")), start);
+            own.record_rename_at(
+                Path::new(&format!("/vault/from-{i}.md")),
+                Path::new(&format!("/vault/to-{i}.md")),
+                Some(i as u64),
+                start,
+            );
+        }
+        let later = start + OWN_WRITE_WINDOW + Duration::from_secs(1);
+        own.record_removal_at(Path::new("/vault/fresh.md"), later);
+        own.record_rename_at(
+            Path::new("/vault/fresh-from.md"),
+            Path::new("/vault/fresh-to.md"),
+            Some(1),
+            later,
+        );
+        let inner = own.lock();
+        assert_eq!(inner.removals.len(), 2, "stale removals pruned on record");
+        assert_eq!(inner.renames.len(), 1, "stale renames pruned on record");
+        assert_eq!(inner.writes.len(), 1, "stale writes pruned on record");
     }
 
     /// End-to-end against the real OS backend: create, modify and remove a
