@@ -166,6 +166,12 @@ pub(crate) struct VaultState {
     /// the default `Templates/` inside the vault.
     #[serde(default)]
     pub(crate) templates_folder: Option<String>,
+    /// Whether dynamic templates may run shell commands through
+    /// `tp.system.command` (see `templater.rs`). Off by default and
+    /// per vault: enabling it trusts every template in this vault
+    /// with the user's shell, so it never carries across vaults.
+    #[serde(default)]
+    pub(crate) templater_allow_execution: bool,
     /// Daily/weekly/monthly/quarterly/yearly note configuration
     /// (enabled, folder, filename format, template per period).
     #[serde(default)]
@@ -227,6 +233,7 @@ impl Default for VaultState {
             sort_alpha: false,
             attachments_folder: None,
             templates_folder: None,
+            templater_allow_execution: false,
             periodic: crate::periodic::PeriodicConfig::default(),
             layout: None,
             workspaces: Vec::new(),
@@ -913,6 +920,13 @@ mod tests {
         assert!(loaded.sort_alpha);
         assert_eq!(loaded.attachments_folder.as_deref(), Some("assets/img"));
         assert_eq!(loaded.templates_folder.as_deref(), Some("tpl"));
+        // System commands in templates are off until opted in, and
+        // the opt-in round-trips per vault.
+        assert!(!loaded.templater_allow_execution);
+        state.templater_allow_execution = true;
+        save_vault_state(&vault, &state);
+        let (loaded, _) = load_vault_state(&vault, None);
+        assert!(loaded.templater_allow_execution);
         assert_eq!(loaded.open_tabs, vec!["a.md".to_string(), "b.md".to_string()]);
         assert!(!loaded.periodic.daily.enabled);
         assert_eq!(loaded.periodic.daily.folder, "Journal");

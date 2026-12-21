@@ -1207,7 +1207,9 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
             "Templates folder",
             "Folder inside the vault holding template notes, relative to the vault root. \
              Insert a template from the ribbon (or the editor menu); {{title}}, {{date}}, \
-             {{time}}, {{date:FORMAT}}, {{time:FORMAT}} and {{cursor}} are expanded.",
+             {{time}}, {{date:FORMAT}}, {{time:FORMAT}} and {{cursor}} are expanded, \
+             as are dynamic <% tp.* %> blocks (tp.file, tp.date, tp.frontmatter, \
+             tp.system.prompt/suggester, tp.file.cursor).",
             gpui::div()
                 .w(px(220.0))
                 .child(app.templates_field())
@@ -1223,6 +1225,22 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                     n => format!("{n} templates found."),
                 }),
         );
+
+    col = col
+        .child(group_title(theme, "Dynamic templates"))
+        .child(setting_row(
+            theme,
+            "Allow system commands in templates",
+            "Off by default. Dynamic templates (<% tp.* %>) never run arbitrary code; \
+             turning this on additionally lets tp.system.command run shell commands \
+             from templates in this vault. Only enable it for templates you trust.",
+            toggle_switch(
+                theme,
+                app.templater_allow_execution(),
+                "templater-allow-execution-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_templater_execution(cx)),
+            ),
+        ));
 
     for period in Period::ALL {
         let config = app.periodic_config().get(period);
