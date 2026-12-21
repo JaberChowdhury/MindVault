@@ -33,7 +33,7 @@ pub use document::{ApplyError, Document, DocumentEvent, SourceEdit};
 #[doc(hidden)]
 pub use editor::menu::{BLOCK_HANDLE, BLOCK_MENU, SLASH_MENU, TAG_MENU, WIKILINK_MENU};
 pub use editor::{
-    CONTEXT, Chrome, Editor, EditorEvent, Formatting, HIGHLIGHT_MARK, Mode,
+    CONTEXT, Chrome, Editor, EditorEvent, FoldSettings, Formatting, HIGHLIGHT_MARK, Mode,
     image::{ImageStore, Source},
     init, keys, quotes, turns,
 };

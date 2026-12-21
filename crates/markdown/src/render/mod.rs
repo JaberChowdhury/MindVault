@@ -10,7 +10,7 @@
 use crate::AppExt as _;
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
     path::Path,
@@ -35,6 +35,7 @@ use crate::{
     fence::{
         self, CODE_PADDING_X, CODE_PADDING_Y, copy_button, fence_band, fence_note, fence_panel,
     },
+    fold::FoldOptions,
     select::{Affinity, Cursor, Selection},
 };
 
@@ -283,6 +284,9 @@ pub enum Toggle {
 /// One value rather than six parameters, and the reason it is public: the
 /// caret, the selection, the comment washes and the layout sink all arrive
 /// together or not at all, and a read-only [`render`] sets none of them.
+/// The fold set a render with no folding borrows.
+static NO_FOLDS: BTreeSet<usize> = BTreeSet::new();
+
 #[derive(Clone)]
 pub struct Editing<'a> {
     /// The caret and what it has selected. `None` paints neither — a document
@@ -359,6 +363,17 @@ pub struct Editing<'a> {
     /// with the block it starts at. `None` paints the chevron as a mark
     /// and the source's fold stands.
     pub callout_toggle: Option<OnToggle>,
+    /// Blocks folded shut by the host (see [`crate::fold`]): each root's
+    /// section is hidden, the root itself stays. Empty paints everything,
+    /// which is what a read-only render wants.
+    pub folded: &'a BTreeSet<usize>,
+    /// Which fold kinds [`Self::folded`] may hide by — a root whose kind
+    /// is off hides nothing, so switching a kind off in settings reveals
+    /// its sections without forgetting the folds.
+    pub fold_options: FoldOptions,
+    /// Vertical relationship lines between nested list items
+    /// (Obsidian's "Show indentation guides").
+    pub indent_guides: bool,
     /// Puts the caret in the block a painted embed stands for, on a double
     /// press over it — an embed holds no text layout for a press to land
     /// in, and once the caret is in its block the embed paints as its
@@ -406,6 +421,9 @@ impl Default for Editing<'_> {
             activate: None,
             callout_folds: &EMPTY_FOLDS,
             callout_toggle: None,
+            folded: &NO_FOLDS,
+            fold_options: FoldOptions::default(),
+            indent_guides: false,
         }
     }
 }
@@ -461,6 +479,11 @@ struct Overlay<'a> {
     callout_toggle: Option<&'a OnToggle>,
     /// This block's callout or `<details>` is folded shut.
     folded: bool,
+    /// Paint indentation guides for this block's nesting.
+    indent_guides: bool,
+    /// This block roots a fold that is currently shut: it wears the
+    /// ellipsis that says content is hidden under it.
+    folded_root: bool,
 }
 
 /// What a resizable painted block carries besides itself: where it landed,
@@ -714,6 +737,9 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         activate,
         callout_folds,
         callout_toggle,
+        folded,
+        fold_options,
+        indent_guides,
     } = editing;
     let typography = typography.unwrap_or_else(|| cx.typography());
     let highlight = crate::paint::marks::highlight_paint_of(cx);
@@ -740,9 +766,22 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
             .map(|block| (block.quote.clone(), block.indent)),
     );
     let embed_capped = embed_capped_blocks(doc);
-    let (folded, hidden) = fold_state(doc, &runs, callout_folds, selection);
-    // A hidden block takes no gap: the gap after it is the one the
-    // reader sees between its neighbours.
+    let (callout_folded, callout_hidden) = fold_state(doc, &runs, callout_folds, selection);
+    // What the host's folds hide, unioned with callout/details/comment
+    // hiding. A hidden block keeps its index — the caret, anchors and
+    // layouts all speak in block indices — it simply takes no height,
+    // no gap, and is never built.
+    let host_hidden = crate::fold::hidden(&doc.blocks, folded, fold_options);
+    let hidden: Rc<[bool]> = callout_hidden
+        .iter()
+        .zip(&host_hidden)
+        .map(|(callout, host)| *callout || *host)
+        .collect();
+    let folded_roots: Rc<[bool]> = (0..doc.blocks.len())
+        .map(|ix| {
+            folded.contains(&ix) && crate::fold::foldable(&doc.blocks, ix, fold_options).is_some()
+        })
+        .collect();
     let gaps: Rc<[Pixels]> = gaps
         .iter()
         .enumerate()
@@ -752,6 +791,9 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
     let Some(layouts) = layouts else {
         let mut column = div().flex().flex_col();
         for (ix, block) in doc.blocks.iter().enumerate() {
+            if hidden[ix] {
+                continue;
+            }
             let overlay = Overlay {
                 block: ix,
                 part: Part::Body,
@@ -782,7 +824,9 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 activate: activate.as_ref(),
                 embed_capped: embed_capped.get(ix).copied().unwrap_or(false),
                 callout_toggle: callout_toggle.as_ref(),
-                folded: folded[ix],
+                folded: callout_folded[ix],
+                indent_guides,
+                folded_root: folded_roots[ix],
             };
             if hidden[ix] {
                 continue;
@@ -790,7 +834,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
             let quote = Quote {
                 run: runs[ix],
                 gap: gaps[ix],
-                folded: folded[ix],
+                folded: callout_folded[ix],
             };
             column = column.child(
                 block_box(block, quote, overlay, &typography, &theme, window, cx).mt(gaps[ix]),
@@ -810,7 +854,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 *run,
                 &typography,
                 table_controls,
-                hidden[ix] || folded[ix],
+                hidden[ix] || callout_folded[ix] || folded_roots[ix],
             )
         })
         .collect();
@@ -830,7 +874,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                     extra: px(0.0),
                     indent: px(0.0),
                 };
-            } else if folded[ix] {
+            } else if callout_folded[ix] {
                 // A folded callout's first block paints its label alone.
                 guess.chars = 0;
                 guess.rows = 0;
@@ -871,14 +915,17 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         jump,
         activate,
         callout_toggle,
-        folded: folded.clone(),
+        folded: callout_folded.clone(),
         hidden: hidden.clone(),
+        indent_guides,
+        folded_roots: folded_roots.clone(),
         typography,
         theme,
     };
     Column {
         layouts: layouts.clone(),
         keys: keys.into(),
+        hidden,
         gaps,
         guesses: guesses.into(),
         keep: kept,
@@ -916,6 +963,8 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 embed_capped: owned.embed_capped.get(ix).copied().unwrap_or(false),
                 callout_toggle: owned.callout_toggle.as_ref(),
                 folded: owned.folded[ix],
+                indent_guides: owned.indent_guides,
+                folded_root: owned.folded_roots.get(ix).copied().unwrap_or(false),
             };
             if owned.hidden[ix] {
                 return div().h(px(0.0)).into_any_element();
@@ -972,6 +1021,8 @@ struct Owned {
     callout_toggle: Option<OnToggle>,
     folded: Rc<[bool]>,
     hidden: Rc<[bool]>,
+    indent_guides: bool,
+    folded_roots: Rc<[bool]>,
     typography: Typography,
     theme: Theme,
 }
@@ -1096,8 +1147,30 @@ fn block_box(
     // outside the padding, every level answered with the same left edge, and a
     // gutter handle placed from it stayed at the margin while the block it
     // belongs to moved right.
+    // Indentation guides: one hairline per nesting level, under the
+    // parent item's marker, reaching up across the gap so a run of
+    // children reads as one connected outline. Quoted blocks sit inset
+    // from their indent, so guides there would point at nothing.
+    let guides: Vec<AnyElement> = if overlay.indent_guides && block.quote.is_none() {
+        (1..=block.indent)
+            .map(|level| {
+                div()
+                    .absolute()
+                    .left(px((level - 1) as f32 * INDENT_WIDTH + 3.0))
+                    .top(-quote.gap)
+                    .bottom_0()
+                    .w(px(1.0))
+                    .bg(theme.border)
+                    .into_any_element()
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     div()
         .w_full()
+        .relative()
+        .children(guides)
         // Everything a block draws — cards, bands, captions — is set in the
         // document's face unless it names its own.
         .font_family(theme.font_body.clone())
@@ -1120,7 +1193,27 @@ fn block_box(
                     block_element(block, overlay, typography, theme, window, cx),
                     typography,
                     theme,
-                )),
+                ))
+                // A shut fold says so: Obsidian's ellipsis after the
+                // heading, here a pill at the row's end so it never
+                // covers the text it stands for.
+                .when(overlay.folded_root, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .top_0()
+                            .px(px(6.0))
+                            .rounded_full()
+                            .bg(theme.surface_raised)
+                            .border_1()
+                            .border_color(theme.border_faint)
+                            .text_size(px(typography.body.size()))
+                            .line_height(px(typography.body.line_height()))
+                            .text_color(theme.text_muted)
+                            .child("…"),
+                    )
+                }),
         )
 }
 

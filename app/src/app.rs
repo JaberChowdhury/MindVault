@@ -740,6 +740,9 @@ pub struct NotesApp {
     /// Iconize assignments for this vault (see `iconize.rs`),
     /// persisted in `.mindvault/state.json`.
     pub(crate) file_icons: crate::iconize::IconMap,
+    /// Folded sections per note (vault-relative path -> roots),
+    /// persisted in `.mindvault/state.json`; see `folding.rs`.
+    note_folds: crate::folding::FoldMap,
     /// Bezel's icon picker entity + what it is editing, when the
     /// overlay is up.
     pub(crate) icon_picker: Entity<ui::icon_picker::IconPicker>,
@@ -1171,6 +1174,7 @@ impl NotesApp {
             tags_cache: std::cell::RefCell::new(None),
             status_counts: std::cell::RefCell::new(None),
             file_icons: crate::iconize::IconMap::new(),
+            note_folds: crate::folding::FoldMap::new(),
             icon_picker,
             icon_target: None,
             icon_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -1487,6 +1491,57 @@ impl NotesApp {
             this.ensure_open(note, cx);
             this.place_caret(note, &source, source.len(), cx);
             this.pending_focus = this.note_id(note);
+        }
+        // SHOT_FOLDING=1 seeds an in-memory note with a folded heading
+        // section and a folded list, indent guides on, caret on the
+        // first heading so its chevron shows. In-memory only: the note
+        // has no path, so its folds persist nowhere.
+        if std::env::var_os("SHOT_FOLDING").is_some() {
+            let source = "# Project Atlas\n\nAn overview paragraph that stays visible.\n\n## Research\n\nHidden research notes under a folded heading.\n\n### Sources\n\nHidden sources too.\n\n## Plan\n\n- Kickoff\n  - Book the venue\n    - Compare three halls\n    - Check capacity\n  - Send invitations\n- Build\n  - Prototype\n    - Wireframe the editor\n    - Fold the long sections\n  - Review\n- Ship\n\n## Notes\n\nVisible closing notes.\n";
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source: source.to_string(),
+                title: "Project Atlas".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.ensure_open(note, cx);
+            this.pending_focus = this.note_id(note);
+            if let Some(open) = this.open.get(&note) {
+                let editor = open.editor.clone();
+                editor.update(cx, |editor, cx| {
+                    // Fold "Research" (block 2) and "Build" (the list
+                    // item whose children carry the indent guides).
+                    let blocks = editor.doc().blocks.clone();
+                    let roots: Vec<usize> = blocks
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, block)| {
+                            block
+                                .text_at(markdown::Part::Body)
+                                .is_some_and(|text| {
+                                    text.text == "Research" || text.text == "Build"
+                                })
+                        })
+                        .map(|(ix, _)| ix)
+                        .collect();
+                    editor.set_folded_blocks(roots, cx);
+                    editor.select(
+                        markdown::Selection::at(markdown::Cursor::new(
+                            0,
+                            markdown::Part::Body,
+                            0,
+                        )),
+                        cx,
+                    );
+                });
+            }
         }
         // Headless screenshot hook: SHOT_SPLIT=right|down splits the
         // editor and opens another note in the new pane (SHOT_SPLIT=dup

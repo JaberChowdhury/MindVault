@@ -101,6 +101,21 @@ impl NotesApp {
             }
         });
         self.register_editor_target(note, editor.entity_id(), cx);
+        // Fold settings from Settings, and this note's folds from the
+        // last session, restored against the note as it stands.
+        let fold_settings = self.fold_settings();
+        let persisted = self.persisted_folds(note);
+        editor.update(cx, |editor, cx| {
+            editor.set_fold_settings(fold_settings, cx);
+            let roots = crate::folding::restore(&editor.doc().blocks, &persisted);
+            editor.set_folded_blocks(roots, cx);
+        });
+        cx.subscribe(&editor, move |this, editor, event: &editor::EditorEvent, cx| {
+            if matches!(event, editor::EditorEvent::FoldsChanged) {
+                this.note_folds_changed(note, &editor, cx);
+            }
+        })
+        .detach();
         cx.subscribe(
             &document,
             move |this, _document, event: &DocumentEvent, cx| {

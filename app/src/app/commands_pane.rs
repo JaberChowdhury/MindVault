@@ -212,6 +212,9 @@ impl NotesApp {
                 };
                 self.show_notice(state, cx);
             }
+            "toggle-fold" | "fold-all" | "unfold-all" | "fold-more" | "fold-less" => {
+                self.fold_command(id, cx)
+            }
             "find-in-note" => self.open_find(false, cx),
             "replace-in-note" => self.open_find(true, cx),
             "find-next" => self.find_step(1, cx),

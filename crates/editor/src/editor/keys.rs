@@ -63,6 +63,11 @@ actions!(
         IncreaseTextSize,
         DecreaseTextSize,
         ResetTextSize,
+        ToggleFold,
+        FoldAll,
+        UnfoldAll,
+        FoldMore,
+        FoldLess,
     ]
 );
 
@@ -86,7 +91,10 @@ pub fn init(cx: &mut App) {
 /// the editor answers to is the app's to say.
 ///
 /// [`MoveBlockUp`], [`MoveBlockDown`], [`DuplicateBlock`] and [`RemoveBlock`]
-/// have no chord.
+/// have no chord. Neither do the fold actions — Obsidian ships "Toggle
+/// fold on the current line", "Fold all headings and lists", "Unfold all
+/// headings and lists", "Fold more" and "Fold less" unbound, to be given
+/// chords in hotkey settings, and the editor follows it.
 pub fn bindings(cx: &App) -> Vec<KeyBinding> {
     let ctx = Some(CONTEXT);
     let mut bindings = Vec::new();
