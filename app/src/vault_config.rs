@@ -166,6 +166,10 @@ pub(crate) struct VaultState {
     /// the default `Templates/` inside the vault.
     #[serde(default)]
     pub(crate) templates_folder: Option<String>,
+    /// Drawings folder, vault-relative. `None` means the default
+    /// `Excalidraw/` inside the vault.
+    #[serde(default)]
+    pub(crate) drawings_folder: Option<String>,
     /// Daily/weekly/monthly/quarterly/yearly note configuration
     /// (enabled, folder, filename format, template per period).
     #[serde(default)]
@@ -222,6 +226,7 @@ impl Default for VaultState {
             sort_alpha: false,
             attachments_folder: None,
             templates_folder: None,
+            drawings_folder: None,
             periodic: crate::periodic::PeriodicConfig::default(),
             layout: None,
             workspaces: Vec::new(),

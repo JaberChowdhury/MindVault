@@ -86,6 +86,10 @@ pub struct SettingsState {
     /// MCP write capability for the open vault; only takes effect
     /// while `mcp_enabled` is on.
     pub mcp_allow_write: bool,
+    /// Folder inside the vault where new drawings are created,
+    /// relative to the vault root (see `excalidraw.rs`). Per vault,
+    /// written through on edit like the attachments folder.
+    pub drawings_folder: String,
 }
 
 impl Default for SettingsState {
@@ -102,6 +106,7 @@ impl Default for SettingsState {
             attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
             mcp_enabled: false,
             mcp_allow_write: false,
+            drawings_folder: crate::excalidraw::DEFAULT_FOLDER.to_string(),
         }
     }
 }
@@ -948,6 +953,16 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
             gpui::div()
                 .w(px(220.0))
                 .child(app.attachments_field())
+                .into_any_element(),
+        ))
+        .child(group_title(theme, "Drawings"))
+        .child(setting_row(
+            theme,
+            "Drawings folder",
+            "Folder inside the vault where new drawings (Excalidraw-compatible .excalidraw.md files) are created, relative to the vault root. Leave empty to create them at the vault root. A path that escapes the vault falls back to \u{201c}Excalidraw\u{201d}.",
+            gpui::div()
+                .w(px(220.0))
+                .child(app.drawings_field())
                 .into_any_element(),
         ))
         .child(group_title(theme, "Developer"))

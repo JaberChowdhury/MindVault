@@ -88,6 +88,10 @@ actions!(
         CmdGraphFit,
         CmdNewCanvas,
         CmdOpenCanvas,
+        CmdNewDrawing,
+        CmdOpenDrawing,
+        CmdExportDrawingSvg,
+        CmdExportDrawingPng,
         CmdNewBase,
         CmdOpenBase,
         CmdNewKanbanBoard,
@@ -557,6 +561,46 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::SquareDashed,
         CmdOpenCanvas
+    ),
+    command!(
+        "new-drawing",
+        "New drawing",
+        "File",
+        "Create a new Excalidraw-compatible drawing in the vault",
+        "excalidraw sketch whiteboard draw create",
+        None,
+        glyph::Pencil,
+        CmdNewDrawing
+    ),
+    command!(
+        "open-drawing",
+        "Open drawing",
+        "View",
+        "Open a drawing from the vault",
+        "excalidraw sketch whiteboard draw",
+        None,
+        glyph::Pencil,
+        CmdOpenDrawing
+    ),
+    command!(
+        "export-drawing-svg",
+        "Export drawing as SVG",
+        "File",
+        "Export the open drawing as an SVG beside it",
+        "excalidraw drawing svg export",
+        None,
+        glyph::FileDown,
+        CmdExportDrawingSvg
+    ),
+    command!(
+        "export-drawing-png",
+        "Export drawing as PNG",
+        "File",
+        "Export the open drawing as a PNG beside it",
+        "excalidraw drawing png export image",
+        None,
+        glyph::FileImage,
+        CmdExportDrawingPng
     ),
     command!(
         "new-base",
@@ -1509,6 +1553,10 @@ where
     let root = on!(root, CmdGraphFit, "graph-fit");
     let root = on!(root, CmdNewCanvas, "new-canvas");
     let root = on!(root, CmdOpenCanvas, "open-canvas");
+    let root = on!(root, CmdNewDrawing, "new-drawing");
+    let root = on!(root, CmdOpenDrawing, "open-drawing");
+    let root = on!(root, CmdExportDrawingSvg, "export-drawing-svg");
+    let root = on!(root, CmdExportDrawingPng, "export-drawing-png");
     let root = on!(root, CmdNewBase, "new-base");
     let root = on!(root, CmdOpenBase, "open-base");
     let root = on!(root, CmdNewKanbanBoard, "new-kanban-board");
