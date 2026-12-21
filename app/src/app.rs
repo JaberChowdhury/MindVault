@@ -727,6 +727,9 @@ pub struct NotesApp {
     pub(crate) index_building: bool,
     /// Find/replace bar state (see `find_replace.rs`).
     pub(crate) find: crate::find_replace::FindState,
+    /// Vault-wide search & replace dialog state (see
+    /// `vault_replace.rs`).
+    pub(crate) vault_replace: crate::vault_replace::VaultReplaceState,
     /// Persisted hotkey overrides + ribbon pins (global state).
     hotkey_overrides: crate::commands::Overrides,
     pinned_commands: Vec<String>,
@@ -922,6 +925,19 @@ impl NotesApp {
             }
         })
         .detach();
+        let vault_replace = crate::vault_replace::VaultReplaceState::new(cx);
+        for field in [
+            &vault_replace.query,
+            &vault_replace.replacement,
+            &vault_replace.filter,
+        ] {
+            cx.subscribe(field, |this, _, event, cx| {
+                if let FieldEvent::Changed(_) = event {
+                    this.vault_replace_fields_changed(cx);
+                }
+            })
+            .detach();
+        }
         let capture = crate::quick_capture::CaptureState::new(cx);
         // Unique-note settings fields write through on every change.
         for field in [&capture.unique_format, &capture.unique_folder] {
@@ -1309,6 +1325,7 @@ impl NotesApp {
             switcher,
             recent_files: Vec::new(),
             find,
+            vault_replace,
             hotkey_overrides: crate::commands::Overrides::new(),
             pinned_commands: Vec::new(),
             capturing_command: None,
@@ -1590,6 +1607,31 @@ impl NotesApp {
                     .update(cx, |field, cx| field.set_content(query, cx));
             }
             this.open_find(true, cx);
+        }
+        // SHOT_VAULT_REPLACE=<find>|<replace>[|<filter>] opens the
+        // vault search & replace dialog seeded and previewed, for
+        // the shot example. Preview only: nothing is written.
+        if let Ok(spec) = std::env::var("SHOT_VAULT_REPLACE") {
+            let mut parts = spec.splitn(3, '|');
+            let find = parts.next().unwrap_or_default().to_string();
+            let replace = parts.next().unwrap_or_default().to_string();
+            let filter = parts.next().unwrap_or_default().to_string();
+            this.vault_replace
+                .query
+                .update(cx, |field, cx| field.set_content(find, cx));
+            this.vault_replace
+                .replacement
+                .update(cx, |field, cx| field.set_content(replace, cx));
+            if !filter.is_empty() {
+                this.vault_replace
+                    .filter
+                    .update(cx, |field, cx| field.set_content(filter, cx));
+            }
+            this.open_vault_replace(cx);
+            this.refresh_vault_replace_preview(cx);
+            // One match unchecked, so the per-match confirm state
+            // photographs too (in-memory only).
+            this.toggle_vault_replace_match(0, 0, cx);
         }
         // SHOT_BLOCKS=1: seed secondary carets down the active note
         // (multi-cursor) and focus its editor, so the gutter handle
@@ -2265,6 +2307,20 @@ impl NotesApp {
                 crate::find_replace::CloseFind,
                 Some(crate::find_replace::FIND_CONTEXT),
             ),
+            // The vault-replace dialog's fields: Enter refreshes the
+            // preview, Escape closes — only while a dialog field is
+            // focused. Apply is deliberately not on a key: replacing
+            // across the vault takes a click on the counted button.
+            KeyBinding::new(
+                "enter",
+                crate::vault_replace::VaultReplaceConfirm,
+                Some(crate::vault_replace::VAULT_REPLACE_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                crate::vault_replace::VaultReplaceDismiss,
+                Some(crate::vault_replace::VAULT_REPLACE_CONTEXT),
+            ),
             #[cfg(target_os = "macos")]
             KeyBinding::new(
                 "cmd-enter",
@@ -2306,6 +2362,7 @@ mod settings_panes;
 mod templates_capture;
 mod vault;
 mod vault_changes;
+mod vault_replace_pane;
 
 impl Render for NotesApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2369,6 +2426,14 @@ impl Render for NotesApp {
         if std::mem::take(&mut self.capture.focus_next) {
             let handle = self.capture.text.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
+        }
+        if std::mem::take(&mut self.vault_replace.focus_next) {
+            let handle = self.vault_replace.query.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            let end = self.vault_replace.query.read(cx).content().len();
+            self.vault_replace
+                .query
+                .update(cx, |field, cx| field.select(0..end, cx));
         }
         if let Some(focus) = self.find.focus_next.take() {
             let field = match focus {
@@ -2473,6 +2538,8 @@ impl Render for NotesApp {
             .on_action(cx.listener(Self::on_find_next))
             .on_action(cx.listener(Self::on_find_previous))
             .on_action(cx.listener(Self::on_close_find))
+            .on_action(cx.listener(Self::on_vault_replace_confirm))
+            .on_action(cx.listener(Self::on_vault_replace_dismiss))
             .child(self.title_bar(&theme, window, cx))
             .child(
                 stack::row()
@@ -2525,6 +2592,9 @@ impl Render for NotesApp {
         }
         if self.capture.open {
             frame = frame.child(crate::quick_capture::render(self, &theme, cx));
+        }
+        if self.vault_replace.open {
+            frame = frame.child(crate::vault_replace::render(self, &theme, cx));
         }
         if self.task_dialog.is_some() {
             frame = frame.child(crate::tasks::render_dialog(self, &theme, cx));

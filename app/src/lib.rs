@@ -57,6 +57,7 @@ mod themes;
 mod trash;
 mod vault_config;
 mod vault_index;
+mod vault_replace;
 mod watcher;
 mod wikilinks;
 mod writing;

@@ -592,6 +592,24 @@ impl Query {
     fn matches(&self, doc: &EvalDoc<'_>) -> bool {
         eval(&self.root, doc, None)
     }
+
+    /// Whether one document satisfies the query — the vault-replace
+    /// file filter's entry point, so `path:`/`tag:`/`[key:value]`
+    /// mean exactly what they mean in the search panel. The caller
+    /// supplies the body/frontmatter it trusts (live buffer or fresh
+    /// disk read); properties parse on demand, as in [`SearchEngine::search`].
+    pub(crate) fn matches_doc(&self, doc: &DocRef<'_>) -> bool {
+        let eval_doc = EvalDoc {
+            doc,
+            body: doc.body,
+            properties: if self.has_property {
+                crate::properties::parse(doc.frontmatter)
+            } else {
+                Vec::new()
+            },
+        };
+        self.matches(&eval_doc)
+    }
 }
 
 fn eval(expr: &Expr, doc: &EvalDoc<'_>, scope_text: Option<&str>) -> bool {

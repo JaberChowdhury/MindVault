@@ -75,6 +75,10 @@ pub enum SnapshotKind {
     /// The buffer as it was just before a snapshot restore replaced it,
     /// so restoring is itself undoable.
     PreRestore,
+    /// The contents just before a vault-wide search & replace changed
+    /// the note (see `vault_replace.rs`): the way back for closed
+    /// notes, which have no editor undo.
+    VaultReplace,
 }
 
 impl SnapshotKind {
@@ -83,6 +87,7 @@ impl SnapshotKind {
             SnapshotKind::Save => "save",
             SnapshotKind::Manual => "manual",
             SnapshotKind::PreRestore => "pre-restore",
+            SnapshotKind::VaultReplace => "vault-replace",
         }
     }
 
@@ -91,6 +96,7 @@ impl SnapshotKind {
             "save" => Some(SnapshotKind::Save),
             "manual" => Some(SnapshotKind::Manual),
             "pre-restore" => Some(SnapshotKind::PreRestore),
+            "vault-replace" => Some(SnapshotKind::VaultReplace),
             _ => None,
         }
     }
@@ -101,6 +107,7 @@ impl SnapshotKind {
             SnapshotKind::Save => "before save",
             SnapshotKind::Manual => "manual",
             SnapshotKind::PreRestore => "before restore",
+            SnapshotKind::VaultReplace => "before vault replace",
         }
     }
 }
