@@ -1399,9 +1399,17 @@ fn render_fence_files(
     let mut paths = Vec::with_capacity(images.len());
     let mut replacements = Vec::with_capacity(images.len());
     for (offset, image) in images.into_iter().enumerate() {
+        // Unique per export, not just per process: two exports in
+        // flight (or two tests) must not overwrite each other's
+        // placeholders — the vector diagram would be swapped for
+        // whatever the other export wrote.
+        static EXPORT_SEQ: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        let seq = EXPORT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let tmp = std::env::temp_dir().join(format!(
-            "mindvault-pdf-{}-{}.png",
+            "mindvault-pdf-{}-{}-{}.png",
             std::process::id(),
+            seq,
             first + offset
         ));
         std::fs::write(&tmp, image.placeholder).ok()?;
