@@ -7,4 +7,5 @@ mod git;
 mod shell;
 mod settings;
 mod pdf_export;
+mod save;
 mod themes;
