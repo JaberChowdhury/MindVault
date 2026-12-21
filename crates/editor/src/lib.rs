@@ -23,6 +23,7 @@ mod link;
 mod mention;
 mod paste;
 mod slash;
+pub(crate) mod spellcheck;
 mod tag;
 mod text_size;
 mod wikilink;
@@ -31,7 +32,7 @@ pub use anchor::{Anchor, AnchorId, SourceAnchor, SourceRanges};
 pub use block_menu::defaults as block_menu_defaults;
 pub use document::{ApplyError, Document, DocumentEvent, SourceEdit};
 #[doc(hidden)]
-pub use editor::menu::{BLOCK_HANDLE, BLOCK_MENU, SLASH_MENU, TAG_MENU, WIKILINK_MENU};
+pub use editor::menu::{BLOCK_HANDLE, BLOCK_MENU, SLASH_MENU, TAG_MENU, TEXT_MENU, WIKILINK_MENU};
 pub use editor::{
     CONTEXT, Chrome, Editor, EditorEvent, Formatting, HIGHLIGHT_MARK, Mode,
     image::{ImageStore, Source},
@@ -43,6 +44,7 @@ pub use layout::Layout;
 pub use mention::{Mention, MentionInsertion, MentionSource};
 pub use paste::{PasteContent, PasteContext, PasteHandler};
 pub use slash::{SlashAction, SlashAt, SlashItem, SlashRow, SlashRun, defaults as slash_defaults};
+pub use spellcheck::{SpellcheckIgnore, SpellcheckSource};
 pub use tag::{TagMenu, TagSource, TagSuggestion};
 pub use text_size::TextSize;
 pub use wikilink::{WikilinkSource, WikilinkSuggestion};

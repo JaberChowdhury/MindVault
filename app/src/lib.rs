@@ -40,6 +40,7 @@ mod search;
 mod secrets;
 mod settings;
 mod shell;
+mod spellcheck;
 mod tags;
 mod tasks;
 mod templater;

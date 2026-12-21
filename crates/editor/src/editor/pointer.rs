@@ -253,7 +253,11 @@ impl Editor {
             self.image_menu.open(Dropped::new(target, position));
             return cx.notify();
         }
+        let mut spell = None;
         if let Some((hit, affinity)) = self.layouts.hit(position) {
+            // A press on a misspelled word carries its suggestions
+            // above the edit rows; the caret still lands as usual.
+            spell = self.spell_menu_at(hit, cx);
             let (start, end) = self.selection.ordered();
             if self.selection.is_collapsed() || hit < start || hit > end {
                 self.selection = Selection::at(hit).with_affinity(affinity).clamp(&self.doc);
@@ -262,14 +266,19 @@ impl Editor {
             }
         }
         self.focus_handle.clone().focus(window, cx);
-        let items = ui::menu::edit_items(
+        let mut items: Vec<ui::menu::Item> = spell
+            .as_ref()
+            .map(|spell| spell.items())
+            .unwrap_or_default();
+        items.extend(ui::menu::edit_items(
             !self.selection.is_collapsed(),
             cx.read_from_clipboard().is_some(),
             [&Cut, &Copy, &Paste, &SelectAll],
             window,
             cx,
-        );
-        self.text_menu.open(Dropped::new(items, position));
+        ));
+        self.text_menu
+            .open(Dropped::new(TextMenu { items, spell }, position));
         cx.notify();
     }
 

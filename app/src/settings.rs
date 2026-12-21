@@ -108,6 +108,11 @@ pub struct SettingsState {
     /// relative to the vault root (see `excalidraw.rs`). Per vault,
     /// written through on edit like the attachments folder.
     pub drawings_folder: String,
+    /// Spellcheck underlines (global, write-through; on by default
+    /// like Obsidian). See `spellcheck.rs`.
+    pub spellcheck_enabled: bool,
+    /// Bundled dictionary spellcheck uses (global, write-through).
+    pub spellcheck_dictionary: crate::spellcheck::DictionaryKind,
 }
 
 impl Default for SettingsState {
@@ -128,6 +133,8 @@ impl Default for SettingsState {
             search_show_context: true,
             search_sort_title: false,
             drawings_folder: crate::excalidraw::DEFAULT_FOLDER.to_string(),
+            spellcheck_enabled: true,
+            spellcheck_dictionary: crate::spellcheck::DictionaryKind::default(),
         }
     }
 }
@@ -1477,8 +1484,147 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 cx.listener(|this, _, _, cx| this.toggle_readable_line_length(cx)),
             ),
         ))
+        .child(spellcheck_section(app, theme, cx))
         .child(crate::quick_capture::settings_section(app, theme, cx))
         .into_any_element()
+}
+
+/// Spellcheck toggle, dictionary choice, and this vault's ignore
+/// list. Every control writes through immediately (see
+/// `spellcheck.rs`); the dictionaries are bundled, so this works
+/// offline and only English variants are offered for now.
+fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    use crate::spellcheck::DictionaryKind;
+
+    let enabled = app.settings().spellcheck_enabled;
+    let current = app.settings().spellcheck_dictionary;
+    let mut col = stack::column()
+        .gap(px(6.0))
+        .child(group_title(theme, "Spellcheck"))
+        .child(setting_row(
+            theme,
+            "Spellcheck",
+            "Underline misspelled words in live preview. Right-click a \
+             word for suggestions or to ignore it in this vault. Code, \
+             links, URLs and frontmatter are never checked.",
+            toggle_switch(
+                theme,
+                enabled,
+                "spellcheck-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_spellcheck(cx)),
+            ),
+        ));
+
+    let mut dictionaries = stack::row().gap(px(6.0));
+    for kind in DictionaryKind::ALL {
+        let active = kind == current;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        let text = if active {
+            theme.on_accent
+        } else {
+            theme.text_muted
+        };
+        dictionaries = dictionaries.child(
+            gpui::div()
+                .id(SharedString::from(format!(
+                    "spellcheck-dictionary-{}",
+                    kind.id()
+                )))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .text_size(px(13.0))
+                .text_color(text)
+                .hover(move |s| s.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_spellcheck_dictionary(kind, cx);
+                }))
+                .child(kind.label()),
+        );
+    }
+    col = col.child(setting_row(
+        theme,
+        "Dictionary",
+        "Bundled English dictionaries (offline). Other languages are \
+         not bundled yet.",
+        dictionaries.into_any_element(),
+    ));
+
+    let ignored = app.spellcheck_ignored();
+    col = col.child(group_title(
+        theme,
+        &format!("Ignored in this vault ({})", ignored.len()),
+    ));
+    if ignored.is_empty() {
+        col = col.child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(
+                    "No ignored words yet. Right-click a misspelled word \
+                     and choose Ignore to add one.",
+                ),
+        );
+    } else {
+        // Bounded display; the full list still applies.
+        const SHOWN: usize = 50;
+        let hover = theme.element_hover;
+        let mut chips = gpui::div().flex().flex_wrap().gap(px(6.0));
+        for word in ignored.iter().take(SHOWN) {
+            let remove = word.clone();
+            chips = chips.child(
+                stack::row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(8.0))
+                    .bg(theme.surface_raised)
+                    .border_1()
+                    .border_color(theme.border_faint)
+                    .text_size(px(12.0))
+                    .text_color(theme.text)
+                    .child(word.clone())
+                    .child(
+                        gpui::div()
+                            .id(SharedString::from(format!("spellcheck-unignore-{word}")))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .tooltip(|window, cx| {
+                                ui::tooltip::Tooltip::text("Stop ignoring this word", window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.spellcheck_unignore(&remove, cx);
+                            }))
+                            .child(
+                                ui::icons::icon(glyph::X)
+                                    .size(px(12.0))
+                                    .text_color(theme.text_muted),
+                            ),
+                    ),
+            );
+        }
+        col = col.child(chips);
+        if ignored.len() > SHOWN {
+            col = col.child(
+                gpui::div()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_muted)
+                    .child(format!(
+                        "Showing the first {SHOWN} of {} ignored words.",
+                        ignored.len()
+                    )),
+            );
+        }
+    }
+    col.into_any_element()
 }
 
 fn about_tab(theme: &Theme) -> AnyElement {

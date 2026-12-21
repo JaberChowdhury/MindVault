@@ -52,6 +52,18 @@ pub trait AppExt {
     /// [`crate::Chrome::tag`] is on. Without one, `#` opens nothing.
     fn set_tag_source(&mut self, source: crate::TagSource);
 
+    /// Installs spellcheck's half of the text menu: `source` answers
+    /// corrections for a word the app washed
+    /// [`markdown::Annotation::Misspelled`], and `ignore` hears the
+    /// word when the user chooses to ignore it. Either may be
+    /// `None`: no source means no spellcheck rows at all; a source
+    /// without an ignore callback shows suggestions only.
+    fn set_spellcheck_source(
+        &mut self,
+        source: Option<crate::SpellcheckSource>,
+        ignore: Option<crate::SpellcheckIgnore>,
+    );
+
     /// Adjusts every open document by the given points and refreshes windows.
     fn adjust_editor_text_size(&mut self, points: f32);
 
@@ -103,6 +115,14 @@ impl AppExt for App {
 
     fn set_tag_source(&mut self, source: crate::TagSource) {
         self.set_global(crate::tag::Installed(Some(source)));
+    }
+
+    fn set_spellcheck_source(
+        &mut self,
+        source: Option<crate::SpellcheckSource>,
+        ignore: Option<crate::SpellcheckIgnore>,
+    ) {
+        self.set_global(crate::spellcheck::Installed { source, ignore });
     }
 
     fn set_slash_items(&mut self, items: Vec<crate::SlashItem>) {

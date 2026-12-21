@@ -70,6 +70,13 @@ pub(crate) struct GlobalState {
     /// Search panel sort: relevance (BM25) by default, or title.
     #[serde(default)]
     pub(crate) search_sort_title: bool,
+    /// Spellcheck underlines (see `spellcheck.rs`). On by default,
+    /// like Obsidian; the ignore list is per vault, below.
+    #[serde(default = "default_true")]
+    pub(crate) spellcheck_enabled: bool,
+    /// Bundled dictionary id (`en_US`, `en_GB`).
+    #[serde(default = "default_spellcheck_dictionary")]
+    pub(crate) spellcheck_dictionary: String,
     #[serde(default = "default_glass_opacity")]
     pub(crate) glass_opacity: u8,
     #[serde(default)]
@@ -114,6 +121,8 @@ impl Default for GlobalState {
             show_stats: false,
             search_show_context: true,
             search_sort_title: false,
+            spellcheck_enabled: true,
+            spellcheck_dictionary: default_spellcheck_dictionary(),
             glass_opacity: default_glass_opacity(),
             theme_name: None,
             autosave_enabled: true,
@@ -237,6 +246,11 @@ pub(crate) struct VaultState {
     /// written through immediately on every Settings → Plugins change.
     #[serde(default)]
     pub(crate) plugins: crate::plugins::PluginVaultSettings,
+    /// Spellcheck ignore list for this vault (see `spellcheck.rs`):
+    /// words the user chose to ignore here. Per vault on purpose —
+    /// ignoring a name in one vault never silences it in another.
+    #[serde(default)]
+    pub(crate) spellcheck_ignored: Vec<String>,
 }
 
 impl Default for VaultState {
@@ -270,6 +284,7 @@ impl Default for VaultState {
             terminal_height: default_terminal_height(),
             linter: crate::linter::LinterConfig::default(),
             plugins: crate::plugins::PluginVaultSettings::default(),
+            spellcheck_ignored: Vec::new(),
         }
     }
 }
@@ -362,6 +377,11 @@ fn default_diff_view_mode() -> String {
 }
 fn default_true() -> bool {
     true
+}
+fn default_spellcheck_dictionary() -> String {
+    crate::spellcheck::DictionaryKind::default()
+        .id()
+        .to_string()
 }
 fn default_left_width() -> f32 {
     342.0
@@ -559,11 +579,7 @@ fn load_global_from(path: &Path) -> GlobalState {
         state.pinned_commands.truncate(256);
         state.saved_themes.truncate(256);
         if state.hotkey_overrides.len() > 1024 {
-            state.hotkey_overrides = state
-                .hotkey_overrides
-                .into_iter()
-                .take(1024)
-                .collect();
+            state.hotkey_overrides = state.hotkey_overrides.into_iter().take(1024).collect();
         }
         return state;
     }
@@ -993,6 +1009,8 @@ mod tests {
             show_stats: true,
             search_show_context: false,
             search_sort_title: true,
+            spellcheck_enabled: false,
+            spellcheck_dictionary: "en_GB".to_string(),
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
@@ -1015,6 +1033,8 @@ mod tests {
         assert_eq!(loaded.recent_vaults, vec!["/vaults/notes".to_string()]);
         assert!(!loaded.search_show_context);
         assert!(loaded.search_sort_title);
+        assert!(!loaded.spellcheck_enabled);
+        assert_eq!(loaded.spellcheck_dictionary, "en_GB");
 
         // The next change overwrites immediately; nothing stale stays.
         state.autosave_enabled = true;
@@ -1053,6 +1073,7 @@ mod tests {
         state.periodic.daily.folder = "Journal".to_string();
         state.periodic.daily.format = "YYYY/MM/DD".to_string();
         state.periodic.daily.template = "daily-tpl".to_string();
+        state.spellcheck_ignored = vec!["MindVault".to_string(), "Bezel".to_string()];
         save_vault_state(&vault, &state);
 
         let (loaded, source) = load_vault_state(&vault, None);
@@ -1080,6 +1101,10 @@ mod tests {
         assert_eq!(loaded.periodic.daily.folder, "Journal");
         assert_eq!(loaded.periodic.daily.format, "YYYY/MM/DD");
         assert_eq!(loaded.periodic.daily.template, "daily-tpl");
+        assert_eq!(
+            loaded.spellcheck_ignored,
+            vec!["MindVault".to_string(), "Bezel".to_string()]
+        );
 
         // A later toggle is likewise on disk at once.
         state.left_open = true;
@@ -1089,6 +1114,15 @@ mod tests {
         assert!(loaded.left_open);
         assert_eq!(loaded.right_tab.as_deref(), Some("outline"));
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn legacy_state_without_spellcheck_fields_defaults_on() {
+        let global: GlobalState = serde_json::from_str("{}").unwrap();
+        assert!(global.spellcheck_enabled);
+        assert_eq!(global.spellcheck_dictionary, "en_US");
+        let vault: VaultState = serde_json::from_str("{}").unwrap();
+        assert!(vault.spellcheck_ignored.is_empty());
     }
 
     #[test]
@@ -1191,7 +1225,10 @@ mod tests {
             &global,
             &serde_json::json!({ "recent_vaults": recents }).to_string(),
         );
-        assert_eq!(load_global_from(&global).recent_vaults.len(), MAX_RECENT_VAULTS);
+        assert_eq!(
+            load_global_from(&global).recent_vaults.len(),
+            MAX_RECENT_VAULTS
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 
