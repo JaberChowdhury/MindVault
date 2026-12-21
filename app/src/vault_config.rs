@@ -205,6 +205,10 @@ pub(crate) struct VaultState {
     pub(crate) file_icons: crate::iconize::IconMap,
     /// Integrated terminal panel: open + height (the shells are
     /// session state, never restored).
+    /// Git auto-commit for this vault (off by default; see `git.rs`).
+    /// Per vault like MCP: opting one vault in never commits another.
+    #[serde(default)]
+    pub(crate) git_auto_commit: crate::git::GitAutoCommitSettings,
     #[serde(default)]
     pub(crate) terminal_open: bool,
     #[serde(default = "default_terminal_height")]
@@ -241,6 +245,7 @@ impl Default for VaultState {
             mcp: McpSettings::default(),
             graph: crate::graph::GraphSettings::default(),
             file_icons: crate::iconize::IconMap::new(),
+            git_auto_commit: crate::git::GitAutoCommitSettings::default(),
             terminal_open: false,
             terminal_height: default_terminal_height(),
             linter: crate::linter::LinterConfig::default(),

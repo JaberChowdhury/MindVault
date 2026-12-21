@@ -103,6 +103,10 @@ actions!(
         CmdOpenHelp,
         CmdToggleAutosave,
         CmdToggleGit,
+        CmdShowGitPanel,
+        CmdGitCommit,
+        CmdGitPull,
+        CmdGitPush,
         CmdFindInNote,
         CmdReplaceInNote,
         CmdFindNext,
@@ -730,6 +734,46 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Zap,
         CmdToggleStats
+    ),
+    command!(
+        "show-git-panel",
+        "Show Git panel",
+        "Git",
+        "Stage, commit, pull, push and switch branches",
+        "git source control status branch",
+        None,
+        glyph::GitGraph,
+        CmdShowGitPanel
+    ),
+    command!(
+        "git-commit",
+        "Git: commit staged changes",
+        "Git",
+        "Open the commit dialog for staged changes",
+        "git commit staged",
+        None,
+        glyph::Check,
+        CmdGitCommit
+    ),
+    command!(
+        "git-pull",
+        "Git: pull",
+        "Git",
+        "Pull the current branch (never forced)",
+        "git pull fetch merge sync",
+        None,
+        glyph::ChevronDown,
+        CmdGitPull
+    ),
+    command!(
+        "git-push",
+        "Git: push",
+        "Git",
+        "Push the current branch (never forced)",
+        "git push sync upload",
+        None,
+        glyph::ChevronUp,
+        CmdGitPush
     ),
     command!(
         "toggle-git-integration",
@@ -1557,6 +1601,10 @@ where
     let root = on!(root, CmdOpenHelp, "open-help");
     let root = on!(root, CmdToggleAutosave, "toggle-autosave");
     let root = on!(root, CmdToggleGit, "toggle-git-integration");
+    let root = on!(root, CmdShowGitPanel, "show-git-panel");
+    let root = on!(root, CmdGitCommit, "git-commit");
+    let root = on!(root, CmdGitPull, "git-pull");
+    let root = on!(root, CmdGitPush, "git-push");
     let root = on!(root, CmdFindInNote, "find-in-note");
     let root = on!(root, CmdReplaceInNote, "replace-in-note");
     let root = on!(root, CmdFindNext, "find-next");

@@ -87,6 +87,9 @@ pub struct SettingsState {
     /// MCP server master switch for the open vault (per-vault,
     /// persisted in `.mindvault/state.json`; off by default). See
     /// `mcp.rs` / `docs/mcp.md`.
+    /// Git auto-commit for the open vault (per-vault, off by
+    /// default; see `git.rs` / `git_panel.rs`).
+    pub git_auto_commit: crate::git::GitAutoCommitSettings,
     pub mcp_enabled: bool,
     /// MCP write capability for the open vault; only takes effect
     /// while `mcp_enabled` is on.
@@ -105,6 +108,7 @@ impl Default for SettingsState {
             diff_view_mode: "split".to_string(),
             diff_show_commits: true,
             attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
+            git_auto_commit: crate::git::GitAutoCommitSettings::default(),
             mcp_enabled: false,
             mcp_allow_write: false,
         }
@@ -972,7 +976,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .child(setting_row(
             theme,
             "Enable Git integration",
-            "Show git status colors in the explorer and enable version history.",
+            "Show git status colors in the explorer, the Git panel (stage, commit, pull, push, branches) and version history.",
             toggle_switch(
                 theme,
                 git_enabled,
@@ -980,12 +984,80 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_git_integration(cx)),
             ),
         ))
+        .child(setting_row(
+            theme,
+            "Git auto-commit (this vault)",
+            "Opt-in, per vault, off by default. On save commits the vault subtree shortly after a note save (debounced, so a burst of autosaves is one commit); Interval commits on a timer while the vault is open. Auto-commit never pushes, never touches files outside the vault, and pauses with a notice during conflicts or a merge/rebase.",
+            auto_commit_mode_control(app, theme, cx),
+        ))
+        .child(setting_row(
+            theme,
+            "Auto-commit interval",
+            "Minutes between interval auto-commits. Only applies in Interval mode.",
+            auto_commit_interval_control(app, theme, cx),
+        ))
         .into_any_element()
 }
 
 /// One recent-vault row in the switcher: name + path, click to switch,
 /// ✕ to forget it. The current vault and missing folders are marked and
 /// do not switch.
+
+fn auto_commit_mode_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    use crate::git::AutoCommitMode;
+    let current = app.settings().git_auto_commit.mode;
+    let mut row = stack::row().gap(px(6.0));
+    for mode in [AutoCommitMode::Off, AutoCommitMode::OnSave, AutoCommitMode::Interval] {
+        let active = current == mode;
+        let hover = theme.element_hover;
+        let bg = if active { theme.accent } else { theme.surface_raised };
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("git-auto-commit-{}", mode.label())))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .text_size(px(13.0))
+                .text_color(if active { theme.on_accent } else { theme.text_muted })
+                .hover(move |s| s.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_git_auto_commit_mode(mode, cx)
+                }))
+                .child(mode.label()),
+        );
+    }
+    row.into_any_element()
+}
+
+fn auto_commit_interval_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let current = app.settings().git_auto_commit.interval_minutes;
+    let mut row = stack::row().gap(px(6.0));
+    for minutes in [5_u32, 15, 30, 60] {
+        let active = current == minutes;
+        let hover = theme.element_hover;
+        let bg = if active { theme.accent } else { theme.surface_raised };
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("git-auto-commit-interval-{minutes}")))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .text_size(px(13.0))
+                .text_color(if active { theme.on_accent } else { theme.text_muted })
+                .hover(move |s| s.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_git_auto_commit_interval(minutes, cx)
+                }))
+                .child(format!("{minutes} min")),
+        );
+    }
+    row.into_any_element()
+}
+
 fn vault_row(
     app: &NotesApp,
     theme: &Theme,
