@@ -4181,6 +4181,7 @@ dependencies = [
  "image",
  "markdown2pdf",
  "notify",
+ "regex",
  "resvg 0.49.0",
  "serde",
  "serde_json",
