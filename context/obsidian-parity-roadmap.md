@@ -95,8 +95,8 @@
 
 - [x] **Graph view** — global force-directed link graph (the ribbon button exists but is fake). Needs vault index. Filters: search query, tags, folders, orphans toggle, attachment toggle; node sizing by degree; hover highlight neighbours. _(L)_
 - [x] **Local graph** — graph centred on current note with depth control. _(M, after global graph)_
-- [ ] **Outgoing links pane** — links from current note, incl. unresolved (not-yet-created) targets. _(M, needs index)_
-- [ ] **Unlinked mentions** — plain-text mentions of the note title that could become links, with one-click linkify. _(M, needs index)_
+- [x] **Outgoing links pane** — links from current note, incl. unresolved (not-yet-created) targets. _(M, needs index)_
+- [x] **Unlinked mentions** — plain-text mentions of the note title that could become links, with one-click linkify. _(M, needs index)_
 - [ ] **Page preview / hover popover** — hover a wikilink to preview the target note (heading/block aware). _(M)_
 - [ ] **Embeds / transclusion** — `![[note]]`, `![[note#heading]]`, `![[image.png]]`, `![[file.pdf]]` rendered inline. _(L)_
 - [ ] **Block references** — `^block-id` anchors and `[[note#^id]]` links/embeds. _(M)_
