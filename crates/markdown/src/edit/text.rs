@@ -16,10 +16,12 @@ impl Text {
                 span.range.start += n;
                 span.range.end += n;
             } else if at < span.range.end
-                || (at == span.range.end && !matches!(span.mark, Mark::Mention { .. }))
+                || (at == span.range.end
+                    && !matches!(span.mark, Mark::Mention { .. } | Mark::Wikilink(_)))
             {
                 // Inside, or exactly at the end — the left-sticky rule, which a
-                // mention does not follow.
+                // mention and a wikilink do not follow: typing after a link
+                // is prose after it, not more alias.
                 span.range.end += n;
             }
         }
@@ -149,7 +151,9 @@ impl Text {
 
         let len = self.text.len();
         self.marks.retain(|span| {
-            span.range.end <= len && (!span.range.is_empty() || matches!(span.mark, Mark::Image(_)))
+            span.range.end <= len
+                && (!span.range.is_empty()
+                    || matches!(span.mark, Mark::Image(_) | Mark::Wikilink(_)))
         });
 
         // A code span is atomic: nothing can start or stop inside one. A mark
@@ -241,7 +245,10 @@ impl Text {
                 if a.mark == b.mark
                     && a.range.start <= b.range.end
                     && b.range.start <= a.range.end
-                    && !matches!(a.mark, Mark::Image(_) | Mark::Mention { .. })
+                    && !matches!(
+                        a.mark,
+                        Mark::Image(_) | Mark::Mention { .. } | Mark::Wikilink(_)
+                    )
                 {
                     merged = Some((
                         other,

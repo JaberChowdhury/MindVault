@@ -12,7 +12,7 @@
 //! they would actually mean something.
 
 use crate::{
-    doc::{Align, Block, BlockKind, Doc, Mark, Part, Run, Text},
+    doc::{Align, Block, BlockKind, Doc, Mark, Part, Run, Text, Wikilink},
     marks::Marks,
     select::Cursor,
 };
@@ -321,7 +321,7 @@ fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
         BlockKind::Paragraph(text) => write_lines(out, &pad, &pad, &inline(text, marks)),
         BlockKind::Heading { level, text } => {
             let hashes = "#".repeat((*level).clamp(1, 6) as usize);
-            let body = inline_in(text, marks, Lead::Heading);
+            let body = inline_in(text, marks, Lead::Heading, false);
             write_lines(out, &format!("{pad}{hashes} "), &pad, &body);
         }
         // A bullet with no text would be written as a line holding nothing but
@@ -458,7 +458,7 @@ fn write_table(
             line.push(' ');
             if let Some(cell) = cells.get(ix) {
                 // `escape_span` already escapes the pipes.
-                line.push_str(&inline(cell, marks));
+                line.push_str(&inline_in(cell, marks, Lead::Line, true));
             }
             line.push_str(" |");
         }
@@ -488,7 +488,7 @@ fn write_table(
 /// opening them in order and closing them in reverse reproduces the nesting —
 /// which is what keeps `**_x_**` and `_**x**_` distinct.
 fn inline(text: &Text, marks: &Marks) -> String {
-    inline_in(text, marks, Lead::Line)
+    inline_in(text, marks, Lead::Line, false)
 }
 
 /// What the first line of inline text follows.
@@ -501,7 +501,9 @@ enum Lead {
     Heading,
 }
 
-fn inline_in(text: &Text, marks: &Marks, lead: Lead) -> String {
+/// `in_table` is a table cell, where a wikilink's alias pipe is written
+/// `\|` — a bare one would end the cell.
+fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
     let mut out = String::new();
     let mut open: Vec<usize> = Vec::new();
     let mut started = vec![false; text.marks.len()];
@@ -527,7 +529,13 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead) -> String {
 
         while let Some(&top) = open.last() {
             if text.marks[top].range.end <= point {
-                close_mark(&mut out, &text.marks[top].mark, delimiters[top], marks);
+                close_mark(
+                    &mut out,
+                    &text.marks[top].mark,
+                    delimiters[top],
+                    marks,
+                    in_table,
+                );
                 open.pop();
             } else {
                 break;
@@ -539,6 +547,32 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead) -> String {
                 continue;
             }
             started[ix] = true;
+            // A wikilink with nothing formatted inside it is emitted whole,
+            // like a code span: its destination is not its text, so opening
+            // it and letting the text flow would write both. A formatted
+            // alias (`[[note|a **bold** alias]]`) falls through to the open
+            // and close below, which spell the pipe form the formatting
+            // needs. A mark that merely wraps the whole link from outside
+            // (the `**` of `**[[note]]**`, earlier in the list over the same
+            // range) is not inside it.
+            if let Mark::Wikilink(link) = &span.mark
+                && !text.marks.iter().enumerate().any(|(other, inner)| {
+                    other != ix
+                        && inner.range.start >= span.range.start
+                        && inner.range.end <= span.range.end
+                        && !(inner.range == span.range && other < ix)
+                })
+            {
+                write_wikilink(
+                    &mut out,
+                    link,
+                    text.text.get(span.range.clone()).unwrap_or_default(),
+                    marks,
+                    in_table,
+                );
+                cursor = cursor.max(span.range.end);
+                continue;
+            }
             // Code spans are literal to their closing backtick: nothing inside
             // is markup, so they are emitted whole rather than opened.
             if span.mark == Mark::Code {
@@ -581,11 +615,11 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead) -> String {
             }
             let italic = italic_delimiter(&out, text, &span.range);
             delimiters[ix] = italic;
-            open_mark(&mut out, &span.mark, italic, marks);
+            open_mark(&mut out, &span.mark, italic, marks, in_table);
             // A mark over nothing — an image with no alt text — closes here.
             // Leaving it on the stack would stretch it to the next boundary.
             if span.range.is_empty() {
-                close_mark(&mut out, &span.mark, italic, marks);
+                close_mark(&mut out, &span.mark, italic, marks, in_table);
             } else {
                 open.push(ix);
             }
@@ -599,7 +633,13 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead) -> String {
         lead,
     );
     while let Some(ix) = open.pop() {
-        close_mark(&mut out, &text.marks[ix].mark, delimiters[ix], marks);
+        close_mark(
+            &mut out,
+            &text.marks[ix].mark,
+            delimiters[ix],
+            marks,
+            in_table,
+        );
     }
     out
 }
@@ -638,12 +678,40 @@ fn italic_delimiter(written: &str, text: &Text, range: &std::ops::Range<usize>) 
     if intraword { '*' } else { '_' }
 }
 
-fn open_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks) {
+/// A whole wikilink: `[[destination]]`, or with its alias when one was
+/// written or the display text no longer repeats the destination (an edit
+/// inside the link is an alias now, and writing it as one keeps the target).
+fn write_wikilink(out: &mut String, link: &Wikilink, display: &str, marks: &Marks, in_table: bool) {
+    if link.embed {
+        out.push('!');
+    }
+    out.push_str("[[");
+    out.push_str(&link.destination);
+    // The trim is block normalization's: `[[ note ]]` alone in a block reads
+    // back with its display trimmed, and that alone is not an alias.
+    if link.piped || (display != link.destination && display != link.destination.trim()) {
+        out.push_str(if in_table { "\\|" } else { "|" });
+        escape_span(out, display, marks);
+    }
+    out.push_str("]]");
+}
+
+fn open_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, in_table: bool) {
     match mark {
         Mark::Bold => out.push_str("**"),
         Mark::Italic => out.push(italic),
         Mark::Strike => out.push_str("~~"),
         Mark::Link(_) | Mark::Mention { .. } => out.push('['),
+        // Only a formatted alias reaches here (see `inline_in`), and the
+        // formatting is what the pipe form exists to hold.
+        Mark::Wikilink(link) => {
+            if link.embed {
+                out.push('!');
+            }
+            out.push_str("[[");
+            out.push_str(&link.destination);
+            out.push_str(if in_table { "\\|" } else { "|" });
+        }
         Mark::Image(_) => out.push_str("!["),
         // A name no registry spells writes nothing and reads back as the text
         // it wrapped, which is the only degradation that cannot corrupt a file.
@@ -652,11 +720,12 @@ fn open_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks) {
     }
 }
 
-fn close_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks) {
+fn close_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, _in_table: bool) {
     match mark {
         Mark::Bold => out.push_str("**"),
         Mark::Italic => out.push(italic),
         Mark::Strike => out.push_str("~~"),
+        Mark::Wikilink(_) => out.push_str("]]"),
         Mark::Link(url) | Mark::Image(url) => {
             out.push_str("](");
             write_destination(out, url);

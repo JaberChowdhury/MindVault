@@ -13,7 +13,7 @@ pub mod style;
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Event, LinkType, Parser, Tag};
 use theme::HighlightKind;
 
 /// The fence tags that mean "this is markdown".
@@ -43,11 +43,28 @@ pub fn spans(source: &str) -> Vec<(Range<usize>, HighlightKind)> {
             }
             // The destination only: a link's label is prose and reads as prose.
             // An autolink has no `](` and is a destination all through.
-            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => {
-                let at = source[range.clone()]
-                    .rfind("](")
-                    .map_or(range.start, |ix| range.start + ix);
-                paint(at..range.end, HighlightKind::Attribute);
+            Event::Start(Tag::Link { link_type, .. } | Tag::Image { link_type, .. }) => {
+                if matches!(link_type, LinkType::WikiLink { .. }) {
+                    // The brackets and the destination; an alias after the
+                    // pipe is prose and reads as prose.
+                    let text = &source[range.clone()];
+                    let open = if text.starts_with('!') { 3 } else { 2 };
+                    let pipe = text.find('|').unwrap_or(text.len().saturating_sub(2));
+                    paint(range.start..range.start + open, HighlightKind::Attribute);
+                    paint(
+                        range.start + open..range.start + pipe.max(open),
+                        HighlightKind::Attribute,
+                    );
+                    paint(
+                        range.end.saturating_sub(2)..range.end,
+                        HighlightKind::Attribute,
+                    );
+                } else {
+                    let at = source[range.clone()]
+                        .rfind("](")
+                        .map_or(range.start, |ix| range.start + ix);
+                    paint(at..range.end, HighlightKind::Attribute);
+                }
             }
             // The marker, not the item: the text of a list is prose too.
             Event::Start(Tag::Item) => paint(marker(source, range), HighlightKind::Punctuation),
