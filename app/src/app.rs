@@ -120,6 +120,22 @@ pub(crate) struct OpenNote {
     scroll: ScrollHandle,
 }
 
+/// The second editor pane, when the editor is split (see `layout.rs`).
+///
+/// Swap model: [`NotesApp::tabs`] is always the *focused* pane's strip,
+/// so every existing "active note" path (save, outline, menus, status
+/// bar) follows keyboard focus with no changes; `other` holds the
+/// unfocused pane's strip and focusing the other pane swaps the two.
+/// `focused_second` records which visual side (right/down vs
+/// left/up) the focused strip is on, for paint and persistence.
+/// Two panes maximum: nested splits are not supported yet.
+struct SplitPane {
+    axis: crate::layout::SplitAxis,
+    ratio: f32,
+    focused_second: bool,
+    other: Strip<usize>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RightTab {
     Outline,
@@ -278,6 +294,22 @@ pub struct NotesApp {
     expanded: HashSet<usize>,
     pub(crate) open: HashMap<usize, OpenNote>,
     tabs: Strip<usize>,
+    /// The unfocused second pane, when split (see [`SplitPane`]).
+    split: Option<SplitPane>,
+    /// Second editor for a note active in both panes at once: same
+    /// document, own editor/scroll, so the two panes do not fight
+    /// over one editor entity. `(note, open)`, created lazily by
+    /// `ensure_split_editor`.
+    split_editor: Option<(usize, OpenNote)>,
+    /// Two-step discard guard for closing a pane with dirty notes
+    /// that exist only in that pane (mirrors the tab close guard).
+    pane_close_guard_armed: bool,
+    /// Named workspaces for this vault + the one last saved/loaded.
+    workspaces: Vec<crate::layout::Workspace>,
+    active_workspace: Option<String>,
+    workspace_switcher_open: bool,
+    workspace_name_field: Entity<TextField>,
+    workspace_focus_next: bool,
     dirty: HashSet<usize>,
     /// Why the last save failed, shown in the status bar until a save
     /// succeeds. `None` means the last save (if any) landed.
@@ -318,6 +350,8 @@ pub struct NotesApp {
     sort_alpha: bool,
     drag: DragState,
     reorder: Reorder<usize>,
+    /// Tab-drag reorder state for the second visual pane's strip.
+    reorder_other: Reorder<usize>,
     /// Where this view's hover fades are painted: the library's one handle for
     /// asking for another frame.
     painter: Painter,
@@ -483,6 +517,8 @@ impl NotesApp {
             }
         })
         .detach();
+        let workspace_name_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder("Workspace name…"));
         let graph_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter notes…"));
         cx.subscribe(&graph_filter, |this, field, event, cx| {
             if let FieldEvent::Changed(_) = event {
@@ -617,6 +653,14 @@ impl NotesApp {
             expanded: HashSet::new(),
             open: HashMap::new(),
             tabs: Strip::new(),
+            split: None,
+            split_editor: None,
+            pane_close_guard_armed: false,
+            workspaces: Vec::new(),
+            active_workspace: None,
+            workspace_switcher_open: false,
+            workspace_name_field,
+            workspace_focus_next: false,
             dirty: HashSet::new(),
             save_error: None,
             autosave: Autosave::default(),
@@ -640,6 +684,7 @@ impl NotesApp {
             sort_alpha: false,
             drag: DragState::default(),
             reorder: Reorder::new(),
+            reorder_other: Reorder::new(),
             painter: Painter::of(cx),
             tree_focus: cx.focus_handle(),
             tree_cursor: 0,
@@ -789,6 +834,27 @@ impl NotesApp {
         // can photograph it without a compositor.
         if std::env::var_os("MINDVAULT_OPEN_QUICK_CAPTURE").is_some() {
             this.open_quick_capture(cx);
+        }
+        // Headless screenshot hook: SHOT_SPLIT=right|down splits the
+        // editor and opens another note in the new pane (SHOT_SPLIT=dup
+        // keeps the duplicated active note); SHOT_WORKSPACES=1 opens
+        // the workspace switcher.
+        if let Ok(split) = std::env::var("SHOT_SPLIT") {
+            let axis = if split == "down" {
+                crate::layout::SplitAxis::Down
+            } else {
+                crate::layout::SplitAxis::Right
+            };
+            this.split_pane(axis, cx);
+            if split != "dup"
+                && let Some(active) = this.active_note()
+                && let Some(other) = (0..this.notes.len()).find(|note| *note != active)
+            {
+                this.show(other, cx);
+            }
+        }
+        if std::env::var_os("SHOT_WORKSPACES").is_some() {
+            this.open_workspace_switcher(cx);
         }
         this
     }
@@ -1091,8 +1157,7 @@ impl NotesApp {
                 }
             }
             "close-all-tabs" => {
-                let tabs: Vec<usize> = self.tabs.tabs().to_vec();
-                for note in tabs {
+                for note in self.all_tab_notes() {
                     self.close(note, cx);
                 }
             }
@@ -1185,6 +1250,13 @@ impl NotesApp {
                 };
                 self.show_notice(state, cx);
             }
+            "split-right" => self.split_pane(crate::layout::SplitAxis::Right, cx),
+            "split-down" => self.split_pane(crate::layout::SplitAxis::Down, cx),
+            "close-pane" => self.close_pane(cx),
+            "focus-other-pane" => self.focus_other_pane(cx),
+            "save-workspace-layout" | "load-workspace-layout" | "manage-workspaces" => {
+                self.open_workspace_switcher(cx)
+            }
             other => self.show_notice(format!("Unknown command: {other}"), cx),
         }
     }
@@ -1208,6 +1280,475 @@ impl NotesApp {
                 self.persist_state(cx);
             }
             cx.notify();
+        }
+    }
+
+    // ---- split panes & workspaces ---------------------------------------
+    //
+    // Two panes, swap model (see `SplitPane`): `tabs` is the focused
+    // pane, `split.other` the unfocused one. Every mutation below
+    // persists immediately (write-through), so the layout on disk is
+    // always the layout on screen. Not yet: nested splits, dragging a
+    // tab between panes (ui::docking/ui::drag), stacked tabs.
+
+    /// Every note with a tab in either pane, focused pane first.
+    fn all_tab_notes(&self) -> Vec<usize> {
+        let mut notes: Vec<usize> = self.tabs.tabs().to_vec();
+        if let Some(split) = &self.split {
+            for note in split.other.tabs() {
+                if !notes.contains(note) {
+                    notes.push(*note);
+                }
+            }
+        }
+        notes
+    }
+
+    fn note_in_other_pane(&self, note: usize) -> bool {
+        self.split
+            .as_ref()
+            .is_some_and(|split| split.other.contains(&note))
+    }
+
+    /// The two strips in visual order: (first/left-or-top, second).
+    fn visual_strips(&self) -> (Strip<usize>, Option<Strip<usize>>) {
+        match &self.split {
+            None => (self.tabs.clone(), None),
+            Some(split) if split.focused_second => (split.other.clone(), Some(self.tabs.clone())),
+            Some(split) => (self.tabs.clone(), Some(split.other.clone())),
+        }
+    }
+
+    /// Split the editor: the new pane duplicates the active note (as
+    /// Obsidian does) and takes focus. Splitting again only changes
+    /// the direction — nested panes are not supported yet.
+    pub(crate) fn split_pane(&mut self, axis: crate::layout::SplitAxis, cx: &mut Context<Self>) {
+        if let Some(split) = &mut self.split {
+            if split.axis == axis {
+                self.show_notice("Already split — nested panes are not supported yet", cx);
+                return;
+            }
+            split.axis = axis;
+            self.persist_state(cx);
+            cx.notify();
+            return;
+        }
+        let mut new_pane = Strip::new();
+        if let Some(active) = self.tabs.active().copied() {
+            self.ensure_open(active, cx);
+            new_pane.open(active);
+        }
+        let other = std::mem::replace(&mut self.tabs, new_pane);
+        self.split = Some(SplitPane {
+            axis,
+            ratio: 0.5,
+            focused_second: true,
+            other,
+        });
+        self.graph = None;
+        self.attachment_preview = None;
+        self.history_tab_active = false;
+        self.pane_close_guard_armed = false;
+        self.pending_focus = self.tabs.active().copied();
+        self.ensure_split_editor(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Focus the pane on the given visual side (`true` = right/down).
+    fn focus_pane(&mut self, second: bool, cx: &mut Context<Self>) {
+        let Some(split) = &mut self.split else {
+            return;
+        };
+        if split.focused_second == second {
+            return;
+        }
+        std::mem::swap(&mut self.tabs, &mut split.other);
+        split.focused_second = second;
+        self.pane_close_guard_armed = false;
+        self.pending_focus = self.tabs.active().copied();
+        self.ensure_split_editor(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    fn focus_other_pane(&mut self, cx: &mut Context<Self>) {
+        match &self.split {
+            Some(split) => {
+                let second = !split.focused_second;
+                self.focus_pane(second, cx);
+            }
+            None => self.show_notice("No second pane — split right or down first", cx),
+        }
+    }
+
+    /// Close the pane on the given visual side. Notes that only live
+    /// in that pane are committed and dropped, guarded like tab
+    /// close when dirty; notes also open in the surviving pane stay.
+    fn close_pane_at(&mut self, second: bool, cx: &mut Context<Self>) {
+        if self.split.is_none() {
+            self.show_notice("Only one pane is open", cx);
+            return;
+        }
+        self.focus_pane(second, cx);
+        let Some(split) = &self.split else {
+            return;
+        };
+        let exclusive: Vec<usize> = self
+            .tabs
+            .tabs()
+            .iter()
+            .copied()
+            .filter(|note| !split.other.contains(note))
+            .collect();
+        let dirty: Vec<usize> = exclusive
+            .iter()
+            .copied()
+            .filter(|note| self.dirty.contains(note))
+            .collect();
+        if !dirty.is_empty() && !self.pane_close_guard_armed {
+            if self.autosave.enabled() {
+                let failures: Vec<String> = dirty
+                    .iter()
+                    .filter_map(|note| self.save_note(*note, cx).err())
+                    .collect();
+                if failures.is_empty() {
+                    self.refresh_git_status();
+                } else {
+                    self.pane_close_guard_armed = true;
+                    self.save_status = Some(format!(
+                        "{}. Close the pane again to discard the unsaved changes.",
+                        failures.join("; ")
+                    ));
+                    cx.notify();
+                    return;
+                }
+            } else {
+                self.pane_close_guard_armed = true;
+                self.show_notice(
+                    "This pane has unsaved changes (autosave is off). Save first, or close the pane again to discard them.",
+                    cx,
+                );
+                return;
+            }
+        }
+        for note in &exclusive {
+            self.commit(*note, cx);
+            self.open.remove(note);
+            self.dirty.remove(note);
+            self.autosave.cancel(*note);
+        }
+        if let Some(split) = self.split.take() {
+            self.tabs = split.other;
+        }
+        self.split_editor = None;
+        self.pane_close_guard_armed = false;
+        self.pending_focus = self.tabs.active().copied();
+        self.schedule_recovery_sync(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    fn close_pane(&mut self, cx: &mut Context<Self>) {
+        match &self.split {
+            Some(split) => {
+                let second = split.focused_second;
+                self.close_pane_at(second, cx);
+            }
+            None => self.show_notice("Only one pane is open", cx),
+        }
+    }
+
+    /// When the same note is in front of both panes, give the
+    /// unfocused pane its own editor entity over the shared
+    /// document, so cursor/scroll/mode do not fight. The focused
+    /// pane always paints `open[note].editor`.
+    fn ensure_split_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(split) = &self.split else {
+            return;
+        };
+        let focused = self.tabs.active().copied();
+        let unfocused = split.other.active().copied();
+        let (Some(note), true) = (focused, focused.is_some() && focused == unfocused) else {
+            return;
+        };
+        if self
+            .split_editor
+            .as_ref()
+            .is_some_and(|(cached, _)| *cached == note)
+        {
+            return;
+        }
+        self.ensure_open(note, cx);
+        let Some(document) = self.open.get(&note).map(|open| open.document.clone()) else {
+            return;
+        };
+        let scroll = ScrollHandle::new();
+        let base = self.note_dir(note);
+        let editor = cx.new({
+            let document = document.clone();
+            let scroll = scroll.clone();
+            move |cx| {
+                let editor = Editor::for_document(document, cx).with_scroll(scroll);
+                match base {
+                    Some(base) => editor.with_base(base),
+                    None => editor,
+                }
+            }
+        });
+        self.register_editor_target(note, editor.entity_id(), cx);
+        self.split_editor = Some((
+            note,
+            OpenNote {
+                document,
+                editor,
+                scroll,
+            },
+        ));
+    }
+
+    fn left_view_name(&self) -> &'static str {
+        match self.left_view {
+            LeftView::Files => "files",
+            LeftView::Search => "search",
+            LeftView::Bookmarks => "bookmarks",
+            LeftView::Tags => "tags",
+            LeftView::Calendar => "calendar",
+        }
+    }
+
+    fn right_tab_name(&self) -> &'static str {
+        match self.right_tab {
+            RightTab::Outline => "outline",
+            RightTab::Backlinks => "backlinks",
+            RightTab::Links => "links",
+            RightTab::Properties => "properties",
+        }
+    }
+
+    /// Snapshot the live layout in persisted (vault-relative) form.
+    fn capture_layout(&self, relativize: &dyn Fn(&Path) -> String) -> crate::layout::Layout {
+        let pane = |strip: &Strip<usize>| crate::layout::PaneLayout {
+            tabs: strip
+                .tabs()
+                .iter()
+                .filter_map(|note| self.notes.get(*note))
+                .filter_map(|note| note.path.as_deref().map(relativize))
+                .collect(),
+            active: strip
+                .active()
+                .and_then(|note| self.notes.get(*note))
+                .and_then(|note| note.path.as_deref().map(relativize)),
+        };
+        let (first, second) = self.visual_strips();
+        crate::layout::Layout {
+            first: pane(&first),
+            second: second.as_ref().map(pane),
+            axis: self
+                .split
+                .as_ref()
+                .map(|split| split.axis)
+                .unwrap_or(crate::layout::SplitAxis::Right),
+            ratio: self
+                .split
+                .as_ref()
+                .map(|split| crate::layout::clamp_ratio(split.ratio))
+                .unwrap_or(0.5),
+            focused_second: self
+                .split
+                .as_ref()
+                .is_some_and(|split| split.focused_second),
+            left_open: self.left_open,
+            left_width: self.left_width,
+            left_view: Some(self.left_view_name().to_string()),
+            right_open: self.right_open,
+            right_width: self.right_width,
+            right_tab: Some(self.right_tab_name().to_string()),
+        }
+        .sanitized()
+    }
+
+    /// Apply a persisted layout: panes/tabs (paths that no longer
+    /// resolve are skipped), sidebars, focus. Used by vault restore
+    /// and by loading a named workspace.
+    fn apply_layout(&mut self, layout: &crate::layout::Layout, cx: &mut Context<Self>) {
+        let layout = layout.clone().sanitized();
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        let strip_for =
+            |this: &mut Self, pane: &crate::layout::PaneLayout, cx: &mut Context<Self>| {
+                let mut strip = Strip::new();
+                for stored in &pane.tabs {
+                    let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
+                    if let Some(note) = this.note_index_for_path(&resolved) {
+                        this.ensure_open(note, cx);
+                        strip.open(note);
+                    }
+                }
+                if let Some(active) = pane.active.as_deref() {
+                    let resolved = crate::vault_config::resolve_stored_path(&vault, active);
+                    if let Some(note) = this.note_index_for_path(&resolved)
+                        && strip.contains(&note)
+                    {
+                        strip.open(note);
+                    }
+                }
+                strip
+            };
+        let first = strip_for(self, &layout.first, cx);
+        let second = layout
+            .second
+            .as_ref()
+            .map(|pane| strip_for(self, pane, cx))
+            .filter(|strip| !strip.is_empty());
+        match second {
+            Some(second) if layout.focused_second => {
+                self.tabs = second;
+                self.split = Some(SplitPane {
+                    axis: layout.axis,
+                    ratio: layout.ratio,
+                    focused_second: true,
+                    other: first,
+                });
+            }
+            Some(second) => {
+                self.tabs = first;
+                self.split = Some(SplitPane {
+                    axis: layout.axis,
+                    ratio: layout.ratio,
+                    focused_second: false,
+                    other: second,
+                });
+            }
+            None => {
+                self.tabs = first;
+                self.split = None;
+            }
+        }
+        self.left_open = layout.left_open;
+        self.left_width = layout.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.right_open = layout.right_open;
+        self.right_width = layout.right_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.left_view = match layout.left_view.as_deref() {
+            Some("search") => LeftView::Search,
+            Some("bookmarks") => LeftView::Bookmarks,
+            Some("tags") => LeftView::Tags,
+            Some("calendar") => LeftView::Calendar,
+            _ => LeftView::Files,
+        };
+        self.right_tab = match layout.right_tab.as_deref() {
+            Some("backlinks") => RightTab::Backlinks,
+            Some("links") => RightTab::Links,
+            Some("properties") => RightTab::Properties,
+            _ => RightTab::Outline,
+        };
+        self.graph = None;
+        self.attachment_preview = None;
+        self.history_tab_active = false;
+        self.pane_close_guard_armed = false;
+        self.split_editor = None;
+        self.pending_focus = self.tabs.active().copied();
+        self.ensure_split_editor(cx);
+    }
+
+    // ---- workspaces ------------------------------------------------------
+
+    pub(crate) fn open_workspace_switcher(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.show_notice("Open a vault to use workspaces", cx);
+            return;
+        }
+        let name = self.active_workspace.clone().unwrap_or_default();
+        self.workspace_name_field
+            .update(cx, |field, cx| field.set_content(name, cx));
+        self.workspace_switcher_open = true;
+        self.workspace_focus_next = true;
+        cx.notify();
+    }
+
+    fn close_workspace_switcher(&mut self, cx: &mut Context<Self>) {
+        if self.workspace_switcher_open {
+            self.workspace_switcher_open = false;
+            cx.notify();
+        }
+    }
+
+    /// Save the live layout under the name in the switcher's field
+    /// (overwriting a same-named workspace), write-through.
+    fn save_workspace(&mut self, cx: &mut Context<Self>) {
+        let name = self.workspace_name_field.read(cx).content().to_string();
+        if name.trim().is_empty() {
+            self.show_notice("Name the workspace first", cx);
+            return;
+        }
+        let relativize = |path: &Path| match self.vault_path.as_deref() {
+            Some(vault) => crate::vault_config::relativize(vault, path),
+            None => path.to_string_lossy().to_string(),
+        };
+        let layout = self.capture_layout(&relativize);
+        match crate::layout::upsert_workspace(&mut self.workspaces, &name, layout) {
+            Some(stored) => {
+                self.active_workspace = Some(stored.clone());
+                self.workspace_switcher_open = false;
+                self.persist_state(cx);
+                self.show_notice(format!("Workspace \u{201c}{stored}\u{201d} saved"), cx);
+            }
+            None => self.show_notice("Name the workspace first", cx),
+        }
+    }
+
+    fn load_workspace(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(workspace) = self
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.name == name)
+            .cloned()
+        else {
+            return;
+        };
+        self.apply_layout(&workspace.layout, cx);
+        self.active_workspace = Some(workspace.name.clone());
+        self.workspace_switcher_open = false;
+        self.persist_state(cx);
+        self.show_notice(
+            format!("Workspace \u{201c}{}\u{201d} loaded", workspace.name),
+            cx,
+        );
+    }
+
+    fn delete_workspace(&mut self, name: &str, cx: &mut Context<Self>) {
+        if crate::layout::remove_workspace(&mut self.workspaces, name) {
+            if self.active_workspace.as_deref() == Some(name) {
+                self.active_workspace = None;
+            }
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    /// After note indices were remapped (delete note/folder), remap
+    /// the unfocused pane the same way and collapse a pane that
+    /// lost its last tab. `map` returns the new index, or `None`
+    /// for a removed note.
+    fn remap_other_pane(&mut self, map: &dyn Fn(usize) -> Option<usize>) {
+        self.split_editor = None;
+        let Some(split) = &mut self.split else {
+            return;
+        };
+        let order: Vec<usize> = split.other.tabs().iter().filter_map(|n| map(*n)).collect();
+        let active = split.other.active().copied().and_then(map);
+        let mut strip = Strip::from_iter(order.clone());
+        if let Some(active) = active.or_else(|| order.last().copied()) {
+            strip.open(active);
+        }
+        split.other = strip;
+        if split.other.is_empty() {
+            self.split = None;
+        } else if self.tabs.is_empty() {
+            if let Some(split) = self.split.take() {
+                self.tabs = split.other;
+            }
         }
     }
 
@@ -2444,6 +2985,7 @@ impl NotesApp {
         self.graph = None;
         self.ensure_open(note, cx);
         self.tabs.open(note);
+        self.ensure_split_editor(cx);
         self.visit(note);
         self.pending_focus = Some(note);
         self.persist_state(cx);
@@ -2456,6 +2998,7 @@ impl NotesApp {
         self.graph = None;
         self.ensure_open(note, cx);
         self.tabs.open(note);
+        self.ensure_split_editor(cx);
         self.pending_focus = Some(note);
         self.persist_state(cx);
         cx.notify();
@@ -2473,6 +3016,11 @@ impl NotesApp {
     ///   and there is no modal dialog to ask Save/Discard/Cancel with.
     /// Any edit to the note disarms the discard confirmation.
     fn close(&mut self, note: usize, cx: &mut Context<Self>) {
+        // A tab that only lives in the unfocused pane is closed by
+        // focusing that pane first, so the guard below sees it.
+        if !self.tabs.contains(&note) && self.note_in_other_pane(note) {
+            self.focus_other_pane(cx);
+        }
         if self.dirty.contains(&note) && self.close_guard_armed != Some(note) {
             if self.autosave.enabled() {
                 match self.save_note(note, cx) {
@@ -2498,9 +3046,19 @@ impl NotesApp {
         }
         self.commit(note, cx);
         self.tabs.close(&note);
-        self.open.remove(&note);
-        self.dirty.remove(&note);
-        self.autosave.cancel(note);
+        // Still tabbed in the other pane: its buffer stays open.
+        if !self.note_in_other_pane(note) {
+            self.open.remove(&note);
+            self.dirty.remove(&note);
+            self.autosave.cancel(note);
+        }
+        // Closing a pane's last tab closes the pane.
+        if self.tabs.is_empty()
+            && let Some(split) = self.split.take()
+        {
+            self.tabs = split.other;
+            self.split_editor = None;
+        }
         if self.close_guard_armed == Some(note) {
             self.close_guard_armed = None;
             self.save_status = None;
@@ -2511,6 +3069,8 @@ impl NotesApp {
         // The closed note is no longer dirty (saved, or discarded via
         // the guard): its crash-recovery entry must go with it.
         self.schedule_recovery_sync(cx);
+        self.ensure_split_editor(cx);
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -3843,6 +4403,12 @@ impl NotesApp {
         self.expanded = (0..self.folders.len()).collect();
         self.open.clear();
         self.tabs = Strip::new();
+        self.split = None;
+        self.split_editor = None;
+        self.pane_close_guard_armed = false;
+        self.workspaces.clear();
+        self.active_workspace = None;
+        self.workspace_switcher_open = false;
         self.dirty.clear();
         self.autosave.cancel_all();
         self.autosave_task = None;
@@ -4386,25 +4952,19 @@ impl NotesApp {
                     open_tabs,
                     left_open: self.left_open,
                     left_width: self.left_width,
-                    left_view: Some(match self.left_view {
-                        LeftView::Files => "files".into(),
-                        LeftView::Search => "search".into(),
-                        LeftView::Bookmarks => "bookmarks".into(),
-                        LeftView::Tags => "tags".into(),
-                        LeftView::Calendar => "calendar".into(),
-                    }),
+                    left_view: Some(self.left_view_name().into()),
                     right_open: self.right_open,
                     right_width: self.right_width,
-                    right_tab: Some(match self.right_tab {
-                        RightTab::Outline => "outline".into(),
-                        RightTab::Backlinks => "backlinks".into(),
-                        RightTab::Links => "links".into(),
-                        RightTab::Properties => "properties".into(),
-                    }),
+                    right_tab: Some(self.right_tab_name().into()),
                     sort_alpha: self.sort_alpha,
                     attachments_folder: Some(self.settings.attachments_folder.clone()),
                     templates_folder: Some(self.templates_folder.clone()),
                     periodic: self.periodic.clone(),
+                    // Live layout auto-saved on every change, plus
+                    // this vault's named workspaces.
+                    layout: Some(self.capture_layout(&relativize)),
+                    workspaces: self.workspaces.clone(),
+                    active_workspace: self.active_workspace.clone(),
                 },
             );
         }
@@ -4412,7 +4972,17 @@ impl NotesApp {
 
     fn tabs_menu_items(&self) -> Vec<menu::Item> {
         let count = self.tabs.tabs().len();
+        let split = self.split.is_some();
         let mut items = vec![
+            menu::Item::action("Split right").with_icon(glyph::PanelRight),
+            menu::Item::action("Split down").with_icon(glyph::PanelBottom),
+            menu::Item::action("Focus other pane")
+                .with_icon(glyph::ArrowRightLeft)
+                .disabled(!split),
+            menu::Item::action("Close pane")
+                .with_icon(glyph::X)
+                .disabled(!split),
+            menu::Item::Separator,
             menu::Item::action("Close all"),
             menu::Item::Separator,
         ];
@@ -4430,15 +5000,18 @@ impl NotesApp {
     fn handle_tabs_menu(&mut self, path: &[usize], cx: &mut Context<Self>) {
         let Some(index) = path.first().copied() else { return; };
         match index {
-            0 => {
-                // Close all
-                let tabs: Vec<usize> = self.tabs.tabs().to_vec();
-                for note in tabs {
+            0 => self.split_pane(crate::layout::SplitAxis::Right, cx),
+            1 => self.split_pane(crate::layout::SplitAxis::Down, cx),
+            2 => self.focus_other_pane(cx),
+            3 => self.close_pane(cx),
+            5 => {
+                // Close all (both panes)
+                for note in self.all_tab_notes() {
                     self.close(note, cx);
                 }
             }
-            i if i >= 2 => {
-                let tab_index = i - 2;
+            i if i >= 7 => {
+                let tab_index = i - 7;
                 if let Some(&note) = self.tabs.tabs().get(tab_index) {
                     self.show(note, cx);
                 }
@@ -4462,6 +5035,10 @@ impl NotesApp {
             menu::Item::action("Source mode").with_icon(glyph::Code).checked(source_mode),
             menu::Item::Separator,
             menu::Item::action("Open in new window").with_icon(glyph::ExternalLink),
+            menu::Item::action("Split right").with_icon(glyph::PanelRight),
+            menu::Item::action("Split down").with_icon(glyph::PanelBottom),
+            menu::Item::action("Focus other pane").with_icon(glyph::ArrowRightLeft).disabled(self.split.is_none()),
+            menu::Item::action("Close pane").with_icon(glyph::X).disabled(self.split.is_none()),
             menu::Item::Separator,
             menu::Item::action("Rename...").with_icon(glyph::Pencil),
             menu::Item::action("Move file to...").with_icon(glyph::FolderInput),
@@ -4502,19 +5079,23 @@ impl NotesApp {
             4 => { self.set_editor_mode(Mode::Blocks, cx); }
             5 => { self.set_editor_mode(Mode::Source, cx); }
             7 => { if let Some(note) = self.active_note() { self.open_note_in_new_window(note, window, cx); } }
-            9 => { if let Some(note) = self.active_note() { self.prompt_rename_note(note, window, cx); } }
-            10 => { if let Some(note) = self.active_note() { self.move_note_to_folder_picker(note, window, cx); } }
-            11 => { if let Some(note) = self.active_note() { self.toggle_bookmark(note, cx); } }
-            12 => { if let Some(note) = self.active_note() { self.merge_note_with_picker(note, window, cx); } }
-            13 => { if let Some(note) = self.active_note() { self.copy_markdown_to_clipboard(note, cx); } }
-            14 => { self.open_pdf_export(cx); }
-            16 => { self.focus_search(window, cx); }
-            18 => { if let Some(note) = self.active_note() { self.copy_note_path(note, cx); } }
-            19 => { if let Some(note) = self.active_note() { self.open_version_history_for_note(note, cx); } }
-            20 => { if let Some(note) = self.active_note() { self.open_snapshot_browser(note, cx); } }
-            21 => { if let Some(note) = self.active_note() { self.open_note_in_default_app(note, cx); } }
-            22 => { if let Some(note) = self.active_note() { self.reveal_note_in_system_explorer(note, cx); } }
-            23 => {
+            8 => { self.split_pane(crate::layout::SplitAxis::Right, cx); }
+            9 => { self.split_pane(crate::layout::SplitAxis::Down, cx); }
+            10 => { self.focus_other_pane(cx); }
+            11 => { self.close_pane(cx); }
+            14 => { if let Some(note) = self.active_note() { self.prompt_rename_note(note, window, cx); } }
+            15 => { if let Some(note) = self.active_note() { self.move_note_to_folder_picker(note, window, cx); } }
+            16 => { if let Some(note) = self.active_note() { self.toggle_bookmark(note, cx); } }
+            17 => { if let Some(note) = self.active_note() { self.merge_note_with_picker(note, window, cx); } }
+            18 => { if let Some(note) = self.active_note() { self.copy_markdown_to_clipboard(note, cx); } }
+            19 => { self.open_pdf_export(cx); }
+            21 => { self.focus_search(window, cx); }
+            23 => { if let Some(note) = self.active_note() { self.copy_note_path(note, cx); } }
+            24 => { if let Some(note) = self.active_note() { self.open_version_history_for_note(note, cx); } }
+            25 => { if let Some(note) = self.active_note() { self.open_snapshot_browser(note, cx); } }
+            26 => { if let Some(note) = self.active_note() { self.open_note_in_default_app(note, cx); } }
+            27 => { if let Some(note) = self.active_note() { self.reveal_note_in_system_explorer(note, cx); } }
+            28 => {
                 self.left_open = true;
                 self.left_view = LeftView::Files;
                 if let Some(note) = self.active_note() {
@@ -4522,12 +5103,12 @@ impl NotesApp {
                 }
                 cx.notify();
             }
-            25 => { if let Some(note) = self.active_note() { self.request_delete_note(note, cx); } }
+            30 => { if let Some(note) = self.active_note() { self.request_delete_note(note, cx); } }
             // The picker offers both Insert and New note per template.
-            27 | 28 => { self.open_template_picker(cx); }
-            29 => { self.open_daily_note(cx); }
-            30 => { self.period_nav(-1, cx); }
-            31 => { self.period_nav(1, cx); }
+            32 | 33 => { self.open_template_picker(cx); }
+            34 => { self.open_daily_note(cx); }
+            35 => { self.period_nav(-1, cx); }
+            36 => { self.period_nav(1, cx); }
             _ => {}
         }
     }
@@ -4615,9 +5196,22 @@ impl NotesApp {
         // global file on first open, same-vault only). Stored paths
         // are vault-relative; legacy absolute paths still resolve.
         let Some(state) = vault_state else {
+            self.split = None;
+            self.split_editor = None;
+            self.workspaces.clear();
+            self.active_workspace = None;
             self.refresh_git_status();
             return;
         };
+        self.workspaces = state
+            .workspaces
+            .iter()
+            .map(|workspace| crate::layout::Workspace {
+                name: workspace.name.clone(),
+                layout: workspace.layout.clone().sanitized(),
+            })
+            .collect();
+        self.active_workspace = state.active_workspace.clone();
         self.left_open = state.left_open;
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.right_open = state.right_open;
@@ -4716,6 +5310,16 @@ impl NotesApp {
             } else if let Some(active) = self.tabs.active().copied() {
                 self.ensure_open(active, cx);
                 self.pending_focus = Some(active);
+            }
+
+            // Split panes + sidebars from the auto-saved layout,
+            // when present; older state files restore via the
+            // legacy open_tabs/active_note path above.
+            if let Some(layout) = &state.layout {
+                self.apply_layout(layout, cx);
+            } else {
+                self.split = None;
+                self.split_editor = None;
             }
         }
 
@@ -4915,31 +5519,15 @@ impl NotesApp {
         self.notes.get(note).map(|n| n.title.clone()).unwrap_or_else(|| "Untitled".into())
     }
 
+    /// Obsidian's "Open to the right": the note opens in the right
+    /// pane, splitting first when there is only one pane.
     fn open_note_to_right(&mut self, note: usize, cx: &mut Context<Self>) {
-        let active = self.tabs.active().copied();
-        self.ensure_open(note, cx);
-        self.tabs.open(note);
-        if let Some(active) = active {
-            if active != note {
-                let mut order: Vec<usize> = self.tabs.tabs().to_vec();
-                if let Some(pos) = order.iter().position(|n| *n == note) {
-                    order.remove(pos);
-                    let insert_at = order
-                        .iter()
-                        .position(|n| *n == active)
-                        .map(|i| i + 1)
-                        .unwrap_or(order.len());
-                    order.insert(insert_at.min(order.len()), note);
-                    let mut strip = Strip::from_iter(order);
-                    strip.open(note);
-                    self.tabs = strip;
-                }
-            }
+        match &self.split {
+            None => self.split_pane(crate::layout::SplitAxis::Right, cx),
+            Some(split) if !split.focused_second => self.focus_pane(true, cx),
+            Some(_) => {}
         }
-        self.visit(note);
-        self.pending_focus = Some(note);
-        self.persist_state(cx);
-        cx.notify();
+        self.show(note, cx);
     }
 
     fn open_note_in_new_window(&mut self, note: usize, _window: &mut Window, cx: &mut Context<Self>) {
@@ -5475,6 +6063,15 @@ impl NotesApp {
         } else if let Some(last) = order.last().copied() {
             self.tabs.open(last);
         }
+        self.remap_other_pane(&|n| {
+            if n == note {
+                None
+            } else if n > note {
+                Some(n - 1)
+            } else {
+                Some(n)
+            }
+        });
 
         // Fix open map keys
         let old_open = std::mem::take(&mut self.open);
@@ -5718,6 +6315,7 @@ impl NotesApp {
         if let Some(active) = active.or_else(|| order.last().copied()) {
             self.tabs.open(active);
         }
+        self.remap_other_pane(&|n| note_map.get(&n).copied());
 
         self.open = std::mem::take(&mut self.open)
             .into_iter()
@@ -8292,7 +8890,12 @@ impl NotesApp {
                     .h_full()
                     .gap(px(4.0))
                     .px(px(6.0))
-                    .child(self.tab_strip(theme, cx))
+                    .child(if self.split.is_some() {
+                        // Each pane paints its own tab strip.
+                        shell::spacer().into_any_element()
+                    } else {
+                        self.tab_strip(theme, cx, &self.tabs.clone(), true, false)
+                    })
                     .child(shell::spacer())
                     .child(titlebar::grip("notes-grip", &self.drag, window)),
             )
@@ -8383,14 +8986,27 @@ impl NotesApp {
             .into_any_element()
     }
 
-    fn tab_strip(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// One pane's tab strip. `focused_pane` is whether this strip
+    /// belongs to the pane holding the keyboard; `visual_second`
+    /// which side of a split it paints on (false when unsplit).
+    /// Clicking a tab in the unfocused pane focuses that pane first.
+    fn tab_strip(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+        strip: &Strip<usize>,
+        focused_pane: bool,
+        visual_second: bool,
+    ) -> AnyElement {
+        let pane = usize::from(visual_second);
         let mut items = Vec::new();
-        for note in self.tabs.tabs() {
+        for note in strip.tabs() {
             let note = *note;
-            let key = SharedString::from(format!("note-{note}"));
-            let state = match self.tabs.active() == Some(&note) {
-                true => tabs::State::Focused,
-                false => tabs::State::Resting,
+            let key = SharedString::from(format!("note-{pane}-{note}"));
+            let state = match (focused_pane, strip.active() == Some(&note)) {
+                (true, true) => tabs::State::Focused,
+                (false, true) => tabs::State::Front,
+                _ => tabs::State::Resting,
             };
             let close = tabs::close(
                 theme,
@@ -8400,7 +9016,10 @@ impl NotesApp {
                     tabs::State::Resting | tabs::State::Front => Close::OnHover,
                 },
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.close(note, cx)));
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.focus_pane(visual_second, cx);
+                this.close(note, cx);
+            }));
             let title = if self.conflicts.contains(&note) || self.missing.contains(&note) {
                 format!("! {}", self.notes[note].title)
             } else {
@@ -8412,19 +9031,43 @@ impl NotesApp {
             }
             let tab = tabs::tab(theme, key, label.with_close(close), state)
                 .h(px(32.0))
-                .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)));
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.focus_pane(visual_second, cx);
+                    this.show(note, cx);
+                }));
             items.push((note, tab));
         }
 
-        let mut bar = self
-            .reorder
-            .bar("bezel-note-tabs", &self.tabs, items)
-            .on_reorder(cx.listener(|this, step: &tabs::Move, _, cx| {
-                this.tabs.reorder(step.from, step.to);
+        // Reorder state is per visual pane; the strip it mutates is
+        // whichever of tabs/other currently paints on that side.
+        let reorder = if visual_second {
+            &self.reorder_other
+        } else {
+            &self.reorder
+        };
+        let mut bar = reorder
+            .bar(
+                SharedString::from(format!("bezel-note-tabs-{pane}")),
+                strip,
+                items,
+            )
+            .on_reorder(cx.listener(move |this, step: &tabs::Move, _, cx| {
+                let is_other = this
+                    .split
+                    .as_ref()
+                    .is_some_and(|split| split.focused_second != visual_second);
+                if is_other {
+                    if let Some(split) = &mut this.split {
+                        split.other.reorder(step.from, step.to);
+                    }
+                } else {
+                    this.tabs.reorder(step.from, step.to);
+                }
+                this.persist_state(cx);
                 cx.notify();
             }));
 
-        if let Some(state) = &self.version_history {
+        if focused_pane && let Some(state) = &self.version_history {
             let title = format!("History: {}", state.title);
             let key = SharedString::from("version-history-tab");
             let close = tabs::close(theme, key.clone(), Close::Always)
@@ -8445,10 +9088,19 @@ impl NotesApp {
             bar = bar.trailing(tab);
         }
 
-        let plus = shell::icon(theme, self.painter, "tab-new-note", glyph::Plus, false)
-            .id("tab-new-note")
-            .tooltip(|window, cx| Tooltip::text("New note", window, cx))
-            .on_click(cx.listener(|this, _, _, cx| this.add_note(cx)));
+        let plus = shell::icon(
+            theme,
+            self.painter,
+            SharedString::from(format!("tab-new-note-{pane}")),
+            glyph::Plus,
+            false,
+        )
+        .id(SharedString::from(format!("tab-new-note-{pane}")))
+        .tooltip(|window, cx| Tooltip::text("New note", window, cx))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.focus_pane(visual_second, cx);
+            this.add_note(cx);
+        }));
 
         stack::row()
             .flex_1()
@@ -8624,6 +9276,15 @@ impl NotesApp {
                 }),
             ))
             .child(shell::spacer())
+            .child(
+                item(
+                    "ribbon-workspaces",
+                    glyph::LayoutGrid,
+                    self.workspace_switcher_open,
+                    "Workspaces",
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
+            )
             .child(
                 item("ribbon-vaults", glyph::Vault, false, "Switch vault")
                     .on_click(cx.listener(|this, _, _, cx| this.open_vault_switcher(cx))),
@@ -9265,7 +9926,12 @@ impl NotesApp {
             .into_any_element()
     }
 
-    fn editor_area(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn editor_area(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if self.graph.is_some() {
             return crate::graph_view::render(self, theme, window, cx);
         }
@@ -9275,34 +9941,354 @@ impl NotesApp {
         if self.attachment_preview.is_some() {
             return self.render_attachment_preview(theme, cx);
         }
-        let banner = self
-            .active_note()
-            .and_then(|note| self.conflict_banner(theme, note, cx));
-        shell::page(theme)
-            .child(self.editor_nav(theme, window, cx))
-            .when_some(banner, |page, banner| page.child(banner))
-            .child(match self.active_note().and_then(|note| self.open.get(&note)) {
-                Some(open) => self.document(theme, open, cx),
-                None => self.empty_state(theme, cx),
-            })
+        let Some(split) = &self.split else {
+            let banner = self
+                .active_note()
+                .and_then(|note| self.conflict_banner(theme, note, cx));
+            return shell::page(theme)
+                .child(self.editor_nav(theme, window, cx))
+                .when_some(banner, |page, banner| page.child(banner))
+                .child(self.document(theme, self.active_note(), false, cx))
+                .into_any_element();
+        };
+        // Bezel's Split: draggable divider, host owns + persists the
+        // ratio (write-through on every drag step). In a compact
+        // window it collapses to the focused pane by itself.
+        let (first, second) = self.visual_strips();
+        let second = second.unwrap_or_default();
+        let axis = split.axis;
+        let ratio = split.ratio;
+        let focused_second = split.focused_second;
+        let handle = cx.entity().downgrade();
+        let split = match axis {
+            crate::layout::SplitAxis::Right => ui::split::Split::horizontal(
+                "editor-split",
+                self.pane_area(theme, window, cx, &first, false),
+                self.pane_area(theme, window, cx, &second, true),
+            ),
+            crate::layout::SplitAxis::Down => ui::split::Split::vertical(
+                "editor-split",
+                self.pane_area(theme, window, cx, &first, false),
+                self.pane_area(theme, window, cx, &second, true),
+            ),
+        }
+        .ratio(ratio)
+        .min(px(220.0))
+        .compact(if focused_second {
+            ui::split::Pane::Second
+        } else {
+            ui::split::Pane::First
+        })
+        .on_resize(move |ratio, _window, cx| {
+            let ratio = crate::layout::clamp_ratio(*ratio);
+            handle
+                .update(cx, |this, cx| {
+                    if let Some(split) = &mut this.split
+                        && (split.ratio - ratio).abs() > 0.0005
+                    {
+                        split.ratio = ratio;
+                        this.persist_state(cx);
+                        cx.notify();
+                    }
+                })
+                .ok();
+        });
+        gpui::div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .child(split)
             .into_any_element()
     }
 
-    fn document(&self, theme: &Theme, open: &OpenNote, cx: &mut Context<Self>) -> AnyElement {
-        let Some(_note) = self.active_note() else {
+    /// One split pane: its own tab strip + close-pane button, the
+    /// editor nav when focused, and its active note's document.
+    /// Clicking anywhere in the unfocused pane focuses it.
+    fn pane_area(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        strip: &Strip<usize>,
+        visual_second: bool,
+    ) -> AnyElement {
+        let focused = self
+            .split
+            .as_ref()
+            .is_some_and(|split| split.focused_second == visual_second);
+        let pane = usize::from(visual_second);
+        let header = stack::row()
+            .flex_none()
+            .w_full()
+            .h(px(40.0))
+            .items_center()
+            .gap(px(2.0))
+            .px(px(6.0))
+            .bg(theme.sidebar_bg())
+            .child(self.tab_strip(theme, cx, strip, focused, visual_second))
+            .child(
+                shell::icon(
+                    theme,
+                    self.painter,
+                    SharedString::from(format!("close-pane-{pane}")),
+                    glyph::X,
+                    false,
+                )
+                .id(SharedString::from(format!("close-pane-{pane}")))
+                .tooltip(|window, cx| Tooltip::text("Close pane", window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.close_pane_at(visual_second, cx))),
+            );
+        let note = strip.active().copied();
+        let banner = if focused {
+            note.and_then(|note| self.conflict_banner(theme, note, cx))
+        } else {
+            None
+        };
+        let body = gpui::div()
+            .id(SharedString::from(format!("pane-body-{pane}")))
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .when(!focused, |body| {
+                body.on_click(cx.listener(move |this, _, _, cx| this.focus_pane(visual_second, cx)))
+            })
+            .when(focused, |body| {
+                body.child(self.editor_nav(theme, window, cx))
+            })
+            .when_some(banner, |body, banner| body.child(banner))
+            .child(self.document(theme, note, !focused, cx));
+        gpui::div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(theme.content_bg())
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// A note's document. `alt_editor` paints the duplicate editor
+    /// (same note in front of both panes; see `ensure_split_editor`).
+    fn document(
+        &self,
+        theme: &Theme,
+        note: Option<usize>,
+        alt_editor: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(note) = note else {
             return self.empty_state(theme, cx);
         };
-        let content = stack::column().w_full().pt(px(16.0)).pb(px(120.0)).child(open.editor.clone());
+        let open = if alt_editor
+            && let Some((cached, open)) = &self.split_editor
+            && *cached == note
+        {
+            Some(open)
+        } else {
+            self.open.get(&note)
+        };
+        let Some(open) = open else {
+            return self.empty_state(theme, cx);
+        };
+        let content = stack::column()
+            .w_full()
+            .pt(px(16.0))
+            .pb(px(120.0))
+            .child(open.editor.clone());
         let content = if self.readable_line_length {
             content.max_w(px(730.0)).mx_auto().px(px(34.0))
         } else {
             content.px(px(24.0))
         };
-        scroll::pane("bezel-note-body", Axes::Vertical)
-            .flex_1()
-            .min_h_0()
-            .track_scroll(&open.scroll)
-            .child(content)
+        scroll::pane(
+            SharedString::from(format!(
+                "bezel-note-body-{}",
+                if alt_editor { "alt" } else { "main" }
+            )),
+            Axes::Vertical,
+        )
+        .flex_1()
+        .min_h_0()
+        .track_scroll(&open.scroll)
+        .child(content)
+        .into_any_element()
+    }
+
+    /// The workspace switcher overlay: save the live layout under a
+    /// name, load or delete a saved one. Same scrim pattern as the
+    /// command palette / template picker.
+    fn render_workspace_switcher(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = stack::column().gap(px(4.0));
+        if self.workspaces.is_empty() {
+            list = list.child(
+                gpui::div()
+                    .py(px(12.0))
+                    .text_size(px(13.0))
+                    .text_color(theme.text_muted)
+                    .child("No saved workspaces yet. Name this layout and save it."),
+            );
+        }
+        for workspace in &self.workspaces {
+            let name = workspace.name.clone();
+            let load_name = name.clone();
+            let delete_name = name.clone();
+            let layout = &workspace.layout;
+            let summary = if layout.is_split() {
+                format!(
+                    "Split {} · {} + {} tabs",
+                    layout.axis.as_str(),
+                    layout.first.tabs.len(),
+                    layout
+                        .second
+                        .as_ref()
+                        .map(|pane| pane.tabs.len())
+                        .unwrap_or(0)
+                )
+            } else {
+                format!("{} tabs", layout.first.tabs.len())
+            };
+            let active = self.active_workspace.as_deref() == Some(name.as_str());
+            let hover = theme.element_hover;
+            list = list.child(
+                stack::row()
+                    .id(SharedString::from(format!("workspace-row-{name}")))
+                    .w_full()
+                    .items_center()
+                    .gap(px(10.0))
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(if active {
+                        theme.accent
+                    } else {
+                        theme.border_faint
+                    })
+                    .hover(move |style| style.bg(hover))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.load_workspace(&load_name, cx)),
+                    )
+                    .child(
+                        ui::icons::icon(glyph::LayoutGrid)
+                            .size(px(15.0))
+                            .text_color(theme.text_muted),
+                    )
+                    .child(
+                        stack::column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.0))
+                            .child(
+                                gpui::div()
+                                    .text_size(px(13.0))
+                                    .text_color(theme.text)
+                                    .child(name),
+                            )
+                            .child(
+                                gpui::div()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_faint)
+                                    .child(summary),
+                            ),
+                    )
+                    .child(
+                        shell::icon(
+                            theme,
+                            self.painter,
+                            SharedString::from(format!("workspace-delete-{delete_name}")),
+                            glyph::Trash,
+                            false,
+                        )
+                        .id(SharedString::from(format!(
+                            "workspace-delete-{delete_name}"
+                        )))
+                        .tooltip(|window, cx| Tooltip::text("Delete workspace", window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.delete_workspace(&delete_name, cx);
+                        })),
+                    ),
+            );
+        }
+        gpui::div()
+            .id("workspace-switcher-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(96.0))
+            .bg(theme.scrim())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_workspace_switcher(cx)),
+            )
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(
+                stack::column()
+                    .w(px(480.0))
+                    .max_w(px(560.0))
+                    .gap(px(10.0))
+                    .p(px(16.0))
+                    .rounded(px(12.0))
+                    .bg(theme.surface_raised)
+                    .border_1()
+                    .border_color(theme.border_faint)
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        stack::row()
+                            .w_full()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                gpui::div()
+                                    .flex_1()
+                                    .text_size(px(15.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme.text)
+                                    .child("Workspaces"),
+                            )
+                            .child(
+                                shell::icon(
+                                    theme,
+                                    self.painter,
+                                    "workspace-switcher-close",
+                                    glyph::X,
+                                    false,
+                                )
+                                .id("workspace-switcher-close")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.close_workspace_switcher(cx)),
+                                ),
+                            ),
+                    )
+                    .child(list)
+                    .child(
+                        stack::row()
+                            .w_full()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                gpui::div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(self.workspace_name_field.clone()),
+                            )
+                            .child(
+                                theme
+                                    .button("Save current layout", ButtonStyle::Prominent, None)
+                                    .id("workspace-save")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.save_workspace(cx)),
+                                    ),
+                            ),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -10873,6 +11859,24 @@ impl NotesApp {
                         cx.notify();
                     })),
             )
+            .when_some(self.active_workspace.clone(), |bar, workspace| {
+                bar.child(
+                    shell::item(theme, "status-workspace")
+                        .tooltip(|window, cx| Tooltip::text("Workspace", window, cx))
+                        .gap(px(5.0))
+                        .px(px(3.0))
+                        .child(
+                            theme
+                                .icon(glyph::LayoutGrid)
+                                .size(px(12.0))
+                                .text_color(theme.text_faint),
+                        )
+                        .child(workspace)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_workspace_switcher(cx)
+                        })),
+                )
+            })
             .child(
                 shell::icon(theme, painter, "status-help", glyph::CircleQuestionMark, false)
                     .id("status-help")
@@ -11010,6 +12014,10 @@ impl Render for NotesApp {
             let handle = self.capture.text.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if std::mem::take(&mut self.workspace_focus_next) {
+            let handle = self.workspace_name_field.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         if std::mem::take(&mut self.focus_search_next) {
             let handle = self.search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -11085,6 +12093,9 @@ impl Render for NotesApp {
         }
         if self.capture.open {
             frame = frame.child(crate::quick_capture::render(self, &theme, cx));
+        }
+        if self.workspace_switcher_open {
+            frame = frame.child(self.render_workspace_switcher(&theme, cx));
         }
         frame
     }

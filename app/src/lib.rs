@@ -3,6 +3,7 @@
 
 pub mod app;
 mod commands;
+mod layout;
 mod attachments;
 mod frontmatter;
 mod graph;

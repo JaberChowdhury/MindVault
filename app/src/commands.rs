@@ -95,6 +95,13 @@ actions!(
         CmdOpenHelp,
         CmdToggleAutosave,
         CmdToggleGit,
+        CmdSplitRight,
+        CmdSplitDown,
+        CmdClosePane,
+        CmdFocusOtherPane,
+        CmdSaveWorkspace,
+        CmdLoadWorkspace,
+        CmdManageWorkspaces,
     ]
 );
 
@@ -574,6 +581,78 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::GitGraph,
         CmdToggleGit
+    ),
+    // Obsidian ships no default chord for split/focus/workspace
+    // commands, so these register unbound (rebindable in Hotkeys).
+    command!(
+        "split-right",
+        "Split right",
+        "View",
+        "Open a second pane to the right with the active note",
+        "pane split vertical",
+        None,
+        glyph::PanelRight,
+        CmdSplitRight
+    ),
+    command!(
+        "split-down",
+        "Split down",
+        "View",
+        "Open a second pane below with the active note",
+        "pane split horizontal",
+        None,
+        glyph::PanelBottom,
+        CmdSplitDown
+    ),
+    command!(
+        "close-pane",
+        "Close pane",
+        "View",
+        "Close the focused editor pane",
+        "split unsplit",
+        None,
+        glyph::X,
+        CmdClosePane
+    ),
+    command!(
+        "focus-other-pane",
+        "Focus other pane",
+        "View",
+        "Move keyboard focus to the other editor pane",
+        "split switch pane",
+        None,
+        glyph::ArrowRightLeft,
+        CmdFocusOtherPane
+    ),
+    command!(
+        "save-workspace-layout",
+        "Save workspace layout",
+        "View",
+        "Save the current panes, tabs and sidebars under a name",
+        "workspaces layout save",
+        None,
+        glyph::LayoutGrid,
+        CmdSaveWorkspace
+    ),
+    command!(
+        "load-workspace-layout",
+        "Load workspace layout",
+        "View",
+        "Restore a saved workspace layout",
+        "workspaces layout load switch",
+        None,
+        glyph::LayoutGrid,
+        CmdLoadWorkspace
+    ),
+    command!(
+        "manage-workspaces",
+        "Manage workspace layouts",
+        "View",
+        "Save, load or delete named workspace layouts",
+        "workspaces layout manage",
+        None,
+        glyph::LayoutGrid,
+        CmdManageWorkspaces
     ),
 ];
 
@@ -1055,7 +1134,14 @@ where
     let root = on!(root, CmdOpenHotkeys, "open-hotkeys");
     let root = on!(root, CmdOpenHelp, "open-help");
     let root = on!(root, CmdToggleAutosave, "toggle-autosave");
-    on!(root, CmdToggleGit, "toggle-git-integration")
+    let root = on!(root, CmdToggleGit, "toggle-git-integration");
+    let root = on!(root, CmdSplitRight, "split-right");
+    let root = on!(root, CmdSplitDown, "split-down");
+    let root = on!(root, CmdClosePane, "close-pane");
+    let root = on!(root, CmdFocusOtherPane, "focus-other-pane");
+    let root = on!(root, CmdSaveWorkspace, "save-workspace-layout");
+    let root = on!(root, CmdLoadWorkspace, "load-workspace-layout");
+    on!(root, CmdManageWorkspaces, "manage-workspaces")
 }
 
 // ---- fuzzy filter -------------------------------------------------------------

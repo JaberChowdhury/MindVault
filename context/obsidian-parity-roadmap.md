@@ -126,9 +126,9 @@
 
 - [x] **Command palette (real)** — Ctrl/Cmd+P fuzzy command runner over a command registry; every action/menu item registered with name + hotkey. Ribbon button exists but is fake. _(M)_
 - [x] **Command registry** — single source of truth for commands (palette, menus, hotkeys, ribbon all read from it). Prerequisite for palette + rebindable hotkeys + plugins. _(M)_
-- [ ] **Split panes** — split right/down (menu items exist, dead), drag tabs between panes, resize, per-pane tab strips. UI crate has docking primitives _(verify)_. _(L)_
+- [x] **Split panes** — split right/down (commands + editor/tab menus), draggable divider with persisted ratio (ui::split), per-pane tab strips, close/focus pane, layout auto-saved per vault. Still open: drag tabs between panes (ui::docking/ui::drag), nested splits. _(L)_
 - [ ] **Stacked tabs** — Obsidian's sliding tab stacks (menu item exists, dead). _(M)_
-- [ ] **Workspaces** — save/restore named layouts (panes, tabs, sidebars); auto-save current. _(M, after splits)_
+- [x] **Workspaces** — save/load/delete named layouts (panes, tabs, sidebars) per vault via switcher (ribbon/status/commands); live layout auto-saves write-through. _(M, after splits)_
 - [ ] **Pinned tabs** — pin tab so it can't be closed/replaced accidentally. _(S)_
 - [ ] **Tab groups / colour** _(verify Obsidian parity need)_ — optional. _(S)_
 - [x] **Rebindable hotkeys** — settings UI to capture chords, conflict detection, persisted; hotkeys tab becomes real. _(M, needs command registry)_
