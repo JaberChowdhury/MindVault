@@ -831,7 +831,8 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
             }
             let italic = italic_delimiter(&out, text, &span.range);
             delimiters[ix] = italic;
-            literal[ix] = is_delimiter_mark(&span.mark) && crosses_blank_line(text, ix);
+            literal[ix] = is_delimiter_mark(&span.mark)
+                && (crosses_blank_line(text, ix) || unflankable(text, ix));
             if literal[ix] {
                 write_literal_delimiter(&mut out, &span.mark, italic, marks);
             } else {
@@ -1442,6 +1443,26 @@ pub fn serialize_at_many(doc: &Doc, at: &[Cursor], marks: &Marks) -> (String, Ve
 /// Marks spelled with a symmetric delimiter pair, as opposed to the
 /// bracketed forms (links, images, wikilinks) whose destination must
 /// never be degraded to literal text.
+/// A bold/italic span whose delimiter cannot flank where it stands:
+/// CommonMark will not open `**` before punctuation hard against a
+/// letter (`1**<a**`), nor close it after punctuation hard against
+/// one (`**a<**2`) — the pair comes back as literal text, then
+/// escaped text, drifting a step per save. Such spans (they arrive
+/// via raw HTML: `1<b><</b>`) are written as literal delimiters at
+/// once, like the blank-line case.
+fn unflankable(text: &Text, ix: usize) -> bool {
+    let span = &text.marks[ix];
+    if !matches!(span.mark, Mark::Bold | Mark::Italic) {
+        return false;
+    }
+    let body = &text.text[span.range.clone()];
+    let punct = |c: Option<char>| c.is_some_and(|c| !c.is_alphanumeric() && !c.is_whitespace());
+    let before = text.text[..span.range.start].chars().next_back();
+    let after = text.text[span.range.end..].chars().next();
+    (punct(body.chars().next()) && before.is_some_and(char::is_alphanumeric))
+        || (punct(body.chars().next_back()) && after.is_some_and(char::is_alphanumeric))
+}
+
 fn is_delimiter_mark(mark: &Mark) -> bool {
     matches!(
         mark,

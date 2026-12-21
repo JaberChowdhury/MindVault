@@ -351,7 +351,12 @@ impl ParseState {
             // block, so its raw spelling is kept aside for that.
             Event::InlineMath(t) => {
                 self.sole_display = None;
-                self.builder.wrap(Mark::Math { display: false }, &t);
+                // A formula spelled across lines is one line of TeX:
+                // written back bare, the next line's leading `>`/`#`/`-`
+                // would re-read as block structure and drift on save.
+                // TeX does not care about the whitespace.
+                self.builder
+                    .wrap(Mark::Math { display: false }, &t.replace('\n', " "));
             }
             Event::DisplayMath(t) => {
                 if self.builder.is_empty()
@@ -363,7 +368,8 @@ impl ParseState {
                 } else {
                     self.sole_display = None;
                 }
-                self.builder.wrap(Mark::Math { display: true }, &t);
+                self.builder
+                    .wrap(Mark::Math { display: true }, &t.replace('\n', " "));
             }
             // Raw HTML: a block accumulates verbatim; inline, it is read
             // through the safe subset (see `TextBuilder::html`).
