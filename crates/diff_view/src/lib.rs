@@ -10,6 +10,6 @@ mod render;
 
 pub use model::{
     DiffLineKind, DiffRow, DiffSide, DiffViewMode, DiffDisplayRow, DiffNoticeTone,
-    parse_unified_diff, display_rows, word_diff,
+    MAX_DIFF_LINES, MAX_SPLIT_BLOCK_ROWS, parse_unified_diff, display_rows, word_diff,
 };
 pub use render::{DiffViewState, render_rows};

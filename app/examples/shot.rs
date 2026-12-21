@@ -43,17 +43,23 @@ fn main() {
         NotesApp::init(cx);
     });
 
-    // SHOT_WIDTH/SHOT_HEIGHT: narrow-window stress shots.
-    let width = std::env::var("SHOT_WIDTH")
-        .ok()
-        .and_then(|v| v.parse::<f32>().ok())
-        .unwrap_or(1920.0);
-    let height = std::env::var("SHOT_HEIGHT")
-        .ok()
-        .and_then(|v| v.parse::<f32>().ok())
-        .unwrap_or(1120.0);
+    // SHOT_WIDTH/SHOT_HEIGHT (alias SHOT_W/SHOT_H): narrow-window
+    // stress shots / small-window audits.
+    let dim = |names: [&str; 2], fallback: f32| {
+        names
+            .iter()
+            .find_map(|name| std::env::var(name).ok())
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(fallback)
+    };
     let window = cx
-        .open_window(size(px(width), px(height)), |_, cx| cx.new(NotesApp::new))
+        .open_window(
+            size(
+                px(dim(["SHOT_WIDTH", "SHOT_W"], 1920.0)),
+                px(dim(["SHOT_HEIGHT", "SHOT_H"], 1120.0)),
+            ),
+            |_, cx| cx.new(NotesApp::new),
+        )
         .expect("opening the headless window");
 
     cx.run_until_parked();
