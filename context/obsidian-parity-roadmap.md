@@ -117,7 +117,7 @@
 
 - [x] **Daily notes (real)** — open/create today's note from ribbon/hotkey, configurable folder + date format + template; prev/next day navigation. _(M)_
 - [x] **Templates** — insert template note with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` variables; template folder setting; insert-command + hotkey. _(M)_
-- [ ] **Unique note creator** — timestamped/Zettelkasten ID notes in a chosen folder. _(S)_
+- [x] **Unique note creator** — timestamped/Zettelkasten ID notes in a chosen folder. _(S)_
 - [ ] **Note composer** — extract selection to new note; merge notes (merge exists; add extract + heading-aware split). _(M)_
 - [ ] **Random note** — open a random note (command + ribbon). _(S)_
 - [ ] **Slash commands in editor** — slash menu exists in editor crate; ensure app exposes full set (callouts, templates, date/time, etc.) _(verify coverage)_. _(S)_
@@ -303,7 +303,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 ### P1
 - [x] **Calendar pane + periodic notes** — month view, daily/weekly/monthly/quarterly/yearly notes with templates (Calendar + Periodic Notes parity). _(M)_
 - [x] **Advanced table editing** — cell nav, auto-format, row/column ops, sort, CSV (Advanced Tables parity). _(M)_
-- [ ] **Quick capture** — capture to note/heading/template with prompts + hotkeys (QuickAdd parity). _(M, needs command registry)_
+- [x] **Quick capture** — capture to note/heading/template with prompts + hotkeys (QuickAdd parity). _(M, needs command registry)_
 - [ ] **Tasks** — emoji-format tasks (📅⏳🛫✅🔁), recurrence, ```tasks queries, global tasks view (Tasks parity). _(M-L, needs index)_
 - [ ] **Dynamic templates** — Templater-compatible `<% tp.* %>` subset, prompts, cursor placement; clean-room, no AGPL code. _(M)_
 - [ ] **Dataview DQL** — ```dataview LIST/TABLE/TASK/CALENDAR, inline fields, inline expressions over vault index. _(L, with Bases)_
