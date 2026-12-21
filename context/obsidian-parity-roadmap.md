@@ -415,3 +415,14 @@ Appearance settings; pinned tabs ≠ pinned palette commands).
       system root; submenu in note/explorer menus. _(S, W11/W12 URI)_
 - [ ] **Hotkey conflicts + filter chips** — conflicts count, All/
       Assigned/Assigned-by-me/Unassigned filters, Blank pills. _(S, W11)_
+- [ ] **Palette command inventory gaps** (reference #22) — Close tab
+      group, Create note to the right, Decrease/Increase font size
+      commands, popout-window variants of create commands, namespaced
+      command naming audit. _(S, W9/W11; tab groups item exists above)_
+- [ ] **Quick switcher footer/recents parity** (reference #25) — recents
+      on empty query, vault-relative paths, mixed file types, footer
+      hints ctrl+Enter new tab / ctrl+alt+Enter right / shift+Enter
+      create. _(S, W9)_
+- [ ] **Graph hover-dim + label fade parity** (reference #23/#24) —
+      hover brightens neighbours/dims rest, label wrap/fade at scale,
+      attachment/orphan toggles. _(S, W11; perf W6.5)_
