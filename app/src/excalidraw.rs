@@ -414,7 +414,9 @@ pub(crate) fn parse_color(text: &str) -> Option<gpui::Rgba> {
         6 => Some(gpui::rgb(value)),
         3 => {
             let (r, g, b) = ((value >> 8) & 0xf, (value >> 4) & 0xf, value & 0xf);
-            Some(gpui::rgb((r * 0x11) << 16 | (g * 0x11) << 8 | b * 0x11))
+            Some(gpui::rgb(
+                ((r * 0x11) << 16) | ((g * 0x11) << 8) | (b * 0x11),
+            ))
         }
         8 => Some(gpui::rgba(value)),
         _ => None,
@@ -1281,7 +1283,14 @@ pub(crate) fn render(
             Tool::Select => gpui::CursorStyle::Arrow,
             Tool::Hand => gpui::CursorStyle::OpenHand,
             Tool::Eraser => gpui::CursorStyle::PointingHand,
-            _ => gpui::CursorStyle::Crosshair,
+            Tool::Rectangle
+            | Tool::Diamond
+            | Tool::Ellipse
+            | Tool::Arrow
+            | Tool::Line
+            | Tool::Freedraw
+            | Tool::Text
+            | Tool::Frame => gpui::CursorStyle::Crosshair,
         })
         .on_mouse_down(
             MouseButton::Left,

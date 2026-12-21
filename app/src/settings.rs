@@ -1208,10 +1208,6 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .into_any_element()
 }
 
-/// One recent-vault row in the switcher: name + path, click to switch,
-/// ✕ to forget it. The current vault and missing folders are marked and
-/// do not switch.
-
 fn auto_commit_mode_control(
     app: &NotesApp,
     theme: &Theme,
@@ -1301,6 +1297,9 @@ fn auto_commit_interval_control(
     row.into_any_element()
 }
 
+/// One recent-vault row in the switcher: name + path, click to switch,
+/// ✕ to forget it. The current vault and missing folders are marked and
+/// do not switch.
 fn vault_row(
     app: &NotesApp,
     theme: &Theme,
@@ -1885,7 +1884,7 @@ fn plugin_card(
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(if version.is_empty() {
-                            name.clone()
+                            name
                         } else {
                             format!("{name} {version}")
                         }),

@@ -491,7 +491,7 @@ mod tests {
         rows.iter()
             .filter_map(|r| match r {
                 DiffRow::Notice { text } => Some(text.as_str()),
-                _ => None,
+                DiffRow::Hunk { .. } | DiffRow::Line { .. } => None,
             })
             .collect()
     }

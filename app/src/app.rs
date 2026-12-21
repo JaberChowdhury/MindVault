@@ -1301,7 +1301,7 @@ impl NotesApp {
             && let Some(template) =
                 crate::templates::find_template(&vault, &this.templates_folder, &name)
         {
-            this.insert_template(&template.path.clone(), cx);
+            this.insert_template(&template.path, cx);
         }
         // SHOT_FIND=<query> opens the find/replace bar seeded with the
         // query (empty value: just open it), for the shot example.
@@ -4257,7 +4257,14 @@ impl NotesApp {
                 self.on_drawing_edited(cx);
                 self.drawing_begin_text(id, window, cx);
             }
-            tool => {
+            tool @ (Tool::Hand
+            | Tool::Rectangle
+            | Tool::Diamond
+            | Tool::Ellipse
+            | Tool::Arrow
+            | Tool::Line
+            | Tool::Freedraw
+            | Tool::Frame) => {
                 if let Some(pane) = &mut self.drawing_pane {
                     pane.drag = Some(Drag::Draw {
                         start: point,
@@ -12190,7 +12197,13 @@ impl NotesApp {
             .into_iter()
             .filter_map(|property| match property.value {
                 crate::properties::PropValue::Tags(items) => Some(items),
-                _ => None,
+                crate::properties::PropValue::Text(_)
+                | crate::properties::PropValue::Number(_)
+                | crate::properties::PropValue::Bool(_)
+                | crate::properties::PropValue::Date(_)
+                | crate::properties::PropValue::List(_)
+                | crate::properties::PropValue::Empty
+                | crate::properties::PropValue::Raw(_) => None,
             })
             .flatten()
             .collect();
@@ -12378,7 +12391,8 @@ impl NotesApp {
                 self.show_notice("Template cancelled; created a plain note", cx);
                 self.open_or_create_note_at(&path, &title, None, cx);
             }
-            _ => {
+            crate::templater::TemplateAction::Insert { .. }
+            | crate::templater::TemplateAction::Create { .. } => {
                 self.show_notice("Template cancelled", cx);
                 cx.notify();
             }
@@ -12402,7 +12416,8 @@ impl NotesApp {
                 );
                 self.open_or_create_note_at(&path, &title, None, cx);
             }
-            _ => {
+            crate::templater::TemplateAction::Insert { .. }
+            | crate::templater::TemplateAction::Create { .. } => {
                 self.show_notice(format!("Template failed: {message}"), cx);
                 cx.notify();
             }
