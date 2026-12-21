@@ -1251,6 +1251,8 @@ pub(crate) fn render(
         .id("drawing-body")
         .relative()
         .flex_1()
+        .w_full()
+        .h_full()
         .min_h_0()
         .overflow_hidden()
         .track_focus(&focus)
@@ -1355,7 +1357,14 @@ pub(crate) fn render(
                 ),
         );
     }
-    body.into_any_element()
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .child(body)
+        .into_any_element()
 }
 
 /// One element prepared for painting (owned, so the paint closure
