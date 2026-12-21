@@ -156,7 +156,7 @@
 - [ ] **Find & replace in note** — "Find..." currently focuses vault search; "Replace..." is dead. In-document find bar with highlight, next/prev, replace/all. _(M)_
 - [ ] **Heading folding** — fold/unfold sections in editor; fold all/unfold all commands. _(M)_
 - [ ] **List folding + indent guides** — fold nested lists; show indent guides. _(M)_
-- [ ] **Table editor** — add/remove row/column, move row/column, sort by column, tab navigation, alignment controls. Tables render; editing depth _(verify)_. _(M)_
+- [x] **Table editor** — add/remove row/column, move row/column, sort by column, tab navigation, alignment controls. Tables render; editing depth _(verify)_. _(M)_
 - [ ] **Task management** — toggle checkbox hotkey, due dates/priorities syntax, global task query view (Obsidian Tasks parity is community, but core checkbox handling must be solid). _(M)_
 
 ---
@@ -302,7 +302,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 
 ### P1
 - [ ] **Calendar pane + periodic notes** — month view, daily/weekly/monthly/quarterly/yearly notes with templates (Calendar + Periodic Notes parity). _(M)_
-- [ ] **Advanced table editing** — cell nav, auto-format, row/column ops, sort, CSV (Advanced Tables parity). _(M)_
+- [x] **Advanced table editing** — cell nav, auto-format, row/column ops, sort, CSV (Advanced Tables parity). _(M)_
 - [ ] **Quick capture** — capture to note/heading/template with prompts + hotkeys (QuickAdd parity). _(M, needs command registry)_
 - [ ] **Tasks** — emoji-format tasks (📅⏳🛫✅🔁), recurrence, ```tasks queries, global tasks view (Tasks parity). _(M-L, needs index)_
 - [ ] **Dynamic templates** — Templater-compatible `<% tp.* %>` subset, prompts, cursor placement; clean-room, no AGPL code. _(M)_
