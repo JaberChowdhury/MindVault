@@ -1,0 +1,508 @@
+//! Font settings: editor / reading / monospace family + size, and
+//! the document zoom (`Ctrl/Cmd +/-/0`).
+//!
+//! The three slots map onto the surfaces the app actually paints:
+//!
+//! * **Editor** — source mode, the markdown text itself.
+//! * **Reading** — live preview (blocks mode), the document as it
+//!   reads; embeds and other read-only renders follow it through
+//!   `Theme::font_body`.
+//! * **Monospace** — inline code, code fences, the terminal and
+//!   diffs, through `Theme::font_mono` (family) and each editor's
+//!   code size.
+//!
+//! A family of `None` means "the theme/system default", so a fresh
+//! install and a hand-edited state file both land somewhere sane.
+//! Sizes are absolute points for the document body; zoom is a
+//! point adjustment on top of them (Bezel's editor text-size
+//! adjustment), kept beside the sizes rather than folded into
+//! them so `Ctrl/Cmd+0` always has the configured sizes to return
+//! to. Everything here is plain serde data persisted in the global
+//! state file (see `vault_config.rs`) and written through on every
+//! change; applying it live is `NotesApp::apply_fonts`.
+
+use std::sync::OnceLock;
+
+/// Slider range for the editor/reading body sizes, in points.
+pub(crate) const SIZE_RANGE: (f32, f32) = (10.0, 32.0);
+/// Slider range for the monospace size, in points.
+pub(crate) const MONO_SIZE_RANGE: (f32, f32) = (8.0, 28.0);
+/// Zoom adjustment range, in points over the configured sizes.
+pub(crate) const ZOOM_RANGE: (f32, f32) = (-8.0, 20.0);
+/// Fresh-install sizes (Obsidian's defaults). Existing installs
+/// without a `fonts` entry migrate from their custom-theme font
+/// size instead — see [`FontSettings::from_legacy_base`].
+pub(crate) const DEFAULT_SIZE: f32 = 16.0;
+pub(crate) const DEFAULT_MONO_SIZE: f32 = 14.0;
+
+/// Faces bundled with the binary (registered by `ui::register_fonts`),
+/// offered in the picker even where the system has neither.
+pub(crate) const BUNDLED_FAMILIES: [&str; 2] = ["Geist", "Geist Mono"];
+
+/// One of the three font slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FontSlot {
+    Editor,
+    Reading,
+    Mono,
+}
+
+impl FontSlot {
+    pub(crate) const ALL: [Self; 3] = [Self::Editor, Self::Reading, Self::Mono];
+
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::Editor => "editor",
+            Self::Reading => "reading",
+            Self::Mono => "mono",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Editor => "Editor font",
+            Self::Reading => "Reading font",
+            Self::Mono => "Monospace font",
+        }
+    }
+
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Editor => "Source mode: the markdown text itself.",
+            Self::Reading => "Live preview: the document as it reads.",
+            Self::Mono => "Inline code, code fences, terminal and diffs.",
+        }
+    }
+
+    pub(crate) fn sample(self) -> &'static str {
+        match self {
+            Self::Editor => "# Heading\n\nSource **markdown** text",
+            Self::Reading => "The quick brown fox jumps over the lazy dog.",
+            Self::Mono => "let answer = 42; // code",
+        }
+    }
+
+    pub(crate) fn size_range(self) -> (f32, f32) {
+        match self {
+            Self::Mono => MONO_SIZE_RANGE,
+            Self::Editor | Self::Reading => SIZE_RANGE,
+        }
+    }
+}
+
+/// The persisted font choices. Every field defaults, so partial or
+/// legacy JSON still loads; [`Self::sanitize`] clamps anything out
+/// of range and drops blank family names.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct FontSettings {
+    /// Source-mode family; `None` is the system UI face.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) editor_family: Option<String>,
+    #[serde(default = "default_size")]
+    pub(crate) editor_size: f32,
+    /// Live-preview family; `None` is the theme's body face.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reading_family: Option<String>,
+    #[serde(default = "default_size")]
+    pub(crate) reading_size: f32,
+    /// Code family; `None` is the platform monospace face.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mono_family: Option<String>,
+    #[serde(default = "default_mono_size")]
+    pub(crate) mono_size: f32,
+    /// Zoom adjustment in points over the sizes above, moved by
+    /// `Ctrl/Cmd +/-` and cleared by `Ctrl/Cmd+0`.
+    #[serde(default)]
+    pub(crate) zoom: f32,
+}
+
+fn default_size() -> f32 {
+    DEFAULT_SIZE
+}
+
+fn default_mono_size() -> f32 {
+    DEFAULT_MONO_SIZE
+}
+
+impl Default for FontSettings {
+    fn default() -> Self {
+        Self {
+            editor_family: None,
+            editor_size: DEFAULT_SIZE,
+            reading_family: None,
+            reading_size: DEFAULT_SIZE,
+            mono_family: None,
+            mono_size: DEFAULT_MONO_SIZE,
+            zoom: 0.0,
+        }
+    }
+}
+
+impl FontSettings {
+    /// Migration for state files written before font settings
+    /// existed: the custom-theme font size was the one knob that
+    /// sized the document, so the document keeps exactly that size
+    /// (code a step under it, as the type ladder had it) until the
+    /// user picks something in Settings → Appearance → Fonts.
+    pub(crate) fn from_legacy_base(base: f32) -> Self {
+        let mut settings = Self {
+            editor_size: base,
+            reading_size: base,
+            mono_size: (base * 0.875 * 2.0).round() / 2.0,
+            ..Self::default()
+        };
+        settings.sanitize();
+        settings
+    }
+
+    /// Clamp every value into range; blank or control-character
+    /// family names become `None` (the default face). Applied on
+    /// load and on every edit, so a hand-edited file can never
+    /// push the UI out of range.
+    pub(crate) fn sanitize(&mut self) {
+        let clamp = |value: f32, (lo, hi): (f32, f32), fallback: f32| {
+            if value.is_finite() {
+                (value.clamp(lo, hi) * 2.0).round() / 2.0
+            } else {
+                fallback
+            }
+        };
+        self.editor_size = clamp(self.editor_size, SIZE_RANGE, DEFAULT_SIZE);
+        self.reading_size = clamp(self.reading_size, SIZE_RANGE, DEFAULT_SIZE);
+        self.mono_size = clamp(self.mono_size, MONO_SIZE_RANGE, DEFAULT_MONO_SIZE);
+        self.zoom = if self.zoom.is_finite() {
+            (self.zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1) * 10.0).round() / 10.0
+        } else {
+            0.0
+        };
+        for family in [
+            &mut self.editor_family,
+            &mut self.reading_family,
+            &mut self.mono_family,
+        ] {
+            *family = family
+                .as_deref()
+                .map(str::trim)
+                .filter(|name| {
+                    !name.is_empty()
+                        && name.chars().count() <= 128
+                        && !name.chars().any(char::is_control)
+                })
+                .map(str::to_string);
+        }
+    }
+
+    pub(crate) fn family(&self, slot: FontSlot) -> Option<&str> {
+        match slot {
+            FontSlot::Editor => self.editor_family.as_deref(),
+            FontSlot::Reading => self.reading_family.as_deref(),
+            FontSlot::Mono => self.mono_family.as_deref(),
+        }
+    }
+
+    pub(crate) fn set_family(&mut self, slot: FontSlot, family: Option<String>) {
+        match slot {
+            FontSlot::Editor => self.editor_family = family,
+            FontSlot::Reading => self.reading_family = family,
+            FontSlot::Mono => self.mono_family = family,
+        }
+        self.sanitize();
+    }
+
+    pub(crate) fn size(&self, slot: FontSlot) -> f32 {
+        match slot {
+            FontSlot::Editor => self.editor_size,
+            FontSlot::Reading => self.reading_size,
+            FontSlot::Mono => self.mono_size,
+        }
+    }
+
+    pub(crate) fn set_size(&mut self, slot: FontSlot, size: f32) {
+        match slot {
+            FontSlot::Editor => self.editor_size = size,
+            FontSlot::Reading => self.reading_size = size,
+            FontSlot::Mono => self.mono_size = size,
+        }
+        self.sanitize();
+    }
+
+    /// The size a slot paints at with zoom applied. Editor and
+    /// reading take the adjustment directly; monospace scales in
+    /// proportion to the reading size so code keeps its ratio to
+    /// the prose around it.
+    pub(crate) fn effective_size(&self, slot: FontSlot) -> f32 {
+        match slot {
+            FontSlot::Editor => (self.editor_size + self.zoom).clamp(8.0, 48.0),
+            FontSlot::Reading => (self.reading_size + self.zoom).clamp(8.0, 48.0),
+            FontSlot::Mono => {
+                let ratio = self.effective_size(FontSlot::Reading) / self.reading_size;
+                (self.mono_size * ratio).clamp(6.0, 42.0)
+            }
+        }
+    }
+
+    /// Move the zoom by `points` (one press of `Ctrl/Cmd +/-`).
+    /// Returns true when it actually moved, so callers only
+    /// persist/notify on a real change.
+    pub(crate) fn step_zoom(&mut self, points: f32) -> bool {
+        let before = self.zoom;
+        self.zoom += points;
+        self.sanitize();
+        (self.zoom - before).abs() > f32::EPSILON
+    }
+
+    /// `Ctrl/Cmd+0`: back to the configured sizes.
+    pub(crate) fn reset_zoom(&mut self) -> bool {
+        let moved = self.zoom.abs() > f32::EPSILON;
+        self.zoom = 0.0;
+        moved
+    }
+
+    /// Zoom as a percentage of the reading size, for display.
+    pub(crate) fn zoom_percent(&self) -> i32 {
+        (self.effective_size(FontSlot::Reading) / self.reading_size * 100.0).round() as i32
+    }
+
+    /// Stamp the family choices onto a built theme: reading is the
+    /// document body face (embeds, canvas cards and other read-only
+    /// renders follow it), monospace is the code face everywhere.
+    /// The editor family is per-editor (source mode only), applied
+    /// by the app, so it does not land here.
+    pub(crate) fn apply_to_theme(&self, theme: &mut theme::Theme) {
+        if let Some(family) = &self.reading_family {
+            theme.font_body = family.clone().into();
+        }
+        if let Some(family) = &self.mono_family {
+            theme.font_mono = family.clone().into();
+        }
+    }
+}
+
+/// Every family the picker offers: the system's installed families
+/// plus the bundled Geist faces, sorted and deduplicated. Loaded
+/// once (enumerating system fonts is not free) and shared with the
+/// PDF exporter's font picker.
+pub(crate) fn available_families() -> &'static [String] {
+    static FAMILIES: OnceLock<Vec<String>> = OnceLock::new();
+    FAMILIES.get_or_init(|| {
+        let mut names: Vec<String> = font_kit::source::SystemSource::new()
+            .all_families()
+            .unwrap_or_default();
+        for bundled in BUNDLED_FAMILIES {
+            names.push(bundled.to_string());
+        }
+        names.sort();
+        names.dedup();
+        if names.is_empty() {
+            names = ["Helvetica", "Times", "Courier", "Georgia", "Arial"]
+                .into_iter()
+                .map(str::to_string)
+                .collect();
+        }
+        names
+    })
+}
+
+/// True for a face bundled with the binary, so the picker can say
+/// so (it travels with the app; a system face may not exist on
+/// another machine).
+pub(crate) fn is_bundled(family: &str) -> bool {
+    BUNDLED_FAMILIES.contains(&family)
+}
+
+/// The families matching a picker filter, bundled faces first (they
+/// are the ones guaranteed to resolve), then system families in
+/// alphabetical order, capped at `limit` rows. Pure over the list
+/// it is handed, so the matching is testable without a font system.
+pub(crate) fn filter_families<'a>(
+    families: &'a [String],
+    query: &str,
+    limit: usize,
+) -> Vec<&'a str> {
+    let query = query.trim().to_lowercase();
+    let matches = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
+    let mut out: Vec<&str> = Vec::new();
+    for bundled in BUNDLED_FAMILIES {
+        if matches(bundled) && families.iter().any(|name| name == bundled) {
+            out.push(bundled);
+        }
+    }
+    for name in families {
+        if out.len() >= limit {
+            break;
+        }
+        if !is_bundled(name) && matches(name) {
+            out.push(name);
+        }
+    }
+    out.truncate(limit);
+    out
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    fn sample() -> FontSettings {
+        FontSettings {
+            editor_family: Some("Geist Mono".into()),
+            editor_size: 15.0,
+            reading_family: Some("Georgia".into()),
+            reading_size: 18.5,
+            mono_family: Some("JetBrains Mono".into()),
+            mono_size: 13.0,
+            zoom: 3.0,
+        }
+    }
+
+    #[test]
+    fn persistence_round_trip() {
+        let settings = sample();
+        let json = serde_json::to_string(&settings).unwrap();
+        let back: FontSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, settings);
+        // The shape the global state file carries is the same serde
+        // shape, nested under `fonts`.
+        let value = serde_json::json!({ "fonts": settings });
+        let back: FontSettings =
+            serde_json::from_value(value.get("fonts").unwrap().clone()).unwrap();
+        assert_eq!(back, settings);
+    }
+
+    #[test]
+    fn legacy_and_partial_json_default() {
+        let empty: FontSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty, FontSettings::default());
+        let partial: FontSettings =
+            serde_json::from_str(r#"{"reading_family":"Georgia","zoom":2}"#).unwrap();
+        assert_eq!(partial.reading_family.as_deref(), Some("Georgia"));
+        assert_eq!(partial.editor_size, DEFAULT_SIZE);
+        assert_eq!(partial.mono_size, DEFAULT_MONO_SIZE);
+        assert_eq!(partial.zoom, 2.0);
+        // `None` families stay out of the file entirely.
+        let json = serde_json::to_string(&FontSettings::default()).unwrap();
+        assert!(!json.contains("family"), "{json}");
+    }
+
+    #[test]
+    fn sanitize_clamps_and_drops_blank_families() {
+        let mut settings = FontSettings {
+            editor_family: Some("  ".into()),
+            editor_size: 400.0,
+            reading_family: Some("  Georgia  ".into()),
+            reading_size: f32::NAN,
+            mono_family: Some("bad\nname".into()),
+            mono_size: 1.0,
+            zoom: 999.0,
+        };
+        settings.sanitize();
+        assert_eq!(settings.editor_family, None);
+        assert_eq!(settings.editor_size, SIZE_RANGE.1);
+        assert_eq!(settings.reading_family.as_deref(), Some("Georgia"));
+        assert_eq!(settings.reading_size, DEFAULT_SIZE);
+        assert_eq!(settings.mono_family, None);
+        assert_eq!(settings.mono_size, MONO_SIZE_RANGE.0);
+        assert_eq!(settings.zoom, ZOOM_RANGE.1);
+    }
+
+    #[test]
+    fn legacy_base_migration_keeps_document_size() {
+        let migrated = FontSettings::from_legacy_base(13.0);
+        assert_eq!(migrated.editor_size, 13.0);
+        assert_eq!(migrated.reading_size, 13.0);
+        assert_eq!(migrated.mono_size, 11.5);
+        assert_eq!(migrated.zoom, 0.0);
+        assert_eq!(migrated.editor_family, None);
+    }
+
+    #[test]
+    fn zoom_steps_reset_and_effective_sizes() {
+        let mut settings = sample();
+        assert_eq!(settings.effective_size(FontSlot::Reading), 21.5);
+        assert_eq!(settings.effective_size(FontSlot::Editor), 18.0);
+        // Mono keeps its ratio to the reading size under zoom.
+        let mono = settings.effective_size(FontSlot::Mono);
+        assert!((mono - 13.0 * 21.5 / 18.5).abs() < 0.01, "{mono}");
+        assert_eq!(settings.zoom_percent(), 116);
+
+        assert!(settings.step_zoom(1.0));
+        assert_eq!(settings.zoom, 4.0);
+        assert!(settings.reset_zoom());
+        assert_eq!(settings.zoom, 0.0);
+        assert!(!settings.reset_zoom());
+        assert_eq!(settings.effective_size(FontSlot::Mono), 13.0);
+
+        // Stepping into the clamp banks up nothing to work back.
+        settings.zoom = ZOOM_RANGE.1;
+        assert!(!settings.step_zoom(1.0));
+        assert_eq!(settings.zoom, ZOOM_RANGE.1);
+        settings.zoom = ZOOM_RANGE.0;
+        assert!(!settings.step_zoom(-1.0));
+    }
+
+    #[test]
+    fn slot_accessors_round_trip() {
+        let mut settings = FontSettings::default();
+        for slot in FontSlot::ALL {
+            settings.set_family(slot, Some(format!("{} Face", slot.id())));
+            settings.set_size(slot, 20.0);
+            assert_eq!(
+                settings.family(slot),
+                Some(format!("{} Face", slot.id()).as_str())
+            );
+            assert_eq!(settings.size(slot), 20.0);
+        }
+        settings.set_family(FontSlot::Mono, None);
+        assert_eq!(settings.family(FontSlot::Mono), None);
+    }
+
+    #[test]
+    fn filter_puts_bundled_first_and_caps() {
+        let families: Vec<String> = [
+            "Arial",
+            "DejaVu Sans",
+            "DejaVu Sans Mono",
+            "Geist",
+            "Geist Mono",
+            "Georgia",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+        assert_eq!(
+            filter_families(&families, "", 60),
+            [
+                "Geist",
+                "Geist Mono",
+                "Arial",
+                "DejaVu Sans",
+                "DejaVu Sans Mono",
+                "Georgia"
+            ]
+        );
+        assert_eq!(
+            filter_families(&families, "dejavu", 60),
+            ["DejaVu Sans", "DejaVu Sans Mono"]
+        );
+        assert_eq!(
+            filter_families(&families, "geist", 60),
+            ["Geist", "Geist Mono"]
+        );
+        assert_eq!(filter_families(&families, "", 2), ["Geist", "Geist Mono"]);
+        assert!(filter_families(&families, "nope", 60).is_empty());
+        assert!(is_bundled("Geist"));
+        assert!(!is_bundled("Georgia"));
+    }
+
+    #[test]
+    fn apply_to_theme_stamps_reading_and_mono() {
+        let mut theme = theme::Theme::dark();
+        let default_body = theme.font_body.clone();
+        FontSettings::default().apply_to_theme(&mut theme);
+        assert_eq!(theme.font_body, default_body);
+        sample().apply_to_theme(&mut theme);
+        assert_eq!(&*theme.font_body, "Georgia");
+        assert_eq!(&*theme.font_mono, "JetBrains Mono");
+    }
+}

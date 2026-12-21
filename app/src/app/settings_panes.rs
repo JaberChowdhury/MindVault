@@ -55,6 +55,210 @@ impl NotesApp {
         self.theme_open_slot
     }
 
+    // ---- fonts & zoom -----------------------------------------------------
+    //
+    // Editor (source mode) / reading (live preview) / monospace
+    // family + size, and the zoom adjustment `Ctrl/Cmd +/-/0`
+    // moves. See `fonts.rs` for the data; every change here
+    // applies live and persists write-through.
+
+    pub(crate) fn fonts(&self) -> &crate::fonts::FontSettings {
+        &self.fonts
+    }
+
+    pub(crate) fn font_picker(&self) -> Option<crate::fonts::FontSlot> {
+        self.font_picker
+    }
+
+    pub(crate) fn font_filter_field(&self) -> Entity<TextField> {
+        self.font_filter.clone()
+    }
+
+    /// The fonts a global state file describes: the stored
+    /// settings when present; for a file written before font
+    /// settings existed, sizes migrated from the custom-theme
+    /// font size that used to size the document; for no file at
+    /// all (fresh install), the defaults.
+    pub(super) fn fonts_from_global(
+        global: &crate::vault_config::GlobalState,
+    ) -> crate::fonts::FontSettings {
+        match &global.fonts {
+            Some(fonts) => {
+                let mut fonts = fonts.clone();
+                fonts.sanitize();
+                fonts
+            }
+            None if crate::vault_config::global_state_file().is_some_and(|file| file.is_file()) => {
+                let mut custom = global.custom_theme.clone();
+                custom.sanitize();
+                crate::fonts::FontSettings::from_legacy_base(custom.font_size)
+            }
+            None => crate::fonts::FontSettings::default(),
+        }
+    }
+
+    /// One font-settings edit from Settings → Appearance: apply
+    /// live (theme faces, every open editor) and write through.
+    pub(crate) fn update_fonts(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut crate::fonts::FontSettings),
+    ) {
+        edit(&mut self.fonts);
+        self.fonts.sanitize();
+        // Reinstalls the palette with the new reading/mono faces
+        // and persists (the persist reads `self.fonts`).
+        self.refresh_custom_theme(cx);
+        self.apply_fonts(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_font_family(
+        &mut self,
+        slot: crate::fonts::FontSlot,
+        family: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.font_picker = None;
+        self.update_fonts(cx, |fonts| fonts.set_family(slot, family));
+    }
+
+    pub(crate) fn toggle_font_picker(
+        &mut self,
+        slot: crate::fonts::FontSlot,
+        cx: &mut Context<Self>,
+    ) {
+        self.font_picker = if self.font_picker == Some(slot) {
+            None
+        } else {
+            Some(slot)
+        };
+        if self.font_picker.is_some() {
+            self.font_filter
+                .update(cx, |field, cx| field.set_content(String::new(), cx));
+        }
+        cx.notify();
+    }
+
+    /// Zoom in/out by one point (`Ctrl/Cmd +/-`, the palette
+    /// commands, and the Settings stepper all land here or in the
+    /// editor's own chord, whose adjustment
+    /// [`Self::sync_zoom_from_editor`] then persists).
+    pub(crate) fn step_zoom(&mut self, points: f32, cx: &mut Context<Self>) {
+        if self.fonts.step_zoom(points) {
+            self.apply_zoom(cx);
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    /// `Ctrl/Cmd+0`: back to the configured sizes.
+    pub(crate) fn reset_zoom(&mut self, cx: &mut Context<Self>) {
+        if self.fonts.reset_zoom() {
+            self.apply_zoom(cx);
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    /// Push `self.fonts.zoom` into Bezel's shared editor
+    /// adjustment, which is what actually resizes every document.
+    pub(super) fn apply_zoom(&self, cx: &mut Context<Self>) {
+        <App as editor::AppExt>::set_editor_text_size(
+            cx,
+            editor::TextSize {
+                step: 1.0,
+                min: 8.0,
+                max: 48.0,
+            },
+        );
+        let current = <App as editor::AppExt>::editor_text_size_adjustment(cx);
+        if (current - self.fonts.zoom).abs() > f32::EPSILON {
+            <App as editor::AppExt>::reset_editor_text_size(cx);
+            if self.fonts.zoom.abs() > f32::EPSILON {
+                <App as editor::AppExt>::adjust_editor_text_size(cx, self.fonts.zoom);
+            }
+        }
+    }
+
+    /// The editor's own `Ctrl/Cmd +/-/0` chords move Bezel's
+    /// shared adjustment directly (they are deeper than the app's
+    /// command bindings, so they win while a document is focused).
+    /// Adopt whatever they left there and write it through, so the
+    /// zoom survives restart however it was changed. Called from
+    /// render and on quit; inert before restore, where the stored
+    /// zoom has not been applied yet and adopting the adjustment
+    /// would clobber it.
+    pub(super) fn sync_zoom_from_editor(&mut self, cx: &mut Context<Self>) {
+        if !self.persist_ready || self.restoring_state {
+            return;
+        }
+        let adjustment = <App as editor::AppExt>::editor_text_size_adjustment(cx);
+        if (adjustment - self.fonts.zoom).abs() > f32::EPSILON {
+            self.fonts.zoom = adjustment;
+            self.fonts.sanitize();
+            // A chord at the end of the range can leave the
+            // adjustment past our clamp; pull it back so what
+            // paints is what persists.
+            self.apply_zoom(cx);
+            self.persist_state(cx);
+        }
+    }
+
+    /// Apply the current fonts to every open editor and the zoom
+    /// adjustment. Family faces on the theme itself are stamped
+    /// by `install_theme_inner`; this is the per-editor half
+    /// (mode-dependent family/size, code size).
+    pub(super) fn apply_fonts(&mut self, cx: &mut Context<Self>) {
+        self.apply_zoom(cx);
+        let editors: Vec<Entity<Editor>> = self
+            .open
+            .values()
+            .map(|open| open.editor.clone())
+            .chain(
+                self.split_editor
+                    .iter()
+                    .map(|(_, open)| open.editor.clone()),
+            )
+            .collect();
+        for editor in editors {
+            self.apply_font_to_editor(&editor, cx);
+        }
+    }
+
+    /// Point one editor at the fonts for the mode it is in:
+    /// source takes the editor slot, live preview the reading
+    /// slot; code always takes the monospace size. Called when an
+    /// editor opens, when its mode changes, and on every font
+    /// settings change.
+    pub(super) fn apply_font_to_editor(&self, editor: &Entity<Editor>, cx: &mut Context<Self>) {
+        use crate::fonts::FontSlot;
+        let fonts = self.fonts.clone();
+        let system_face = Theme::of(cx).font_sans.clone();
+        editor.update(cx, |editor, cx| {
+            let (family, size) = match editor.mode() {
+                Mode::Source => (
+                    Some(
+                        fonts
+                            .family(FontSlot::Editor)
+                            .map(|name| SharedString::from(name.to_string()))
+                            .unwrap_or(system_face),
+                    ),
+                    fonts.editor_size,
+                ),
+                Mode::Blocks => (
+                    fonts
+                        .family(FontSlot::Reading)
+                        .map(|name| SharedString::from(name.to_string())),
+                    fonts.reading_size,
+                ),
+            };
+            editor.set_font_family(family, cx);
+            editor.set_text_size(size, cx);
+            editor.set_code_text_size(Some(fonts.mono_size), cx);
+        });
+    }
+
     pub(crate) fn vault_name(&self) -> &str {
         &self.vault_name
     }

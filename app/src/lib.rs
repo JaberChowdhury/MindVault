@@ -14,6 +14,7 @@ mod embeds;
 mod excalidraw;
 mod find_replace;
 mod folding;
+mod fonts;
 mod frontmatter;
 mod git;
 mod git_panel;

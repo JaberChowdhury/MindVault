@@ -219,23 +219,9 @@ impl PdfExportState {
 }
 
 fn load_system_fonts() -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let source = font_kit::source::SystemSource::new();
-    if let Ok(families) = source.all_families() {
-        names = families;
-    }
-    // Bundled faces are always available to the exporter (see font_config).
-    names.push("Geist".to_string());
-    names.push("Geist Mono".to_string());
-    names.sort();
-    names.dedup();
-    if names.is_empty() {
-        names = ["Helvetica", "Times", "Courier", "Georgia", "Arial"]
-            .into_iter()
-            .map(|s| s.to_string())
-            .collect();
-    }
-    names
+    // Shared with Settings → Appearance → Fonts: system families
+    // plus the bundled Geist faces, loaded once.
+    crate::fonts::available_families().to_vec()
 }
 
 fn field_value(field: &Entity<TextField>, cx: &Context<NotesApp>) -> String {

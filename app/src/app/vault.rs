@@ -175,13 +175,17 @@ impl NotesApp {
         )
         .detach();
         // Source mode is not spellchecked; switching forms
-        // repaints (or clears) the underlines.
+        // repaints (or clears) the underlines. The font slot
+        // follows the form too: source takes the editor font,
+        // live preview the reading font.
         cx.subscribe(&editor, |this, editor, event: &editor::EditorEvent, cx| {
             if matches!(event, editor::EditorEvent::ModeChanged(_)) {
                 this.refresh_spellcheck_editor(&editor, cx);
+                this.apply_font_to_editor(&editor, cx);
             }
         })
         .detach();
+        self.apply_font_to_editor(&editor, cx);
         self.open.insert(
             note,
             OpenNote {

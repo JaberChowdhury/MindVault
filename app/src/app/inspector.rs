@@ -1605,6 +1605,22 @@ impl NotesApp {
                 theme.text_muted,
                 format!("{chars} characters"),
             ))
+            .when(self.fonts.zoom.abs() > f32::EPSILON, |bar| {
+                bar.child(
+                    shell::item(theme, "status-zoom")
+                        .tooltip(|window, cx| {
+                            Tooltip::text(
+                                "Document zoom (Ctrl/Cmd +/-/0) — click to reset",
+                                window,
+                                cx,
+                            )
+                        })
+                        .px(px(3.0))
+                        .text_color(theme.accent)
+                        .child(format!("{}%", self.fonts.zoom_percent()))
+                        .on_click(cx.listener(|this, _, _, cx| this.reset_zoom(cx))),
+                )
+            })
             .when(self.settings.vim_enabled, |bar| {
                 let (label, pending) = open.map_or(("-- NORMAL --", String::new()), |open| {
                     let editor = open.editor.read(cx);
