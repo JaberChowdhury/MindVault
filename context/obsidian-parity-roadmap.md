@@ -142,7 +142,7 @@
 
 - [x] **Canvas** — infinite board, `.canvas` JSON Canvas format (open standard): text cards, note embeds, images, web pages, groups, edges with labels/colours. Ribbon button exists but is fake. _(L)_ — Wave 4: bezel-canvas pane, explorer create/open, atomic JSON Canvas save + autosave/dirty guard, ribbon + palette commands, minimap. Gaps: pane not a tab, note cards show a text snippet (not live-rendered markdown), no web-page embed rendering, external `.canvas` edits not watched (save-time conflict refusal only).
 - [ ] **Slides** — present note split by `---` as slides, speaker view. _(M)_
-- [ ] **Drawings** — "New drawing" menu items exist (dead): Excalidraw-style sketching saved as `.excalidraw.md`/SVG. _(L)_
+- [x] **Drawings** — "New drawing" menu items exist (dead): Excalidraw-style sketching saved as `.excalidraw.md`/SVG. _(L)_ — Wave 6: drawing pane (select/rect/ellipse/diamond/line/arrow/text/freedraw/eraser, pan/zoom, undo), Obsidian `.excalidraw.md` + bare `.excalidraw` + compressed-json read, unknown-field-preserving save, SVG/PNG export via excalidraw-render, `![[drawing]]` embeds, ribbon + palette commands, drawings-folder setting. Gaps: no rough.js hand-drawn look in editor (export has it), no resize handles/bindings/container text, Text Elements section not regenerated on save, compressed saves back plain.
 
 ### Editor core gaps
 
@@ -318,7 +318,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [ ] **Linter** — format-on-save rules for YAML/headings/spacing. _(M)_
 - [ ] **Mind map view** — heading tree map, click-to-jump, export. _(M)_
 - [ ] **Chart blocks** — ```chart YAML → native charts; query-fed later. _(M)_
-- [ ] **Drawing (Excalidraw-compat)** — render/edit `.excalidraw.md` scenes, SVG/PNG export, embeds. _(L, after Canvas)_
+- [x] **Drawing (Excalidraw-compat)** — render/edit `.excalidraw.md` scenes, SVG/PNG export, embeds. _(L, after Canvas)_ — Wave 6, see Drawings above.
 - [x] **Theme settings UI** — Style Settings-style sliders/colors in Settings → Appearance (tint/accent/radius/font/line-width + colour pickers, saved themes). Theme-*declared* controls remain future work. _(M)_
 - [ ] **Navigator explorer mode** — folder tree + note list with previews. _(M)_
 
