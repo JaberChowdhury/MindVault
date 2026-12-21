@@ -146,7 +146,7 @@
 
 ### Editor core gaps
 
-- [ ] **Math rendering** — `$inline$` and `$$block$$` LaTeX (KaTeX-compatible). No math support at all currently. Native Rust renderer or bundled engine — decide early. _(L)_
+- [x] **Math rendering** — `$inline$` and `$$block$$` LaTeX (KaTeX-compatible). No math support at all currently. Native Rust renderer or bundled engine — decide early. _(L)_ — Wave 7: native Rust engine (decision documented in `crates/markdown/src/math.rs`: no Bezel math, no webview, no TeX shell-out), KaTeX-subset parser (fracs/roots/scripts/Greek/operators/delimiters/accents/environments/text/font variants/colour), display math painted as GPUI flex layout, inline as typeset Unicode, caret reveals TeX source, parse errors show source + named error, round-trip byte-preserving (currency stays prose), Settings → Editor → Render math write-through, insert commands + slash row, HTML export `\(…\)`/`\[…\]`. Gaps: inline is linear Unicode (no stacked fracs in a line), no macros/`\href`/`\includegraphics` (honest errors), delimiter sizing heuristic, display-among-words linearized with wash.
 - [ ] **Footnotes** — parser explicitly drops footnotes/reference links (crates/markdown parse docs). Support `[^1]` + definitions + footnotes pane. _(M)_
 - [ ] **Reference-style links preserved** — currently not carried through parse/serialize; round-trip must not lose them. _(M)_
 - [ ] **Raw HTML handling** — currently read as literal text; render common HTML (details/summary, kbd, sub/sup, comments `%%...%%`). _(M)_

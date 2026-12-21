@@ -289,6 +289,14 @@ impl Html {
                 }
                 out.push_str("</table>");
             }
+            // The TeX in `\[…\]`, the spelling a KaTeX/MathJax page
+            // reads; the class is for a page that styles it itself. Same
+            // convention as the CLI's HTML export.
+            BlockKind::Math { tex } => {
+                out.push_str("<div class=\"math display\">\\[");
+                escape(out, tex.text.trim());
+                out.push_str("\\]</div>");
+            }
             BlockKind::Rule => out.push_str("<hr>"),
         }
     }
@@ -376,6 +384,17 @@ impl Html {
             if inside_image {
                 continue;
             }
+            // An empty formula (`$$$$` among words) has no segment of
+            // its own; it stands where it was written.
+            for span in &text.marks {
+                if matches!(span.mark, Mark::Math { .. })
+                    && span.range.is_empty()
+                    && span.range.start == start
+                {
+                    self.open_mark(out, &span.mark);
+                    close_mark(out, &span.mark);
+                }
+            }
             for (line, part) in text.text[start..end].split('\n').enumerate() {
                 if line > 0 {
                     out.push_str("<br>");
@@ -393,6 +412,14 @@ impl Html {
                 && span.range.start == text.text.len()
             {
                 self.image(out, url, "");
+            }
+            // An empty formula at the very end likewise.
+            if let Mark::Math { .. } = &span.mark
+                && span.range.is_empty()
+                && span.range.start == text.text.len()
+            {
+                self.open_mark(out, &span.mark);
+                close_mark(out, &span.mark);
             }
         }
     }
@@ -442,6 +469,11 @@ impl Html {
                 out.push_str("\">");
             }
             Mark::Image(_) => {}
+            Mark::Math { display } => out.push_str(if *display {
+                "<span class=\"math display\">\\["
+            } else {
+                "<span class=\"math inline\">\\("
+            }),
         }
     }
 
@@ -501,6 +533,13 @@ fn close_mark(out: &mut String, mark: &Mark) {
         Mark::Link(_) | Mark::Mention { .. } | Mark::Wikilink(_) => "</a>",
         Mark::Custom(_) => "</span>",
         Mark::Image(_) => "",
+        Mark::Math { display } => {
+            if *display {
+                "\\]</span>"
+            } else {
+                "\\)</span>"
+            }
+        }
     });
 }
 

@@ -51,6 +51,13 @@ pub trait AppExt {
     /// Sets the metrics used by document renderers.
     fn set_typography(&mut self, typography: crate::Typography);
 
+    /// Whether math paints typeset (`true`, the default) or as its TeX
+    /// source. The source stays editable either way.
+    fn set_math_rendering(&mut self, on: bool);
+
+    /// Whether math currently paints typeset.
+    fn math_rendering(&self) -> bool;
+
     /// Reads highlight languages.
     fn highlight_languages(&self) -> &[gpui::SharedString];
 
@@ -119,6 +126,14 @@ impl AppExt for App {
 
     fn set_typography(&mut self, typography: crate::Typography) {
         crate::app::typography::set_typography(self, typography)
+    }
+
+    fn set_math_rendering(&mut self, on: bool) {
+        crate::render::math::set_rendering(self, on)
+    }
+
+    fn math_rendering(&self) -> bool {
+        crate::render::math::rendering(self)
     }
 
     fn highlight_languages(&self) -> &[gpui::SharedString] {

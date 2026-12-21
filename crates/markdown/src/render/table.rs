@@ -60,12 +60,20 @@ pub(super) fn table(
                 out.push(None);
                 continue;
             };
-            let flat = flatten_with(
+            // `all` drops an empty header, so a table without one starts
+            // at part row 1 — row 0 is the header slot whether or not it
+            // is filled. (The paint loop below derives the same part.)
+            let part = Part::Cell {
+                row: if has_header { r } else { r + 1 },
+                column: c,
+            };
+            let flat = flatten_with_math(
                 cell,
                 weight,
                 theme,
                 |name| crate::paint::marks::paint_of(cx, name, theme),
                 |url| crate::app::link::preview(crate::Link::new(url, overlay.base), cx),
+                InlineMath::of(&overlay.at(part), cell.text.len(), cx),
             );
             if !flat.text.is_empty() {
                 let width = if shape_cells {
@@ -167,7 +175,9 @@ pub(super) fn table(
     // it is seen before scrolling — and a capped table says below
     // how much of it is not painted.
     let hint = (columns > TABLE_SCROLL_HINT_COLUMNS).then(|| {
-        SharedString::from(format!("{columns} columns — scroll sideways to see them all."))
+        SharedString::from(format!(
+            "{columns} columns — scroll sideways to see them all."
+        ))
     });
     let truncated = (painted < total_rows).then(|| {
         SharedString::from(format!(

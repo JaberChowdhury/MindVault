@@ -206,6 +206,30 @@ impl Editor {
         if self.tail_click(position, cx) {
             return;
         }
+        // A typeset math block paints no text rows to hit: a press on it
+        // puts the caret in its TeX (which reveals the source), at the
+        // end the press was nearer. Once the caret is inside, the source
+        // rows hit-test as code does.
+        if !modifiers.shift
+            && self.blocks()
+            && let Some(ix) = self.layouts.block_at(position)
+            && self
+                .layouts
+                .block_bounds(ix)
+                .is_some_and(|bounds| bounds.contains(&position))
+            && let Some(BlockKind::Math { tex }) = self.doc.blocks.get(ix).map(|block| &block.kind)
+            && self.cursor().block != ix
+        {
+            let bounds = self.layouts.block_bounds(ix);
+            let right_half =
+                bounds.is_some_and(|bounds| position.x > bounds.origin.x + bounds.size.width / 2.0);
+            let offset = if right_half { tex.text.len() } else { 0 };
+            self.selection = Selection::at(Cursor::new(ix, Part::Code, offset).clamp(&self.doc));
+            self.dragging = None;
+            self.run.interrupt();
+            self.caret_moved();
+            return cx.notify();
+        }
         let Some((hit, affinity)) = self.layouts.hit(position) else {
             return cx.notify();
         };
