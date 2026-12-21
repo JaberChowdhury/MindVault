@@ -247,6 +247,31 @@ impl NotesApp {
         cx.notify();
     }
 
+    pub(crate) fn word_goal_field(&self) -> Entity<TextField> {
+        self.word_goal_field.clone()
+    }
+
+    pub(crate) fn date_format_field(&self) -> Entity<TextField> {
+        self.date_format_field.clone()
+    }
+
+    pub(crate) fn time_format_field(&self) -> Entity<TextField> {
+        self.time_format_field.clone()
+    }
+
+    pub(crate) fn datetime_format_field(&self) -> Entity<TextField> {
+        self.datetime_format_field.clone()
+    }
+
+    /// Settings → Editor "Emoji picker", written through immediately;
+    /// the `:` source reads the setting at paint, so no editor needs
+    /// telling.
+    pub(crate) fn toggle_emoji_picker(&mut self, cx: &mut Context<Self>) {
+        self.settings.emoji_picker_enabled = !self.settings.emoji_picker_enabled;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     pub(crate) fn toggle_readable_line_length(&mut self, cx: &mut Context<Self>) {
         self.readable_line_length = !self.readable_line_length;
         self.persist_state(cx);

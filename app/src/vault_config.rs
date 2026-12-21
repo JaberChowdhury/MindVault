@@ -93,6 +93,19 @@ pub(crate) struct GlobalState {
     /// Bundled dictionary id (`en_US`, `en_GB`).
     #[serde(default = "default_spellcheck_dictionary")]
     pub(crate) spellcheck_dictionary: String,
+    /// Default per-note word goal; 0 = off (see `writing.rs`).
+    #[serde(default)]
+    pub(crate) word_goal: u32,
+    /// Insert date/time formats, moment-style (see `writing.rs`).
+    #[serde(default = "default_date_format")]
+    pub(crate) date_format: String,
+    #[serde(default = "default_time_format")]
+    pub(crate) time_format: String,
+    #[serde(default = "default_datetime_format")]
+    pub(crate) datetime_format: String,
+    /// The `:` emoji shortcode picker. On by default.
+    #[serde(default = "default_true")]
+    pub(crate) emoji_picker_enabled: bool,
     #[serde(default = "default_glass_opacity")]
     pub(crate) glass_opacity: u8,
     #[serde(default)]
@@ -144,6 +157,11 @@ impl Default for GlobalState {
             search_sort_title: false,
             spellcheck_enabled: true,
             spellcheck_dictionary: default_spellcheck_dictionary(),
+            word_goal: 0,
+            date_format: default_date_format(),
+            time_format: default_time_format(),
+            datetime_format: default_datetime_format(),
+            emoji_picker_enabled: true,
             glass_opacity: default_glass_opacity(),
             theme_name: None,
             autosave_enabled: true,
@@ -412,6 +430,18 @@ fn default_spellcheck_dictionary() -> String {
     crate::spellcheck::DictionaryKind::default()
         .id()
         .to_string()
+}
+
+fn default_date_format() -> String {
+    crate::writing::DEFAULT_DATE_FORMAT.to_string()
+}
+
+fn default_time_format() -> String {
+    crate::writing::DEFAULT_TIME_FORMAT.to_string()
+}
+
+fn default_datetime_format() -> String {
+    crate::writing::DEFAULT_DATETIME_FORMAT.to_string()
 }
 fn default_left_width() -> f32 {
     342.0
@@ -1046,6 +1076,11 @@ mod tests {
             show_indent_guides: false,
             spellcheck_enabled: false,
             spellcheck_dictionary: "en_GB".to_string(),
+            word_goal: 500,
+            date_format: "DD MMM YYYY".to_string(),
+            time_format: "h:mm a".to_string(),
+            datetime_format: "YYYY-MM-DD HH:mm".to_string(),
+            emoji_picker_enabled: false,
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
@@ -1075,6 +1110,10 @@ mod tests {
         assert!(!loaded.show_indent_guides);
         assert!(!loaded.spellcheck_enabled);
         assert_eq!(loaded.spellcheck_dictionary, "en_GB");
+        assert_eq!(loaded.word_goal, 500);
+        assert_eq!(loaded.date_format, "DD MMM YYYY");
+        assert_eq!(loaded.time_format, "h:mm a");
+        assert!(!loaded.emoji_picker_enabled);
 
         // The next change overwrites immediately; nothing stale stays.
         state.autosave_enabled = true;

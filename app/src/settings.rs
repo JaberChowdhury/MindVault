@@ -129,6 +129,18 @@ pub struct SettingsState {
     pub spellcheck_enabled: bool,
     /// Bundled dictionary spellcheck uses (global, write-through).
     pub spellcheck_dictionary: crate::spellcheck::DictionaryKind,
+    /// Default per-note word goal (global, write-through; 0 = off).
+    /// A note's `word-goal` frontmatter overrides it. See `writing.rs`.
+    pub word_goal: u32,
+    /// Insert-date format, moment-style (global, write-through).
+    pub date_format: String,
+    /// Insert-time format, moment-style (global, write-through).
+    pub time_format: String,
+    /// Insert-date-and-time format, moment-style (global, write-through).
+    pub datetime_format: String,
+    /// The `:` emoji shortcode picker (global, write-through; on by
+    /// default). See `writing.rs`.
+    pub emoji_picker_enabled: bool,
 }
 
 impl Default for SettingsState {
@@ -156,6 +168,11 @@ impl Default for SettingsState {
             vim_enabled: false,
             spellcheck_enabled: true,
             spellcheck_dictionary: crate::spellcheck::DictionaryKind::default(),
+            word_goal: 0,
+            date_format: crate::writing::DEFAULT_DATE_FORMAT.to_string(),
+            time_format: crate::writing::DEFAULT_TIME_FORMAT.to_string(),
+            datetime_format: crate::writing::DEFAULT_DATETIME_FORMAT.to_string(),
+            emoji_picker_enabled: true,
         }
     }
 }
@@ -1560,8 +1577,82 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 cx.listener(|this, _, _, cx| this.toggle_vim_mode(cx)),
             ),
         ))
+        .child(writing_section(app, theme, cx))
         .child(spellcheck_section(app, theme, cx))
         .child(crate::quick_capture::settings_section(app, theme, cx))
+        .into_any_element()
+}
+
+/// Word goal, insert date/time formats, and the emoji picker. Every
+/// control writes through immediately (see `writing.rs`).
+fn writing_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let now = chrono::Local::now().naive_local();
+    let preview =
+        |format: &str, fallback: &str| crate::writing::format_insert(now, format, fallback);
+    let settings = app.settings();
+    stack::column()
+        .gap(px(6.0))
+        .child(group_title(theme, "Writing"))
+        .child(setting_row(
+            theme,
+            "Word count goal",
+            "Default goal for every note, shown as progress in the status bar. \
+             Empty or 0 turns it off; a note's word-goal frontmatter overrides it.",
+            gpui::div()
+                .w(px(120.0))
+                .child(app.word_goal_field())
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Date format",
+            &format!(
+                "Insert date command, moment-style. Now: {}",
+                preview(&settings.date_format, crate::writing::DEFAULT_DATE_FORMAT)
+            ),
+            gpui::div()
+                .w(px(220.0))
+                .child(app.date_format_field())
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Time format",
+            &format!(
+                "Insert time command, moment-style. Now: {}",
+                preview(&settings.time_format, crate::writing::DEFAULT_TIME_FORMAT)
+            ),
+            gpui::div()
+                .w(px(220.0))
+                .child(app.time_format_field())
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Date and time format",
+            &format!(
+                "Insert date and time command, moment-style. Now: {}",
+                preview(
+                    &settings.datetime_format,
+                    crate::writing::DEFAULT_DATETIME_FORMAT
+                )
+            ),
+            gpui::div()
+                .w(px(220.0))
+                .child(app.datetime_format_field())
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Emoji picker",
+            "Typing : opens shortcode autocomplete (:rocket: and friends) in the editor.",
+            toggle_switch(
+                theme,
+                settings.emoji_picker_enabled,
+                "emoji-picker-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_emoji_picker(cx)),
+            ),
+        ))
         .into_any_element()
 }
 
