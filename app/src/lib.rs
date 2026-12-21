@@ -19,7 +19,7 @@ mod link_rewrite;
 mod links_pane;
 mod shell;
 mod settings;
-mod pdf_export;
+pub mod pdf_export;
 mod properties;
 mod quick_capture;
 mod recovery;
