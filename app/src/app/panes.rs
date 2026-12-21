@@ -229,6 +229,7 @@ impl NotesApp {
             }
         });
         self.register_editor_target(note, editor.entity_id(), cx);
+        self.wire_editor_vim(&editor, cx);
         let fold_settings = self.fold_settings();
         let persisted = self.persisted_folds(note);
         editor.update(cx, |editor, cx| {

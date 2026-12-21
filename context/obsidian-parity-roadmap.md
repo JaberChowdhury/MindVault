@@ -209,6 +209,7 @@
 
 - [ ] **Files & links settings** — default location for new notes, attachment folder, link format (wikilink vs markdown, relative vs absolute), auto-update links toggle, excluded files, detect all file extensions. _(M)_
 - [ ] **Editor settings** — default editing mode, live preview on/off, readable line length, strict line breaks, properties display, fold heading/indent, line numbers, spellcheck, auto-pair, vim. _(M)_
+- [x] **Vim mode (subset)** — Wave 7: normal/insert/visual, hjkl/wbe/0^$/gg/G, counts, dd/yy/p/P, operator+motion, u/ctrl-r, status-bar mode indicator, Settings → Editor toggle (default off, write-through). Gaps in `docs/vim.md` (no ex/search/text-objects/macros).
 - [ ] **Appearance settings** — base theme, accent colour picker, font sizes, zoom, ribbon toggle, tab title bar, native menus, translucent window. _(M)_
 - [ ] **Core plugins toggles** — enable/disable each core feature module (graph, canvas, daily, templates…) once they exist as modules. _(M)_
 - [ ] **About / updates** — real version, check-for-updates, changelog. _(S)_

@@ -46,6 +46,7 @@ mod sizing;
 mod sync;
 mod table;
 mod typing;
+mod vim;
 
 pub use folding::FoldSettings;
 pub use keys::init;
@@ -58,6 +59,7 @@ use keys::{
     SelectWordLeft, SelectWordRight, SoftBreak, SplitBlock, ToggleBold, ToggleCode, ToggleFold,
     ToggleHighlight, ToggleItalic, ToggleStrike, Undo, UnfoldAll, Up, WordLeft, WordRight,
 };
+pub use vim::{VimMode, set_vim_suspended};
 
 pub const CONTEXT: &str = "BezelEditor";
 
@@ -96,6 +98,10 @@ pub enum EditorEvent {
     /// lighting its own toggle has no other way to hear about — the switch can
     /// come from an undo as well as from the button.
     ModeChanged(Mode),
+    /// The vim mode or half-typed command changed — what a host's
+    /// status bar reads [`Editor::vim_mode`] and
+    /// [`Editor::vim_pending`] for. Only fires while vim is enabled.
+    VimStateChanged,
 }
 
 /// Which form the document is being edited in.
@@ -475,6 +481,10 @@ pub struct Editor {
     base: Option<std::path::PathBuf>,
     image_overlay: Option<markdown::ImageOverlay>,
     image_overlay_corner: markdown::ImageOverlayCorner,
+    /// Vim modal state (see `vim.rs`): disabled until the host turns
+    /// it on, and inert in the keystroke interceptor until then.
+    vim: vim::Vim,
+    _vim_keys: gpui::Subscription,
     _document: gpui::Subscription,
 }
 
@@ -502,6 +512,29 @@ impl Editor {
                 this.take_document(&document, &event.change, cx);
             }
         });
+        // Vim keys are intercepted before bindings and text delivery
+        // (see `vim.rs`); the closure is inert unless this editor is
+        // vim-enabled and focused, so a host that never enables vim
+        // pays a focus check per keystroke and nothing else.
+        let vim_keys = {
+            let weak = cx.entity().downgrade();
+            cx.intercept_keystrokes(move |event, window, cx| {
+                let Some(editor) = weak.upgrade() else {
+                    return;
+                };
+                let focused = {
+                    let editor = editor.read(cx);
+                    editor.vim.enabled && editor.focus_handle.is_focused(window)
+                };
+                if focused
+                    && editor.update(cx, |this, cx| {
+                        this.vim_keystroke(&event.keystroke, window, cx)
+                    })
+                {
+                    cx.stop_propagation();
+                }
+            })
+        };
         Self {
             document,
             marks,
@@ -564,6 +597,8 @@ impl Editor {
             base: None,
             image_overlay: None,
             image_overlay_corner: markdown::ImageOverlayCorner::default(),
+            vim: vim::Vim::default(),
+            _vim_keys: vim_keys,
             _document: subscription,
         }
     }

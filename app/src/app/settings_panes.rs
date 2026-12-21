@@ -385,6 +385,74 @@ impl NotesApp {
         cx.notify();
     }
 
+    pub(crate) fn vim_enabled(&self) -> bool {
+        self.settings.vim_enabled
+    }
+
+    /// Flip vim modal editing and write it through to the global
+    /// state immediately, like every other editor toggle. Every open
+    /// editor follows; enabling starts each in normal mode.
+    pub(crate) fn toggle_vim_mode(&mut self, cx: &mut Context<Self>) {
+        self.settings.vim_enabled = !self.settings.vim_enabled;
+        self.apply_vim_to_editors(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(super) fn apply_vim_to_editors(&mut self, cx: &mut Context<Self>) {
+        let enabled = self.settings.vim_enabled;
+        let editors: Vec<Entity<Editor>> = self
+            .open
+            .values()
+            .map(|open| open.editor.clone())
+            .chain(
+                self.split_editor
+                    .iter()
+                    .map(|(_, open)| open.editor.clone()),
+            )
+            .collect();
+        for editor in editors {
+            editor.update(cx, |editor, cx| editor.set_vim_enabled(enabled, cx));
+        }
+    }
+
+    /// A new editor joins the vim setting and reports mode changes
+    /// back, so the status-bar indicator follows the focused editor.
+    pub(super) fn wire_editor_vim(&mut self, editor: &Entity<Editor>, cx: &mut Context<Self>) {
+        let enabled = self.settings.vim_enabled;
+        editor.update(cx, |editor, cx| editor.set_vim_enabled(enabled, cx));
+        cx.subscribe(editor, |_this, _editor, event: &EditorEvent, cx| {
+            if matches!(event, EditorEvent::VimStateChanged) {
+                cx.notify();
+            }
+        })
+        .detach();
+    }
+
+    /// Whether a host dialog owns the keyboard right now, so vim
+    /// must not consume keys (above all Esc) meant for it. Dialogs
+    /// that take focus already starve the editor; this covers the
+    /// ones that leave focus where it was (settings, help, …) and
+    /// hotkey capture.
+    pub(super) fn vim_modal_open(&self) -> bool {
+        self.capturing_command.is_some()
+            || self.settings.open
+            || self.palette_open
+            || self.capture.open
+            || self.find_is_open()
+            || self.template_picker_open
+            || self.template_prompt.is_some()
+            || self.pending_delete.is_some()
+            || self.help_open
+            || self.pdf_export.open
+            || self.snapshot_browser.is_some()
+            || self.version_history.is_some()
+            || self.mermaid_viewer.is_some()
+            || self.workspace_switcher_open
+            || self.task_dialog.is_some()
+            || self.graph.is_some()
+    }
+
     /// Flip the developer performance overlay and write it through
     /// to the global state immediately, like every other toggle.
     pub(crate) fn toggle_stats(&mut self, cx: &mut Context<Self>) {

@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use editor::{Document, DocumentEvent, Editor, Mode};
+use editor::{Document, DocumentEvent, Editor, EditorEvent, Mode};
 use gpui::{
     AnyElement, App, AppContext as _, Context, DragMoveEvent, Entity, FocusHandle, Focusable,
     KeyBinding, PathPromptOptions, Point, Render, ScrollHandle, SharedString, Window, actions,
@@ -1227,8 +1227,17 @@ impl NotesApp {
         let capture_handle = cx.entity().downgrade();
         cx.intercept_keystrokes(move |event, _window, cx| {
             if let Some(app) = capture_handle.upgrade() {
-                let consumed =
-                    app.update(cx, |this, cx| this.capture_keystroke(&event.keystroke, cx));
+                // This interceptor is registered before any editor's,
+                // so it runs first: while a host dialog (or hotkey
+                // capture) owns the keyboard, vim stands down and Esc
+                // reaches the dialog instead of the mode machine.
+                let (consumed, modal) = app.update(cx, |this, cx| {
+                    (
+                        this.capture_keystroke(&event.keystroke, cx),
+                        this.vim_modal_open(),
+                    )
+                });
+                editor::set_vim_suspended(modal, cx);
                 if consumed {
                     cx.stop_propagation();
                 }
@@ -1339,6 +1348,29 @@ impl NotesApp {
         // without flipping the persisted toggle.
         if std::env::var_os("SHOT_STATS").is_some() {
             this.settings.show_stats = true;
+        }
+        // SHOT_VIM=1 enables vim mode in memory (normal mode, status
+        // indicator + block caret) for its screenshot; SHOT_VIM=visual
+        // also enters visual mode with a selection swept out.
+        // In-memory only: nothing persists.
+        if let Ok(mode) = std::env::var("SHOT_VIM") {
+            this.settings.vim_enabled = true;
+            this.apply_vim_to_editors(cx);
+            if mode == "visual"
+                && let Some(open) = this.active_open().map(|open| open.editor.clone())
+            {
+                open.update(cx, |editor, cx| {
+                    editor.set_vim_mode(editor::VimMode::Visual, cx);
+                    let head = editor.selection().head;
+                    editor.select(
+                        Selection::new(
+                            head,
+                            markdown::Cursor::new(head.block, head.part, head.offset + 24),
+                        ),
+                        cx,
+                    );
+                });
+            }
         }
         // Headless screenshot hook, like SHOT_APPEARANCE: with
         // MINDVAULT_OPEN_QUICK_CAPTURE=1 the capture dialog opens at
