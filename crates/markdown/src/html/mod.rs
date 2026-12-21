@@ -218,12 +218,23 @@ impl Html {
                     }
                 }
             }
-            BlockKind::Image { url, alt, width } => {
+            BlockKind::Image {
+                url,
+                alt,
+                width,
+                title,
+                ..
+            } => {
                 out.push_str("<figure class=\"md-image\"><img src=\"");
                 self.write_url(out, url);
                 out.push_str("\" alt=\"");
                 escape(out, &alt.text);
                 out.push('"');
+                if let Some(title) = title {
+                    out.push_str(" title=\"");
+                    escape(out, title);
+                    out.push('"');
+                }
                 if let Some(width) = width {
                     out.push_str(&format!(" width=\"{width}\""));
                 }
@@ -289,6 +300,17 @@ impl Html {
                 }
                 out.push_str("</table>");
             }
+            // The definition a footnote reference jumps to. Its
+            // continuation blocks follow as the indented blocks they are.
+            BlockKind::FootnoteDefinition { label, text } => {
+                out.push_str("<div class=\"md-footnote\" id=\"fn-");
+                escape(out, label);
+                out.push_str("\"><p>");
+                self.inline(out, text);
+                out.push_str("</p></div>");
+            }
+            // Machinery: the links that use it carry its URL already.
+            BlockKind::LinkDefinition { .. } => {}
             BlockKind::Rule => out.push_str("<hr>"),
         }
     }
@@ -362,16 +384,29 @@ impl Html {
                 open.push(ix);
             }
             // A picture's text is its alt, written at its start and nowhere
-            // else.
+            // else. A footnote reference's text is its spelling, and what
+            // stands in its place is the label, superscript.
             let mut inside_image = false;
             for span in &text.marks {
-                let Mark::Image(url) = &span.mark else {
-                    continue;
-                };
-                if span.range.start == start {
-                    self.image(out, url, &text.text[span.range.clone()]);
+                match &span.mark {
+                    Mark::Image(target) => {
+                        if span.range.start == start {
+                            self.image(out, &target.url, &text.text[span.range.clone()]);
+                        }
+                        inside_image |= span.range.start <= start && end <= span.range.end;
+                    }
+                    Mark::FootnoteRef(label) => {
+                        if span.range.start == start {
+                            out.push_str("<sup class=\"md-footnote-ref\"><a href=\"#fn-");
+                            escape(out, label);
+                            out.push_str("\">");
+                            escape(out, label);
+                            out.push_str("</a></sup>");
+                        }
+                        inside_image |= span.range.start <= start && end <= span.range.end;
+                    }
+                    _ => {}
                 }
-                inside_image |= span.range.start <= start && end <= span.range.end;
             }
             if inside_image {
                 continue;
@@ -388,11 +423,11 @@ impl Html {
         }
         // A picture over nothing has no segment to stand before.
         for span in &text.marks {
-            if let Mark::Image(url) = &span.mark
+            if let Mark::Image(target) = &span.mark
                 && span.range.is_empty()
                 && span.range.start == text.text.len()
             {
-                self.image(out, url, "");
+                self.image(out, &target.url, "");
             }
         }
     }
@@ -411,10 +446,16 @@ impl Html {
             Mark::Italic => out.push_str("<em>"),
             Mark::Strike => out.push_str("<del>"),
             Mark::Code => out.push_str("<code>"),
-            Mark::Link(url) => {
+            Mark::Link(target) => {
                 out.push_str("<a href=\"");
-                self.write_url(out, url);
-                out.push_str("\">");
+                self.write_url(out, &target.url);
+                out.push('"');
+                if let Some(title) = &target.title {
+                    out.push_str(" title=\"");
+                    escape(out, title);
+                    out.push('"');
+                }
+                out.push('>');
             }
             Mark::Mention { url, form } => {
                 let class = match form {
@@ -441,7 +482,8 @@ impl Html {
                 escape(out, name);
                 out.push_str("\">");
             }
-            Mark::Image(_) => {}
+            // Written whole where its segment starts, like a picture.
+            Mark::Image(_) | Mark::FootnoteRef(_) => {}
         }
     }
 
@@ -500,7 +542,7 @@ fn close_mark(out: &mut String, mark: &Mark) {
         Mark::Code => "</code>",
         Mark::Link(_) | Mark::Mention { .. } | Mark::Wikilink(_) => "</a>",
         Mark::Custom(_) => "</span>",
-        Mark::Image(_) => "",
+        Mark::Image(_) | Mark::FootnoteRef(_) => "",
     });
 }
 

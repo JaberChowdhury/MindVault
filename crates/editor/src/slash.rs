@@ -84,6 +84,8 @@ pub fn items() -> Vec<(SharedString, BlockKind)> {
                 url: String::new(),
                 alt: text(),
                 width: None,
+                title: None,
+                reference: None,
             },
         ),
         ("Divider".into(), BlockKind::Rule),

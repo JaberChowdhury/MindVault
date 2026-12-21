@@ -18,9 +18,14 @@
 //! consecutively. Each of those is a place where writing the document back out
 //! and reading it again would otherwise land somewhere new.
 //!
-//! Raw HTML is read as the text it spells. Footnotes and reference-style link
-//! definitions are not carried. A setext heading is read as a heading and
-//! serialized with `#`.
+//! Raw HTML is read as the text it spells. A setext heading is read as a
+//! heading and serialized with `#`.
+//!
+//! Footnotes and reference-style links are carried as written: a footnote
+//! reference is a mark, its definition a block whose continuation blocks sit
+//! one indent deeper, and a link reference definition is a block standing
+//! where it was written, used or not. Dropping any of those on save is data
+//! loss, not normalization.
 
 use pulldown_cmark::{
     Alignment, BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd,
@@ -28,7 +33,10 @@ use pulldown_cmark::{
 use std::ops::Range;
 
 use crate::{
-    doc::{Align, Block, BlockKind, Doc, Form, Mark, MarkSpan, QuoteKind, Quoted, Text, Wikilink},
+    doc::{
+        Align, Block, BlockKind, Doc, Form, LinkTarget, Mark, MarkSpan, QuoteKind, Quoted,
+        RefStyle, Reference, Text, Wikilink,
+    },
     marks::Marks,
     select::Cursor,
 };
@@ -59,6 +67,7 @@ pub(crate) const OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_STRIKETHROUGH)
     .union(Options::ENABLE_TASKLISTS)
     .union(Options::ENABLE_GFM)
+    .union(Options::ENABLE_FOOTNOTES)
     // `[[note]]`, `[[note|alias]]`, `![[note]]` — pulldown hands them over
     // as links/images whose type says wikilink, which is what lets a code
     // span or an escaped `\[[` stay literal without a second scanner.
@@ -177,9 +186,47 @@ pub fn parse_with(source: &str, marks: &Marks) -> Doc {
 /// Turn every lifted mark in `doc` back into the mark it stands for.
 fn settle_all(doc: &mut Doc, marks: &Marks) {
     for block in &mut doc.blocks {
+        // A link definition has no event for `lift` to leave literal, so a
+        // delimiter in its title was lifted like prose; and a reference
+        // link's title is its definition's, lifted the same way.
+        match &mut block.kind {
+            BlockKind::LinkDefinition { label, url, title } => {
+                *label = unsettle(label, marks);
+                *url = unsettle(url, marks);
+                if let Some(title) = title {
+                    *title = unsettle(title, marks);
+                }
+            }
+            BlockKind::FootnoteDefinition { label, .. } => {
+                *label = unsettle(label, marks);
+            }
+            BlockKind::Image { title, .. } => {
+                if let Some(title) = title {
+                    *title = unsettle(title, marks);
+                }
+            }
+            _ => {}
+        }
         for part in block.parts() {
             if let Some(text) = block.text_at_mut(part) {
                 settle(text, marks);
+                for span in &mut text.marks {
+                    match &mut span.mark {
+                        Mark::Link(target) | Mark::Image(target) => {
+                            // By reference, the URL and title are the
+                            // definition's and were lifted with it; inline,
+                            // they sat in a destination `lift` left literal.
+                            if target.reference.is_some() {
+                                target.url = unsettle(&target.url, marks);
+                            }
+                            if let Some(title) = &mut target.title {
+                                *title = unsettle(title, marks);
+                            }
+                        }
+                        Mark::FootnoteRef(label) => *label = unsettle(label, marks),
+                        _ => {}
+                    }
+                }
             }
         }
     }
@@ -194,12 +241,70 @@ fn parse_plain(source: &str) -> Doc {
 /// `renumber` rewrites numbers and adds no block, so the starts stay one per
 /// block — the invariant [`ParsedDoc::block_ranges`] rests on.
 fn parse_spanned(source: &str) -> (Doc, Vec<usize>) {
+    let parser = Parser::new_ext(source, OPTIONS);
+    // Reference definitions produce no events — the parser resolves them
+    // into the links that use them and keeps the rest to itself. They are
+    // read back out here, spans and all, so each can stand in the document
+    // where it was written. A duplicate definition is the one loss left:
+    // CommonMark takes the first, the map holds only that one, and the
+    // second's bytes belong to whatever block's range covers them.
+    let mut definitions: Vec<(String, String, Option<String>, Range<usize>)> = parser
+        .reference_definitions()
+        .iter()
+        .map(|(label, def)| {
+            (
+                label.to_string(),
+                def.dest.to_string(),
+                def.title.as_ref().map(ToString::to_string),
+                def.span.clone(),
+            )
+        })
+        .collect();
     let mut state = ParseState::default();
-    for (event, range) in Parser::new_ext(source, OPTIONS).into_offset_iter() {
+    for (event, range) in parser.into_offset_iter() {
         state.event(event, range);
+    }
+    definitions.sort_by_key(|definition| definition.3.start);
+    for (label, url, title, span) in definitions {
+        let ix = state.starts.partition_point(|&start| start <= span.start);
+        let (indent, quote) = definition_place(source, &state, ix, span.start);
+        state.doc.blocks.insert(
+            ix,
+            Block {
+                kind: BlockKind::LinkDefinition { label, url, title },
+                indent,
+                quote,
+            }
+            .into(),
+        );
+        state.starts.insert(ix, span.start);
     }
     state.doc.renumber();
     (state.doc, state.starts)
+}
+
+/// Where a link definition written at `at` stands among the blocks: the
+/// indent its line was written at, and the quote of the block before it
+/// when its line opens with `>`. A definition has no container events of
+/// its own, so its line is the only witness — and it is a good one, since
+/// a definition indented past its container is a code block, not one.
+fn definition_place(
+    source: &str,
+    state: &ParseState,
+    ix: usize,
+    at: usize,
+) -> (u8, Option<Quoted>) {
+    let line = source[..at].rfind('\n').map_or(0, |newline| newline + 1);
+    let prefix = &source[line..at];
+    let quoted = prefix.contains('>');
+    let spaces = prefix.bytes().take_while(|byte| *byte == b' ').count();
+    let previous = ix.checked_sub(1).and_then(|ix| state.doc.blocks.get(ix));
+    let ceiling = previous.map_or(0, |block| block.indent + 1);
+    let indent = u8::try_from(spaces / 4).unwrap_or(u8::MAX).min(ceiling);
+    let quote = quoted
+        .then(|| previous.and_then(|block| block.quote))
+        .flatten();
+    (indent, quote)
 }
 
 /// Accumulates one run of inline content and the marks over it.

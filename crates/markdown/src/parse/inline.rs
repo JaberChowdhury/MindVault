@@ -163,6 +163,7 @@ pub(super) fn linkify(text: &mut Text) {
                         | Mark::Wikilink(_)
                         | Mark::Mention { .. }
                         | Mark::Image(_)
+                        | Mark::FootnoteRef(_)
                         | Mark::Code
                 ) && span.range.start < range.end
                     && range.start < span.range.end
@@ -173,7 +174,7 @@ pub(super) fn linkify(text: &mut Text) {
         let url = text.text[range.clone()].to_string();
         text.marks.push(MarkSpan {
             range,
-            mark: Mark::Link(url),
+            mark: Mark::Link(LinkTarget::inline(url)),
         });
     }
 }
@@ -227,11 +228,16 @@ pub(crate) fn normalize(text: &str, marks: &[MarkSpan]) -> Text {
             mark: span.mark.clone(),
         })
         // A mark left covering nothing has no spelling that survives a
-        // round trip — `****` is literal text, not empty bold. An image and
-        // a wikilink are the exceptions: `![](url)` is exactly a mark over
-        // no alt text, and `[[note|]]` over no alias.
+        // round trip — `****` is literal text, not empty bold. An image, a
+        // wikilink and a reference link are the exceptions: `![](url)` is
+        // exactly a mark over no alt text, `[[note|]]` over no alias, and
+        // `[][ref]` over no link text.
         .filter(|span| {
-            !span.range.is_empty() || matches!(span.mark, Mark::Image(_) | Mark::Wikilink(_))
+            !span.range.is_empty()
+                || matches!(
+                    span.mark,
+                    Mark::Image(_) | Mark::Wikilink(_) | Mark::Link(_) | Mark::FootnoteRef(_)
+                )
         })
         .collect();
 
@@ -257,8 +263,15 @@ pub(super) fn merge_same_mark(mut marks: Vec<MarkSpan>) -> Vec<MarkSpan> {
             if a.mark == b.mark
                 && !matches!(
                     a.mark,
-                    Mark::Image(_) | Mark::Mention { .. } | Mark::Wikilink(_)
+                    Mark::Image(_)
+                        | Mark::Mention { .. }
+                        | Mark::Wikilink(_)
+                        | Mark::FootnoteRef(_)
                 )
+                // Two reference links to one definition are two uses, not
+                // one longer one: fused, the label would be spelled once
+                // for text that was written as two links.
+                && !matches!(&a.mark, Mark::Link(target) if target.reference.is_some())
                 && a.range.start <= b.range.end
                 && b.range.start <= a.range.end
             {

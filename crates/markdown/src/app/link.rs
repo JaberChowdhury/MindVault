@@ -172,12 +172,14 @@ pub fn heading(doc: &Doc, fragment: &str) -> Option<usize> {
         .find_map(|(anchor, block)| (anchor == fragment).then_some(block))
 }
 
-/// A document's heading anchors and the host's [`OnJump`], taken together at
-/// render so a click resolves against the document it was painted from.
+/// A document's heading anchors and footnote definitions, and the host's
+/// [`OnJump`], taken together at render so a click resolves against the
+/// document it was painted from.
 #[derive(Clone)]
 pub(crate) struct Jump {
     to: OnJump,
     anchors: Rc<[(String, usize)]>,
+    footnotes: Rc<[(String, usize)]>,
 }
 
 impl Jump {
@@ -185,13 +187,37 @@ impl Jump {
         Self {
             to,
             anchors: doc.anchors().into(),
+            footnotes: doc
+                .blocks
+                .iter()
+                .enumerate()
+                .filter_map(|(ix, block)| match &block.kind {
+                    crate::BlockKind::FootnoteDefinition { label, .. } => {
+                        Some((crate::normalize_label(label), ix))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .into(),
         }
     }
 }
 
-/// A clicked link: a `#fragment` jumps to its heading, or does nothing when it
-/// names none or no [`Jump`] is given; anything else goes to [`open`].
+/// A clicked link: a `#fragment` jumps to its heading and a footnote
+/// reference to its definition, or does nothing when it names neither or
+/// no [`Jump`] is given; anything else goes to [`open`].
 pub(crate) fn follow(link: Link<'_>, jump: Option<&Jump>, window: &mut Window, cx: &mut App) {
+    if let Some(label) = crate::footnote_label(link.url) {
+        if let Some(jump) = jump
+            && let Some(&(_, block)) = jump
+                .footnotes
+                .iter()
+                .find(|(defined, _)| *defined == crate::normalize_label(&label))
+        {
+            (jump.to)(block, window, cx);
+        }
+        return;
+    }
     let Some(fragment) = link.url.strip_prefix('#') else {
         open(link, window, cx);
         return;

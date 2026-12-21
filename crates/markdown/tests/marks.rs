@@ -5,7 +5,7 @@
 //! [`Text`] cannot tell `==` from `\=\=`, because CommonMark has already taken
 //! the backslashes off.
 
-use markdown::{BlockKind, Mark, Marks, Part, Text, parse_with, serialize_with};
+use markdown::{BlockKind, LinkTarget, Mark, Marks, Part, Text, parse_with, serialize_with};
 
 fn marks() -> Marks {
     Marks::new().with("highlight", "==").with("underline", "++")
@@ -58,7 +58,7 @@ fn a_delimiter_in_a_destination_is_a_destination() {
     let text = body(&doc, 0);
     assert_eq!(
         text.marks.first().map(|span| span.mark.clone()),
-        Some(Mark::Link("https://x.test/==b==".into())),
+        Some(Mark::Link(LinkTarget::inline("https://x.test/==b=="))),
         "the URL keeps every character it was written with"
     );
 }

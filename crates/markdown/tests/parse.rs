@@ -115,7 +115,9 @@ fn a_lone_image_is_a_block() {
             BlockKind::Image {
                 url: "media://x".into(),
                 alt: Text::plain("alt"),
-                width: None
+                width: None,
+                title: None,
+                reference: None
             }
         )]
     );
@@ -127,7 +129,9 @@ fn a_lone_image_is_a_block() {
             BlockKind::Image {
                 url: "media://x".into(),
                 alt: Text::default(),
-                width: None
+                width: None,
+                title: None,
+                reference: None
             }
         )]
     );
