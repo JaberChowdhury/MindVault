@@ -203,6 +203,20 @@ impl ParseState {
         }
     }
 
+    /// A wikilink destination as it should be stored. In a table cell the
+    /// alias pipe is written `\|` (a bare one would end the cell), and
+    /// pulldown leaves that backslash on the destination; it is the escape,
+    /// not part of the note's name, and the serializer writes it back.
+    fn wikilink_destination(&self, destination: String, piped: bool) -> String {
+        if piped
+            && self.table.is_some()
+            && let Some(stripped) = destination.strip_suffix('\\')
+        {
+            return stripped.to_string();
+        }
+        destination
+    }
+
     pub(super) fn event(&mut self, event: Event<'_>, range: Range<usize>) {
         // An `End` carries the range of the whole element it closes, which for
         // a list or a quote opens well before the block that just went in.
@@ -329,17 +343,43 @@ impl ParseState {
                 ..
             } => {
                 let url = dest_url.into_string();
-                let form = match link_type {
-                    LinkType::Autolink => Some(Form::Auto),
-                    _ => Form::from_title(&title),
-                };
-                self.builder.open(match form {
-                    Some(form) => Mark::Mention { url, form },
-                    None => Mark::Link(url),
-                });
+                if let LinkType::WikiLink { has_pothole } = link_type {
+                    let destination = self.wikilink_destination(url, has_pothole);
+                    self.builder.open(Mark::Wikilink(Wikilink {
+                        destination,
+                        piped: has_pothole,
+                        embed: false,
+                    }));
+                } else {
+                    let form = match link_type {
+                        LinkType::Autolink => Some(Form::Auto),
+                        _ => Form::from_title(&title),
+                    };
+                    self.builder.open(match form {
+                        Some(form) => Mark::Mention { url, form },
+                        None => Mark::Link(url),
+                    });
+                }
             }
-            Tag::Image { dest_url, .. } => {
-                self.builder.open(Mark::Image(dest_url.into_string()));
+            Tag::Image {
+                link_type,
+                dest_url,
+                ..
+            } => {
+                let url = dest_url.into_string();
+                if let LinkType::WikiLink { has_pothole } = link_type {
+                    // `![[note]]` is an embed, not a picture whose alt is the
+                    // note's name. Keeping it a wikilink preserves the
+                    // spelling; painting the transclusion is the app's work.
+                    let destination = self.wikilink_destination(url, has_pothole);
+                    self.builder.open(Mark::Wikilink(Wikilink {
+                        destination,
+                        piped: has_pothole,
+                        embed: true,
+                    }));
+                } else {
+                    self.builder.open(Mark::Image(url));
+                }
             }
             _ => {}
         }

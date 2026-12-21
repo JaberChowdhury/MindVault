@@ -1,0 +1,419 @@
+//! Wikilinks in the vault: resolving `[[note]]` to a note, suggesting notes
+//! on `[[`, and receiving the clicks the editor paints.
+//!
+//! The pure half — [`resolve`], [`suggestions`], [`create_path`] — works
+//! over [`Candidate`]s the app builds from its note list and the vault
+//! index's frontmatter aliases, so it is testable without a window. The
+//! impure half is two function pointers the libraries ask for: the editor's
+//! `[[` source and markdown's link handler. Both reach the running
+//! [`NotesApp`] through a weak entity installed at construction, the same
+//! shape as the mermaid viewer hook.
+
+use std::path::{Component, Path, PathBuf};
+
+use gpui::{App, Global, WeakEntity, Window};
+
+use crate::app::NotesApp;
+
+/// One note a wikilink can name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Candidate {
+    /// File stem, as shown in the explorer.
+    pub(crate) title: String,
+    /// Vault-relative path without the `.md`, `/`-separated
+    /// (`folder/Note`). `None` for a note with no file yet.
+    pub(crate) relative: Option<String>,
+    /// Frontmatter `aliases:` values, from the vault index.
+    pub(crate) aliases: Vec<String>,
+}
+
+/// The destination as resolution compares it: trimmed, `/`-separated, no
+/// leading slash, no `.md` suffix.
+fn normalize(destination: &str) -> String {
+    let destination = destination.trim().replace('\\', "/");
+    let destination = destination.trim_start_matches('/');
+    let destination = match destination
+        .get(destination.len().saturating_sub(3)..)
+        .filter(|suffix| suffix.eq_ignore_ascii_case(".md"))
+    {
+        Some(_) => &destination[..destination.len() - 3],
+        None => destination,
+    };
+    destination.trim().to_string()
+}
+
+/// Resolve a wikilink's note part to a candidate index, Obsidian's way:
+/// an exact vault-relative path first, then a title, then a frontmatter
+/// alias, then a bare name under a folder prefix that no longer matches,
+/// then a path suffix. Case-insensitive throughout; ties go to the
+/// shortest path, then to candidate order, so the answer is stable.
+pub(crate) fn resolve(note: &str, candidates: &[Candidate]) -> Option<usize> {
+    let wanted = normalize(note);
+    if wanted.is_empty() {
+        return None;
+    }
+    let wanted_lower = wanted.to_lowercase();
+    let basename = wanted_lower.rsplit('/').next().unwrap_or_default();
+
+    // Lower is a stronger claim on the name.
+    let rank = |candidate: &Candidate| -> Option<u8> {
+        let title = candidate.title.to_lowercase();
+        let relative = candidate.relative.as_deref().map(str::to_lowercase);
+        if relative.as_deref() == Some(wanted_lower.as_str()) {
+            Some(0)
+        } else if title == wanted_lower {
+            Some(1)
+        } else if candidate
+            .aliases
+            .iter()
+            .any(|alias| alias.trim().eq_ignore_ascii_case(&wanted))
+        {
+            Some(2)
+        } else if title == basename {
+            Some(3)
+        } else if relative
+            .as_deref()
+            .is_some_and(|relative| relative.ends_with(&format!("/{wanted_lower}")))
+        {
+            Some(4)
+        } else {
+            None
+        }
+    };
+
+    candidates
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, candidate)| {
+            rank(candidate).map(|rank| {
+                let depth = candidate
+                    .relative
+                    .as_deref()
+                    .map_or(0, |relative| relative.matches('/').count());
+                (rank, depth, ix)
+            })
+        })
+        .min()
+        .map(|(_, _, ix)| ix)
+}
+
+/// How well `query` matches `text`, lower better: exact, prefix, substring,
+/// then subsequence (`rdmp` finds `Roadmap`). `None` is no match. Both are
+/// already lowercased by the caller where it matters; this lowercases its
+/// own inputs so callers cannot forget.
+fn match_rank(query: &str, text: &str) -> Option<u8> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Some(1);
+    }
+    let text = text.to_lowercase();
+    if text == query {
+        Some(0)
+    } else if text.starts_with(&query) {
+        Some(1)
+    } else if text.contains(&query) {
+        Some(2)
+    } else {
+        let mut rest = text.chars();
+        query
+            .chars()
+            .all(|wanted| rest.any(|c| c == wanted))
+            .then_some(3)
+    }
+}
+
+/// The destination to write for a candidate: its title, unless another
+/// candidate shares that title, in which case the vault-relative path is
+/// the only spelling that names this one.
+fn target_for(ix: usize, candidates: &[Candidate]) -> String {
+    let candidate = &candidates[ix];
+    let shared = candidates
+        .iter()
+        .enumerate()
+        .any(|(other, c)| other != ix && c.title.eq_ignore_ascii_case(&candidate.title));
+    match (shared, &candidate.relative) {
+        (true, Some(relative)) => relative.clone(),
+        _ => candidate.title.clone(),
+    }
+}
+
+/// Rows for the `[[` popup: title, alias and path matches, best first,
+/// at most `limit`. An alias row inserts `[[Title|alias]]`; a note whose
+/// title is shared inserts its path with the title as display.
+pub(crate) fn suggestions(
+    query: &str,
+    candidates: &[Candidate],
+    limit: usize,
+) -> Vec<editor::WikilinkSuggestion> {
+    let mut rows: Vec<(u8, usize, usize, editor::WikilinkSuggestion)> = Vec::new();
+    for (ix, candidate) in candidates.iter().enumerate() {
+        let title_rank = match_rank(query, &candidate.title);
+        let alias = candidate
+            .aliases
+            .iter()
+            .filter_map(|alias| match_rank(query, alias).map(|rank| (rank, alias)))
+            .min_by_key(|(rank, _)| *rank);
+        let path_rank = candidate
+            .relative
+            .as_deref()
+            .and_then(|relative| match_rank(query, relative));
+        // The best name this note answers to decides both its rank and
+        // what the row calls it.
+        let best = [title_rank, alias.map(|(rank, _)| rank), path_rank]
+            .into_iter()
+            .flatten()
+            .min();
+        let Some(rank) = best else { continue };
+        let target = target_for(ix, candidates);
+        let (label, display, description) = match alias {
+            Some((alias_rank, alias)) if Some(alias_rank) == best && title_rank != best => (
+                alias.clone(),
+                alias.clone(),
+                Some(format!("alias of {}", candidate.title)),
+            ),
+            _ => (
+                candidate.title.clone(),
+                candidate.title.clone(),
+                candidate
+                    .relative
+                    .as_ref()
+                    .filter(|relative| relative.contains('/'))
+                    .map(|relative| {
+                        relative
+                            .rsplit_once('/')
+                            .map_or_else(|| relative.clone(), |(dir, _)| dir.to_string())
+                    }),
+            ),
+        };
+        rows.push((
+            rank,
+            candidate.title.len(),
+            ix,
+            editor::WikilinkSuggestion {
+                label: label.into(),
+                description: description.map(Into::into),
+                target,
+                display,
+            },
+        ));
+    }
+    rows.sort_by_key(|(rank, len, ix, _)| (*rank, *len, *ix));
+    rows.into_iter()
+        .take(limit)
+        .map(|(_, _, _, row)| row)
+        .collect()
+}
+
+/// Where clicking an unresolved `[[note]]` creates the note: the
+/// destination read as a vault-relative path (`folder/New Note` creates
+/// the folder too), `.md` supplied. `None` for a destination that cannot
+/// name a note in the vault — empty, absolute, or climbing out with `..`.
+pub(crate) fn create_path(vault: &Path, note: &str) -> Option<PathBuf> {
+    let note = normalize(note);
+    if note.is_empty() {
+        return None;
+    }
+    let mut path = vault.to_path_buf();
+    let mut components = 0;
+    for component in Path::new(&note).components() {
+        let Component::Normal(part) = component else {
+            return None;
+        };
+        let part = part.to_str()?.trim();
+        if part.is_empty() || part.contains('\0') {
+            return None;
+        }
+        path.push(part);
+        components += 1;
+    }
+    (components > 0).then(|| path.with_extension("md"))
+}
+
+/// Whether a destination names an attachment rather than a note: a known
+/// non-markdown extension. `[[2024.01.01]]` and `[[Note.v2]]` are notes
+/// whose titles happen to hold dots; `[[pic.png]]` is not.
+pub(crate) fn is_attachment(note: &str) -> bool {
+    let name = note.trim().rsplit('/').next().unwrap_or_default();
+    let Some((_, extension)) = name.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        extension.to_ascii_lowercase().as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "svg"
+            | "bmp"
+            | "ico"
+            | "avif"
+            | "pdf"
+            | "mp3"
+            | "wav"
+            | "ogg"
+            | "m4a"
+            | "flac"
+            | "mp4"
+            | "mov"
+            | "webm"
+            | "txt"
+            | "csv"
+            | "json"
+            | "canvas"
+            | "excalidraw"
+    )
+}
+
+// ---- the running app, for the libraries' function pointers -----------------
+
+/// The [`NotesApp`] clicks and the `[[` popup answer to. Installed at
+/// construction; a second window's app replaces it, as the mermaid viewer
+/// hook already does.
+struct Host(WeakEntity<NotesApp>);
+
+impl Global for Host {}
+
+/// Wire wikilinks into the editor and the link handler. Called from
+/// [`NotesApp::new`], which is the first place the entity exists.
+pub(crate) fn install(app: WeakEntity<NotesApp>, cx: &mut App) {
+    cx.set_global(Host(app));
+    markdown::AppExt::set_links::<VaultLinks>(cx);
+    editor::AppExt::set_wikilink_source(cx, suggestions_source);
+}
+
+/// The editor's `[[` source. Asked at paint, so it reads the app without
+/// borrowing it mutably and answers empty rather than panicking if the app
+/// is mid-update.
+fn suggestions_source(query: &str, cx: &App) -> Vec<editor::WikilinkSuggestion> {
+    let Some(host) = cx.try_global::<Host>() else {
+        return Vec::new();
+    };
+    host.0
+        .read_with(cx, |app, _| {
+            suggestions(query, &app.wikilink_candidates(), 50)
+        })
+        .unwrap_or_default()
+}
+
+/// What a clicked link does. A wikilink goes to the vault; anything else
+/// keeps the behaviour it had before wikilinks existed — the system
+/// browser for a web link, the system opener for a file.
+pub(crate) struct VaultLinks;
+
+impl markdown::Links for VaultLinks {
+    fn open(link: markdown::Link<'_>, window: &mut Window, cx: &mut App) {
+        if let Some(target) = markdown::Wikilink::from_url(link.url) {
+            // Cloned out of the global first: updating the app borrows `cx`
+            // mutably, which the global's borrow cannot outlive.
+            let host = cx.try_global::<Host>().map(|host| host.0.clone());
+            if let Some(host) = host {
+                host.update(cx, |app, cx| app.open_wikilink(&target, window, cx))
+                    .ok();
+            }
+            return;
+        }
+        cx.open_url(link.url);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn candidate(title: &str, relative: Option<&str>, aliases: &[&str]) -> Candidate {
+        Candidate {
+            title: title.to_string(),
+            relative: relative.map(str::to_string),
+            aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
+        }
+    }
+
+    fn vault() -> Vec<Candidate> {
+        vec![
+            candidate("Roadmap", Some("Roadmap"), &["Plan"]),
+            candidate("Notes", Some("a/Notes"), &[]),
+            candidate("Notes", Some("b/deep/Notes"), &[]),
+            candidate("Deep", Some("b/deep/Deep"), &[]),
+            candidate("Untitled", None, &[]),
+        ]
+    }
+
+    #[test]
+    fn resolution_prefers_path_then_title_then_alias() {
+        let candidates = vault();
+        assert_eq!(resolve("b/deep/Notes", &candidates), Some(2));
+        assert_eq!(resolve("a/Notes.md", &candidates), Some(1));
+        // A shared title goes to the shallower note.
+        assert_eq!(resolve("notes", &candidates), Some(1));
+        assert_eq!(resolve("PLAN", &candidates), Some(0));
+        assert_eq!(resolve("Untitled", &candidates), Some(4));
+    }
+
+    #[test]
+    fn resolution_falls_back_to_name_and_suffix() {
+        let candidates = vault();
+        // The folder moved; the name still names the note.
+        assert_eq!(resolve("old/Deep", &candidates), Some(3));
+        assert_eq!(resolve("deep/Deep", &candidates), Some(3));
+        assert_eq!(resolve("Missing", &candidates), None);
+        assert_eq!(resolve("", &candidates), None);
+        assert_eq!(resolve("  Roadmap  ", &candidates), Some(0));
+    }
+
+    #[test]
+    fn suggestions_rank_and_spell_their_targets() {
+        let candidates = vault();
+        let rows = suggestions("road", &candidates, 50);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].target, "Roadmap");
+        assert_eq!(rows[0].display, "Roadmap");
+
+        // An alias row keeps the alias as the display text.
+        let rows = suggestions("plan", &candidates, 50);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].target, "Roadmap");
+        assert_eq!(rows[0].display, "Plan");
+
+        // A shared title is spelled as a path, shown as the title.
+        let rows = suggestions("notes", &candidates, 50);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].target, "a/Notes");
+        assert_eq!(rows[0].display, "Notes");
+        assert_eq!(rows[1].target, "b/deep/Notes");
+
+        // Subsequence matching, and the empty query lists the vault.
+        assert_eq!(suggestions("rdmp", &candidates, 50)[0].target, "Roadmap");
+        assert_eq!(suggestions("", &candidates, 2).len(), 2);
+        assert!(suggestions("zzzz", &candidates, 50).is_empty());
+    }
+
+    #[test]
+    fn create_path_stays_inside_the_vault() {
+        let vault = Path::new("/vault");
+        assert_eq!(
+            create_path(vault, "New Note"),
+            Some(PathBuf::from("/vault/New Note.md"))
+        );
+        assert_eq!(
+            create_path(vault, "folder/New Note.md"),
+            Some(PathBuf::from("/vault/folder/New Note.md"))
+        );
+        assert_eq!(create_path(vault, "../escape"), None);
+        assert_eq!(
+            create_path(vault, "/absolute"),
+            Some(PathBuf::from("/vault/absolute.md"))
+        );
+        assert_eq!(create_path(vault, ""), None);
+        assert_eq!(create_path(vault, "a/../../b"), None);
+    }
+
+    #[test]
+    fn attachments_are_known_extensions_only() {
+        assert!(is_attachment("pic.png"));
+        assert!(is_attachment("folder/report.PDF"));
+        assert!(!is_attachment("2024.01.01"));
+        assert!(!is_attachment("Note.v2"));
+        assert!(!is_attachment("Plain Note"));
+    }
+}

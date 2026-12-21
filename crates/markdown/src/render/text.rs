@@ -134,6 +134,7 @@ pub fn flatten_with(
 
         let (mut bold, mut italic, mut mono, mut strike) = (false, false, false, false);
         let mut link = None;
+        let mut wikilink = false;
         // The app's own marks, merged in the order they cover this run: the
         // last one to say something about a field is the one that says it.
         let mut custom = crate::MarkPaint::default();
@@ -145,6 +146,12 @@ pub fn flatten_with(
                 Mark::Code => mono = true,
                 Mark::Mention { .. } => {}
                 Mark::Link(url) | Mark::Image(url) => link = Some(url.clone()),
+                // The click travels as a `wikilink:` URL — see
+                // [`crate::Wikilink::to_url`]. Resolving it is the app's.
+                Mark::Wikilink(target) => {
+                    link = Some(target.to_url());
+                    wikilink = true;
+                }
                 Mark::Custom(name) => {
                     let Some(painted) = paint(name) else { continue };
                     custom.color = painted.color.or(custom.color);
@@ -251,10 +258,13 @@ pub fn flatten_with(
             len: end - start,
             font: face,
             // Links stay monochrome and underlined; the accent is reserved for
-            // primary actions.
+            // primary actions. A wikilink is the exception: it names a note
+            // in this vault, and the accent is how Obsidian tells it from a
+            // web link at a glance.
             color: match (mono, custom.color) {
                 (_, Some(color)) => color,
                 (true, None) => theme.code_text,
+                (false, None) if wikilink => theme.accent,
                 (false, None) => theme.text,
             },
             background_color: None,

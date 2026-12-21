@@ -426,6 +426,16 @@ impl Html {
                 self.write_url(out, url);
                 out.push_str("\">");
             }
+            Mark::Wikilink(link) => {
+                let class = if link.embed {
+                    "md-wikilink md-embed"
+                } else {
+                    "md-wikilink"
+                };
+                out.push_str(&format!("<a class=\"{class}\" href=\""));
+                self.write_url(out, &link.destination);
+                out.push_str("\">");
+            }
             Mark::Custom(name) => {
                 out.push_str("<span class=\"md-mark\" data-mark=\"");
                 escape(out, name);
@@ -488,7 +498,7 @@ fn close_mark(out: &mut String, mark: &Mark) {
         Mark::Italic => "</em>",
         Mark::Strike => "</del>",
         Mark::Code => "</code>",
-        Mark::Link(_) | Mark::Mention { .. } => "</a>",
+        Mark::Link(_) | Mark::Mention { .. } | Mark::Wikilink(_) => "</a>",
         Mark::Custom(_) => "</span>",
         Mark::Image(_) => "",
     });

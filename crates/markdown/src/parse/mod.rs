@@ -28,7 +28,7 @@ use pulldown_cmark::{
 use std::ops::Range;
 
 use crate::{
-    doc::{Align, Block, BlockKind, Doc, Form, Mark, MarkSpan, QuoteKind, Quoted, Text},
+    doc::{Align, Block, BlockKind, Doc, Form, Mark, MarkSpan, QuoteKind, Quoted, Text, Wikilink},
     marks::Marks,
     select::Cursor,
 };
@@ -58,7 +58,11 @@ pub(crate) fn split_size(spelled: &str) -> (&str, Option<u32>) {
 pub(crate) const OPTIONS: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_STRIKETHROUGH)
     .union(Options::ENABLE_TASKLISTS)
-    .union(Options::ENABLE_GFM);
+    .union(Options::ENABLE_GFM)
+    // `[[note]]`, `[[note|alias]]`, `![[note]]` — pulldown hands them over
+    // as links/images whose type says wikilink, which is what lets a code
+    // span or an escaped `\[[` stay literal without a second scanner.
+    .union(Options::ENABLE_WIKILINKS);
 
 impl From<BlockQuoteKind> for QuoteKind {
     fn from(kind: BlockQuoteKind) -> Self {
