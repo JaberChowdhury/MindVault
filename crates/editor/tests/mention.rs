@@ -116,3 +116,41 @@ fn a_character_with_no_source_opens_nothing(cx: &mut TestAppContext) {
     // not read back as inline math (Wave 7).
     assert!(source_of(&editor, &mut cx).starts_with("\\$rel"));
 }
+
+#[gpui::test]
+fn enter_with_no_matching_row_still_splits_the_block(cx: &mut TestAppContext) {
+    let (editor, mut cx) = open(true, cx);
+    cx.simulate_input("@zzz");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("next");
+    assert_eq!(source_of(&editor, &mut cx), "@zzz\n\nnext");
+}
+
+#[gpui::test]
+fn typing_after_a_multibyte_character_does_not_panic(cx: &mut TestAppContext) {
+    let (editor, mut cx) = open(true, cx);
+    // The wikilink tracker looks two bytes back from the caret;
+    // after `—` that lands inside the character.
+    cx.simulate_input("ready \u{2014} @rel");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    assert!(
+        source_of(&editor, &mut cx).contains("app://release"),
+        "{}",
+        source_of(&editor, &mut cx)
+    );
+}
+
+#[gpui::test]
+fn a_trigger_after_punctuation_opens_but_inside_a_word_does_not(cx: &mut TestAppContext) {
+    let (editor, mut cx) = open(true, cx);
+    cx.simulate_input("ready \u{2014}@rel");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    assert!(
+        source_of(&editor, &mut cx).contains("app://release"),
+        "{}",
+        source_of(&editor, &mut cx)
+    );
+}

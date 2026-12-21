@@ -246,6 +246,21 @@ impl NotesApp {
             },
             "insert-template" => self.open_template_picker(cx),
             "insert-math-block" => self.insert_math(true, cx),
+            "insert-date" | "insert-time" | "insert-datetime" => self.insert_datetime(id, cx),
+            "insert-emoji" => self.type_at_caret(":", cx),
+            "insert-wikilink" => self.type_at_caret("[[", cx),
+            "insert-embed" => self.type_at_caret("![[", cx),
+            "insert-footnote" => self.insert_text_at_caret("[^1]", 2..3, cx),
+            "insert-mermaid" => {
+                self.insert_text_at_caret("```mermaid\ngraph TD\n    A --> B\n```\n", 24..25, cx)
+            }
+            "insert-dataview-query" => {
+                self.insert_text_at_caret("```dataview\nLIST\nFROM \"\"\n```\n", 24..24, cx)
+            }
+            "insert-tasks-query" => {
+                self.insert_text_at_caret("```tasks\nnot done\n```\n", 9..17, cx)
+            }
+            "show-word-count" => self.show_word_count(cx),
             "insert-inline-math" => self.insert_math(false, cx),
             "create-note-from-template" => self.open_template_picker(cx),
             "show-calendar" => self.show_in_left(LeftView::Calendar, cx),
@@ -287,6 +302,170 @@ impl NotesApp {
             }
             other => self.show_notice(format!("Unknown command: {other}"), cx),
         }
+    }
+
+    /// Type `text` into the active editor as if keyed, so a trigger
+    /// (`:` emoji, `[[` wikilink, `![[` embed) opens its menu.
+    pub(super) fn type_at_caret(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(open) = self.active_open() else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let editor = open.editor.clone();
+        editor.update(cx, |editor, cx| editor.insert_text(text, cx));
+        if let Some(note) = self.active_note() {
+            self.pending_focus = self.note_id(note);
+        }
+        cx.notify();
+    }
+
+    /// Insert date, time, or both at the caret, in the format from
+    /// Settings → Editor (moment-style, like templates).
+    pub(super) fn insert_datetime(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (format, fallback) = match id {
+            "insert-time" => (
+                self.settings.time_format.clone(),
+                crate::writing::DEFAULT_TIME_FORMAT,
+            ),
+            "insert-datetime" => (
+                self.settings.datetime_format.clone(),
+                crate::writing::DEFAULT_DATETIME_FORMAT,
+            ),
+            _ => (
+                self.settings.date_format.clone(),
+                crate::writing::DEFAULT_DATE_FORMAT,
+            ),
+        };
+        let now = chrono::Local::now().naive_local();
+        let text = crate::writing::format_insert(now, &format, fallback);
+        let end = text.len();
+        self.insert_text_at_caret(&text, end..end, cx);
+    }
+
+    /// Splice `text` over the selection on the markdown source (the
+    /// `insert_math` path): one undo step through the document, note
+    /// dirty like a typed edit, caret/selection at `select` (byte
+    /// offsets inside `text`).
+    pub(super) fn insert_text_at_caret(
+        &mut self,
+        text: &str,
+        select: std::ops::Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(note) = self.active_note() else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let Some(open) = self.open.get(&note) else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let document = open.document.clone();
+        let editor = open.editor.clone();
+        let mode = editor.read(cx).mode();
+        let selection = editor.read(cx).selection();
+        let (source, start, end) = match mode {
+            Mode::Source => (
+                document.read(cx).source(),
+                selection.anchor.offset,
+                selection.head.offset,
+            ),
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                let (source, offsets) = markdown::serialize_at_many(
+                    document.read(cx).doc(),
+                    &[selection.anchor, selection.head],
+                    &marks,
+                );
+                let end_of_source = source.len();
+                (
+                    source,
+                    offsets.first().copied().flatten().unwrap_or(end_of_source),
+                    offsets.get(1).copied().flatten().unwrap_or(end_of_source),
+                )
+            }
+        };
+        let (low, high) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let (low, high) = (low.min(source.len()), high.min(source.len()));
+        let mut new_source = String::with_capacity(source.len() + text.len());
+        new_source.push_str(&source[..low]);
+        new_source.push_str(text);
+        new_source.push_str(&source[high..]);
+        let revision = document.read(cx).revision();
+        let edit = editor::SourceEdit {
+            range: low..high,
+            text: text.to_string(),
+        };
+        if document
+            .update(cx, |document, cx| document.apply(revision, &[edit], cx))
+            .is_err()
+        {
+            self.show_notice("Could not insert", cx);
+            return;
+        }
+        let (from, to) = (
+            low + select.start.min(text.len()),
+            low + select.end.min(text.len()),
+        );
+        let cursor_at = |offset: usize, cx: &App| match mode {
+            Mode::Source => Cursor::new(0, Part::Code, offset.min(new_source.len())),
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                markdown::parse_at(&new_source, offset.min(new_source.len()), &marks).1
+            }
+        };
+        let anchor = cursor_at(from, cx);
+        let head = cursor_at(to, cx);
+        editor.update(cx, |editor, cx| {
+            editor.select(Selection::new(anchor, head), cx)
+        });
+        self.pending_focus = self.note_id(note);
+        cx.notify();
+    }
+
+    /// The active note's word goal: its `word-goal` frontmatter, else
+    /// the Settings → Editor default; 0 means no goal.
+    pub(super) fn word_goal_for(&self, note: usize) -> u32 {
+        self.notes
+            .get(note)
+            .and_then(|note| crate::writing::goal_from_frontmatter(note.frontmatter.as_deref()))
+            .unwrap_or(self.settings.word_goal)
+    }
+
+    /// "Show word count": the status bar's numbers in one notice,
+    /// selection included.
+    pub(super) fn show_word_count(&mut self, cx: &mut Context<Self>) {
+        let Some(note) = self.active_note() else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let Some(open) = self.open.get(&note) else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let source = open.document.read(cx).source();
+        let counted = crate::writing::stats(&source);
+        let mut message = format!("{} words · {} characters", counted.words, counted.chars);
+        if let Some(reading) = crate::writing::reading_time(counted.words) {
+            message.push_str(&format!(" · {reading}"));
+        }
+        let goal = self.word_goal_for(note);
+        if goal > 0 {
+            let (_, label) = crate::writing::goal_progress(counted.words, goal);
+            message.push_str(&format!(" · goal {label}"));
+        }
+        if let Some(selected) = open.editor.read(cx).selected_source() {
+            let selection = crate::writing::stats(&selected);
+            message.push_str(&format!(
+                " · selection {} words, {} characters",
+                selection.words, selection.chars
+            ));
+        }
+        self.show_notice(message, cx);
     }
 
     pub(super) fn with_active_note(
