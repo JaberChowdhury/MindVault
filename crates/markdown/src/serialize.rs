@@ -667,6 +667,10 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
     // fixed point immediately; the words survive, the formatting
     // that markdown cannot spell there does not.
     let mut literal = vec![false; text.marks.len()];
+    // Bold/italic spelled `<b>`/`<i>` because `**`/`_` cannot flank
+    // where the span stands (see `unflankable`); reads back as the
+    // same mark, unlike a literal delimiter.
+    let mut html_spelled = vec![false; text.marks.len()];
     let mut cursor = 0usize;
 
     let mut boundaries: Vec<usize> = text
@@ -711,6 +715,7 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
                         delimiters[top],
                         marks,
                         in_table,
+                        html_spelled[top],
                     );
                 }
                 open.pop();
@@ -831,12 +836,12 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
             }
             let italic = italic_delimiter(&out, text, &span.range);
             delimiters[ix] = italic;
-            literal[ix] = is_delimiter_mark(&span.mark)
-                && (crosses_blank_line(text, ix) || unflankable(text, ix));
+            literal[ix] = is_delimiter_mark(&span.mark) && crosses_blank_line(text, ix);
+            html_spelled[ix] = !literal[ix] && unflankable(text, ix);
             if literal[ix] {
                 write_literal_delimiter(&mut out, &span.mark, italic, marks);
             } else {
-                open_mark(&mut out, &span.mark, italic, marks, in_table);
+                open_mark(&mut out, &span.mark, italic, marks, in_table, html_spelled[ix]);
             }
             // A mark over nothing — an image with no alt text — closes here.
             // Leaving it on the stack would stretch it to the next boundary.
@@ -844,7 +849,7 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
                 if literal[ix] {
                     write_literal_delimiter(&mut out, &span.mark, italic, marks);
                 } else {
-                    close_mark(&mut out, &span.mark, "", italic, marks, in_table);
+                    close_mark(&mut out, &span.mark, "", italic, marks, in_table, html_spelled[ix]);
                 }
             } else {
                 open.push(ix);
@@ -873,6 +878,7 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
                 delimiters[ix],
                 marks,
                 in_table,
+                html_spelled[ix],
             );
         }
     }
@@ -931,9 +937,11 @@ fn write_wikilink(out: &mut String, link: &Wikilink, display: &str, marks: &Mark
     out.push_str("]]");
 }
 
-fn open_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, in_table: bool) {
+fn open_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, in_table: bool, html: bool) {
     match mark {
+        Mark::Bold if html => out.push_str("<b>"),
         Mark::Bold => out.push_str("**"),
+        Mark::Italic if html => out.push_str("<i>"),
         Mark::Italic => out.push(italic),
         Mark::Strike => out.push_str("~~"),
         Mark::Underline => out.push_str("<u>"),
@@ -976,9 +984,12 @@ fn close_mark(
     italic: char,
     marks: &Marks,
     _in_table: bool,
+    html: bool,
 ) {
     match mark {
+        Mark::Bold if html => out.push_str("</b>"),
         Mark::Bold => out.push_str("**"),
+        Mark::Italic if html => out.push_str("</i>"),
         Mark::Italic => out.push(italic),
         Mark::Strike => out.push_str("~~"),
         Mark::Underline => out.push_str("</u>"),
@@ -1448,8 +1459,8 @@ pub fn serialize_at_many(doc: &Doc, at: &[Cursor], marks: &Marks) -> (String, Ve
 /// letter (`1**<a**`), nor close it after punctuation hard against
 /// one (`**a<**2`) — the pair comes back as literal text, then
 /// escaped text, drifting a step per save. Such spans (they arrive
-/// via raw HTML: `1<b><</b>`) are written as literal delimiters at
-/// once, like the blank-line case.
+/// via raw HTML: `1<b><</b>`, or from an edit) keep the HTML
+/// spelling, which reads back as the same mark.
 fn unflankable(text: &Text, ix: usize) -> bool {
     let span = &text.marks[ix];
     if !matches!(span.mark, Mark::Bold | Mark::Italic) {
