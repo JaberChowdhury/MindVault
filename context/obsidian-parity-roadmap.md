@@ -72,7 +72,7 @@
 - [x] **Settings → Editor tab is decorative** — readable line length / strict line breaks / line numbers are "(planned)" info rows, and readable-line-length state shown there is hardcoded "On" regardless of the real toggle. Wire real settings. _(M)_
 - [x] **Settings → General placeholders** — vault name hardcoded "Bezel vault", "Files & links: Default" placeholder. Show real vault name; implement the settings. _(S)_
 - [x] **Settings → About** says "Bezel Notes", not MindVault. Fix branding everywhere (also window title, actions namespace is internal-only, fine). _(S)_
-- [ ] **Hotkeys settings are display-only** — no rebinding, and list is hardcoded (can drift from real bindings). Make bindings data-driven + rebindable (P1). _(M)_
+- [x] **Hotkeys settings are display-only** — no rebinding, and list is hardcoded (can drift from real bindings). Make bindings data-driven + rebindable (P1). _(M)_
 
 ### Core workflows that are silently incomplete
 
@@ -124,14 +124,14 @@
 
 ### Workspace & navigation
 
-- [ ] **Command palette (real)** — Ctrl/Cmd+P fuzzy command runner over a command registry; every action/menu item registered with name + hotkey. Ribbon button exists but is fake. _(M)_
-- [ ] **Command registry** — single source of truth for commands (palette, menus, hotkeys, ribbon all read from it). Prerequisite for palette + rebindable hotkeys + plugins. _(M)_
+- [x] **Command palette (real)** — Ctrl/Cmd+P fuzzy command runner over a command registry; every action/menu item registered with name + hotkey. Ribbon button exists but is fake. _(M)_
+- [x] **Command registry** — single source of truth for commands (palette, menus, hotkeys, ribbon all read from it). Prerequisite for palette + rebindable hotkeys + plugins. _(M)_
 - [ ] **Split panes** — split right/down (menu items exist, dead), drag tabs between panes, resize, per-pane tab strips. UI crate has docking primitives _(verify)_. _(L)_
 - [ ] **Stacked tabs** — Obsidian's sliding tab stacks (menu item exists, dead). _(M)_
 - [ ] **Workspaces** — save/restore named layouts (panes, tabs, sidebars); auto-save current. _(M, after splits)_
 - [ ] **Pinned tabs** — pin tab so it can't be closed/replaced accidentally. _(S)_
 - [ ] **Tab groups / colour** _(verify Obsidian parity need)_ — optional. _(S)_
-- [ ] **Rebindable hotkeys** — settings UI to capture chords, conflict detection, persisted; hotkeys tab becomes real. _(M, needs command registry)_
+- [x] **Rebindable hotkeys** — settings UI to capture chords, conflict detection, persisted; hotkeys tab becomes real. _(M, needs command registry)_
 - [ ] **Quick switcher upgrades** — fuzzy ranking, headings (`#`), aliases, recent files, create-on-Enter for missing note. _(M)_
 - [ ] **Search operators** — Obsidian query syntax: `path:`, `file:`, `tag:`, `line:`, `section:`, `task:`, `task-todo:`, regex `/.../`, negation, OR, exact phrase, property search `[key:value]`. _(L)_
 - [ ] **Search & replace across vault** — with preview + per-file confirm. _(M)_
@@ -356,7 +356,7 @@ Vendored 0.2.35 / bezel-gpui 0.3.34; upstream 0.3.2 / gpui 0.4.1 (2026-12-17).
       (breaking: Doc::blocks Vec<SharedBlock>, editor History Rc<Doc>,
       shortcut helpers take cx, blocks/chart crates gone); decide vendor
       vs crates.io facade; upstream local markdown/editor changes if possible
-- [ ] Command palette on ui::palette::CommandPalette (+ ui::search rows);
+- [x] Command palette on ui::palette::CommandPalette (+ ui::search rows);
       hotkey settings read truth via ui::keys, chords via ui::pending
 - [ ] Calendar pane on ui::date::Calendar; date properties use same picker
 - [ ] Split panes + dockable sidebars on ui::split + ui::docking + ui::drag
