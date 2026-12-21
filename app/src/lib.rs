@@ -4,6 +4,8 @@
 pub mod app;
 mod attachments;
 mod frontmatter;
+mod graph;
+mod graph_view;
 mod autosave;
 mod git;
 mod link_rewrite;

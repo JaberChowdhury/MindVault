@@ -165,6 +165,17 @@ impl VaultIndex {
         self.entries.get(path)
     }
 
+    /// Every indexed note, in no particular order (the graph builder
+    /// sorts by path itself).
+    pub(crate) fn entries(&self) -> impl Iterator<Item = &IndexedNote> {
+        self.entries.values()
+    }
+
+    /// The vault root this index was built for, if any.
+    pub(crate) fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
     /// Build the index for `root` from disk. Blocking file IO — callers
     /// run this on a background thread. Respects the same skip-list and
     /// caps as the vault scan: hidden entries, skipped directory names
