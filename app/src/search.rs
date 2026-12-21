@@ -45,7 +45,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::vault_index::{IndexedNote, contains_lower};
+use crate::vault_index::{IndexedNote, cmp_lower, contains_lower, find_lower};
 
 /// What a search document is; PDFs open in the attachment preview,
 /// notes in the editor.
@@ -324,7 +324,7 @@ impl Parser<'_> {
     fn parse_atom(&mut self) -> Result<Atom, String> {
         self.skip_ws();
         match self.peek() {
-            Some('"') => Ok(Atom::Phrase(self.parse_quoted()?)),
+            Some('"') => Ok(Atom::Phrase(self.parse_quoted()?.to_lowercase())),
             Some('/') => self.parse_regex(),
             Some('[') => self.parse_property(),
             Some(_) => {
@@ -339,7 +339,7 @@ impl Parser<'_> {
                         return self.parse_operator(operator, value);
                     }
                 }
-                Ok(Atom::Term(self.parse_word()?))
+                Ok(Atom::Term(self.parse_word()?.to_lowercase()))
             }
             None => Err("Empty search query".to_string()),
         }
@@ -368,10 +368,10 @@ impl Parser<'_> {
                     self.pos += 1;
                     inner
                 }
-                Some('"') => Expr::Atom(Atom::Phrase(self.parse_quoted()?)),
+                Some('"') => Expr::Atom(Atom::Phrase(self.parse_quoted()?.to_lowercase())),
                 Some('/') => Expr::Atom(self.parse_regex()?),
                 Some(c) if !c.is_whitespace() && c != ')' => {
-                    Expr::Atom(Atom::Term(self.parse_word()?))
+                    Expr::Atom(Atom::Term(self.parse_word()?.to_lowercase()))
                 }
                 _ => Expr::And(Vec::new()), // matches any chunk
             };
@@ -382,6 +382,10 @@ impl Parser<'_> {
             Some(c) if !c.is_whitespace() && c != ')' => self.parse_word()?,
             _ => return Err(format!("{operator}: needs a value")),
         };
+        // Atom values are stored lowercased: evaluation runs per
+        // document, and lowercasing there allocated a String per
+        // document per term (10k allocations per keystroke).
+        let value = value.to_lowercase();
         Ok(match operator {
             "path" => Atom::Path(value),
             "file" => Atom::File(value),
@@ -477,7 +481,7 @@ impl Parser<'_> {
                                 .strip_prefix('"')
                                 .and_then(|v| v.strip_suffix('"'))
                                 .unwrap_or(value);
-                            (key.trim().to_string(), Some(value.to_string()))
+                            (key.trim().to_string(), Some(value.to_lowercase()))
                         }
                         None => (inner.trim().to_string(), None),
                     };
@@ -602,46 +606,40 @@ fn eval(expr: &Expr, doc: &EvalDoc<'_>, scope_text: Option<&str>) -> bool {
 fn eval_atom(atom: &Atom, doc: &EvalDoc<'_>, scope_text: Option<&str>) -> bool {
     let note = doc.doc;
     match atom {
-        Atom::Term(term) => {
-            let needle = term.to_lowercase();
-            match scope_text {
-                Some(text) => contains_lower(text, &needle),
-                None => {
-                    contains_lower(note.title, &needle)
-                        || contains_lower(note.rel_path, &needle)
-                        || note.aliases.iter().any(|a| contains_lower(a, &needle))
-                        || note.tags.iter().any(|t| contains_lower(t, &needle))
-                        || note
-                            .headings
-                            .iter()
-                            .any(|(_, text)| contains_lower(text, &needle))
-                        || note
-                            .frontmatter
-                            .is_some_and(|raw| contains_lower(raw, &needle))
-                        || contains_lower(doc.body, &needle)
-                        || fuzzy_match(note.title, &needle)
-                        || note.aliases.iter().any(|a| fuzzy_match(a, &needle))
-                }
+        Atom::Term(needle) => match scope_text {
+            Some(text) => contains_lower(text, needle),
+            None => {
+                contains_lower(note.title, needle)
+                    || contains_lower(note.rel_path, needle)
+                    || note.aliases.iter().any(|a| contains_lower(a, needle))
+                    || note.tags.iter().any(|t| contains_lower(t, needle))
+                    || note
+                        .headings
+                        .iter()
+                        .any(|(_, text)| contains_lower(text, needle))
+                    || note
+                        .frontmatter
+                        .is_some_and(|raw| contains_lower(raw, needle))
+                    || contains_lower(doc.body, needle)
+                    || fuzzy_match(note.title, needle)
+                    || note.aliases.iter().any(|a| fuzzy_match(a, needle))
             }
-        }
-        Atom::Phrase(phrase) => {
-            let needle = phrase.to_lowercase();
-            match scope_text {
-                Some(text) => contains_lower(text, &needle),
-                None => {
-                    contains_lower(note.title, &needle)
-                        || note.aliases.iter().any(|a| contains_lower(a, &needle))
-                        || note
-                            .headings
-                            .iter()
-                            .any(|(_, text)| contains_lower(text, &needle))
-                        || note
-                            .frontmatter
-                            .is_some_and(|raw| contains_lower(raw, &needle))
-                        || contains_lower(doc.body, &needle)
-                }
+        },
+        Atom::Phrase(needle) => match scope_text {
+            Some(text) => contains_lower(text, needle),
+            None => {
+                contains_lower(note.title, needle)
+                    || note.aliases.iter().any(|a| contains_lower(a, needle))
+                    || note
+                        .headings
+                        .iter()
+                        .any(|(_, text)| contains_lower(text, needle))
+                    || note
+                        .frontmatter
+                        .is_some_and(|raw| contains_lower(raw, needle))
+                    || contains_lower(doc.body, needle)
             }
-        }
+        },
         Atom::Regex(regex) => match scope_text {
             Some(text) => regex.is_match(text),
             None => {
@@ -650,30 +648,24 @@ fn eval_atom(atom: &Atom, doc: &EvalDoc<'_>, scope_text: Option<&str>) -> bool {
                     || note.frontmatter.is_some_and(|raw| regex.is_match(raw))
             }
         },
-        Atom::Path(value) => contains_lower(note.rel_path, &value.to_lowercase()),
+        Atom::Path(value) => contains_lower(note.rel_path, value),
         Atom::File(value) => {
             let name = note.rel_path.rsplit('/').next().unwrap_or(note.rel_path);
-            contains_lower(name, &value.to_lowercase())
+            contains_lower(name, value)
         }
-        Atom::Content(value) => {
-            let needle = value.to_lowercase();
-            match scope_text {
-                Some(text) => contains_lower(text, &needle),
-                None => contains_lower(doc.body, &needle),
-            }
-        }
-        Atom::Tag(value) => {
-            let wanted = value.to_lowercase();
-            note.tags.iter().any(|tag| {
-                let tag = tag.to_lowercase();
-                tag == wanted
-                    || tag
-                        .strip_prefix(&wanted)
-                        .is_some_and(|rest| rest.starts_with('/'))
-            })
-        }
+        Atom::Content(needle) => match scope_text {
+            Some(text) => contains_lower(text, needle),
+            None => contains_lower(doc.body, needle),
+        },
+        Atom::Tag(wanted) => note.tags.iter().any(|tag| {
+            tag.eq_ignore_ascii_case(wanted)
+                || (tag.len() > wanted.len()
+                    && tag.is_char_boundary(wanted.len())
+                    && tag[..wanted.len()].eq_ignore_ascii_case(wanted)
+                    && tag[wanted.len()..].starts_with('/'))
+        }),
         Atom::Scoped(scope, inner) => scope_chunks(*scope, doc.body)
-            .iter()
+            .into_iter()
             .any(|chunk| eval(inner, doc, Some(chunk))),
         Atom::Property { key, value } => doc.properties.iter().any(|property| {
             if !property.key.eq_ignore_ascii_case(key) {
@@ -685,27 +677,33 @@ fn eval_atom(atom: &Atom, doc: &EvalDoc<'_>, scope_text: Option<&str>) -> bool {
                     matches!(property.value, crate::properties::PropValue::Empty)
                         || property.value.display().is_empty()
                 }
-                Some(wanted) => contains_lower(&property.value.display(), &wanted.to_lowercase()),
+                Some(wanted) => contains_lower(&property.value.display(), wanted),
             }
         }),
     }
 }
 
-/// The chunks a scoped operator ranges over.
-fn scope_chunks(scope: Scope, body: &str) -> Vec<String> {
+/// The chunks a scoped operator ranges over, as slices of the body
+/// (copying every line of every document per scoped query was the
+/// old behaviour).
+fn scope_chunks(scope: Scope, body: &str) -> Vec<&str> {
     match scope {
-        Scope::Line => body.lines().map(str::to_string).collect(),
+        Scope::Line => body.lines().collect(),
         Scope::Section => {
-            let mut sections = vec![String::new()];
-            for line in body.lines() {
-                if is_heading_line(line) && !sections.last().is_some_and(|s: &String| s.is_empty())
-                {
-                    sections.push(String::new());
+            // Section boundaries at heading lines; chunks are body
+            // slices between them.
+            let mut sections = Vec::new();
+            let mut start = 0usize;
+            let mut offset = 0usize;
+            for line in body.split_inclusive('\n') {
+                if offset > start && is_heading_line(line) {
+                    sections.push(&body[start..offset]);
+                    start = offset;
                 }
-                if let Some(current) = sections.last_mut() {
-                    current.push_str(line);
-                    current.push('\n');
-                }
+                offset += line.len();
+            }
+            if start < body.len() || sections.is_empty() {
+                sections.push(&body[start..]);
             }
             sections
         }
@@ -719,7 +717,7 @@ fn scope_chunks(scope: Scope, body: &str) -> Vec<String> {
                     Scope::TaskDone => done,
                     Scope::Line | Scope::Section => false,
                 };
-                wanted.then(|| text.to_string())
+                wanted.then_some(text)
             })
             .collect(),
     }
@@ -762,8 +760,21 @@ fn task_line(line: &str) -> Option<(bool, &str)> {
 /// haystack (case-insensitive). Only for title/alias, only len ≥ 3,
 /// so it cannot flood results.
 fn fuzzy_match(haystack: &str, needle_lower: &str) -> bool {
-    if needle_lower.chars().count() < 3 {
+    if needle_lower.chars().take(3).count() < 3 {
         return false;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let mut wanted = needle_lower.bytes();
+        let mut next = wanted.next();
+        for byte in haystack.bytes() {
+            if Some(byte.to_ascii_lowercase()) == next {
+                next = wanted.next();
+                if next.is_none() {
+                    return true;
+                }
+            }
+        }
+        return next.is_none();
     }
     let mut needle = needle_lower.chars();
     let mut wanted = needle.next();
@@ -850,10 +861,34 @@ pub(crate) struct SearchEngine {
     /// Inverted index: term → (stats slot, weighted tf). Rebuilt when
     /// any document changes; slots index `slots`.
     slots: Vec<String>,
+    /// Rel path → slot, so scoring never clones path strings.
+    slot_of: HashMap<String, usize>,
     postings: HashMap<String, Vec<(usize, f32)>>,
+    /// Postings vocabulary, sorted, for prefix-range lookup instead
+    /// of scanning every term per query term.
+    vocab: Vec<String>,
     avg_len: f32,
     pdf_texts: HashMap<String, PdfCacheEntry>,
     loaded_persisted: bool,
+    /// Persisting serialises the whole index (megabytes at 10k
+    /// notes); it is a best-effort cache, so writes are debounced
+    /// and flushed on drop instead of landing on every save.
+    persist_dirty: bool,
+    /// Documents changed since the last persist; small numbers are
+    /// cheaper to re-tokenise next launch than to serialise the
+    /// whole index for.
+    persist_pending: usize,
+    last_persist: Option<std::time::Instant>,
+}
+
+impl Drop for SearchEngine {
+    fn drop(&mut self) {
+        if self.persist_dirty
+            && let Some(root) = self.root.clone()
+        {
+            self.persist(&root);
+        }
+    }
 }
 
 impl SearchEngine {
@@ -889,32 +924,49 @@ impl SearchEngine {
             }
         }
         let mut changed = false;
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen: HashSet<&str> = HashSet::with_capacity(docs.len());
         for doc in docs {
-            seen.insert(doc.rel_path.to_string());
-            let body = self.doc_body(doc, &mut changed);
-            let hash = doc_hash(doc, &body);
+            seen.insert(doc.rel_path);
+            // Notes borrow their body; only PDFs materialise text.
+            // (Cloning every body on every sync copied the whole
+            // vault to check whether one note had changed.)
+            let pdf_body;
+            let body: &str = if doc.kind == DocKind::Note {
+                doc.body
+            } else {
+                pdf_body = self.doc_body(doc, &mut changed);
+                &pdf_body
+            };
+            let hash = doc_hash(doc, body);
             let fresh = self
                 .stats
                 .get(doc.rel_path)
                 .is_some_and(|stats| stats.hash == hash);
             if !fresh {
-                let stats = tokenize_doc(doc, &body, hash);
+                let stats = tokenize_doc(doc, body, hash);
                 self.stats.insert(doc.rel_path.to_string(), stats);
                 changed = true;
             }
         }
         let before = self.stats.len();
-        self.stats.retain(|rel, _| seen.contains(rel));
+        self.stats.retain(|rel, _| seen.contains(rel.as_str()));
         let pdfs_before = self.pdf_texts.len();
-        self.pdf_texts.retain(|rel, _| seen.contains(rel));
+        self.pdf_texts.retain(|rel, _| seen.contains(rel.as_str()));
         if self.stats.len() != before || self.pdf_texts.len() != pdfs_before {
             changed = true;
         }
         if changed {
             self.rebuild_postings();
             if persist && let Some(root) = root {
-                self.persist(root);
+                self.persist_dirty = true;
+                self.persist_pending += 1;
+                let due = self.persist_pending >= 64
+                    || self
+                        .last_persist
+                        .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(60));
+                if due {
+                    self.persist(root);
+                }
             }
         } else if self.postings.is_empty() && !self.stats.is_empty() {
             self.rebuild_postings();
@@ -925,10 +977,8 @@ impl SearchEngine {
     /// The body to index/evaluate for a document: the caller's for
     /// notes, the cached extraction for PDFs (extracting on first
     /// sight or when the file's size/mtime moved).
+    /// PDF body only; notes borrow theirs in `sync`.
     fn doc_body(&mut self, doc: &DocRef<'_>, changed: &mut bool) -> String {
-        if doc.kind == DocKind::Note {
-            return doc.body.to_string();
-        }
         let (file_len, modified_secs) = std::fs::metadata(doc.path)
             .map(|meta| {
                 let modified = meta
@@ -981,7 +1031,10 @@ impl SearchEngine {
         }
     }
 
-    fn persist(&self, root: &Path) {
+    fn persist(&mut self, root: &Path) {
+        self.persist_dirty = false;
+        self.persist_pending = 0;
+        self.last_persist = Some(std::time::Instant::now());
         let dir = root.join(crate::vault_config::CONFIG_DIR_NAME);
         if std::fs::create_dir_all(&dir).is_err() {
             return;
@@ -1001,19 +1054,31 @@ impl SearchEngine {
     fn rebuild_postings(&mut self) {
         self.slots = self.stats.keys().cloned().collect();
         self.slots.sort();
+        self.slot_of = self
+            .slots
+            .iter()
+            .enumerate()
+            .map(|(slot, rel)| (rel.clone(), slot))
+            .collect();
         self.postings.clear();
         let mut total_len = 0f32;
         for (slot, rel) in self.slots.iter().enumerate() {
             if let Some(stats) = self.stats.get(rel) {
                 total_len += stats.len;
                 for (term, tf) in &stats.terms {
-                    self.postings
-                        .entry(term.clone())
-                        .or_default()
-                        .push((slot, *tf));
+                    // Clone the term only when it is new to the
+                    // vocabulary, not once per (document, term) pair.
+                    match self.postings.get_mut(term) {
+                        Some(posting) => posting.push((slot, *tf)),
+                        None => {
+                            self.postings.insert(term.clone(), vec![(slot, *tf)]);
+                        }
+                    }
                 }
             }
         }
+        self.vocab = self.postings.keys().cloned().collect();
+        self.vocab.sort();
         self.avg_len = if self.slots.is_empty() {
             1.0
         } else {
@@ -1037,8 +1102,13 @@ impl SearchEngine {
         limit: usize,
     ) -> Vec<Hit> {
         let bm25 = self.bm25_scores(query);
-        let mut hits: Vec<Hit> = Vec::new();
-        for doc in docs {
+        // Phase 1: match + score only. Snippets, highlight ranges
+        // and match counts are built in phase 2 for the `limit`
+        // hits actually shown — building them for every match made
+        // a match-everything query at 10k notes do 10k snippet
+        // extractions to display 200.
+        let mut scored: Vec<(f32, usize)> = Vec::new();
+        for (index, doc) in docs.iter().enumerate() {
             let body_owned;
             let body: &str = if doc.kind == DocKind::Pdf {
                 body_owned = self
@@ -1062,42 +1132,63 @@ impl SearchEngine {
             if !query.matches(&eval_doc) {
                 continue;
             }
-            let mut score = bm25.get(doc.rel_path).copied().unwrap_or(0.0) + 1.0;
+            let mut score = self
+                .slot_of
+                .get(doc.rel_path)
+                .and_then(|slot| bm25.get(*slot))
+                .copied()
+                .unwrap_or(0.0)
+                + 1.0;
             score += field_boosts(query, doc, body);
-            hits.push(Hit {
-                path: doc.path.to_path_buf(),
-                rel_path: doc.rel_path.to_string(),
-                title: doc.title.to_string(),
-                kind: doc.kind,
-                score,
-                title_ranges: highlight_ranges(doc.title, query),
-                snippets: snippets(body, query),
-                match_count: match_count(doc, body, query),
-            });
+            scored.push((score, index));
         }
         match sort {
-            SortMode::Relevance => hits.sort_by(|a, b| {
-                b.score
-                    .partial_cmp(&a.score)
+            SortMode::Relevance => scored.sort_by(|a, b| {
+                b.0.partial_cmp(&a.0)
                     .unwrap_or(std::cmp::Ordering::Equal)
-                    .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
-                    .then_with(|| a.rel_path.cmp(&b.rel_path))
+                    .then_with(|| cmp_lower(docs[a.1].title, docs[b.1].title))
+                    .then_with(|| docs[a.1].rel_path.cmp(docs[b.1].rel_path))
             }),
-            SortMode::Title => hits.sort_by(|a, b| {
-                a.title
-                    .to_lowercase()
-                    .cmp(&b.title.to_lowercase())
-                    .then_with(|| a.rel_path.cmp(&b.rel_path))
+            SortMode::Title => scored.sort_by(|a, b| {
+                cmp_lower(docs[a.1].title, docs[b.1].title)
+                    .then_with(|| docs[a.1].rel_path.cmp(docs[b.1].rel_path))
             }),
         }
-        hits.truncate(limit);
-        hits
+        scored.truncate(limit);
+        // Phase 2: materialise display data for the survivors.
+        scored
+            .into_iter()
+            .map(|(score, index)| {
+                let doc = &docs[index];
+                let body_owned;
+                let body: &str = if doc.kind == DocKind::Pdf {
+                    body_owned = self
+                        .pdf_texts
+                        .get(doc.rel_path)
+                        .map(|entry| entry.text.clone())
+                        .unwrap_or_default();
+                    &body_owned
+                } else {
+                    doc.body
+                };
+                Hit {
+                    path: doc.path.to_path_buf(),
+                    rel_path: doc.rel_path.to_string(),
+                    title: doc.title.to_string(),
+                    kind: doc.kind,
+                    score,
+                    title_ranges: highlight_ranges(doc.title, query),
+                    snippets: snippets(body, query),
+                    match_count: match_count(doc, body, query),
+                }
+            })
+            .collect()
     }
 
     /// BM25 per document (keyed by rel path) for the query's scoring
     /// terms, with prefix expansion at reduced weight.
-    fn bm25_scores(&self, query: &Query) -> HashMap<String, f32> {
-        let mut scores: HashMap<String, f32> = HashMap::new();
+    fn bm25_scores(&self, query: &Query) -> Vec<f32> {
+        let mut scores = vec![0.0f32; self.slots.len()];
         let doc_count = self.slots.len() as f32;
         if doc_count == 0.0 {
             return scores;
@@ -1107,17 +1198,25 @@ impl SearchEngine {
         for term in &query.scoring_terms {
             // Weighted tf per slot: exact token at 1.0, prefixed
             // tokens at 0.55 (partial-word search still ranks).
+            // The sorted vocabulary turns prefix expansion into a
+            // range scan; scanning every term per query term was
+            // O(vocabulary) per keystroke.
             let mut per_doc: HashMap<usize, f32> = HashMap::new();
-            for (token, posting) in &self.postings {
+            let start = self
+                .vocab
+                .partition_point(|token| token.as_str() < term.as_str());
+            for token in &self.vocab[start..] {
                 let weight = if token == term {
                     1.0
                 } else if term.len() >= 2 && token.starts_with(term.as_str()) {
                     0.55
                 } else {
-                    continue;
+                    break;
                 };
-                for &(slot, tf) in posting {
-                    *per_doc.entry(slot).or_default() += tf * weight;
+                if let Some(posting) = self.postings.get(token) {
+                    for &(slot, tf) in posting {
+                        *per_doc.entry(slot).or_default() += tf * weight;
+                    }
                 }
             }
             if per_doc.is_empty() {
@@ -1131,8 +1230,7 @@ impl SearchEngine {
                 };
                 let len = self.stats.get(rel).map(|s| s.len).unwrap_or(self.avg_len);
                 let norm = 1.0 - B + B * (len / self.avg_len);
-                let score = idf * (tf * (K1 + 1.0)) / (tf + K1 * norm);
-                *scores.entry(rel.clone()).or_default() += score;
+                scores[slot] += idf * (tf * (K1 + 1.0)) / (tf + K1 * norm);
             }
         }
         scores
@@ -1169,12 +1267,24 @@ fn field_boosts(query: &Query, doc: &DocRef<'_>, body: &str) -> f32 {
 fn doc_hash(doc: &DocRef<'_>, body: &str) -> u64 {
     // FNV-1a over everything tokenisation reads.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    // FNV-1a, eight bytes at a time: sync hashes every body to
+    // find the one that changed, so this runs over the whole
+    // vault after any edit. (Hash values are only compared
+    // against the persisted cache; a change just re-tokenises
+    // once.)
     let mut feed = |bytes: &[u8]| {
-        for &byte in bytes {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let mut word = [0u8; 8];
+            word.copy_from_slice(chunk);
+            hash ^= u64::from_le_bytes(word);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for &byte in chunks.remainder() {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
-        hash ^= 0xff;
+        hash ^= 0xff ^ (bytes.len() as u64);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     };
     feed(doc.title.as_bytes());
@@ -1198,27 +1308,50 @@ fn doc_hash(doc: &DocRef<'_>, body: &str) -> u64 {
 fn tokenize_doc(doc: &DocRef<'_>, body: &str, hash: u64) -> DocStats {
     let mut terms: HashMap<String, f32> = HashMap::new();
     let mut len = 0f32;
-    let mut add = |text: &str, weight: f32, terms: &mut HashMap<String, f32>| {
-        for token in tokenize(text) {
-            *terms.entry(token).or_default() += weight;
-            len += weight;
+    // One reusable token buffer: a String per token occurrence was
+    // ~1.2M allocations tokenising a cold 10k-note vault.
+    let mut token = String::new();
+    let mut add = |text: &str, weight: f32, terms: &mut HashMap<String, f32>, len: &mut f32| {
+        for c in text.chars() {
+            if c.is_alphanumeric() {
+                token.extend(c.to_lowercase());
+            } else if !token.is_empty() {
+                match terms.get_mut(token.as_str()) {
+                    Some(tf) => *tf += weight,
+                    None => {
+                        terms.insert(token.clone(), weight);
+                    }
+                }
+                *len += weight;
+                token.clear();
+            }
+        }
+        if !token.is_empty() {
+            match terms.get_mut(token.as_str()) {
+                Some(tf) => *tf += weight,
+                None => {
+                    terms.insert(token.clone(), weight);
+                }
+            }
+            *len += weight;
+            token.clear();
         }
     };
-    add(doc.title, 6.0, &mut terms);
+    add(doc.title, 6.0, &mut terms, &mut len);
     for alias in doc.aliases {
-        add(alias, 4.0, &mut terms);
+        add(alias, 4.0, &mut terms, &mut len);
     }
     for tag in doc.tags {
-        add(tag, 4.0, &mut terms);
+        add(tag, 4.0, &mut terms, &mut len);
     }
     for (_, heading) in doc.headings {
-        add(heading, 3.0, &mut terms);
+        add(heading, 3.0, &mut terms, &mut len);
     }
-    add(doc.rel_path, 2.0, &mut terms);
+    add(doc.rel_path, 2.0, &mut terms, &mut len);
     if let Some(frontmatter) = doc.frontmatter {
-        add(frontmatter, 1.0, &mut terms);
+        add(frontmatter, 1.0, &mut terms, &mut len);
     }
-    add(body, 1.0, &mut terms);
+    add(body, 1.0, &mut terms, &mut len);
     DocStats {
         rel_path: doc.rel_path.to_string(),
         hash,
@@ -1282,13 +1415,12 @@ fn snippets(body: &str, query: &Query) -> Vec<Snippet> {
         if trimmed.is_empty() {
             continue;
         }
-        let lower = trimmed.to_lowercase();
         let mut score = query
             .scoring_terms
             .iter()
-            .filter(|term| lower.contains(term.as_str()))
+            .filter(|term| contains_lower(trimmed, term))
             .count();
-        if query.phrases.iter().any(|p| lower.contains(p.as_str())) {
+        if query.phrases.iter().any(|p| contains_lower(trimmed, p)) {
             score += 4;
         }
         if score > 0 {
@@ -1355,7 +1487,16 @@ fn count_occurrences(text: &str, needle_lower: &str) -> usize {
     if needle_lower.is_empty() {
         return 0;
     }
-    text.to_lowercase().matches(needle_lower).count()
+    let mut count = 0;
+    let mut from = 0;
+    while let Some(pos) = find_lower(text, needle_lower, from) {
+        count += 1;
+        from = pos + needle_lower.len().max(1);
+        if count >= 999 {
+            break;
+        }
+    }
+    count
 }
 
 /// Search a whole vault from its index (notes + PDFs), for headless
@@ -1407,7 +1548,11 @@ pub(crate) fn search_vault(
             kind: DocKind::Pdf,
         });
     }
-    engine.sync(key, Some(root), &docs, false);
+    // Persist the BM25 cache: a cold CLI search otherwise
+    // re-tokenises the whole vault on every invocation (measured
+    // ~11s of a 17s cold search at 10k notes) and throws the work
+    // away. Best-effort — a read-only vault just stays cold.
+    engine.sync(key, Some(root), &docs, true);
     Ok(engine.search(&query, &docs, SortMode::Relevance, limit))
 }
 
