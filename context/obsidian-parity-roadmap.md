@@ -240,7 +240,7 @@
 
 ### Packaging & platforms
 
-- [ ] **CI** — no `.github/` at all: build + test + clippy + fmt on Linux/macOS/Windows per PR. _(M)_
+- [x] **CI** — GitHub Actions fmt/clippy/unwrap-ratchet + build/test matrix Linux/macOS/Windows, cargo audit workflow, Dependabot (bezel-gpui pinned ignored). Wave 6; first hosted run after push verifies macOS/Windows. _(M)_
 - [ ] **Release builds** — Linux AppImage/deb/rpm/Flatpak, macOS dmg (signed+notarized), Windows installer; auto-update. _(L)_
 - [ ] **macOS/Windows QA** — app enables Wayland+X11; verify window chrome, menus, shortcuts, file dialogs on macOS/Windows. _(M)_
 - [ ] **Crash reporting (opt-in, local-first)** — panic hook writing local crash log + "copy diagnostics" button; no telemetry by default. _(M)_
@@ -258,7 +258,7 @@
 - [ ] **Error handling pass** — replace silent `let _ =` on IO with surfaced errors + logging (`tracing`), log file location in settings. _(M)_
 - [ ] **Performance budgets** — 10k-note vault startup/search/graph timings in CI; virtualised explorer (verify), incremental index. _(M)_
 - [ ] **Fuzz markdown round-trip** — parse→serialize→parse fixed-point fuzzing; data-loss bugs hide here (see frontmatter, footnotes). _(M)_
-- [ ] **Dependency audit** — Bezel vendoring strategy: upstream sync process, version pinning, security updates (`cargo audit` in CI). _(S)_
+- [x] **Dependency audit** — cargo audit CI + Dependabot + context/bezel-sync-process.md (pinning, monthly upstream check, sync procedure). Wave 6. _(S)_
 
 ---
 
