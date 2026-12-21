@@ -279,8 +279,15 @@ pub(crate) fn lint(source: &str, config: &LinterConfig, context: &LintContext) -
     let config = &config;
 
     let (frontmatter_block, body) = frontmatter::split(source);
-    let (frontmatter_block, body) = lint_yaml(frontmatter_block, body, config, context);
+    // Body first: in rename-to-heading mode the file is about to be
+    // renamed, so the YAML title must use the *new* stem — using the
+    // old one made the next pass rewrite the title (not idempotent).
     let (body, rename_to_stem) = lint_body(&body, config, context);
+    let effective = LintContext {
+        file_stem: rename_to_stem.as_deref().or(context.file_stem),
+        today: context.today,
+    };
+    let (frontmatter_block, body) = lint_yaml(frontmatter_block, body, config, &effective);
     LintOutcome {
         text: frontmatter::join(frontmatter_block.as_deref(), &body),
         rename_to_stem,
@@ -745,6 +752,14 @@ fn list_item(text: &str) -> Option<ListItem> {
 }
 
 fn lint_body(body: &str, config: &LinterConfig, context: &LintContext) -> (String, Option<String>) {
+    // A BOM would hide the first line from classification (a BOM'd
+    // "# Title" is not a heading), so the first pass would skip
+    // rules the second pass — BOM now in front of the frontmatter
+    // fence — applies. Strip it here; `lint_yaml` re-homes it.
+    let (bom, body) = match body.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", body),
+    };
     let mut lines = split_lines(body);
     let kinds = classify(&lines);
 
@@ -835,7 +850,7 @@ fn lint_body(body: &str, config: &LinterConfig, context: &LintContext) -> (Strin
     }
 
     let lines = fix_blank_lines(lines, config);
-    (join_lines(&lines), rename_to_stem)
+    (format!("{bom}{}", join_lines(&lines)), rename_to_stem)
 }
 
 /// `#    Title ##` → `# Title ##` (closing sequence preserved);
@@ -2048,9 +2063,11 @@ mod tests {
 
     #[test]
     fn empty_and_frontmatter_only_notes() {
+        // Fresh frontmatter gets the same blank line before the
+        // heading as the existing-body case above.
         assert_eq!(
             assert_idempotent("", &all_on(), Some("Note")),
-            "---\ntitle: Note\ndate: 2026-12-21\ntags: []\n---\n# Note\n"
+            "---\ntitle: Note\ndate: 2026-12-21\ntags: []\n---\n\n# Note\n"
         );
         assert_eq!(
             assert_idempotent(

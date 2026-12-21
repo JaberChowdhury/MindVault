@@ -498,7 +498,10 @@ pub fn render_rows(theme: &Theme, rows: &[DiffDisplayRow]) -> AnyElement {
     for row in rows {
         let lines = match row {
             DiffDisplayRow::SplitBlock { left, right } => left.len().max(right.len()).max(1),
-            _ => 1,
+            DiffDisplayRow::Hunk { .. }
+            | DiffDisplayRow::Notice { .. }
+            | DiffDisplayRow::Unified { .. }
+            | DiffDisplayRow::Split { .. } => 1,
         };
         if lines > budget {
             truncated = true;

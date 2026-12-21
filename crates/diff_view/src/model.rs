@@ -207,7 +207,7 @@ pub fn parse_unified_diff(diff: &str) -> (Vec<DiffRow>, usize, usize) {
                     kind: DiffLineKind::Del,
                     ..
                 } => 2,
-                _ => 0,
+                DiffRow::Hunk { .. } | DiffRow::Notice { .. } => 0,
             };
             let cap = if slot == 0 {
                 MAX_DIFF_LINES

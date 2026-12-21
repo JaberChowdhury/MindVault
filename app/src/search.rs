@@ -1511,7 +1511,19 @@ mod tests {
         );
         assert_eq!(run(&f, "tomatoes OR basil"), ["Ideas.md"]);
         assert_eq!(run(&f, "(tomatoes OR gardening) -tag:hobby"), ["Ideas.md"]);
-        assert_eq!(run(&f, "/rel[a-z]+se/"), run(&f, "release"));
+        // Regex is case-sensitive and unscored: Ideas ("[[Release
+        // plan]]", capital R) is out, and order is path order, not
+        // the BM25 order a plain term gets.
+        let mut regex_hits = run(&f, "/rel[a-z]+se/");
+        regex_hits.sort();
+        assert_eq!(
+            regex_hits,
+            [
+                "Journal/Daily.md",
+                "Projects/Notes.md",
+                "Projects/Release plan.md"
+            ]
+        );
         assert_eq!(run(&f, "/RELEASE/"), Vec::<String>::new());
         assert!(!run(&f, "/RELEASE/i").is_empty());
         assert_eq!(
