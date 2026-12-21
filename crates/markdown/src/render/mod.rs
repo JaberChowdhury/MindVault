@@ -39,7 +39,7 @@ use crate::{
     select::{Affinity, Cursor, Selection},
 };
 
-/// Space between two ordinary blocks, and the tighter space inside a list.
+mod caps;
 mod code;
 mod column;
 mod layouts;
@@ -50,6 +50,7 @@ mod source;
 mod table;
 mod text;
 
+use caps::*;
 use code::*;
 use column::*;
 pub use layouts::*;
@@ -58,6 +59,7 @@ pub use source::*;
 use table::*;
 pub use text::*;
 
+/// Space between two ordinary blocks, and the tighter space inside a list.
 const BLOCK_GAP: f32 = 16.0;
 const LIST_GAP: f32 = 6.0;
 /// One indent level. Wide enough to clear a marker and read as a level.
@@ -437,6 +439,9 @@ struct Overlay<'a> {
     comment: crate::CommentPaint,
     jump: Option<&'a crate::app::link::Jump>,
     activate: Option<&'a OnJump>,
+    /// This block is an embed past [`MAX_EMBEDS_PER_DOC`] in its
+    /// document: it paints the cap notice, not the transclusion.
+    embed_capped: bool,
 }
 
 /// What a resizable painted block carries besides itself: where it landed,
@@ -599,6 +604,17 @@ impl<'a> Overlay<'a> {
         (from < to).then_some(from..to.min(len))
     }
 
+    /// Whether the selection touches this block at all. Paint caps
+    /// (see [`caps`]) lift while it does, so the caret is never in
+    /// text that was not painted.
+    fn selection_touches_block(&self) -> bool {
+        let Some(selection) = self.selection else {
+            return false;
+        };
+        let (start, end) = selection.ordered();
+        start.block <= self.block && self.block <= end.block
+    }
+
     /// Whether a block painting something a caret cannot enter — a rule, a
     /// picture — falls inside the selection, and so should show that it is
     /// going to be taken.
@@ -683,7 +699,9 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
     let find = crate::paint::find::find_paint_of(cx);
     let comment = crate::paint::comment::comment_paint_of(cx);
     let jump = jump.map(|to| crate::app::link::Jump::new(doc, to));
-    let gaps: Vec<Pixels> = doc
+    // Shared, not cloned into both the column and what builds its
+    // blocks: at 50k blocks every per-frame Vec clone is real work.
+    let gaps: Rc<[Pixels]> = doc
         .blocks
         .iter()
         .enumerate()
@@ -696,6 +714,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         })
         .collect();
     let runs = quote_runs(doc.blocks.iter().map(|block| (block.quote, block.indent)));
+    let embed_capped = embed_capped_blocks(doc);
 
     let Some(layouts) = layouts else {
         let mut column = div().flex().flex_col();
@@ -728,6 +747,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 comment,
                 jump: jump.as_ref(),
                 activate: activate.as_ref(),
+                embed_capped: embed_capped.get(ix).copied().unwrap_or(false),
             };
             let quote = Quote {
                 run: runs[ix],
@@ -750,9 +770,10 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
     let guesses: Vec<Guess> = doc
         .blocks
         .iter()
+        .enumerate()
         .zip(&runs)
-        .map(|(block, run)| {
-            let mut guess = guess(block, *run, &typography);
+        .map(|((ix, block), run)| {
+            let mut guess = guess(block, *run, &typography, selection_touches(selection, ix));
             if table_controls && matches!(block.kind, BlockKind::Table { .. }) {
                 guess.extra += px(2.0 * TABLE_CONTROL_SIZE);
             }
@@ -766,6 +787,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         blocks: doc.blocks.clone(),
         runs,
         gaps: gaps.clone(),
+        embed_capped,
         selection,
         caret_on,
         layouts: layouts.clone(),
@@ -793,7 +815,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
     Column {
         layouts: layouts.clone(),
         keys: keys.into(),
-        gaps: gaps.into(),
+        gaps,
         guesses: guesses.into(),
         keep: kept,
         scroll: scroll.cloned(),
@@ -827,6 +849,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 comment: owned.comment,
                 jump: owned.jump.as_ref(),
                 activate: owned.activate.as_ref(),
+                embed_capped: owned.embed_capped.get(ix).copied().unwrap_or(false),
             };
             let quote = Quote {
                 run: owned.runs[ix],
@@ -851,7 +874,10 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
 struct Owned {
     blocks: Vec<SharedBlock>,
     runs: Vec<Option<Run>>,
-    gaps: Vec<Pixels>,
+    gaps: Rc<[Pixels]>,
+    /// Per-block embed cap flags; empty when the document is within
+    /// [`MAX_EMBEDS_PER_DOC`], so ordinary notes allocate nothing.
+    embed_capped: Rc<[bool]>,
     selection: Option<Selection>,
     caret_on: bool,
     layouts: BlockLayouts,
@@ -1003,8 +1029,60 @@ fn block_key(block: u64, run: Option<Run>, typography: &Typography, table_contro
     hasher.finish()
 }
 
+/// Whether `selection` touches block `ix` — the paint caps in
+/// [`caps`] lift for that block.
+fn selection_touches(selection: Option<Selection>, ix: usize) -> bool {
+    let Some(selection) = selection else {
+        return false;
+    };
+    let (start, end) = selection.ordered();
+    start.block <= ix && ix <= end.block
+}
+
+/// The text of a block that paints an embed when it holds nothing
+/// else, if it is that shape.
+fn embed_text(block: &Block) -> Option<&Text> {
+    match &block.kind {
+        BlockKind::Paragraph(text)
+        | BlockKind::Bullet(text)
+        | BlockKind::Ordered { text, .. }
+        | BlockKind::Task { text, .. } => Some(text),
+        _ => None,
+    }
+}
+
+/// Per-block flags for embeds past [`MAX_EMBEDS_PER_DOC`]. Empty —
+/// allocating nothing — for a document within the cap, which is
+/// nearly every document; the count pass is the same `sole_embed`
+/// the height guess already asks of each block.
+fn embed_capped_blocks(doc: &Doc) -> Rc<[bool]> {
+    let embeds = doc
+        .blocks
+        .iter()
+        .filter(|block| embed_text(block).is_some_and(|text| text.sole_embed().is_some()))
+        .count();
+    if embeds <= MAX_EMBEDS_PER_DOC {
+        return Rc::from([]);
+    }
+    let mut ordinal = 0usize;
+    doc.blocks
+        .iter()
+        .map(|block| {
+            if embed_text(block).is_some_and(|text| text.sole_embed().is_some()) {
+                let capped = !embed_expands(ordinal);
+                ordinal += 1;
+                capped
+            } else {
+                false
+            }
+        })
+        .collect()
+}
+
 /// What a block is placed at before it has ever been built.
-fn guess(block: &Block, run: Option<Run>, typography: &Typography) -> Guess {
+/// `selection_here` lifts the paint caps for this block, so its
+/// guessed height is the full one it will actually paint at.
+fn guess(block: &Block, run: Option<Run>, typography: &Typography, selection_here: bool) -> Guess {
     let body = px(typography.body.line_height());
     let prose = |chars: usize, line: Pixels| Guess {
         chars,
@@ -1036,16 +1114,26 @@ fn guess(block: &Block, run: Option<Run>, typography: &Typography) -> Guess {
             px(typography.heading(*level).line_height()),
         ),
         BlockKind::Code { code, .. } => Guess {
-            rows: code.text.lines().count().max(1),
+            // Capped like the paint, plus a row for the truncation
+            // notice, so the guess is near the measured height.
+            rows: painted_rows(
+                code_line_count(&code.text),
+                MAX_PAINTED_CODE_LINES,
+                selection_here,
+            )
+            .max(1),
             line: px(typography.code.line_height()),
             extra: px(2.0 * CODE_PADDING_Y) + body,
             ..prose(0, body)
         },
-        BlockKind::Table { rows, .. } => Guess {
-            rows: rows.len() + 1,
-            extra: px(2.0 * TABLE_CELL_PADDING + TABLE_DIVIDER) * (rows.len() + 1) as f32,
-            ..prose(0, body)
-        },
+        BlockKind::Table { rows, .. } => {
+            let painted = painted_rows(rows.len() + 1, MAX_PAINTED_TABLE_ROWS, selection_here);
+            Guess {
+                rows: painted,
+                extra: px(2.0 * TABLE_CELL_PADDING + TABLE_DIVIDER) * painted as f32,
+                ..prose(0, body)
+            }
+        }
         BlockKind::Image { alt, .. } => Guess {
             extra: px(240.0),
             ..prose(alt.text.len(), px(typography.caption.line_height()))
@@ -1401,14 +1489,33 @@ fn embed_element(
         return None;
     }
     let (link, display) = text.sole_embed()?;
-    let url = link.to_url();
-    let element = crate::app::link::embed(
-        crate::Link::new(&url, overlay.base),
-        display,
-        overlay.block,
-        window,
-        cx,
-    )?;
+    let element = if overlay.embed_capped {
+        // Past the per-document embed cap (see `caps`): say so where
+        // the transclusion would be, rather than painting link text
+        // that looks like a broken embed. The double-press-to-edit
+        // wrapper below still applies.
+        div()
+            .border_l(px(2.0))
+            .border_color(theme.border)
+            .pl(px(12.0))
+            .py(px(4.0))
+            .text_size(px(13.0))
+            .text_color(theme.text_muted)
+            .child(SharedString::from(format!(
+                "Embed not expanded: this note has more than {MAX_EMBEDS_PER_DOC} embeds. \
+                 Double-click to edit it, or open the target directly."
+            )))
+            .into_any_element()
+    } else {
+        let url = link.to_url();
+        crate::app::link::embed(
+            crate::Link::new(&url, overlay.base),
+            display,
+            overlay.block,
+            window,
+            cx,
+        )?
+    };
     let ix = overlay.block;
     Some(
         div()

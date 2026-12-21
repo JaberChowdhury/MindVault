@@ -16454,7 +16454,7 @@ impl NotesApp {
         } else {
             content.px(px(24.0))
         };
-        scroll::pane(
+        let pane = scroll::pane(
             SharedString::from(format!(
                 "bezel-note-body-{}",
                 if alt_editor { "alt" } else { "main" }
@@ -16464,8 +16464,22 @@ impl NotesApp {
         .flex_1()
         .min_h_0()
         .track_scroll(&open.scroll)
-        .child(content)
-        .into_any_element()
+        .child(content);
+        // Large-note mode banner (Wave 6.5): above the scroll pane so
+        // it stays put, in both single and split panes via this one
+        // hook. `None` for ordinary notes.
+        match crate::large_note::banner(self, note, theme) {
+            Some(banner) => gpui::div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(banner)
+                .child(pane)
+                .into_any_element(),
+            None => pane.into_any_element(),
+        }
     }
 
     /// The workspace switcher overlay: save the live layout under a

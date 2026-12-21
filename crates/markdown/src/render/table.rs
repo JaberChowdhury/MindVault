@@ -33,10 +33,22 @@ pub(super) fn table(
     }
     let has_header = !header.is_empty();
 
+    // Paint caps (see `caps`): rows/cells bounded while the selection
+    // is elsewhere, and column widths estimated instead of shaping
+    // every cell on every frame once the table is large. The 100x20
+    // audit table shaped 2,000 cells per frame just to size columns.
+    let total_rows = all.len();
+    let selection_here = overlay.selection_touches_block();
+    let mut painted = painted_rows(total_rows, MAX_PAINTED_TABLE_ROWS, selection_here);
+    if !selection_here {
+        painted = painted.min((MAX_PAINTED_TABLE_CELLS / columns).max(1));
+    }
+    let shape_cells = total_rows.saturating_mul(columns) <= TABLE_SHAPE_CELL_LIMIT;
+
     let text_system = window.text_system();
-    let mut flats: Vec<Vec<Option<(Flat, usize)>>> = Vec::with_capacity(all.len());
+    let mut flats: Vec<Vec<Option<(Flat, usize)>>> = Vec::with_capacity(painted);
     let mut content = vec![0.0f32; columns];
-    for (r, row) in all.iter().enumerate() {
+    for (r, row) in all.iter().take(painted).enumerate() {
         let weight = if has_header && r == 0 {
             FontWeight::BOLD
         } else {
@@ -56,16 +68,20 @@ pub(super) fn table(
                 |url| crate::app::link::preview(crate::Link::new(url, overlay.base), cx),
             );
             if !flat.text.is_empty() {
-                let width = f32::from(
-                    text_system
-                        .shape_line(
-                            flat.text.clone(),
-                            px(typography.body.size()),
-                            &flat.runs,
-                            None,
-                        )
-                        .width(),
-                );
+                let width = if shape_cells {
+                    f32::from(
+                        text_system
+                            .shape_line(
+                                flat.text.clone(),
+                                px(typography.body.size()),
+                                &flat.runs,
+                                None,
+                            )
+                            .width(),
+                    )
+                } else {
+                    estimated_cell_width(flat.text.chars().count(), typography.body.size())
+                };
                 *natural = natural.max(width);
             }
             out.push(Some((flat, cell.text.len())));
@@ -146,6 +162,40 @@ pub(super) fn table(
             .child(inner),
         gpui::Axis::Horizontal,
     );
+    // Honest affordances: a wide table scrolls sideways (the audit
+    // found columns silently cut off) — said above the table, where
+    // it is seen before scrolling — and a capped table says below
+    // how much of it is not painted.
+    let hint = (columns > TABLE_SCROLL_HINT_COLUMNS).then(|| {
+        SharedString::from(format!("{columns} columns — scroll sideways to see them all."))
+    });
+    let truncated = (painted < total_rows).then(|| {
+        SharedString::from(format!(
+            "Showing first {painted} of {total_rows} rows. \
+             Click into the table to edit it in full."
+        ))
+    });
+    let notice = |text: SharedString, above: bool| {
+        div()
+            .when(above, |el| el.pb(px(6.0)))
+            .when(!above, |el| el.pt(px(6.0)))
+            .text_size(px(12.0))
+            .text_color(theme.text_muted)
+            .child(text)
+            .into_any_element()
+    };
+    let table = if hint.is_none() && truncated.is_none() {
+        table.into_any_element()
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .children(hint.map(|hint| notice(hint, true)))
+            .child(table)
+            .children(truncated.map(|text| notice(text, false)))
+            .into_any_element()
+    };
     if overlay.table_controls {
         div()
             .w_full()
@@ -153,6 +203,6 @@ pub(super) fn table(
             .child(table)
             .into_any_element()
     } else {
-        table.into_any_element()
+        table
     }
 }

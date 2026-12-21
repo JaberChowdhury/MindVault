@@ -14,6 +14,10 @@ pub(super) fn code_lines(
     overlay: Overlay,
     typography: &Typography,
     theme: &Theme,
+    // Paint at most this many lines, with a notice for the rest
+    // (see `caps`). `None` paints all — the source view, which
+    // virtualises per line itself, and a fence the selection is in.
+    limit: Option<usize>,
 ) -> (AnyElement, AnyElement, Vec<AnyElement>) {
     let ix = overlay.block;
     // Each source line's own layout, with the slice of the code it covers —
@@ -21,10 +25,13 @@ pub(super) fn code_lines(
     // several rows of one layout, which is the case `range_rects` already
     // walks for a paragraph.
     let paint = RowPaint::new(&overlay, code, typography.code.size(), theme);
-    let mut rows: Vec<(Range<usize>, TextLayout, Vec<TextRun>)> = Vec::new();
+    let total = code_line_count(code);
+    let painted = limit.map_or(total, |limit| total.min(limit));
+    let mut rows: Vec<(Range<usize>, TextLayout, Vec<TextRun>)> = Vec::with_capacity(painted);
     let mut offset = 0usize;
-    let lines: Vec<AnyElement> = code
+    let mut lines: Vec<AnyElement> = code
         .split('\n')
+        .take(painted)
         .map(|line| {
             let start = offset;
             offset += line.len() + 1;
@@ -33,6 +40,22 @@ pub(super) fn code_lines(
             styled.into_any_element()
         })
         .collect();
+    if painted < total {
+        lines.push(
+            div()
+                .text_color(theme.text_muted)
+                .child(SharedString::from(format!(
+                    "… {} more lines not painted ({} total). \
+                     Click into the block to edit it in full.",
+                    total - painted,
+                    total
+                )))
+                .into_any_element(),
+        );
+    }
+    // Shared between the underlay and overlay canvases: cloning the
+    // Vec cloned every line's runs again, every frame.
+    let rows: Rc<[(Range<usize>, TextLayout, Vec<TextRun>)]> = rows.into();
 
     let sink = overlay.layouts.cloned();
     let over = {
@@ -40,7 +63,7 @@ pub(super) fn code_lines(
         canvas(
             |_, _, _| (),
             move |_, _, window, _| {
-                for (span, layout, runs) in &rows {
+                for (span, layout, runs) in rows.iter() {
                     paint.paint_over(span, layout, runs, window);
                 }
             },
@@ -51,7 +74,7 @@ pub(super) fn code_lines(
     let underlay = canvas(
         |_, _, _| (),
         move |_, _, window, _| {
-            for (span, layout, _) in &rows {
+            for (span, layout, _) in rows.iter() {
                 if let Some(sink) = &sink {
                     sink.record(
                         ix,
@@ -113,6 +136,11 @@ impl Highlights {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Self> {
+        // Over budget: paint plain, and pay nothing per frame — not
+        // even the cache-key hash of the whole code below (see `caps`).
+        if !highlight_within_budget(code) {
+            return None;
+        }
         let mut hasher = DefaultHasher::new();
         (language, code, crate::fence::highlight::generation(cx)).hash(&mut hasher);
         let key = hasher.finish();
@@ -336,7 +364,17 @@ pub(super) fn code_block(
 ) -> AnyElement {
     let ix = overlay.block;
     let spans = Highlights::fence(ix, language, code, window, cx);
-    let (underlay, over, lines) = code_lines(code, spans, overlay, typography, theme);
+    // Paint caps (see `caps`): a giant fence paints a bounded preview
+    // until the selection enters it, and says when highlighting was
+    // skipped for size rather than silently painting plain.
+    let limit = (!overlay.selection_touches_block()).then_some(MAX_PAINTED_CODE_LINES);
+    let highlight_note = (!highlight_within_budget(code)).then(|| {
+        SharedString::from(format!(
+            "Syntax highlighting is off for this large code block ({} KiB).",
+            code.len() / 1024
+        ))
+    });
+    let (underlay, over, lines) = code_lines(code, spans, overlay, typography, theme, limit);
     let wrap = cx.markdown_layout().wrap_code;
     let scroll = (!wrap).then(|| {
         let scroll = window
@@ -383,6 +421,16 @@ pub(super) fn code_block(
                 ),
         )
         .child(body)
+        .children(highlight_note.map(|note| {
+            div()
+                .px(px(CODE_PADDING_X))
+                .py(px(CODE_PADDING_Y))
+                .border_t_1()
+                .border_color(theme.border)
+                .text_color(theme.text_muted)
+                .child(note)
+                .into_any_element()
+        }))
         .children(note.map(|note| fence_note(note, theme)))
         .children(
             (overlay.copy == CopyButton::Shown).then(|| copy_button(code, ix, theme, window, cx)),
