@@ -138,7 +138,7 @@ fn split_rows(rows: &[DiffRow]) -> Vec<DiffDisplayRow> {
                     match &rows[i] {
                         DiffRow::Line { kind: DiffLineKind::Del, old, text, .. } => { dels.push((*old, text.clone())); i += 1; }
                         DiffRow::Line { kind: DiffLineKind::Add, new, text, .. } => { adds.push((*new, text.clone())); i += 1; }
-                        _ => break,
+                        DiffRow::Hunk { .. } | DiffRow::Line { .. } => break,
                     }
                 }
                 let mut left_sides = Vec::new();

@@ -1,0 +1,18 @@
+# Production unwrap/expect/panic counts for vendored Bezel crates.
+# Ratchet: counts may only decrease. Regenerate (lower only) with
+#   script/unwrap-ratchet --update
+# Owned crates (app, crates/diff_view) are clippy-denied and pinned at 0.
+app 0
+crates/diff_view 0
+crates/agent 2
+crates/bezel 0
+crates/canvas 9
+crates/editor 6
+crates/icons 14
+crates/markdown 4
+crates/mermaid 64
+crates/motion 0
+crates/syntax 0
+crates/terminal 2
+crates/theme 1
+crates/ui 23

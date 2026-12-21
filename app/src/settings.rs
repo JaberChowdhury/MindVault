@@ -236,6 +236,7 @@ fn content_header(theme: &Theme, tab: SettingsTab, painter: motion::Painter, cx:
         .child(
             shell::icon(theme, painter, "settings-close", glyph::X, false)
                 .id("settings-close")
+                .tooltip(|window, cx| ui::tooltip::Tooltip::text("Close settings", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
         )
         .into_any_element()
@@ -1052,6 +1053,9 @@ fn vault_row(
                 .rounded(px(8.0))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
+                .tooltip(|window, cx| {
+                    ui::tooltip::Tooltip::text("Remove from recent vaults", window, cx)
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.remove_recent_vault(&remove_path, cx);
