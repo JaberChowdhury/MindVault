@@ -38,8 +38,8 @@ use std::ops::Range;
 
 use crate::{
     doc::{
-        Align, Block, BlockKind, Callout, Doc, Form, LinkTarget, Mark, MarkSpan, Part,
-        QuoteKind, Quoted, RefStyle, Reference, Text, Wikilink,
+        Align, Block, BlockKind, Callout, Doc, Form, LinkTarget, Mark, MarkSpan, Part, QuoteKind,
+        Quoted, RefStyle, Reference, Text, Wikilink,
     },
     marks::Marks,
     select::Cursor,

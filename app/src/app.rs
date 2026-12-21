@@ -1567,19 +1567,13 @@ impl NotesApp {
                         .filter(|(_, block)| {
                             block
                                 .text_at(markdown::Part::Body)
-                                .is_some_and(|text| {
-                                    text.text == "Research" || text.text == "Build"
-                                })
+                                .is_some_and(|text| text.text == "Research" || text.text == "Build")
                         })
                         .map(|(ix, _)| ix)
                         .collect();
                     editor.set_folded_blocks(roots, cx);
                     editor.select(
-                        markdown::Selection::at(markdown::Cursor::new(
-                            0,
-                            markdown::Part::Body,
-                            0,
-                        )),
+                        markdown::Selection::at(markdown::Cursor::new(0, markdown::Part::Body, 0)),
                         cx,
                     );
                 });
@@ -1818,7 +1812,6 @@ impl NotesApp {
             ),
         ]);
     }
-
 }
 
 // `NotesApp` method groups, split mechanically from this file

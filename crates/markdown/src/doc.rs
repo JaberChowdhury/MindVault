@@ -363,7 +363,9 @@ impl Block {
                 }
                 parts
             }
-            BlockKind::Bookmark { .. } | BlockKind::LinkDefinition { .. } | BlockKind::Rule
+            BlockKind::Bookmark { .. }
+            | BlockKind::LinkDefinition { .. }
+            | BlockKind::Rule
             | BlockKind::Html(_) => Vec::new(),
         }
     }
