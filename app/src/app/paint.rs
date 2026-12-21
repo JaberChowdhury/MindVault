@@ -1,0 +1,2743 @@
+//! `NotesApp` methods: paint.
+//! Split mechanically from `app.rs` (Wave 7 architecture);
+//! the methods are unchanged, only their visibility widened to
+//! `pub(super)` so sibling modules and `app.rs` can call them.
+
+use super::*;
+
+impl NotesApp {
+    // ---- paint -----------------------------------------------------------
+
+    pub(super) fn install_theme(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+        self.install_theme_inner(name, cx, true)
+    }
+
+    /// Install family `name` with the live custom overrides:
+    /// palette builder (survives appearance switches), mirrored
+    /// Brand (corner radius), and base text size. `persist` is
+    /// false during startup/restore, where writing state back
+    /// would clobber fields not yet read.
+    pub(super) fn install_theme_inner(
+        &mut self,
+        name: &str,
+        cx: &mut Context<Self>,
+        persist: bool,
+    ) -> bool {
+        let Some(def) = crate::themes::find_def(name) else {
+            return false;
+        };
+        let opacity = self.settings.glass_opacity;
+        let custom = self.custom_theme.clone();
+        let built = crate::themes::build_custom(&def, opacity, &custom);
+        let brand = crate::themes::brand_for(&built, &def, &custom);
+        cx.set_palette(move |_| crate::themes::build_custom(&def, opacity, &custom));
+        // set_brand rebuilds from the palette builder and moves
+        // every corner radius; the mirrored brand keeps glass and
+        // ink exactly as built.
+        cx.set_brand(brand);
+        cx.set_base_text_size(self.custom_theme.font_size);
+        cx.set_appearance_mode(match def.appearance {
+            Appearance::Dark => theme::appearance::AppearanceMode::Dark,
+            Appearance::Light => theme::appearance::AppearanceMode::Light,
+        });
+        self.theme_name = def.name;
+        if persist {
+            self.persist_state(cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Reinstall the current family with the current overrides and
+    /// write through to the global state file. Every theme-editor
+    /// change funnels here: live preview, persisted immediately.
+    pub(super) fn refresh_custom_theme(&mut self, cx: &mut Context<Self>) {
+        let name = self.theme_name;
+        self.install_theme_inner(name, cx, false);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// One slider/stepper edit from Settings → Appearance.
+    pub(crate) fn update_custom_theme(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut crate::themes::CustomTheme),
+    ) {
+        edit(&mut self.custom_theme);
+        self.custom_theme.sanitize();
+        // The overrides no longer match the saved theme they came
+        // from (if any) until saved again.
+        self.active_custom_theme = None;
+        self.theme_message = None;
+        self.refresh_custom_theme(cx);
+    }
+
+    /// Exact-colour override from a picker (or `None` to clear it
+    /// back to the sliders/family).
+    pub(crate) fn set_custom_color(
+        &mut self,
+        slot: crate::themes::ColorSlot,
+        hex: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.custom_theme.color(slot).map(str::to_string) == hex {
+            return;
+        }
+        self.custom_theme.set_color(slot, hex);
+        self.active_custom_theme = None;
+        self.theme_message = None;
+        self.refresh_custom_theme(cx);
+        self.sync_theme_pickers(cx);
+    }
+
+    pub(crate) fn toggle_color_picker(
+        &mut self,
+        slot: crate::themes::ColorSlot,
+        cx: &mut Context<Self>,
+    ) {
+        self.theme_open_slot = if self.theme_open_slot == Some(slot) {
+            None
+        } else {
+            Some(slot)
+        };
+        if self.theme_open_slot.is_some() {
+            self.sync_theme_pickers(cx);
+        }
+        cx.notify();
+    }
+
+    /// Point each picker at the colour currently in effect (the
+    /// override, else the installed theme token) without emitting.
+    pub(super) fn sync_theme_pickers(&mut self, cx: &mut Context<Self>) {
+        let theme = Theme::of(cx).clone();
+        for slot in crate::themes::ColorSlot::ALL {
+            let color = self
+                .custom_theme
+                .color(slot)
+                .and_then(crate::themes::parse_hex)
+                .unwrap_or(match slot {
+                    crate::themes::ColorSlot::Accent => theme.accent,
+                    crate::themes::ColorSlot::Background => theme.bg,
+                    crate::themes::ColorSlot::Text => theme.text,
+                });
+            self.theme_pickers[slot as usize].update(cx, |picker, cx| picker.set_color(color, cx));
+        }
+    }
+
+    /// Back to the family default: no tint, no overrides, default
+    /// radius/font/line width. Saved themes are kept.
+    pub(crate) fn reset_custom_theme(&mut self, cx: &mut Context<Self>) {
+        self.custom_theme = crate::themes::CustomTheme::default();
+        self.active_custom_theme = None;
+        self.theme_message = Some(format!("Reset to {} default.", self.theme_name));
+        self.refresh_custom_theme(cx);
+        self.sync_theme_pickers(cx);
+    }
+
+    pub(super) fn theme_snapshot(&self, cx: &App) -> crate::themes::CustomTheme {
+        let mut snapshot = self.custom_theme.clone();
+        let typed = self.theme_name_field.read(cx).content().trim().to_string();
+        snapshot.name = if typed.is_empty() {
+            self.active_custom_theme.clone().unwrap_or_default()
+        } else {
+            typed
+        };
+        snapshot.base_theme = self.theme_name.to_string();
+        snapshot.glass_opacity = self.settings.glass_opacity;
+        snapshot.sanitize();
+        snapshot
+    }
+
+    /// Save the live overrides under the typed name (replacing a
+    /// same-named theme), and mark it active.
+    pub(crate) fn save_custom_theme(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self.theme_snapshot(cx);
+        if snapshot.name.is_empty() {
+            self.theme_message = Some("Type a name first, then save.".into());
+            cx.notify();
+            return;
+        }
+        let name = snapshot.name.clone();
+        match self
+            .saved_themes
+            .iter_mut()
+            .find(|saved| saved.name.eq_ignore_ascii_case(&name))
+        {
+            Some(existing) => *existing = snapshot,
+            None => self.saved_themes.push(snapshot),
+        }
+        self.custom_theme.name = name.clone();
+        self.active_custom_theme = Some(name.clone());
+        self.theme_message = Some(format!("Saved theme \u{201c}{name}\u{201d}."));
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Load a saved theme: its family, glass, and every override.
+    pub(crate) fn load_saved_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(saved) = self
+            .saved_themes
+            .iter()
+            .find(|saved| saved.name == name)
+            .cloned()
+        else {
+            return;
+        };
+        self.settings.glass_opacity = saved.glass_opacity.min(100);
+        self.custom_theme = saved.clone();
+        self.active_custom_theme = Some(saved.name.clone());
+        self.theme_name_field
+            .update(cx, |field, cx| field.set_content(saved.name.clone(), cx));
+        self.theme_message = Some(format!("Loaded theme \u{201c}{}\u{201d}.", saved.name));
+        let base = if crate::themes::find_def(&saved.base_theme).is_some() {
+            saved.base_theme.clone()
+        } else {
+            self.theme_name.to_string()
+        };
+        self.install_theme_inner(&base, cx, false);
+        self.persist_state(cx);
+        self.sync_theme_pickers(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn delete_saved_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.saved_themes.retain(|saved| saved.name != name);
+        if self.active_custom_theme.as_deref() == Some(name) {
+            self.active_custom_theme = None;
+        }
+        self.theme_message = Some(format!("Deleted theme \u{201c}{name}\u{201d}."));
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Export the live overrides as theme JSON via a save prompt.
+    pub(crate) fn export_custom_theme(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self.theme_snapshot(cx);
+        let json = match snapshot.to_json() {
+            Ok(json) => json,
+            Err(error) => {
+                self.theme_message = Some(format!("Export failed: {error}"));
+                cx.notify();
+                return;
+            }
+        };
+        let slug: String = snapshot
+            .name
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+            .collect();
+        let slug = slug.trim_matches('-');
+        let suggested = if slug.is_empty() {
+            "custom-theme.mindvault-theme.json".to_string()
+        } else {
+            format!("{slug}.mindvault-theme.json")
+        };
+        let dir = self
+            .vault_path
+            .clone()
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = receiver.await else {
+                return;
+            };
+            let result = crate::save::atomic_write(&path, &json);
+            this.update(cx, |this, cx| {
+                this.theme_message = Some(match result {
+                    Ok(()) => format!("Exported theme to {}.", path.display()),
+                    Err(error) => format!("Export failed: {error}"),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Import a theme JSON file: saved under its name and applied.
+    pub(crate) fn import_custom_theme(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import theme".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let loaded = std::fs::read_to_string(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|text| crate::themes::CustomTheme::from_json(&text));
+            this.update(cx, |this, cx| {
+                match loaded {
+                    Ok(mut theme) => {
+                        if theme.name.is_empty() {
+                            theme.name = path
+                                .file_stem()
+                                .and_then(|stem| stem.to_str())
+                                .unwrap_or("Imported theme")
+                                .trim_end_matches(".mindvault-theme")
+                                .to_string();
+                        }
+                        let name = theme.name.clone();
+                        match this
+                            .saved_themes
+                            .iter_mut()
+                            .find(|saved| saved.name.eq_ignore_ascii_case(&name))
+                        {
+                            Some(existing) => *existing = theme,
+                            None => this.saved_themes.push(theme),
+                        }
+                        this.load_saved_theme(&name, cx);
+                        this.theme_message =
+                            Some(format!("Imported theme \u{201c}{name}\u{201d}."));
+                    }
+                    Err(error) => {
+                        this.theme_message = Some(format!("Import failed: {error}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// SHOT_THEMES seed: a custom-coloured UI + open editor,
+    /// in-memory only (see the hook in `new`).
+    pub(super) fn seed_theme_editor_shot(&mut self, cx: &mut Context<Self>) {
+        let violet = crate::themes::CustomTheme {
+            name: "Midnight Violet".into(),
+            base_theme: "DBDelve Dark".into(),
+            tint_hue: 257.417,
+            tint_chroma: 0.046,
+            accent_hue: 276.935,
+            accent_chroma: 0.182,
+            radius: 12.0,
+            font_size: 14.0,
+            line_width: 820.0,
+            glass_opacity: 65,
+            accent_color: Some("#a78bfa".into()),
+            background_color: Some("#17141f".into()),
+            text_color: Some("#ece7f5".into()),
+        };
+        let paper = crate::themes::CustomTheme {
+            name: "Solar Paper".into(),
+            base_theme: "DBDelve Light".into(),
+            tint_hue: 58.071,
+            tint_chroma: 0.013,
+            accent_hue: 45.0,
+            accent_chroma: 0.15,
+            radius: 6.0,
+            ..crate::themes::CustomTheme::default()
+        };
+        self.saved_themes = vec![violet.clone(), paper];
+        self.custom_theme = violet;
+        self.active_custom_theme = Some("Midnight Violet".into());
+        self.theme_name_field
+            .update(cx, |field, cx| field.set_content("Midnight Violet", cx));
+        self.readable_line_length = true;
+        self.settings.open = true;
+        self.settings.tab = crate::settings::SettingsTab::Appearance;
+        self.theme_open_slot = Some(crate::themes::ColorSlot::Accent);
+        self.theme_message = Some("Loaded theme \u{201c}Midnight Violet\u{201d}.".into());
+        self.install_theme_inner("DBDelve Dark", cx, false);
+        self.sync_theme_pickers(cx);
+    }
+
+    pub(crate) fn apply_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.install_theme(name, cx) {
+            self.sync_theme_pickers(cx);
+            let theme = Theme::of(cx);
+            // Client-decorated windows must stay transparent so the frame's
+            // rounded corners and shadow band don't get painted over.
+            let appearance = match (
+                theme.window_background_appearance(),
+                window.window_decorations(),
+            ) {
+                (gpui::WindowBackgroundAppearance::Opaque, gpui::Decorations::Client { .. }) => {
+                    gpui::WindowBackgroundAppearance::Transparent
+                }
+                (appearance, _) => appearance,
+            };
+            window.set_background_appearance(appearance);
+            window.set_background_blur(theme.window_blur.into());
+        }
+    }
+
+    /// Settings → Appearance Dark/Light: switch to the same family's
+    /// theme in the other appearance (keeping glass), through
+    /// `apply_theme`, so the choice persists like any theme pick.
+    /// Families with no counterpart just flip the appearance mode.
+    pub(crate) fn apply_appearance(
+        &mut self,
+        appearance: Appearance,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match crate::themes::counterpart(self.theme_name, appearance) {
+            Some(name) => self.apply_theme(name, window, cx),
+            None => {
+                cx.set_appearance_mode(match appearance {
+                    Appearance::Dark => theme::appearance::AppearanceMode::Dark,
+                    Appearance::Light => theme::appearance::AppearanceMode::Light,
+                });
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn set_glass_opacity(
+        &mut self,
+        opacity: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.glass_opacity = opacity.min(100);
+        let name = self.theme_name;
+        self.apply_theme(name, window, cx);
+    }
+
+    pub(super) fn title_bar(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // The strip over the sidebar carries its switcher, exactly as wide as
+        // the ribbon and the panel below it, so the tabs begin where the note
+        // pane begins.
+        let left_width = RIBBON_WIDTH + if self.left_open { self.left_width } else { 0.0 };
+        let painter = self.painter;
+
+        let view = |id: &'static str, icon: &'static [u8], active: bool| {
+            shell::icon(theme, painter, id, icon, active).id(id)
+        };
+
+        titlebar::titlebar("notes-titlebar", false, window)
+            .flex_none()
+            .bg(theme.sidebar_bg())
+            .child(
+                stack::row()
+                    .flex_none()
+                    .w(px(left_width))
+                    .h_full()
+                    .gap(px(4.0))
+                    .px(px(6.0))
+                    .child(
+                        shell::icon(
+                            theme,
+                            painter,
+                            "toggle-left",
+                            glyph::PanelLeft,
+                            self.left_open,
+                        )
+                        .id("toggle-left")
+                        .tooltip(shell::command_tip(
+                            "Toggle left sidebar",
+                            "toggle-left-sidebar",
+                            &self.hotkey_overrides,
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.left_open = !this.left_open;
+                            this.persist_state(cx);
+                            cx.notify();
+                        })),
+                    )
+                    .when(self.left_open, |row| {
+                        row.child(
+                            view(
+                                "view-files",
+                                glyph::Files,
+                                self.left_view == LeftView::Files,
+                            )
+                            .tooltip(|window, cx| Tooltip::text("Files", window, cx))
+                            .ml(px(12.0))
+                            .on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.show_in_left(LeftView::Files, cx)
+                                }),
+                            ),
+                        )
+                        .child(
+                            view(
+                                "view-search",
+                                glyph::Search,
+                                self.left_view == LeftView::Search,
+                            )
+                            .tooltip(|window, cx| Tooltip::text("Search", window, cx))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.focus_search(window, cx)),
+                            ),
+                        )
+                        .child(
+                            view(
+                                "view-bookmarks",
+                                glyph::Bookmark,
+                                self.left_view == LeftView::Bookmarks,
+                            )
+                            .tooltip(|window, cx| Tooltip::text("Bookmarks", window, cx))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_in_left(LeftView::Bookmarks, cx)
+                            })),
+                        )
+                    }),
+            )
+            .child(
+                stack::row()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .gap(px(4.0))
+                    .px(px(6.0))
+                    .child(if self.split.is_some() {
+                        // Each pane paints its own tab strip.
+                        shell::spacer().into_any_element()
+                    } else {
+                        self.tab_strip(theme, cx, &self.tabs.clone(), true, false)
+                    })
+                    // No spacer beside the grip: spacer and grip are both
+                    // flex_1, which left the tab strip a third of the bar
+                    // however many tabs were open. The grip alone takes
+                    // whatever the (content-sized, shrinkable) strip leaves.
+                    .child(titlebar::grip("notes-grip", &self.drag, window)),
+            )
+            .child({
+                let tabs_dropdown = ContextMenu::trigger(
+                    shell::icon(theme, painter, "tab-list", glyph::ChevronDown, false)
+                        .id("tab-list")
+                        .tooltip(|window, cx| Tooltip::text("Tabs", window, cx))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            ContextMenu::toggle(
+                                this,
+                                |this: &mut NotesApp| &mut this.tabs_menu,
+                                (),
+                                Place::BelowEnd,
+                                |this, _, _cx| {
+                                    (
+                                        this.tabs_menu_items(),
+                                        move |this: &mut NotesApp, path: &[usize], _window, cx| {
+                                            this.handle_tabs_menu(path, cx);
+                                        },
+                                    )
+                                },
+                                window,
+                                cx,
+                            );
+                        })),
+                    |this: &mut NotesApp| &mut this.tabs_menu,
+                    (),
+                    cx,
+                );
+                let tabs_dropdown = gpui::div().relative().child(tabs_dropdown).children(
+                    self.tabs_menu.render_for(
+                        &(),
+                        "tabs-menu",
+                        |this: &mut NotesApp| &mut this.tabs_menu,
+                        window,
+                        cx,
+                    ),
+                );
+
+                let controls = window.window_controls();
+                let maximized = window.is_maximized();
+                stack::row()
+                    .flex_none()
+                    .h_full()
+                    .items_center()
+                    .gap(px(4.0))
+                    .pr(px(4.0))
+                    .child(tabs_dropdown)
+                    .child(
+                        shell::icon(
+                            theme,
+                            painter,
+                            "toggle-right-top",
+                            glyph::PanelRight,
+                            self.right_open,
+                        )
+                        .id("toggle-right-top")
+                        .tooltip(shell::command_tip(
+                            "Toggle right sidebar",
+                            "toggle-right-sidebar",
+                            &self.hotkey_overrides,
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.right_open = !this.right_open;
+                            this.persist_state(cx);
+                            cx.notify();
+                        })),
+                    )
+                    .child(gpui::div().w(px(4.0)))
+                    .when(controls.minimize, |row| {
+                        row.child(
+                            shell::caption_button(theme, "window-minimize", glyph::Minus, false)
+                                .tooltip(|window, cx| Tooltip::text("Minimize", window, cx))
+                                .on_click(|_, window, _| window.minimize_window()),
+                        )
+                    })
+                    .when(controls.maximize, |row| {
+                        row.child(
+                            shell::caption_button(
+                                theme,
+                                "window-maximize",
+                                if maximized {
+                                    glyph::Copy
+                                } else {
+                                    glyph::Square
+                                },
+                                false,
+                            )
+                            .tooltip(move |window, cx| {
+                                Tooltip::text(
+                                    if maximized { "Restore" } else { "Maximize" },
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .on_click(|_, window, _| window.zoom_window()),
+                        )
+                    })
+                    .child(
+                        shell::caption_button(theme, "window-close", glyph::X, true)
+                            .tooltip(|window, cx| Tooltip::text("Close", window, cx))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.request_window_close(window, cx)
+                            })),
+                    )
+            })
+            .into_any_element()
+    }
+
+    /// One pane's tab strip. `focused_pane` is whether this strip
+    /// belongs to the pane holding the keyboard; `visual_second`
+    /// which side of a split it paints on (false when unsplit).
+    /// Clicking a tab in the unfocused pane focuses that pane first.
+    pub(super) fn tab_strip(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+        strip: &Strip<NoteId>,
+        focused_pane: bool,
+        visual_second: bool,
+    ) -> AnyElement {
+        let pane = usize::from(visual_second);
+        let mut items = Vec::new();
+        for id in strip.tabs() {
+            let id = *id;
+            // A tab whose note is gone paints nothing; delete prunes
+            // ids, so this is only a guard against stale state.
+            let Some(note) = self.note_index(id) else {
+                continue;
+            };
+            let key = SharedString::from(format!("note-{pane}-{id}"));
+            let state = match (focused_pane, strip.active() == Some(&id)) {
+                (true, true) => tabs::State::Focused,
+                (false, true) => tabs::State::Front,
+                _ => tabs::State::Resting,
+            };
+            let close = tabs::close(
+                theme,
+                key.clone(),
+                match state {
+                    tabs::State::Focused => Close::Always,
+                    tabs::State::Resting | tabs::State::Front => Close::OnHover,
+                },
+            )
+            .tooltip(shell::command_tip(
+                "Close tab",
+                "close-tab",
+                &self.hotkey_overrides,
+            ))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.focus_pane(visual_second, cx);
+                this.close(note, cx);
+            }));
+            let title = if self.conflicts.contains(&note) || self.missing.contains(&note) {
+                format!("! {}", self.notes[note].title)
+            } else {
+                self.notes[note].title.clone()
+            };
+            let mut label = Label::new(title);
+            if self.dirty.contains(&note) {
+                label = label.mark(Icon::glyph(glyph::Circle).solid());
+            }
+            let tab = tabs::tab(theme, key, label.with_close(close), state)
+                .h(px(32.0))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.focus_pane(visual_second, cx);
+                    this.show(note, cx);
+                }));
+            items.push((id, tab));
+        }
+
+        // Reorder state is per visual pane; the strip it mutates is
+        // whichever of tabs/other currently paints on that side.
+        let reorder = if visual_second {
+            &self.reorder_other
+        } else {
+            &self.reorder
+        };
+        let mut bar = reorder
+            .bar(
+                SharedString::from(format!("bezel-note-tabs-{pane}")),
+                strip,
+                items,
+            )
+            .on_reorder(cx.listener(move |this, step: &tabs::Move, _, cx| {
+                let is_other = this
+                    .split
+                    .as_ref()
+                    .is_some_and(|split| split.focused_second != visual_second);
+                if is_other {
+                    if let Some(split) = &mut this.split {
+                        split.other.reorder(step.from, step.to);
+                    }
+                } else {
+                    this.tabs.reorder(step.from, step.to);
+                }
+                this.persist_state(cx);
+                cx.notify();
+            }));
+
+        if focused_pane && let Some(state) = &self.version_history {
+            let title = format!("History: {}", state.title);
+            let key = SharedString::from("version-history-tab");
+            let close = tabs::close(theme, key.clone(), Close::Always)
+                .tooltip(|window, cx| Tooltip::text("Close version history", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.close_version_history(cx)));
+            let label = Label::new(title).with_close(close);
+            let tab_state = if self.history_tab_active {
+                tabs::State::Focused
+            } else {
+                tabs::State::Resting
+            };
+            let tab = tabs::tab(theme, key, label, tab_state)
+                .h(px(32.0))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.history_tab_active = true;
+                    this.pending_focus = None;
+                    cx.notify();
+                }));
+            bar = bar.trailing(tab);
+        }
+
+        let plus = shell::icon(
+            theme,
+            self.painter,
+            SharedString::from(format!("tab-new-note-{pane}")),
+            glyph::Plus,
+            false,
+        )
+        .id(SharedString::from(format!("tab-new-note-{pane}")))
+        .tooltip(shell::command_tip(
+            "New note",
+            "new-note",
+            &self.hotkey_overrides,
+        ))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.focus_pane(visual_second, cx);
+            this.add_note(cx);
+        }));
+
+        // Content-sized but shrinkable: with few tabs the + sits right
+        // after the last one (Obsidian-style); with many, the strip
+        // shrinks, tabs narrow to their floor, then the bar scrolls —
+        // the + itself never shrinks or leaves the row.
+        stack::row()
+            .flex_shrink_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
+            .gap(px(2.0))
+            .child(bar)
+            .child(plus.flex_none())
+            .into_any_element()
+    }
+
+    pub(super) fn ribbon(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let files = self.left_open && self.left_view == LeftView::Files;
+        let search = self.left_open && self.left_view == LeftView::Search;
+        let bookmarks = self.left_open && self.left_view == LeftView::Bookmarks;
+        let tags = self.left_open && self.left_view == LeftView::Tags;
+        let calendar = self.left_open && self.left_view == LeftView::Calendar;
+        let outline = self.right_open && self.right_tab == RightTab::Outline;
+        let backlinks = self.right_open && self.right_tab == RightTab::Backlinks;
+        let links = self.right_open && self.right_tab == RightTab::Links;
+        let painter = self.painter;
+
+        // Every ribbon button names itself and, where its command is
+        // bound, shows the effective chord (rebinding moves the hint).
+        let overrides = &self.hotkey_overrides;
+        let item = |id: &'static str,
+                    icon: &'static [u8],
+                    active: bool,
+                    tip: &'static str,
+                    command: Option<&'static str>| {
+            let chord = command
+                .and_then(crate::commands::command)
+                .and_then(|command| crate::commands::effective_chord(command, overrides))
+                .map(|chord| chord.display());
+            shell::icon(theme, painter, id, icon, active)
+                .id(id)
+                .w(px(34.0))
+                .h(px(32.0))
+                .tooltip(move |window, cx| match &chord {
+                    Some(chord) => Tooltip::with_keystroke(tip, chord.clone(), window, cx),
+                    None => Tooltip::text(tip, window, cx),
+                })
+        };
+
+        let mut rail = shell::rail()
+            .w(px(RIBBON_WIDTH))
+            .h_full()
+            .gap(px(3.0))
+            .py(px(8.0))
+            .bg(theme.sidebar_bg())
+            .child(
+                item(
+                    "ribbon-files",
+                    glyph::Files,
+                    files,
+                    "Files",
+                    Some("show-files"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.left_open && this.left_view == LeftView::Files {
+                        this.left_open = false;
+                    } else {
+                        this.left_open = true;
+                        this.left_view = LeftView::Files;
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                item(
+                    "ribbon-search",
+                    glyph::Search,
+                    search,
+                    "Search",
+                    Some("show-search"),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx))),
+            )
+            .child(
+                item(
+                    "ribbon-bookmarks",
+                    glyph::Bookmark,
+                    bookmarks,
+                    "Bookmarks",
+                    Some("show-bookmarks"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.show_in_left(LeftView::Bookmarks, cx))),
+            )
+            .child(
+                item(
+                    "ribbon-graph",
+                    glyph::GitGraph,
+                    self.graph.is_some(),
+                    "Graph view",
+                    Some("graph-global"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_graph(crate::graph_view::GraphMode::Global, cx)
+                })),
+            )
+            .child(
+                item(
+                    "ribbon-canvas",
+                    glyph::SquareDashed,
+                    self.canvas_pane.is_some(),
+                    "New canvas",
+                    Some("new-canvas"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
+            )
+            .child(
+                item(
+                    "ribbon-drawing",
+                    glyph::Pencil,
+                    self.drawing_pane.is_some(),
+                    "New drawing",
+                    Some("new-drawing"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.create_drawing(cx))),
+            )
+            .child(
+                item(
+                    "ribbon-daily",
+                    glyph::CalendarDays,
+                    false,
+                    "Daily note",
+                    Some("daily-note"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_daily_note(cx))),
+            )
+            .child(
+                item(
+                    "ribbon-quick-capture",
+                    glyph::Zap,
+                    self.capture.open,
+                    "Quick capture",
+                    Some("quick-capture"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_quick_capture(cx))),
+            )
+            .child(
+                item(
+                    "ribbon-command",
+                    glyph::Command,
+                    self.palette_open,
+                    "Command palette",
+                    Some("open-command-palette"),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
+            );
+
+        // Commander-lite: commands pinned in Settings → Hotkeys.
+        for pinned in &self.pinned_commands {
+            if let Some(command) = crate::commands::command(pinned) {
+                let id = command.id;
+                rail = rail.child(
+                    shell::icon(
+                        theme,
+                        painter,
+                        SharedString::from(format!("ribbon-pinned-{id}")),
+                        command.icon,
+                        false,
+                    )
+                    .id(SharedString::from(format!("ribbon-pinned-{id}")))
+                    .w(px(34.0))
+                    .h(px(32.0))
+                    .tooltip({
+                        let chord =
+                            crate::commands::effective_chord(command, &self.hotkey_overrides)
+                                .map(|chord| chord.display());
+                        move |window, cx| match &chord {
+                            Some(chord) => {
+                                Tooltip::with_keystroke(command.title, chord.clone(), window, cx)
+                            }
+                            None => Tooltip::text(command.title, window, cx),
+                        }
+                    })
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.run_command(id, window, cx)),
+                    ),
+                );
+            }
+        }
+        // Plugin ribbon items (host-rendered; click runs the
+        // plugin's command through the same dispatch as the palette).
+        for ribbon_item in self.plugins.ribbon_items() {
+            let full_id = format!("plugin:{}:{}", ribbon_item.plugin_id, ribbon_item.command);
+            let element_id = SharedString::from(format!(
+                "ribbon-plugin-{}-{}",
+                ribbon_item.plugin_id, ribbon_item.id
+            ));
+            let title = SharedString::from(ribbon_item.title.clone());
+            rail = rail.child(
+                shell::icon(
+                    theme,
+                    painter,
+                    element_id.clone(),
+                    plugin_icon(&ribbon_item.icon),
+                    false,
+                )
+                .id(element_id)
+                .w(px(34.0))
+                .h(px(32.0))
+                .tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.run_command(&full_id, window, cx)),
+                ),
+            );
+        }
+        rail = rail
+            .child(
+                item(
+                    "ribbon-calendar",
+                    glyph::CalendarDays,
+                    calendar,
+                    "Calendar",
+                    Some("show-calendar"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.left_open && this.left_view == LeftView::Calendar {
+                        this.left_open = false;
+                    } else {
+                        this.show_in_left(LeftView::Calendar, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                item(
+                    "ribbon-templates",
+                    glyph::CopyPlus,
+                    false,
+                    "Insert template",
+                    Some("insert-template"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_template_picker(cx))),
+            );
+
+        rail.child(
+            item(
+                "ribbon-outline",
+                glyph::ListTree,
+                outline,
+                "Outline",
+                Some("show-outline"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.right_open && this.right_tab == RightTab::Outline {
+                    this.right_open = false;
+                } else {
+                    this.show_in_right(RightTab::Outline, cx);
+                }
+                this.persist_state(cx);
+                cx.notify();
+            })),
+        )
+        .child(
+            item(
+                "ribbon-backlinks",
+                glyph::Link2,
+                backlinks,
+                "Backlinks",
+                Some("show-backlinks"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.right_open && this.right_tab == RightTab::Backlinks {
+                    this.right_open = false;
+                } else {
+                    this.show_in_right(RightTab::Backlinks, cx);
+                }
+                this.persist_state(cx);
+                cx.notify();
+            })),
+        )
+        .child(
+            item(
+                "ribbon-links",
+                glyph::ArrowRight,
+                links,
+                "Links: outgoing & unlinked mentions",
+                None,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.right_open && this.right_tab == RightTab::Links {
+                    this.right_open = false;
+                } else {
+                    this.show_in_right(RightTab::Links, cx);
+                }
+                this.persist_state(cx);
+                cx.notify();
+            })),
+        )
+        .child(
+            item("ribbon-tags", glyph::Tag, tags, "Tags", Some("show-tags")).on_click(cx.listener(
+                |this, _, _, cx| {
+                    if this.left_open && this.left_view == LeftView::Tags {
+                        this.left_open = false;
+                    } else {
+                        this.show_in_left(LeftView::Tags, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                },
+            )),
+        )
+        .child(
+            item(
+                "ribbon-git",
+                glyph::Merge,
+                self.left_open && self.left_view == LeftView::Git,
+                "Git panel",
+                Some("show-git-panel"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_git_panel(cx))),
+        )
+        .child(shell::spacer())
+        .child(
+            item(
+                "ribbon-workspaces",
+                glyph::LayoutGrid,
+                self.workspace_switcher_open,
+                "Workspaces",
+                Some("manage-workspaces"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
+        )
+        .child(
+            item(
+                "ribbon-vaults",
+                glyph::Vault,
+                false,
+                "Switch vault",
+                Some("switch-vault"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_vault_switcher(cx))),
+        )
+        .child(
+            item(
+                "ribbon-settings",
+                glyph::Settings,
+                false,
+                "Settings",
+                Some("open-settings"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+        )
+        .child(
+            item(
+                "ribbon-help",
+                glyph::CircleQuestionMark,
+                false,
+                "Help",
+                Some("open-help"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
+        )
+        .into_any_element()
+    }
+
+    pub(super) fn workspace(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        stack::row()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap(px(0.0))
+            .on_drag_move::<LeftDrag>(cx.listener(
+                |this, event: &DragMoveEvent<LeftDrag>, _, cx| {
+                    let pointer = f32::from(event.event.position.x - event.bounds.origin.x);
+                    this.left_width = pointer.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                    this.persist_state(cx);
+                    cx.notify();
+                },
+            ))
+            .on_drag_move::<RightDrag>(cx.listener(
+                |this, event: &DragMoveEvent<RightDrag>, _, cx| {
+                    let right = event.bounds.origin.x + event.bounds.size.width;
+                    let pointer = f32::from(right - event.event.position.x);
+                    this.right_width = pointer.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                    this.persist_state(cx);
+                    cx.notify();
+                },
+            ))
+            .when(self.left_open, |row| {
+                row.child(self.file_explorer(theme, window, cx)).child(
+                    theme
+                        .split_handle(gpui::Axis::Horizontal, SplitStyle::Line { dragging: false })
+                        .id("left-divider")
+                        .on_drag(LeftDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                )
+            })
+            .child(self.editor_area(theme, window, cx))
+            .when(self.right_open, |row| {
+                row.child(
+                    theme
+                        .split_handle(gpui::Axis::Horizontal, SplitStyle::Line { dragging: false })
+                        .id("right-divider")
+                        .on_drag(RightDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                )
+                .child(self.inspector(theme, cx))
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn file_explorer(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let painter = self.painter;
+        let header = shell::bar()
+            .h(px(38.0))
+            .gap(px(2.0))
+            .px(px(10.0))
+            .child(
+                shell::icon(
+                    theme,
+                    painter,
+                    "sidebar-open-vault",
+                    glyph::FolderOpen,
+                    false,
+                )
+                .id("sidebar-open-vault")
+                .tooltip(shell::command_tip(
+                    "Open vault",
+                    "open-vault",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, window, cx| this.open_vault_picker(window, cx))),
+            )
+            .child(
+                shell::icon(theme, painter, "sidebar-new-note", glyph::SquarePen, false)
+                    .id("sidebar-new-note")
+                    .tooltip(shell::command_tip(
+                        "New note",
+                        "new-note",
+                        &self.hotkey_overrides,
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.add_note(cx))),
+            )
+            .child(
+                shell::icon(
+                    theme,
+                    painter,
+                    "sidebar-new-canvas",
+                    glyph::SquareDashed,
+                    false,
+                )
+                .id("sidebar-new-canvas")
+                .tooltip(shell::command_tip(
+                    "New canvas",
+                    "new-canvas",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
+            )
+            .child(
+                shell::icon(
+                    theme,
+                    painter,
+                    "sidebar-new-folder",
+                    glyph::FolderPlus,
+                    false,
+                )
+                .id("sidebar-new-folder")
+                .tooltip(shell::command_tip(
+                    "New folder",
+                    "new-folder",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
+            )
+            .child(
+                shell::icon(
+                    theme,
+                    painter,
+                    "sidebar-sort",
+                    glyph::ArrowUpNarrowWide,
+                    self.sort_alpha,
+                )
+                .id("sidebar-sort")
+                .tooltip(|window, cx| Tooltip::text("Sort alphabetically", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.sort_alpha = !this.sort_alpha;
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                shell::icon(
+                    theme,
+                    painter,
+                    "sidebar-collapse",
+                    glyph::ChevronsDownUp,
+                    false,
+                )
+                .id("sidebar-collapse")
+                .tooltip(|window, cx| Tooltip::text("Collapse all folders", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.expanded.clear();
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                shell::icon(theme, painter, "sidebar-close", glyph::X, false)
+                    .id("sidebar-close")
+                    .tooltip(|window, cx| Tooltip::text("Close sidebar", window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.left_open = false;
+                        this.persist_state(cx);
+                        cx.notify();
+                    })),
+            );
+
+        let body = match self.left_view {
+            LeftView::Files => self.files_tree(theme, window, cx),
+            LeftView::Search => self.search_panel(theme, cx),
+            LeftView::Bookmarks => self.bookmarks_panel(theme, cx),
+            LeftView::Tags => self.tags_panel(theme, cx),
+            LeftView::Calendar => crate::calendar_view::render(self, theme, cx),
+            LeftView::Git => self.render_git_panel(theme, cx),
+        };
+
+        shell::side_pane(theme)
+            .w(px(self.left_width))
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    pub(super) fn files_tree(
+        &self,
+        theme: &Theme,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.vault_path.is_none() {
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .child(shell::hint(
+                    theme,
+                    "Open a vault folder to browse your Markdown files.",
+                ))
+                .into_any_element();
+        }
+        let rows = self.tree_rows();
+        let view = cx.entity().downgrade();
+        let row_height = px(shell::TREE_ROW);
+        let list = ui::list::virtual_list(
+            "bezel-file-tree",
+            rows.len(),
+            row_height,
+            &self.file_list_scroll,
+            {
+                move |range, window, cx| {
+                    let Some(view) = view.upgrade() else {
+                        return Vec::new();
+                    };
+                    view.update(cx, |this, cx| {
+                        let rows = this.tree_rows();
+                        let focused = this.tree_focus.is_focused(window);
+                        let active = this.active_note();
+                        let theme = Theme::of(cx).clone();
+                        range
+                            .filter_map(|index| {
+                                let entry = rows.get(index)?.clone();
+                                let selected = match entry.kind {
+                                    TreeKind::Note(note) => {
+                                        active == Some(note) && this.attachment_preview.is_none()
+                                    }
+                                    TreeKind::Attachment(index) => {
+                                        this.attachments.get(index).is_some_and(|a| {
+                                            this.attachment_preview.as_ref() == Some(&a.path)
+                                                || this
+                                                    .canvas_pane
+                                                    .as_ref()
+                                                    .is_some_and(|pane| pane.path == a.path)
+                                                || this
+                                                    .base_pane
+                                                    .as_ref()
+                                                    .is_some_and(|pane| pane.path == a.path)
+                                        })
+                                    }
+                                    TreeKind::Folder(_) => false,
+                                };
+                                let dirty = match entry.kind {
+                                    TreeKind::Note(note) => this.dirty.contains(&note),
+                                    TreeKind::Attachment(index) => {
+                                        this.attachments.get(index).is_some_and(|a| {
+                                            this.canvas_pane.as_ref().is_some_and(|pane| {
+                                                pane.path == a.path && pane.dirty
+                                            })
+                                        })
+                                    }
+                                    TreeKind::Folder(_) => false,
+                                };
+                                let flagged = match entry.kind {
+                                    TreeKind::Note(note) => {
+                                        this.conflicts.contains(&note)
+                                            || this.missing.contains(&note)
+                                    }
+                                    TreeKind::Folder(_) | TreeKind::Attachment(_) => false,
+                                };
+                                let bookmarked = match entry.kind {
+                                    TreeKind::Note(note) => this
+                                        .note_id(note)
+                                        .is_some_and(|id| this.bookmarked.contains(&id)),
+                                    TreeKind::Folder(_) | TreeKind::Attachment(_) => false,
+                                };
+                                let id = match entry.kind {
+                                    TreeKind::Folder(folder) => ("folder", folder),
+                                    TreeKind::Note(note) => ("note", note),
+                                    TreeKind::Attachment(index) => ("attachment", index),
+                                };
+                                let default_icon = match entry.kind {
+                                    TreeKind::Folder(folder) => {
+                                        if this.expanded.contains(&folder) {
+                                            glyph::FolderOpen
+                                        } else {
+                                            glyph::FolderClosed
+                                        }
+                                    }
+                                    TreeKind::Note(note) => {
+                                        if this
+                                            .notes
+                                            .get(note)
+                                            .and_then(|n| n.path.as_deref())
+                                            .is_some_and(crate::excalidraw::is_drawing_path)
+                                        {
+                                            glyph::Pencil
+                                        } else {
+                                            glyph::FileText
+                                        }
+                                    }
+                                    TreeKind::Attachment(index) => {
+                                        use crate::attachments::Kind;
+                                        match this.attachments.get(index).map(|a| a.kind) {
+                                            Some(Kind::Canvas) => glyph::SquareDashed,
+                                            Some(Kind::Base) => glyph::Table,
+                                            Some(Kind::Image) => glyph::FileImage,
+                                            Some(Kind::Pdf) => glyph::FileType,
+                                            Some(Kind::Audio) => glyph::FileMusic,
+                                            Some(Kind::Video) => glyph::FileVideoCamera,
+                                            Some(Kind::Archive) => glyph::FileArchive,
+                                            _ => glyph::File,
+                                        }
+                                    }
+                                };
+                                // Iconize: a custom Lucide glyph and/or
+                                // colour for this path (own or inherited
+                                // from a folder) replaces the default.
+                                let entry_path: Option<PathBuf> = match entry.kind {
+                                    TreeKind::Folder(folder) => {
+                                        this.folders.get(folder).and_then(|f| f.path.clone())
+                                    }
+                                    TreeKind::Note(note) => {
+                                        this.notes.get(note).and_then(|n| n.path.clone())
+                                    }
+                                    TreeKind::Attachment(index) => {
+                                        this.attachments.get(index).map(|a| a.path.clone())
+                                    }
+                                };
+                                let custom = this.resolved_icon(entry_path.as_deref());
+                                let icon: Icon = match custom.icon.as_deref() {
+                                    Some(name) => {
+                                        let mut cache = this.icon_cache.borrow_mut();
+                                        // Bounded: icon names come from
+                                        // vault config, so a hostile or
+                                        // huge iconize map must not grow
+                                        // this for the process lifetime.
+                                        // Clear-all costs one re-resolve.
+                                        if cache.len() >= 512 && !cache.contains_key(name) {
+                                            cache.clear();
+                                        }
+                                        cache
+                                            .entry(name.to_string())
+                                            .or_insert_with(|| Icon::named(name))
+                                            .clone()
+                                            .unwrap_or_else(|| Icon::glyph(default_icon))
+                                    }
+                                    None => Icon::glyph(default_icon),
+                                };
+                                let custom_color =
+                                    custom.color.as_deref().and_then(crate::themes::parse_hex);
+                                let menu_key = match entry.kind {
+                                    TreeKind::Folder(folder) => ExplorerMenu::Folder(folder),
+                                    TreeKind::Note(note) => ExplorerMenu::Note(note),
+                                    TreeKind::Attachment(index) => ExplorerMenu::Attachment(index),
+                                };
+                                let git_status = match entry.kind {
+                                    TreeKind::Note(note) => this.git_status_for_note(note),
+                                    TreeKind::Folder(folder) => this.git_status_for_folder(folder),
+                                    TreeKind::Attachment(index) => {
+                                        this.git_status_for_attachment(index)
+                                    }
+                                };
+                                let git_color = git_status
+                                    .map(|(status, _)| this.git_status_color(&theme, status));
+                                let label_color = if let Some(color) = custom_color {
+                                    color
+                                } else if selected {
+                                    theme.text
+                                } else if let Some(color) = git_color {
+                                    color
+                                } else {
+                                    theme.text_muted
+                                };
+                                let icon_color = if let Some(color) = custom_color {
+                                    color
+                                } else if selected {
+                                    theme.text
+                                } else if let Some(color) = git_color {
+                                    color
+                                } else {
+                                    theme.text_muted
+                                };
+                                let row = tree::tree_row(
+                                    &theme,
+                                    &entry.row,
+                                    RowSelection::new(selected, focused),
+                                    index == this.tree_cursor,
+                                )
+                                .id(id)
+                                .h(px(shell::TREE_ROW))
+                                .gap(px(8.0))
+                                .on_secondary_press(cx.listener(
+                                    move |this, position: &Point<gpui::Pixels>, window, cx| {
+                                        let items = this.explorer_menu_items(menu_key);
+                                        this.explorer_menu.open(
+                                            menu_key,
+                                            Place::At(*position),
+                                            items,
+                                            move |this, path, window, cx| {
+                                                this.handle_explorer_menu(
+                                                    menu_key, path, window, cx,
+                                                );
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.tree_click(index, window, cx)
+                                }))
+                                .child(theme.icon(icon).size(px(14.0)).text_color(icon_color))
+                                .child(
+                                    gpui::div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .text_color(label_color)
+                                        .child(entry.label.clone()),
+                                )
+                                .when_some(git_status, |row, (status, staged)| {
+                                    row.child(
+                                        gpui::div()
+                                            .text_size(px(10.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(git_color.unwrap_or(theme.text_faint))
+                                            .child(Self::git_status_label(status, staged)),
+                                    )
+                                })
+                                .when(bookmarked, |row| {
+                                    row.child(
+                                        theme
+                                            .icon(glyph::Bookmark)
+                                            .size(px(12.0))
+                                            .text_color(theme.text_faint),
+                                    )
+                                })
+                                .when(flagged, |row| {
+                                    row.child(
+                                        gpui::div()
+                                            .text_size(px(11.0))
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(theme.warning)
+                                            .child("!"),
+                                    )
+                                })
+                                .when(dirty, |row| {
+                                    row.child(
+                                        theme
+                                            .icon(glyph::Circle)
+                                            .size(px(6.0))
+                                            .text_color(theme.text_faint),
+                                    )
+                                });
+                                let row = row.children(this.explorer_menu.render_for(
+                                    &menu_key,
+                                    SharedString::from(format!("explorer-menu-{index}")),
+                                    |this| &mut this.explorer_menu,
+                                    window,
+                                    cx,
+                                ));
+                                Some(row.into_any_element())
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                }
+            },
+        );
+
+        stack::column()
+            .flex_1()
+            .min_h_0()
+            .key_context(tree::KEY_CONTEXT)
+            .track_focus(&self.tree_focus)
+            .on_action(cx.listener(|this, _: &tree::SelectPrevious, _, cx| {
+                this.tree_step(Direction::Up, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &tree::SelectNext, _, cx| {
+                    this.tree_step(Direction::Down, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &tree::Collapse, _, cx| this.tree_step(Direction::Left, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &tree::Expand, _, cx| this.tree_step(Direction::Right, cx)),
+            )
+            .child(
+                gpui::div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(6.0))
+                    .child(list),
+            )
+            .into_any_element()
+    }
+
+    /// Ranked search panel (Ctrl+Shift+F): BM25 results with
+    /// highlighted snippets, keyboard cursor (↑/↓, Enter opens),
+    /// context/sort toggles persisted in the global state. Query
+    /// syntax is Obsidian's — see `search.rs`.
+    pub(super) fn search_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let field = stack::column()
+            .flex_none()
+            .px(px(10.0))
+            .pt(px(8.0))
+            .pb(px(6.0))
+            .child(self.search.clone());
+
+        if self.filter.trim().is_empty() {
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .child(field)
+                .child(shell::hint(
+                    theme,
+                    "Search titles and text across the vault, PDFs included. \
+                     Operators: path: file: tag: line: section: task: task-todo: \
+                     task-done: /regex/ -exclude OR \"exact phrase\" [property:value].",
+                ))
+                .into_any_element();
+        }
+
+        let results = self.search_results();
+        let (count_label, body): (String, AnyElement) = match results {
+            Err(error) => (
+                "Invalid query".to_string(),
+                shell::hint(theme, error).into_any_element(),
+            ),
+            Ok(results) if results.is_empty() => (
+                "0 results".to_string(),
+                theme
+                    .empty_state(glyph::Search, "No matches", "Try a different word.")
+                    .into_any_element(),
+            ),
+            Ok(results) => {
+                let count = results.len();
+                let cursor = self.search_cursor.min(count - 1);
+                let show_context = self.settings.search_show_context;
+                let rows = stack::column()
+                    .gap(px(1.0))
+                    .children(results.into_iter().enumerate().map(|(row, (hit, target))| {
+                        let folder = hit
+                            .rel_path
+                            .rsplit_once('/')
+                            .map(|(dir, _)| dir.to_string())
+                            .unwrap_or_else(|| "Vault root".into());
+                        let meta = match hit.match_count {
+                            0 => folder,
+                            1 => format!("{folder} · 1 match"),
+                            count => format!("{folder} · {count} matches"),
+                        };
+                        let mut item = shell::item(theme, ("result", row))
+                            .flex_col()
+                            .items_start()
+                            .gap(px(2.0))
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .when(row == cursor, |item| item.bg(theme.element_hover))
+                            .child(
+                                stack::row()
+                                    .gap(px(6.0))
+                                    .items_center()
+                                    .child(
+                                        theme
+                                            .icon(match hit.kind {
+                                                crate::search::DocKind::Pdf => glyph::FileText,
+                                                crate::search::DocKind::Note => glyph::File,
+                                            })
+                                            .size(px(13.0))
+                                            .text_color(theme.text_faint),
+                                    )
+                                    .child(highlighted_text(
+                                        theme,
+                                        &hit.title,
+                                        &hit.title_ranges,
+                                        TextStyle::Callout,
+                                        theme.text,
+                                    )),
+                            )
+                            .child(shell::text(TextStyle::Caption2, theme.text_faint, meta));
+                        if show_context {
+                            for snippet in &hit.snippets {
+                                item = item.child(gpui::div().w_full().pl(px(19.0)).child(
+                                    highlighted_text(
+                                        theme,
+                                        &snippet.text,
+                                        &snippet.ranges,
+                                        TextStyle::Caption,
+                                        theme.text_muted,
+                                    ),
+                                ));
+                            }
+                        }
+                        item.on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_search_target(target.clone(), cx)
+                        }))
+                    }))
+                    // The engine caps at 200 hits (the scenario audit's
+                    // painted-row cap); say so instead of implying these
+                    // are all the matches there are.
+                    .when(count >= 200, |col| {
+                        col.child(shell::hint(
+                            theme,
+                            "Showing the top 200 matches — refine the search if yours is missing.",
+                        ))
+                    });
+                (
+                    format!("{count} result{}", if count == 1 { "" } else { "s" }),
+                    rows.into_any_element(),
+                )
+            }
+        };
+
+        let header = stack::row()
+            .flex_none()
+            .items_center()
+            .px(px(10.0))
+            .pb(px(4.0))
+            .child(shell::text(
+                TextStyle::Caption2,
+                theme.text_faint,
+                count_label,
+            ))
+            .child(shell::spacer())
+            .child(
+                shell::icon(
+                    theme,
+                    self.painter,
+                    "search-context-toggle",
+                    glyph::FileText,
+                    self.settings.search_show_context,
+                )
+                .id("search-context-toggle")
+                .tooltip(|window, cx| Tooltip::text("Show context", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_search_context(cx))),
+            )
+            .child(
+                shell::icon(
+                    theme,
+                    self.painter,
+                    "search-sort-toggle",
+                    glyph::ArrowUpNarrowWide,
+                    self.settings.search_sort_title,
+                )
+                .id("search-sort-toggle")
+                .tooltip(|window, cx| Tooltip::text("Sort by title (off: relevance)", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_search_sort(cx))),
+            );
+
+        stack::column()
+            .flex_1()
+            .min_h_0()
+            .child(field)
+            .child(header)
+            .child(
+                scroll::pane("bezel-search-results", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(6.0))
+                    .pb(px(6.0))
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn bookmarks_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let mut notes: Vec<usize> = self
+            .bookmarked
+            .iter()
+            .copied()
+            .filter_map(|id| self.note_index(id))
+            .collect();
+        notes.sort_by(|a, b| {
+            self.notes[*a]
+                .title
+                .to_lowercase()
+                .cmp(&self.notes[*b].title.to_lowercase())
+        });
+
+        if notes.is_empty() {
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .child(theme.empty_state(
+                    glyph::Bookmark,
+                    "No bookmarks",
+                    "Right-click a note and choose Bookmark.",
+                ))
+                .into_any_element();
+        }
+
+        stack::column()
+            .flex_1()
+            .min_h_0()
+            .child(
+                scroll::pane("bezel-bookmarks", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(6.0))
+                    .child(
+                        stack::column()
+                            .gap(px(1.0))
+                            .children(notes.into_iter().map(|note| {
+                                let active = self.active_note() == Some(note);
+                                shell::item(theme, ("bookmark", note))
+                                    .h(px(shell::TREE_ROW))
+                                    .gap(px(8.0))
+                                    .px(px(8.0))
+                                    .child(theme.icon(glyph::Bookmark).size(px(14.0)).text_color(
+                                        if active { theme.text } else { theme.text_muted },
+                                    ))
+                                    .child(shell::line(self.notes[note].title.clone()))
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.show(note, cx)),
+                                    )
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// An image attachment previewed in the editor area: the picture at
+    /// its natural size (capped to the pane), its name and path, and the
+    /// way out — back to the note, or into the default application.
+    pub(super) fn render_attachment_preview(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(path) = self.attachment_preview.clone() else {
+            return gpui::div().into_any_element();
+        };
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("attachment")
+            .to_string();
+        let kind = crate::attachments::classify(&path);
+        let exists = path.is_file();
+        let open_path = path.clone();
+        let body: AnyElement = if exists && kind == crate::attachments::Kind::Pdf {
+            // PDFs preview as their extracted text (the same text
+            // search indexes); the button above opens the real file.
+            let rel = crate::search::rel_path(self.vault_path.as_deref(), &path);
+            let text = self
+                .search_engine
+                .borrow()
+                .cached_pdf_text(&rel)
+                .filter(|text| !text.trim().is_empty())
+                .or_else(|| crate::pdf_text::extract(&path));
+            match text {
+                Some(text) => scroll::pane("attachment-preview-scroll", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        gpui::div()
+                            .max_w(px(760.0))
+                            .mx_auto()
+                            .p(px(24.0))
+                            .text_color(theme.text)
+                            .text_size(px(13.0))
+                            .child(text),
+                    )
+                    .into_any_element(),
+                None => stack::column()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .child(theme.empty_state(
+                        glyph::FileText,
+                        "No extractable text",
+                        "This PDF may be scanned images or encrypted. Open it in the default app to read it.",
+                    ))
+                    .into_any_element(),
+            }
+        } else if exists {
+            scroll::pane("attachment-preview-scroll", Axes::Both)
+                .flex_1()
+                .min_h_0()
+                .child(
+                    gpui::div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p(px(24.0))
+                        .child(
+                            gpui::img(path.clone())
+                                .max_w(px(1100.0))
+                                .object_fit(gpui::ObjectFit::Contain),
+                        ),
+                )
+                .into_any_element()
+        } else {
+            stack::column()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .child(theme.empty_state(
+                    glyph::FileImage,
+                    "File not found",
+                    "This attachment is no longer on disk.",
+                ))
+                .into_any_element()
+        };
+        shell::page(theme)
+            .child(
+                shell::bar()
+                    .h(px(36.0))
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .child(
+                        shell::icon(
+                            theme,
+                            self.painter,
+                            "attachment-preview-back",
+                            glyph::ChevronLeft,
+                            false,
+                        )
+                        .id("attachment-preview-back")
+                        .tooltip(|window, cx| Tooltip::text("Back to note", window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| this.close_attachment_preview(cx))),
+                    )
+                    .child(
+                        stack::column()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                gpui::div()
+                                    .text_color(theme.text)
+                                    .text_size(px(13.0))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(name),
+                            )
+                            .child(
+                                gpui::div()
+                                    .text_color(theme.text_muted)
+                                    .text_size(px(11.0))
+                                    .overflow_hidden()
+                                    .text_ellipsis()
+                                    .child(format!("{} — {}", kind.label(), path.display())),
+                            ),
+                    )
+                    .child(
+                        theme
+                            .button("Open in default app", ButtonStyle::Secondary, None)
+                            .id("attachment-preview-open")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_path_in_default_app(&open_path, cx)
+                            })),
+                    ),
+            )
+            .child(body)
+            .into_any_element()
+    }
+
+    pub(super) fn editor_nav(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let back = self.history_at > 0;
+        let forward = self.history_at + 1 < self.history.len();
+        let source = self
+            .active_open()
+            .map(|open| open.editor.read(cx).mode() == Mode::Source)
+            .unwrap_or(false);
+        let painter = self.painter;
+
+        let more_button = ContextMenu::trigger(
+            shell::icon(
+                theme,
+                painter,
+                "editor-more",
+                glyph::EllipsisVertical,
+                false,
+            )
+            .id("editor-more")
+            .tooltip(|window, cx| Tooltip::text("More options", window, cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                ContextMenu::toggle(
+                    this,
+                    |this: &mut NotesApp| &mut this.editor_menu,
+                    (),
+                    Place::BelowEnd,
+                    |this, _, cx| {
+                        (
+                            this.editor_menu_items(cx),
+                            move |this: &mut NotesApp, path: &[usize], window, cx| {
+                                this.handle_editor_menu(path, window, cx);
+                            },
+                        )
+                    },
+                    window,
+                    cx,
+                );
+            })),
+            |this: &mut NotesApp| &mut this.editor_menu,
+            (),
+            cx,
+        );
+
+        let kanban_toggle = self
+            .kanban_active()
+            .then(|| crate::kanban::nav_toggle(self, theme, cx));
+        let more = gpui::div()
+            .relative()
+            .child(more_button)
+            .children(self.editor_menu.render_for(
+                &(),
+                "editor-more-menu",
+                |this: &mut NotesApp| &mut this.editor_menu,
+                window,
+                cx,
+            ));
+
+        shell::bar()
+            .h(px(36.0))
+            .gap(px(2.0))
+            .px(px(8.0))
+            .child(
+                shell::icon(theme, painter, "history-back", glyph::ArrowLeft, back)
+                    .id("history-back")
+                    .tooltip(shell::command_tip(
+                        "Navigate back",
+                        "go-back",
+                        &self.hotkey_overrides,
+                    ))
+                    .when(back, |button| {
+                        button.on_click(cx.listener(|this, _, _, cx| this.back(cx)))
+                    }),
+            )
+            .child(
+                shell::icon(
+                    theme,
+                    painter,
+                    "history-forward",
+                    glyph::ArrowRight,
+                    forward,
+                )
+                .id("history-forward")
+                .tooltip(shell::command_tip(
+                    "Navigate forward",
+                    "go-forward",
+                    &self.hotkey_overrides,
+                ))
+                .when(forward, |button| {
+                    button.on_click(cx.listener(|this, _, _, cx| this.forward(cx)))
+                }),
+            )
+            .child(shell::spacer())
+            .child(
+                shell::icon(
+                    theme,
+                    painter,
+                    "tab-local-graph",
+                    glyph::GitGraph,
+                    matches!(
+                        self.graph.as_ref().map(|state| state.mode),
+                        Some(crate::graph_view::GraphMode::Local)
+                    ),
+                )
+                .id("tab-local-graph")
+                .tooltip(shell::command_tip(
+                    "Local graph",
+                    "graph-local",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_graph(crate::graph_view::GraphMode::Local, cx)
+                })),
+            )
+            .child(
+                shell::icon(theme, painter, "tab-source", glyph::Code, source)
+                    .id("tab-source")
+                    .tooltip(shell::command_tip(
+                        "Toggle source/reading view",
+                        "toggle-source-mode",
+                        &self.hotkey_overrides,
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx))),
+            )
+            .children(kanban_toggle)
+            .child(more)
+            .into_any_element()
+    }
+
+    pub(super) fn editor_area(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.canvas_pane.is_some() {
+            return crate::canvas_pane::render(self, theme, window, cx);
+        }
+        if self.drawing_pane.is_some() {
+            return crate::excalidraw::render(self, theme, window, cx);
+        }
+        if self.kanban_showing() {
+            return crate::kanban::render(self, theme, window, cx);
+        }
+        if self.base_pane.is_some() {
+            return crate::bases::render(self, theme, window, cx);
+        }
+        if self.graph.is_some() {
+            return crate::graph_view::render(self, theme, window, cx);
+        }
+        if self.git_panel.diff.is_some() {
+            return self.render_git_diff(theme, cx);
+        }
+        if self.history_tab_active && self.version_history.is_some() {
+            return self.render_version_history(theme, window, cx);
+        }
+        if self.attachment_preview.is_some() {
+            return self.render_attachment_preview(theme, cx);
+        }
+        let find_bar = (self.find.open && self.find.note == self.active_note())
+            .then(|| crate::find_replace::render_bar(self, theme, cx));
+        let Some(split) = &self.split else {
+            let banner = self
+                .active_note()
+                .and_then(|note| self.conflict_banner(theme, note, cx));
+            return shell::page(theme)
+                .child(self.editor_nav(theme, window, cx))
+                .when_some(banner, |page, banner| page.child(banner))
+                .when_some(find_bar, |page, bar| page.child(bar))
+                .child(self.document(theme, self.active_note(), false, cx))
+                .into_any_element();
+        };
+        // Bezel's Split: draggable divider, host owns + persists the
+        // ratio (write-through on every drag step). In a compact
+        // window it collapses to the focused pane by itself.
+        let (first, second) = self.visual_strips();
+        let second = second.unwrap_or_default();
+        let axis = split.axis;
+        let ratio = split.ratio;
+        let focused_second = split.focused_second;
+        let handle = cx.entity().downgrade();
+        let split = match axis {
+            crate::layout::SplitAxis::Right => ui::split::Split::horizontal(
+                "editor-split",
+                self.pane_area(theme, window, cx, &first, false),
+                self.pane_area(theme, window, cx, &second, true),
+            ),
+            crate::layout::SplitAxis::Down => ui::split::Split::vertical(
+                "editor-split",
+                self.pane_area(theme, window, cx, &first, false),
+                self.pane_area(theme, window, cx, &second, true),
+            ),
+        }
+        .ratio(ratio)
+        .min(px(220.0))
+        .compact(if focused_second {
+            ui::split::Pane::Second
+        } else {
+            ui::split::Pane::First
+        })
+        .on_resize(move |ratio, _window, cx| {
+            let ratio = crate::layout::clamp_ratio(*ratio);
+            handle
+                .update(cx, |this, cx| {
+                    if let Some(split) = &mut this.split
+                        && (split.ratio - ratio).abs() > 0.0005
+                    {
+                        split.ratio = ratio;
+                        this.persist_state(cx);
+                        cx.notify();
+                    }
+                })
+                .ok();
+        });
+        gpui::div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .when_some(find_bar, |page, bar| page.child(bar))
+            .child(split)
+            .into_any_element()
+    }
+
+    /// One split pane: its own tab strip + close-pane button, the
+    /// editor nav when focused, and its active note's document.
+    /// Clicking anywhere in the unfocused pane focuses it.
+    pub(super) fn pane_area(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        strip: &Strip<NoteId>,
+        visual_second: bool,
+    ) -> AnyElement {
+        let focused = self
+            .split
+            .as_ref()
+            .is_some_and(|split| split.focused_second == visual_second);
+        let pane = usize::from(visual_second);
+        let header = stack::row()
+            .flex_none()
+            .w_full()
+            .h(px(40.0))
+            .items_center()
+            .gap(px(2.0))
+            .px(px(6.0))
+            .bg(theme.sidebar_bg())
+            .child(self.tab_strip(theme, cx, strip, focused, visual_second))
+            .child(shell::spacer())
+            .child(
+                shell::icon(
+                    theme,
+                    self.painter,
+                    SharedString::from(format!("close-pane-{pane}")),
+                    glyph::X,
+                    false,
+                )
+                .flex_none()
+                .id(SharedString::from(format!("close-pane-{pane}")))
+                .tooltip(|window, cx| Tooltip::text("Close pane", window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.close_pane_at(visual_second, cx))),
+            );
+        let note = strip.active().copied().and_then(|id| self.note_index(id));
+        let banner = if focused {
+            note.and_then(|note| self.conflict_banner(theme, note, cx))
+        } else {
+            None
+        };
+        let body = gpui::div()
+            .id(SharedString::from(format!("pane-body-{pane}")))
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .when(!focused, |body| {
+                body.on_click(cx.listener(move |this, _, _, cx| this.focus_pane(visual_second, cx)))
+            })
+            .when(focused, |body| {
+                body.child(self.editor_nav(theme, window, cx))
+            })
+            .when_some(banner, |body, banner| body.child(banner))
+            .child(self.document(theme, note, !focused, cx));
+        gpui::div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(theme.content_bg())
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    /// A note's document. `alt_editor` paints the duplicate editor
+    /// (same note in front of both panes; see `ensure_split_editor`).
+    pub(super) fn document(
+        &self,
+        theme: &Theme,
+        note: Option<usize>,
+        alt_editor: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(note) = note else {
+            return self.empty_state(theme, cx);
+        };
+        let open = if alt_editor
+            && let Some((cached, open)) = &self.split_editor
+            && self.note_id(note) == Some(*cached)
+        {
+            Some(open)
+        } else {
+            self.open.get(&note)
+        };
+        let Some(open) = open else {
+            return self.empty_state(theme, cx);
+        };
+        let content = stack::column()
+            .w_full()
+            .pt(px(16.0))
+            .pb(px(120.0))
+            .child(open.editor.clone());
+        let content = if self.readable_line_length {
+            content
+                .max_w(px(self.custom_theme.line_width))
+                .mx_auto()
+                .px(px(34.0))
+        } else {
+            content.px(px(24.0))
+        };
+        let pane = scroll::pane(
+            SharedString::from(format!(
+                "bezel-note-body-{}",
+                if alt_editor { "alt" } else { "main" }
+            )),
+            Axes::Vertical,
+        )
+        .flex_1()
+        .min_h_0()
+        .track_scroll(&open.scroll)
+        .child(content);
+        // Large-note mode banner (Wave 6.5): above the scroll pane so
+        // it stays put, in both single and split panes via this one
+        // hook. `None` for ordinary notes.
+        match crate::large_note::banner(self, note, theme) {
+            Some(banner) => gpui::div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(banner)
+                .child(pane)
+                .into_any_element(),
+            None => pane.into_any_element(),
+        }
+    }
+
+    /// The workspace switcher overlay: save the live layout under a
+    /// name, load or delete a saved one. Same scrim pattern as the
+    /// command palette / template picker.
+    pub(super) fn render_workspace_switcher(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut list = stack::column().gap(px(4.0));
+        if self.workspaces.is_empty() {
+            list = list.child(
+                gpui::div()
+                    .py(px(12.0))
+                    .text_size(px(13.0))
+                    .text_color(theme.text_muted)
+                    .child("No saved workspaces yet. Name this layout and save it."),
+            );
+        }
+        for workspace in &self.workspaces {
+            let name = workspace.name.clone();
+            let load_name = name.clone();
+            let delete_name = name.clone();
+            let layout = &workspace.layout;
+            let summary = if layout.is_split() {
+                format!(
+                    "Split {} · {} + {} tabs",
+                    layout.axis.as_str(),
+                    layout.first.tabs.len(),
+                    layout
+                        .second
+                        .as_ref()
+                        .map(|pane| pane.tabs.len())
+                        .unwrap_or(0)
+                )
+            } else {
+                format!("{} tabs", layout.first.tabs.len())
+            };
+            let active = self.active_workspace.as_deref() == Some(name.as_str());
+            let hover = theme.element_hover;
+            list = list.child(
+                stack::row()
+                    .id(SharedString::from(format!("workspace-row-{name}")))
+                    .w_full()
+                    .items_center()
+                    .gap(px(10.0))
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(8.0))
+                    .border_1()
+                    .border_color(if active {
+                        theme.accent
+                    } else {
+                        theme.border_faint
+                    })
+                    .hover(move |style| style.bg(hover))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.load_workspace(&load_name, cx)),
+                    )
+                    .child(
+                        ui::icons::icon(glyph::LayoutGrid)
+                            .size(px(15.0))
+                            .text_color(theme.text_muted),
+                    )
+                    .child(
+                        stack::column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.0))
+                            .child(
+                                gpui::div()
+                                    .text_size(px(13.0))
+                                    .text_color(theme.text)
+                                    .child(name),
+                            )
+                            .child(
+                                gpui::div()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_faint)
+                                    .child(summary),
+                            ),
+                    )
+                    .child(
+                        shell::icon(
+                            theme,
+                            self.painter,
+                            SharedString::from(format!("workspace-delete-{delete_name}")),
+                            glyph::Trash,
+                            false,
+                        )
+                        .id(SharedString::from(format!(
+                            "workspace-delete-{delete_name}"
+                        )))
+                        .tooltip(|window, cx| Tooltip::text("Delete workspace", window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.delete_workspace(&delete_name, cx);
+                        })),
+                    ),
+            );
+        }
+        gpui::div()
+            .id("workspace-switcher-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(96.0))
+            .bg(theme.scrim())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_workspace_switcher(cx)),
+            )
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(
+                stack::column()
+                    .w(px(480.0))
+                    .max_w(px(560.0))
+                    .gap(px(10.0))
+                    .p(px(16.0))
+                    .rounded(px(12.0))
+                    .bg(theme.surface_raised)
+                    .border_1()
+                    .border_color(theme.border_faint)
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        stack::row()
+                            .w_full()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                gpui::div()
+                                    .flex_1()
+                                    .text_size(px(15.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme.text)
+                                    .child("Workspaces"),
+                            )
+                            .child(
+                                shell::icon(
+                                    theme,
+                                    self.painter,
+                                    "workspace-switcher-close",
+                                    glyph::X,
+                                    false,
+                                )
+                                .id("workspace-switcher-close")
+                                .tooltip(|window, cx| {
+                                    Tooltip::text("Close workspace switcher", window, cx)
+                                })
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.close_workspace_switcher(cx)),
+                                ),
+                            ),
+                    )
+                    .child(list)
+                    .child(
+                        stack::row()
+                            .w_full()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                gpui::div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(self.workspace_name_field.clone()),
+                            )
+                            .child(
+                                theme
+                                    .button("Save current layout", ButtonStyle::Prominent, None)
+                                    .id("workspace-save")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.save_workspace(cx)),
+                                    ),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn empty_state(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        // An open-but-empty vault is not "no vault open" (scenario audit).
+        let (title, body) = if self.vault_path.is_none() {
+            (
+                "No vault open",
+                "Open a folder to load your Markdown vault.",
+            )
+        } else if self.notes.is_empty() {
+            (
+                "This vault is empty",
+                "Create your first note to get started.",
+            )
+        } else {
+            (
+                "No note open",
+                "Pick a note from the explorer, or create a new one.",
+            )
+        };
+        stack::column()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .px(px(24.0))
+            .child(theme.empty_state(glyph::FolderOpen, title, body))
+            .child(
+                stack::row()
+                    .gap(px(8.0))
+                    .pt(px(8.0))
+                    .child(
+                        theme
+                            .button("New note", ButtonStyle::Prominent, None)
+                            .id("empty-new-note")
+                            .on_click(cx.listener(|this, _, _, cx| this.add_note(cx))),
+                    )
+                    .child(
+                        theme
+                            .button("Open vault", ButtonStyle::Secondary, None)
+                            .id("empty-open-vault")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_vault_picker(window, cx)
+                            })),
+                    )
+                    .child(
+                        theme
+                            .button("Quick switcher", ButtonStyle::Secondary, None)
+                            .id("empty-quick-switch")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.focus_search(window, cx)),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn inspector(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let note = self.active_note();
+        let painter = self.painter;
+        // Responsive tab bar: labelled tabs when they fit, icon-only
+        // (with tooltips) at narrow widths such as the 250px default,
+        // where four labels + close squeezed past the pane edge.
+        let icon_only = inspector_icon_only(self.right_width);
+        let tabs: [(RightTab, &'static str, &'static str, &'static [u8]); 4] = [
+            (
+                RightTab::Outline,
+                "Outline",
+                "inspector-outline",
+                glyph::ListTree,
+            ),
+            (
+                RightTab::Backlinks,
+                "Backlinks",
+                "inspector-backlinks",
+                glyph::Link2,
+            ),
+            (
+                RightTab::Links,
+                "Links",
+                "inspector-links",
+                glyph::ArrowRight,
+            ),
+            (
+                RightTab::Properties,
+                "Properties",
+                "inspector-properties",
+                glyph::Settings2,
+            ),
+        ];
+        let mut tab_bar = theme
+            .tab_bar()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .border_b_0();
+        for (tab, label, id, icon) in tabs {
+            let active = self.right_tab == tab;
+            tab_bar = if icon_only {
+                tab_bar.child(
+                    shell::icon(theme, painter, id, icon, active)
+                        .id(id)
+                        .flex_none()
+                        .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.right_tab = tab;
+                            this.persist_state(cx);
+                            cx.notify();
+                        })),
+                )
+            } else {
+                tab_bar.child(theme.tab(label, active).id(id).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.right_tab = tab;
+                        this.persist_state(cx);
+                        cx.notify();
+                    },
+                )))
+            };
+        }
+        let tabs_row = shell::bar().h(px(38.0)).px(px(8.0)).child(tab_bar).child(
+            shell::icon(theme, painter, "inspector-close", glyph::X, false)
+                .id("inspector-close")
+                .flex_none()
+                .tooltip(|window, cx| Tooltip::text("Close right sidebar", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.right_open = false;
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
+        );
+
+        let body = match note {
+            None => shell::hint(theme, "Open a note to see its outline.").into_any_element(),
+            Some(note) => match self.right_tab {
+                RightTab::Outline => self.outline_panel(note, theme, cx),
+                RightTab::Backlinks => self.backlinks_panel(note, theme, cx),
+                RightTab::Links => self.links_panel(note, theme, cx),
+                RightTab::Properties => self.properties_panel(note, theme, cx),
+            },
+        };
+
+        shell::side_pane(theme)
+            .w(px(self.right_width))
+            .border_l_1()
+            .border_color(theme.border_faint)
+            .child(tabs_row)
+            .child(
+                scroll::pane("bezel-inspector-body", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(6.0))
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn outline_panel(
+        &self,
+        note: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let headings = self.outline(note, cx);
+        if headings.is_empty() {
+            return shell::hint(theme, "This note has no headings.").into_any_element();
+        }
+        stack::column()
+            .gap(px(1.0))
+            .children(headings.into_iter().map(|(block, level, text)| {
+                let is_first = level == 1;
+                theme
+                    .nav_row(
+                        None,
+                        text,
+                        RowSelection::None,
+                        motion::Fade::new(self.painter, format!("outline-{block}")),
+                    )
+                    .id(("outline", block))
+                    .h(px(26.0))
+                    .pl(px(8.0 + level.saturating_sub(1) as f32 * 13.0))
+                    .pr(px(8.0))
+                    .text_style(match level {
+                        1 => TextStyle::Subheadline,
+                        _ => TextStyle::Callout,
+                    })
+                    .text_color(theme.text)
+                    .when_some(Some(is_first), |row, _| {
+                        row.child(
+                            gpui::div()
+                                .w_full()
+                                .h(px(20.0))
+                                .rounded(px(4.0))
+                                .bg(theme.surface_raised)
+                                .border_1()
+                                .border_color(theme.border_faint),
+                        )
+                    })
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.jump_to(block, window, cx)),
+                    )
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn backlinks_panel(
+        &self,
+        note: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let links = self.backlinks(note);
+        if links.is_empty() {
+            return shell::hint(theme, "No backlinks to this note.").into_any_element();
+        }
+        stack::column()
+            .gap(px(1.0))
+            .children(links.into_iter().map(|link| {
+                let link_title = self.notes[link].title.clone();
+                let preview = self.notes[link]
+                    .source
+                    .lines()
+                    .next()
+                    .map(|l| l.trim())
+                    .unwrap_or_default()
+                    .chars()
+                    .take(40)
+                    .collect::<String>();
+                theme
+                    .nav_row(
+                        Some(Icon::glyph(glyph::Link2)),
+                        format!("{} (in {})", link_title, preview),
+                        RowSelection::None,
+                        motion::Fade::new(self.painter, format!("backlink-{link}")),
+                    )
+                    .id(("backlink", link))
+                    .h(px(30.0))
+                    .on_click(cx.listener(move |this, _, _, cx| this.show(link, cx)))
+            }))
+            .into_any_element()
+    }
+}

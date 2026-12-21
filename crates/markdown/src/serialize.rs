@@ -610,7 +610,12 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
         while let Some(&top) = open.last() {
             if text.marks[top].range.end <= point {
                 if literal[top] {
-                    write_literal_delimiter(&mut out, &text.marks[top].mark, delimiters[top], marks);
+                    write_literal_delimiter(
+                        &mut out,
+                        &text.marks[top].mark,
+                        delimiters[top],
+                        marks,
+                    );
                 } else {
                     close_mark(
                         &mut out,
@@ -699,8 +704,7 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
             }
             let italic = italic_delimiter(&out, text, &span.range);
             delimiters[ix] = italic;
-            literal[ix] = is_delimiter_mark(&span.mark)
-                && crosses_blank_line(text, ix);
+            literal[ix] = is_delimiter_mark(&span.mark) && crosses_blank_line(text, ix);
             if literal[ix] {
                 write_literal_delimiter(&mut out, &span.mark, italic, marks);
             } else {

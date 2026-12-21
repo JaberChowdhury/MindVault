@@ -1,0 +1,1179 @@
+//! `NotesApp` methods: plugin host.
+//! Split mechanically from `app.rs` (Wave 7 architecture);
+//! the methods are unchanged, only their visibility widened to
+//! `pub(super)` so sibling modules and `app.rs` can call them.
+
+use super::*;
+
+impl NotesApp {
+    // ---- plugins (host v1; see `plugins.rs`) ------------------------------
+
+    pub(crate) fn plugin_entries(&self) -> Vec<crate::plugins::EntryInfo> {
+        self.plugins.entries()
+    }
+
+    pub(crate) fn plugin_settings(&self) -> &crate::plugins::PluginVaultSettings {
+        &self.plugin_settings
+    }
+
+    pub(crate) fn plugin_commands(&self) -> Vec<crate::plugins::PluginCommand> {
+        self.plugins.commands()
+    }
+
+    pub(crate) fn plugin_generation(&self) -> u64 {
+        self.plugins.generation()
+    }
+
+    pub(crate) fn plugin_setting_field(
+        &self,
+        plugin_id: &str,
+        key: &str,
+    ) -> Option<Entity<TextField>> {
+        self.plugin_setting_fields
+            .get(&format!("{plugin_id}:{key}"))
+            .cloned()
+    }
+
+    /// (Re)discover and load this vault's plugins under the current
+    /// decisions, rebuild the host-rendered setting fields, and
+    /// surface/persist whatever `onload` produced.
+    pub(super) fn reload_plugins(&mut self, cx: &mut Context<Self>) {
+        let effects = self
+            .plugins
+            .load(self.vault_path.as_deref(), &self.plugin_settings);
+        self.apply_plugin_effects(effects, cx, false);
+        self.rebuild_plugin_setting_fields(cx);
+        cx.notify();
+    }
+
+    pub(super) fn rebuild_plugin_setting_fields(&mut self, cx: &mut Context<Self>) {
+        self.plugin_setting_fields.clear();
+        for entry in self.plugins.entries() {
+            if entry.status != crate::plugins::PluginStatus::Loaded {
+                continue;
+            }
+            for def in &entry.setting_defs {
+                if def.kind != crate::plugins::SettingKind::Text {
+                    continue;
+                }
+                let value = entry
+                    .setting_value(def)
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                let field = cx.new(|cx| {
+                    let mut field = TextField::new(cx);
+                    field.set_content(value, cx);
+                    field
+                });
+                let plugin_id = def.plugin_id.clone();
+                let key = def.key.clone();
+                cx.subscribe(&field, move |this, field, event, cx| {
+                    if let FieldEvent::Changed(_) = event {
+                        let value = field.read(cx).content().to_string();
+                        this.set_plugin_setting_text(&plugin_id, &key, value, cx);
+                    }
+                })
+                .detach();
+                self.plugin_setting_fields
+                    .insert(format!("{}:{}", def.plugin_id, def.key), field);
+            }
+        }
+    }
+
+    /// Surface plugin side effects: last notice wins the status bar,
+    /// written notes refresh explorer/index (a dirty open buffer is
+    /// never overwritten — it becomes a conflict, exactly like an
+    /// external edit), settings data persists through immediately.
+    pub(super) fn apply_plugin_effects(
+        &mut self,
+        effects: crate::plugins::Effects,
+        cx: &mut Context<Self>,
+        show_notices: bool,
+    ) {
+        if let Some((plugin_id, data)) = effects.data {
+            self.plugin_settings.data.insert(plugin_id, data);
+            self.persist_state(cx);
+        }
+        if let Some((plugin_id, secret_keys)) = effects.secret_keys {
+            self.plugin_settings
+                .secret_keys
+                .insert(plugin_id, secret_keys);
+            self.persist_state(cx);
+        }
+        for path in &effects.written {
+            match self.note_index_for_path(path) {
+                Some(note) if self.dirty.contains(&note) => {
+                    self.index_path_from_disk(path);
+                    self.conflicts.insert(note);
+                    self.watcher_status = Some(format!(
+                        "\u{201c}{}\u{201d} was changed by a plugin; your unsaved edits are kept.",
+                        self.notes[note].title
+                    ));
+                }
+                Some(note) => {
+                    self.reload_note_from_disk(note, cx, false);
+                }
+                None => {
+                    self.handle_external_change(
+                        crate::watcher::VaultChange {
+                            path: path.clone(),
+                            kind: crate::watcher::ChangeKind::Created,
+                        },
+                        cx,
+                    );
+                }
+            }
+        }
+        if show_notices {
+            if let Some(notice) = effects.notices.last() {
+                self.show_notice(notice.clone(), cx);
+            }
+        }
+        if !effects.written.is_empty() {
+            self.refresh_git_status(cx);
+            cx.notify();
+        }
+    }
+
+    /// Snapshot the active note (live buffer, frontmatter included)
+    /// for `workspace.activeNote()`.
+    pub(super) fn sync_plugin_active_note(&mut self, cx: &App) {
+        let active = self.active_note().and_then(|note| {
+            self.commit(note, cx);
+            let note = self.notes.get(note)?;
+            let path = note.path.as_ref().and_then(|path| {
+                self.vault_path
+                    .as_ref()
+                    .and_then(|vault| path.strip_prefix(vault).ok())
+                    .map(|relative| relative.to_string_lossy().replace('\\', "/"))
+            });
+            Some(crate::plugins::ActiveNote {
+                path,
+                title: note.title.clone(),
+                content: note.full_source(),
+            })
+        });
+        self.plugins.set_active_note(active);
+    }
+
+    pub(crate) fn run_plugin_command(
+        &mut self,
+        plugin_id: &str,
+        command_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_plugin_active_note(cx);
+        let (effects, result) = self.plugins.run_command(plugin_id, command_id);
+        self.apply_plugin_effects(effects, cx, true);
+        if let Err(error) = result {
+            self.show_notice(format!("Plugin {plugin_id} error: {error}"), cx);
+        }
+        cx.notify();
+    }
+
+    /// Markdown post-processors for host-driven renders (PDF export).
+    /// Returns the transformed markdown; processor errors are
+    /// notices, never export failures. The stored note is untouched.
+    pub(crate) fn apply_plugin_post_processors(
+        &mut self,
+        markdown: &str,
+        path: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> String {
+        let (transformed, effects, errors) = self.plugins.apply_post_processors(markdown, path);
+        self.apply_plugin_effects(effects, cx, true);
+        if let Some(error) = errors.first() {
+            self.show_notice(format!("Plugin post-processor error: {error}"), cx);
+        }
+        transformed
+    }
+
+    /// Plugin fence rendering for the markdown block-renderer
+    /// dispatch in `tasks.rs`: `(generation, result)` when a loaded
+    /// plugin claims `language`.
+    pub(crate) fn render_plugin_fence(
+        &self,
+        language: &str,
+        code: &str,
+    ) -> Option<(u64, Result<String, String>)> {
+        self.plugins
+            .render_fence(language, code)
+            .map(|result| (self.plugins.generation(), result))
+    }
+
+    /// OS-keychain availability for Settings -> Plugins.
+    pub(crate) fn plugin_secrets_status(&self) -> Result<(), String> {
+        self.plugins.secrets_status()
+    }
+
+    /// Delete one stored plugin secret from the OS keychain and
+    /// the key-name index (Settings -> Plugins). Values never
+    /// enter the vault; only the name was indexed there.
+    pub(crate) fn delete_plugin_secret(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match self.plugins.delete_secret(plugin_id, key) {
+            Ok(effects) => {
+                if let Some(keys) = self.plugin_settings.secret_keys.get_mut(plugin_id) {
+                    keys.retain(|stored| stored != key);
+                }
+                self.persist_state(cx);
+                self.apply_plugin_effects(effects, cx, false);
+                self.show_notice(
+                    format!("Deleted secret \u{201c}{key}\u{201d} for {plugin_id}"),
+                    cx,
+                );
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_plugin_enabled(&mut self, plugin_id: &str, cx: &mut Context<Self>) {
+        if self.plugin_settings.is_enabled(plugin_id) {
+            self.plugin_settings.disable(plugin_id);
+        } else {
+            let declared = self
+                .plugins
+                .entries()
+                .into_iter()
+                .find(|entry| entry.id() == plugin_id)
+                .and_then(|entry| entry.manifest)
+                .map(|manifest| manifest.permissions)
+                .unwrap_or_default();
+            self.plugin_settings.enable(plugin_id, &declared);
+        }
+        self.persist_state(cx);
+        self.reload_plugins(cx);
+    }
+
+    pub(crate) fn toggle_plugin_grant(
+        &mut self,
+        plugin_id: &str,
+        permission: crate::plugins::Permission,
+        cx: &mut Context<Self>,
+    ) {
+        self.plugin_settings.toggle_grant(plugin_id, permission);
+        self.persist_state(cx);
+        self.reload_plugins(cx);
+    }
+
+    pub(crate) fn toggle_plugin_safe_mode(&mut self, cx: &mut Context<Self>) {
+        self.plugin_settings.safe_mode = !self.plugin_settings.safe_mode;
+        self.persist_state(cx);
+        self.reload_plugins(cx);
+    }
+
+    pub(crate) fn rescan_plugins(&mut self, cx: &mut Context<Self>) {
+        self.reload_plugins(cx);
+        let count = self.plugins.entries().len();
+        self.show_notice(
+            format!("Plugins rescanned: {count} found in this vault"),
+            cx,
+        );
+    }
+
+    pub(crate) fn install_example_plugin(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault to install the example plugin", cx);
+            return;
+        };
+        match crate::plugins::install_example(&vault) {
+            Ok(()) => {
+                self.reload_plugins(cx);
+                self.show_notice(
+                    "Example plugin installed (Word Count). Enable it below to run it.",
+                    cx,
+                );
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    pub(crate) fn set_plugin_setting_toggle(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        value: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match self
+            .plugins
+            .set_setting_value(plugin_id, key, serde_json::Value::Bool(value))
+        {
+            Ok(effects) => {
+                self.apply_plugin_effects(effects, cx, false);
+                cx.notify();
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    pub(super) fn set_plugin_setting_text(
+        &mut self,
+        plugin_id: &str,
+        key: &str,
+        value: String,
+        cx: &mut Context<Self>,
+    ) {
+        // The field-change echo of a rebuild/restore carries the
+        // value already stored; only real edits write through.
+        let current = self
+            .plugin_settings
+            .data
+            .get(plugin_id)
+            .and_then(|data| data.get(key))
+            .and_then(|value| value.as_str())
+            .map(str::to_string);
+        if current.as_deref() == Some(value.as_str()) {
+            return;
+        }
+        match self
+            .plugins
+            .set_setting_value(plugin_id, key, serde_json::Value::String(value))
+        {
+            Ok(effects) => self.apply_plugin_effects(effects, cx, false),
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    pub(crate) fn toggle_git_integration(&mut self, cx: &mut Context<Self>) {
+        self.settings.git_integration_enabled = !self.settings.git_integration_enabled;
+        self.refresh_git_status(cx);
+        self.arm_git_auto_commit_timer(cx);
+        if self.left_view == LeftView::Git {
+            self.refresh_git_panel(cx);
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Drop any pending/in-flight badge result without starting a
+    /// load (quit/vault-switch flush has only `&mut App`, no entity
+    /// context to spawn on; the next vault open refreshes).
+    pub(super) fn invalidate_git_status(&mut self) {
+        self.git_status_generation = self.git_status_generation.wrapping_add(1);
+        self.git_status_pending = false;
+    }
+
+    /// Request a git-badge refresh. Never runs git on the UI thread:
+    /// `git status` measured 124-258ms on a 10k-untracked repo, and
+    /// this is called on every save/rename/delete (~40 call sites).
+    /// Loads run on a background thread, coalesced to one in flight
+    /// plus one trailing reload; stale results (vault switched) are
+    /// dropped by generation. Badges keep showing the previous map
+    /// until the new one lands.
+    pub(crate) fn refresh_git_status(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.git_integration_enabled || self.vault_path.is_none() {
+            self.git_status = crate::git::GitStatusMap::default();
+            self.invalidate_git_status();
+            return;
+        }
+        if self.git_status_loading {
+            self.git_status_pending = true;
+            return;
+        }
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        self.git_status_generation = self.git_status_generation.wrapping_add(1);
+        let generation = self.git_status_generation;
+        self.git_status_loading = true;
+        cx.spawn(async move |this, cx| {
+            let map = cx
+                .background_spawn(async move { crate::git::load_status(&vault) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.git_status_loading = false;
+                if this.git_status_generation == generation {
+                    this.git_status = map;
+                }
+                if this.git_status_pending {
+                    this.git_status_pending = false;
+                    this.refresh_git_status(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `(status, staged)` for the explorer badge.
+    pub(super) fn git_status_for_note(
+        &self,
+        note: usize,
+    ) -> Option<(crate::git::GitFileStatus, bool)> {
+        if !self.settings.git_integration_enabled {
+            return None;
+        }
+        let path = self.notes.get(note)?.path.as_ref()?;
+        Some((
+            self.git_status.status_for_path(path)?,
+            self.git_status.is_staged(path),
+        ))
+    }
+
+    pub(super) fn git_status_for_folder(
+        &self,
+        folder: usize,
+    ) -> Option<(crate::git::GitFileStatus, bool)> {
+        if !self.settings.git_integration_enabled {
+            return None;
+        }
+        let path = self.folders.get(folder)?.path.as_ref()?;
+        Some((
+            self.git_status.status_for_folder(path)?,
+            self.git_status.folder_has_staged(path),
+        ))
+    }
+
+    pub(super) fn git_status_for_attachment(
+        &self,
+        index: usize,
+    ) -> Option<(crate::git::GitFileStatus, bool)> {
+        if !self.settings.git_integration_enabled {
+            return None;
+        }
+        let path = &self.attachments.get(index)?.path;
+        Some((
+            self.git_status.status_for_path(path)?,
+            self.git_status.is_staged(path),
+        ))
+    }
+
+    pub(super) fn git_status_color(
+        &self,
+        theme: &Theme,
+        status: crate::git::GitFileStatus,
+    ) -> gpui::Hsla {
+        match status {
+            crate::git::GitFileStatus::Modified => theme.warning,
+            crate::git::GitFileStatus::Added | crate::git::GitFileStatus::Untracked => {
+                theme.success
+            }
+            crate::git::GitFileStatus::Deleted | crate::git::GitFileStatus::Conflict => {
+                theme.danger
+            }
+            crate::git::GitFileStatus::Renamed => theme.accent,
+            crate::git::GitFileStatus::Ignored => theme.text_faint,
+        }
+    }
+
+    /// `M●` staged, `M○` worktree-only: staged and unstaged used to
+    /// paint the identical letter. Untracked/conflict/ignored have
+    /// no index state, so they stay bare.
+    pub(super) fn git_status_label(status: crate::git::GitFileStatus, staged: bool) -> String {
+        use crate::git::GitFileStatus as S;
+        match status {
+            S::Modified | S::Added | S::Deleted | S::Renamed => {
+                format!("{}{}", status.label(), if staged { "●" } else { "○" })
+            }
+            S::Untracked | S::Conflict | S::Ignored => status.label().to_string(),
+        }
+    }
+
+    /// Parse `git show`'s unified diff into displayable rows, counting the
+    /// additions/deletions the header reports.
+    /// Rebuild the painted diff rows for the current mode.
+    pub(super) fn refresh_diff_display(&mut self) {
+        let Some(state) = self.version_history.as_mut() else {
+            return;
+        };
+        // While loading, rows are empty and display holds the progress
+        // notice; rebuilding from empty rows used to erase it, leaving
+        // a blank pane until the diff arrived (scenario audit).
+        if state.loading && state.rows.is_empty() {
+            return;
+        }
+        state.display = diff_view::display_rows(&state.rows, state.mode);
+    }
+
+    pub(crate) fn open_version_history_for_note(&mut self, note: usize, cx: &mut Context<Self>) {
+        let Some(path) = self.note_path(note) else {
+            return;
+        };
+        let title = self.note_title(note);
+        self.version_history = Some(VersionHistoryState {
+            _note: note,
+            title,
+            path: path.clone(),
+            commits: Vec::new(),
+            selected: None,
+            rows: Vec::new(),
+            loading_more: false,
+            is_repo: None,
+            commit_scroll: gpui::UniformListScrollHandle::default(),
+            display: vec![DiffDisplayRow::Notice {
+                text: "Scanning git history…".to_string(),
+                tone: DiffNoticeTone::Loading,
+            }],
+            mode: if self.settings.diff_view_mode == "unified" {
+                DiffViewMode::Unified
+            } else {
+                DiffViewMode::Split
+            },
+            loading: true,
+            show_commits: self.settings.diff_show_commits,
+            scanned_commits: 0,
+            total_commits: None,
+            progress_label: "Scanning git history…".to_string(),
+            additions: 0,
+            deletions: 0,
+        });
+        self.history_tab_active = true;
+        self.refresh_diff_display();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let path_bg = path.clone();
+            // Phase 1: count total commits for this file (quick indicator baseline).
+            let (total, is_repo) = cx
+                .background_spawn({
+                    let path_bg = path_bg.clone();
+                    async move {
+                        (
+                            crate::git::file_history_count(&path_bg),
+                            crate::git::is_repo(&path_bg),
+                        )
+                    }
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                let Some(state) = this.version_history.as_mut() else {
+                    return;
+                };
+                if state.path != path {
+                    return;
+                }
+                state.total_commits = total;
+                state.is_repo = Some(is_repo);
+                state.progress_label = match total {
+                    Some(t) => format!("Scanning git history… 0/{t} commits"),
+                    None => "Scanning git history…".to_string(),
+                };
+                if state.rows.is_empty() {
+                    state.display = vec![DiffDisplayRow::Notice {
+                        text: state.progress_label.clone(),
+                        tone: DiffNoticeTone::Loading,
+                    }];
+                    this.refresh_diff_display();
+                }
+                cx.notify();
+            })
+            .ok();
+
+            // Phase 2: load commits (bounded) + first diff.
+            let path_bg2 = path.clone();
+            let Ok(result) = this.update(cx, |_this, cx| {
+                cx.background_spawn(async move {
+                    let commits = crate::git::file_history(&path_bg2, HISTORY_PAGE);
+                    let diff = commits
+                        .first()
+                        .and_then(|c| crate::git::show_commit_diff(&path_bg2, &c.hash))
+                        .unwrap_or_else(|| "No diff available for this file.".to_string());
+                    let (diff, notice) = crate::git::cap_diff(&diff);
+                    let mut parsed = diff_view::parse_unified_diff(&diff);
+                    if let Some(notice) = notice {
+                        parsed.0.insert(0, DiffRow::Hunk { header: notice });
+                    } else if parsed.0.is_empty() && diff.contains("Binary files") {
+                        parsed.0.insert(
+                            0,
+                            DiffRow::Hunk {
+                                header: "Binary file: no text diff.".to_string(),
+                            },
+                        );
+                    }
+                    (commits, parsed)
+                })
+            }) else {
+                return;
+            };
+
+            let (commits, (rows, additions, deletions)) = result.await;
+
+            this.update(cx, |this, cx| {
+                {
+                    let Some(state) = this.version_history.as_mut() else {
+                        return;
+                    };
+                    if state.path != path {
+                        return;
+                    }
+                    let scanned = commits.len();
+                    state.scanned_commits = scanned;
+                    state.total_commits = state.total_commits.or(Some(scanned));
+                    state.progress_label = if state.is_repo == Some(false) {
+                        "Not a git repository".to_string()
+                    } else if commits.is_empty() {
+                        "No commits for this file yet".to_string()
+                    } else {
+                        match state.total_commits {
+                            Some(total) => format!("Scanned {scanned}/{total} commits"),
+                            None => format!("Scanned {scanned} commits"),
+                        }
+                    };
+                    state.selected = if commits.is_empty() { None } else { Some(0) };
+                    state.commits = commits;
+                    state.rows = rows;
+                    if state.commits.is_empty() {
+                        // Explain the empty pane (non-git vault vs
+                        // untracked/uncommitted file) instead of a
+                        // bare "no diff" notice.
+                        state.display = vec![DiffDisplayRow::Notice {
+                            text: if state.is_repo == Some(false) {
+                                "This vault is not a git repository, so there is no \
+                                 version history. Initialise one from the Git panel \
+                                 (source-control icon) to start tracking versions."
+                                    .to_string()
+                            } else {
+                                "No commits touch this file yet — it is untracked or \
+                                 its changes have not been committed. Commit it \
+                                 from the Git panel and its history will appear here."
+                                    .to_string()
+                            },
+                            tone: DiffNoticeTone::Info,
+                        }];
+                    }
+                    state.additions = additions;
+                    state.deletions = deletions;
+                    state.loading = false;
+                }
+                if !this
+                    .version_history
+                    .as_ref()
+                    .is_some_and(|state| state.commits.is_empty())
+                {
+                    this.refresh_diff_display();
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Page in the next `HISTORY_PAGE` older commits. Background
+    /// load; appends deduped by hash (a commit landing between
+    /// pages shifts the window by one).
+    pub(super) fn load_more_history_commits(&mut self, cx: &mut Context<Self>) {
+        let (path, skip) = {
+            let Some(state) = self.version_history.as_mut() else {
+                return;
+            };
+            if state.loading || state.loading_more {
+                return;
+            }
+            if state
+                .total_commits
+                .is_some_and(|total| state.commits.len() >= total)
+            {
+                return;
+            }
+            state.loading_more = true;
+            (state.path.clone(), state.commits.len())
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let path_bg = path.clone();
+            let page = cx
+                .background_spawn(async move {
+                    crate::git::file_history_page(&path_bg, skip, HISTORY_PAGE)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(state) = this.version_history.as_mut()
+                    && state.path == path
+                {
+                    state.loading_more = false;
+                    let known: std::collections::HashSet<&str> =
+                        state.commits.iter().map(|c| c.hash.as_str()).collect();
+                    let fresh: Vec<_> = page
+                        .into_iter()
+                        .filter(|c| !known.contains(c.hash.as_str()))
+                        .collect();
+                    let exhausted = fresh.is_empty();
+                    state.commits.extend(fresh);
+                    state.scanned_commits = state.commits.len();
+                    if exhausted {
+                        state.total_commits = Some(state.commits.len());
+                    }
+                    state.progress_label = match state.total_commits {
+                        Some(total) => {
+                            format!("Scanned {}/{total} commits", state.commits.len())
+                        }
+                        None => format!("Scanned {} commits", state.commits.len()),
+                    };
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn close_version_history(&mut self, cx: &mut Context<Self>) {
+        self.version_history = None;
+        self.history_tab_active = false;
+        self.pending_focus = self.tabs.active().copied();
+        cx.notify();
+    }
+
+    pub(super) fn select_version_history_commit(&mut self, index: usize, cx: &mut Context<Self>) {
+        let (path, hash) = {
+            let Some(state) = self.version_history.as_mut() else {
+                return;
+            };
+            let Some(commit) = state.commits.get(index) else {
+                return;
+            };
+            state.selected = Some(index);
+            state.loading = true;
+            state.rows.clear();
+            state.additions = 0;
+            state.deletions = 0;
+            state.display = vec![DiffDisplayRow::Notice {
+                text: "Loading diff…".to_string(),
+                tone: DiffNoticeTone::Loading,
+            }];
+            (state.path.clone(), commit.hash.clone())
+        };
+        self.refresh_diff_display();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let path_bg = path.clone();
+            let hash_bg = hash.clone();
+            let result = cx
+                .background_spawn(async move {
+                    let diff = crate::git::show_commit_diff(&path_bg, &hash_bg)
+                        .unwrap_or_else(|| "Could not load this diff from git.".to_string());
+                    let (diff, notice) = crate::git::cap_diff(&diff);
+                    let mut parsed = diff_view::parse_unified_diff(&diff);
+                    if let Some(notice) = notice {
+                        parsed.0.insert(0, DiffRow::Hunk { header: notice });
+                    } else if parsed.0.is_empty() && diff.contains("Binary files") {
+                        parsed.0.insert(
+                            0,
+                            DiffRow::Hunk {
+                                header: "Binary file: no text diff.".to_string(),
+                            },
+                        );
+                    }
+                    parsed
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                {
+                    let Some(state) = this.version_history.as_mut() else {
+                        return;
+                    };
+                    if state.path != path || state.selected != Some(index) {
+                        return;
+                    }
+                    state.rows = result.0;
+                    state.additions = result.1;
+                    state.deletions = result.2;
+                    state.loading = false;
+                }
+                this.refresh_diff_display();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn toggle_version_history_mode(
+        &mut self,
+        mode: DiffViewMode,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = {
+            let Some(state) = self.version_history.as_mut() else {
+                return;
+            };
+            if state.mode == mode {
+                false
+            } else {
+                state.mode = mode;
+                true
+            }
+        };
+        if changed {
+            self.settings.diff_view_mode = match mode {
+                DiffViewMode::Unified => "unified".into(),
+                DiffViewMode::Split => "split".into(),
+            };
+            self.persist_state(cx);
+            self.refresh_diff_display();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn toggle_version_history_commits(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.version_history.as_mut() {
+            state.show_commits = !state.show_commits;
+            self.settings.diff_show_commits = state.show_commits;
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// The history pane's selected commit, for the Git panel's
+    /// restore confirmation: `(note, path, hash, short, title)`.
+    pub(crate) fn version_history_selection(
+        &self,
+    ) -> Option<(usize, PathBuf, String, String, String)> {
+        let state = self.version_history.as_ref()?;
+        let commit = state.commits.get(state.selected?)?;
+        Some((
+            state._note,
+            state.path.clone(),
+            commit.hash.clone(),
+            commit.short_hash.clone(),
+            state.title.clone(),
+        ))
+    }
+
+    /// Restore a note's content from a git commit, with the same
+    /// safety as snapshot restore: the current text (dirty buffer
+    /// included) is snapshotted first — if that fails, nothing is
+    /// restored — and the restored text lands through the normal
+    /// edit path as unsaved changes, never written straight to disk
+    /// behind the editor's back. The caller confirms first.
+    pub(crate) fn restore_history_version(
+        &mut self,
+        note: usize,
+        path: &Path,
+        hash: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        if self.note_path(note).as_deref() != Some(path) {
+            return Err(
+                "This note changed while history was open; nothing was restored.".to_string(),
+            );
+        }
+        let content = crate::git::show_commit_file(path, hash).ok_or_else(|| {
+            "Could not read that version from git (the file may not exist in              that commit)."
+                .to_string()
+        })?;
+        self.commit(note, cx);
+        self.ensure_loaded(note);
+        let current = self.notes[note].full_source();
+        if current == content {
+            return Err("That version is identical to the current note; nothing changed.".into());
+        }
+        self.take_snapshot_for(
+            path,
+            &current,
+            crate::recovery::SnapshotKind::PreRestore,
+            true,
+        )
+        .map_err(|error| {
+            format!(
+                "Could not snapshot the current version first, so nothing was restored: {error}"
+            )
+        })?;
+        let (frontmatter, body) = frontmatter::split(&content);
+        self.notes[note].frontmatter = frontmatter;
+        self.notes[note].source = body;
+        self.drop_open(note, cx);
+        self.ensure_open(note, cx);
+        self.pending_focus = self.note_id(note);
+        if let Some(id) = self.pending_focus {
+            self.tabs.open(id);
+        }
+        self.version_history = None;
+        self.history_tab_active = false;
+        self.on_note_edited(note, cx);
+        Ok(())
+    }
+
+    /// The explorer's visible rows, in the order it paints them. Folders and
+    /// notes are rendered recursively so nested vaults are fully visible.
+    /// The explorer's flattened rows. Unfiltered rows are memoized:
+    /// rebuilding them is quadratic in vault size (every folder
+    /// rescans every note/attachment, sorts allocate a lowercase
+    /// String per comparison) and painting asked twice per frame
+    /// (once for the count, once inside the virtual-list closure).
+    /// The fingerprint is linear in name bytes with no allocation.
+    pub(super) fn tree_rows(&self) -> std::rc::Rc<Vec<TreeEntry>> {
+        let needle = self.filter.to_lowercase();
+        let filtered = !needle.is_empty();
+        if filtered {
+            let mut rows = Vec::new();
+            self.push_folder_rows(None, 0, &needle, true, &mut rows);
+            return std::rc::Rc::new(rows);
+        }
+        let key = TreeCacheKey {
+            sort_alpha: self.sort_alpha,
+            expanded: {
+                let (mut sum, mut xor) = (0u64, 0u64);
+                for folder in &self.expanded {
+                    let hashed = fingerprint_usize(0xcbf2_9ce4_8422_2325, *folder);
+                    sum = sum.wrapping_add(hashed);
+                    xor ^= hashed;
+                }
+                (self.expanded.len(), sum, xor)
+            },
+            fingerprint: self.tree_fingerprint(),
+        };
+        if let Some((cached_key, rows)) = self.tree_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return rows.clone();
+        }
+        let mut rows = Vec::new();
+        self.push_folder_rows(None, 0, &needle, false, &mut rows);
+        let rows = std::rc::Rc::new(rows);
+        *self.tree_cache.borrow_mut() = Some((key, rows.clone()));
+        rows
+    }
+
+    /// Names + structure the explorer rows are built from, hashed.
+    pub(super) fn tree_fingerprint(&self) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        hash = fingerprint_usize(hash, self.notes.len());
+        for note in &self.notes {
+            hash = fingerprint_bytes(hash, note.title.as_bytes());
+            hash = fingerprint_usize(hash, note.folder.unwrap_or(usize::MAX));
+        }
+        hash = fingerprint_usize(hash, self.folders.len());
+        for folder in &self.folders {
+            hash = fingerprint_bytes(hash, folder.name.as_bytes());
+            hash = fingerprint_usize(hash, folder.parent.unwrap_or(usize::MAX));
+        }
+        hash = fingerprint_usize(hash, self.attachments.len());
+        for attachment in &self.attachments {
+            hash = fingerprint_bytes(hash, attachment.name.as_bytes());
+            hash = fingerprint_usize(hash, attachment.folder.unwrap_or(usize::MAX));
+        }
+        hash
+    }
+
+    pub(super) fn push_folder_rows(
+        &self,
+        parent: Option<usize>,
+        depth: usize,
+        needle: &str,
+        filtered: bool,
+        rows: &mut Vec<TreeEntry>,
+    ) {
+        let mut folder_ids: Vec<usize> = self
+            .folders
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.parent == parent)
+            .map(|(i, _)| i)
+            .collect();
+        folder_ids.sort_by(|a, b| {
+            if self.sort_alpha {
+                self.folders[*a]
+                    .name
+                    .to_lowercase()
+                    .cmp(&self.folders[*b].name.to_lowercase())
+            } else {
+                self.folders[*a].name.cmp(&self.folders[*b].name)
+            }
+        });
+
+        for folder in folder_ids {
+            let has_visible_notes = self.notes.iter().any(|note| {
+                note.folder == Some(folder) && (!filtered || self.matches(note, needle))
+            }) || self.attachments.iter().any(|attachment| {
+                attachment.folder == Some(folder)
+                    && (!filtered || attachment.name.to_lowercase().contains(needle))
+            });
+            let has_child_folders = self.folders.iter().any(|f| f.parent == Some(folder));
+            let has_any_descendant = has_child_folders || self.folder_has_descendants(folder);
+            if filtered
+                && !has_visible_notes
+                && !self.folder_has_matching_descendant(folder, needle)
+            {
+                continue;
+            }
+            if !filtered && !has_any_descendant && !has_visible_notes {
+                continue;
+            }
+
+            let open = filtered || self.expanded.contains(&folder);
+            rows.push(TreeEntry {
+                row: Row::branch(depth, open),
+                kind: TreeKind::Folder(folder),
+                label: self.folders[folder].name.clone(),
+            });
+            if open {
+                self.push_folder_rows(Some(folder), depth + 1, needle, filtered, rows);
+            }
+        }
+
+        let mut root_notes: Vec<usize> = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| note.folder == parent && (!filtered || self.matches(note, needle)))
+            .map(|(i, _)| i)
+            .collect();
+        root_notes.sort_by(|a, b| {
+            if self.sort_alpha {
+                self.notes[*a]
+                    .title
+                    .to_lowercase()
+                    .cmp(&self.notes[*b].title.to_lowercase())
+            } else {
+                self.notes[*a].title.cmp(&self.notes[*b].title)
+            }
+        });
+        rows.extend(root_notes.into_iter().map(|note| TreeEntry {
+            row: Row::leaf(depth),
+            kind: TreeKind::Note(note),
+            label: self.notes[note].title.clone(),
+        }));
+
+        // Attachments after the notes in the same folder, by name. The
+        // explorer filter matches their file names; search/index stay
+        // notes-only.
+        let mut folder_attachments: Vec<usize> = self
+            .attachments
+            .iter()
+            .enumerate()
+            .filter(|(_, attachment)| {
+                attachment.folder == parent
+                    && (!filtered || attachment.name.to_lowercase().contains(needle))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        folder_attachments.sort_by(|a, b| {
+            if self.sort_alpha {
+                self.attachments[*a]
+                    .name
+                    .to_lowercase()
+                    .cmp(&self.attachments[*b].name.to_lowercase())
+            } else {
+                self.attachments[*a].name.cmp(&self.attachments[*b].name)
+            }
+        });
+        rows.extend(folder_attachments.into_iter().map(|index| TreeEntry {
+            row: Row::leaf(depth),
+            kind: TreeKind::Attachment(index),
+            label: self.attachments[index].name.clone(),
+        }));
+    }
+
+    pub(super) fn folder_has_descendants(&self, folder: usize) -> bool {
+        if self.notes.iter().any(|n| n.folder == Some(folder))
+            || self.attachments.iter().any(|a| a.folder == Some(folder))
+        {
+            return true;
+        }
+        self.folders
+            .iter()
+            .enumerate()
+            .any(|(i, f)| f.parent == Some(folder) && self.folder_has_descendants(i))
+    }
+
+    pub(super) fn folder_has_matching_descendant(&self, folder: usize, needle: &str) -> bool {
+        if self
+            .notes
+            .iter()
+            .any(|n| n.folder == Some(folder) && self.matches(n, needle))
+            || self
+                .attachments
+                .iter()
+                .any(|a| a.folder == Some(folder) && a.name.to_lowercase().contains(needle))
+        {
+            return true;
+        }
+        self.folders.iter().enumerate().any(|(i, f)| {
+            f.parent == Some(folder) && self.folder_has_matching_descendant(i, needle)
+        })
+    }
+
+    /// An arrow key in the explorer. [`tree::step`] says what it meant; opening
+    /// a folder is the app's, because the open set is the app's.
+    pub(super) fn tree_step(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        let rows = self.tree_rows();
+        let shape: Vec<Row> = rows.iter().map(|entry| entry.row).collect();
+        if shape.is_empty() {
+            return;
+        }
+        self.tree_cursor = self.tree_cursor.min(shape.len() - 1);
+        match tree::step(&shape, self.tree_cursor, direction) {
+            Some(tree::Move::To(index)) => self.tree_cursor = index,
+            Some(tree::Move::Expand(index)) => {
+                if let TreeKind::Folder(folder) = rows[index].kind {
+                    self.expanded.insert(folder);
+                    self.persist_state(cx);
+                }
+            }
+            Some(tree::Move::Collapse(index)) => {
+                if let TreeKind::Folder(folder) = rows[index].kind {
+                    self.expanded.remove(&folder);
+                    self.persist_state(cx);
+                }
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// A click on a row: a folder opens or closes, a note is shown. Both move
+    /// the keyboard cursor so the two ways of getting around agree.
+    pub(super) fn tree_click(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.tree_rows();
+        let Some(entry) = rows.get(index) else {
+            return;
+        };
+        self.tree_cursor = index;
+        match entry.kind {
+            TreeKind::Folder(folder) => self.toggle_folder(folder, cx),
+            TreeKind::Note(note) => self.show(note, cx),
+            TreeKind::Attachment(index) => self.open_attachment(index, cx),
+        }
+        window.focus(&self.tree_focus, cx);
+        cx.notify();
+    }
+
+    pub(super) fn jump_to(&mut self, block: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(note) = self.active_note() else {
+            return;
+        };
+        let Some(open) = self.open.get(&note) else {
+            return;
+        };
+        open.editor.update(cx, |editor, cx| {
+            editor.select_to_top(Selection::at(Cursor::new(block, Part::Body, 0)), cx);
+        });
+        let handle = open.editor.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    }
+
+    pub(super) fn focus_search(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.left_open = true;
+        self.left_view = LeftView::Search;
+        self.focus_search_next = true;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Switch the left panel to one of its views, opening it if it was shut.
+    pub(crate) fn show_in_left(&mut self, view: LeftView, cx: &mut Context<Self>) {
+        self.left_open = true;
+        self.left_view = view;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Switch the right panel to one of its views, opening it if it was shut.
+    pub(super) fn show_in_right(&mut self, tab: RightTab, cx: &mut Context<Self>) {
+        self.right_open = true;
+        self.right_tab = tab;
+        self.persist_state(cx);
+        cx.notify();
+    }
+}

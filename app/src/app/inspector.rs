@@ -1,0 +1,1624 @@
+//! `NotesApp` methods: inspector.
+//! Split mechanically from `app.rs` (Wave 7 architecture);
+//! the methods are unchanged, only their visibility widened to
+//! `pub(super)` so sibling modules and `app.rs` can call them.
+
+use super::*;
+
+impl NotesApp {
+    // ---- links pane -------------------------------------------------------
+    //
+    // Outgoing links of the current note (grouped, unresolved ones
+    // offering creation) and unlinked mentions of it elsewhere, each
+    // with a one-click linkify. The pure half is `crate::links_pane`;
+    // this is the data assembly, the painting (the inspector's
+    // existing scroll pane and shell rows, as the backlinks/tags
+    // panes use), and the writes.
+
+    /// `#tag` rows for the editor's tag menu: the vault's tags from
+    /// the same per-note lists the Tags pane paints, ranked by
+    /// `crate::links_pane::tag_suggestions`.
+    pub(crate) fn tag_suggestions(&self, query: &str) -> Vec<editor::TagSuggestion> {
+        let mut per_note = self.note_tags();
+        // The tag being typed is already in the active note's live
+        // text, so its own list holds the partial (`#proj` while
+        // typing toward `#project`): drop that one entry, or the
+        // menu would offer the partial itself as the top row.
+        let partial = query.trim().trim_start_matches('#');
+        if !partial.is_empty()
+            && let Some(active) = self.active_note()
+            && let Some(tags) = per_note.get_mut(active)
+        {
+            tags.retain(|tag| !tag.eq_ignore_ascii_case(partial));
+        }
+        crate::links_pane::tag_suggestions(query, &per_note, 50)
+            .into_iter()
+            .map(|row| editor::TagSuggestion {
+                label: format!("#{}", row.tag).into(),
+                description: Some(
+                    if row.count == 1 {
+                        "1 note".to_string()
+                    } else {
+                        format!("{} notes", row.count)
+                    }
+                    .into(),
+                ),
+                tag: row.tag,
+            })
+            .collect()
+    }
+
+    /// A note's frontmatter aliases: the index's parse, plus the
+    /// live frontmatter's, so an unsaved alias counts too.
+    pub(super) fn note_aliases(&self, note: usize) -> Vec<String> {
+        let mut aliases: Vec<String> = Vec::new();
+        if let Some(current) = self.notes.get(note) {
+            if let Some(path) = &current.path
+                && let Some(entry) = self.index.get(path)
+            {
+                aliases.extend(entry.aliases.iter().cloned());
+            }
+            if let Some(raw) = &current.frontmatter {
+                aliases.extend(crate::vault_index::parse_frontmatter_fields(raw).1);
+            }
+        }
+        aliases
+    }
+
+    /// The Links pane's rows for `note`, from the cache when nothing
+    /// they depend on has moved (see [`LinksCacheKey`]).
+    pub(super) fn links_data(&self, note: usize) -> LinksData {
+        let Some(current) = self.notes.get(note) else {
+            return LinksData::default();
+        };
+        let key = LinksCacheKey {
+            note,
+            title: current.title.clone(),
+            aliases: self.note_aliases(note),
+            source_hash: crate::watcher::content_hash(current.source.as_bytes()),
+            index_revision: self.index.revision(),
+            index_building: self.index_building,
+            notes: self
+                .notes
+                .iter()
+                .map(|note| (note.title.clone(), note.path.clone()))
+                .collect(),
+            live: self
+                .notes
+                .iter()
+                .enumerate()
+                .filter(|(index, note)| {
+                    self.open.contains_key(index)
+                        || self.dirty.contains(index)
+                        || note.path.is_none()
+                })
+                .map(|(index, note)| (index, crate::watcher::content_hash(note.source.as_bytes())))
+                .collect(),
+        };
+        if let Some(cache) = self.links_cache.borrow().as_ref()
+            && cache.key == key
+        {
+            return cache.data.clone();
+        }
+        let data = self.compute_links_data(note, &key.aliases);
+        *self.links_cache.borrow_mut() = Some(LinksCache {
+            key,
+            data: data.clone(),
+        });
+        data
+    }
+
+    pub(super) fn compute_links_data(&self, note: usize, aliases: &[String]) -> LinksData {
+        use crate::links_pane;
+
+        let Some(current) = self.notes.get(note) else {
+            return LinksData::default();
+        };
+        let candidates = self.wikilink_candidates();
+        let current_dir = candidates
+            .get(note)
+            .and_then(|candidate| candidate.relative.as_deref())
+            .map(|relative| {
+                relative
+                    .rsplit_once('/')
+                    .map_or("", |(dir, _)| dir)
+                    .to_string()
+            });
+        let outgoing = links_pane::outgoing(&current.source, &candidates, current_dir.as_deref());
+
+        // Unlinked mentions: the index's bodies for notes at rest,
+        // live buffers for open/dirty/file-less ones — the same
+        // override rule search and the Tags pane use.
+        let names = links_pane::mention_names(&current.title, aliases);
+        let mut mentions: Vec<MentionRow> = Vec::new();
+        for (index, other) in self.notes.iter().enumerate() {
+            if index == note {
+                continue;
+            }
+            let live = self.open.contains_key(&index)
+                || self.dirty.contains(&index)
+                || other.path.is_none();
+            let body: &str = if live {
+                &other.source
+            } else if let Some(entry) = other.path.as_deref().and_then(|path| self.index.get(path))
+            {
+                &entry.body
+            } else if !other.source.is_empty() {
+                &other.source
+            } else {
+                continue;
+            };
+            mentions.extend(
+                links_pane::find_mentions(body, &names)
+                    .into_iter()
+                    .map(|mention| MentionRow {
+                        source: index,
+                        mention,
+                    }),
+            );
+        }
+        mentions.sort_by(|a, b| {
+            self.notes[a.source]
+                .title
+                .to_lowercase()
+                .cmp(&self.notes[b.source].title.to_lowercase())
+                .then_with(|| a.mention.start.cmp(&b.mention.start))
+        });
+        let mentions_total = mentions.len();
+        // A pane, not a report: cap the rows painted per frame. The
+        // total is shown, and linkifying works through the list.
+        mentions.truncate(200);
+        LinksData {
+            outgoing,
+            mentions,
+            mentions_total,
+        }
+    }
+
+    pub(super) fn links_panel(
+        &self,
+        note: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use crate::links_pane::OutgoingKind;
+
+        let data = self.links_data(note);
+        let header = |label: &str, count: usize| {
+            stack::row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(6.0))
+                .pt(px(8.0))
+                .pb(px(4.0))
+                .child(shell::text(
+                    TextStyle::Callout,
+                    theme.text,
+                    label.to_string(),
+                ))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    format!("{count}"),
+                ))
+        };
+        let mut column = stack::column().gap(px(1.0));
+
+        if self.index_building {
+            column = column.child(shell::hint(
+                theme,
+                "Indexing the vault — unlinked mentions may be incomplete.",
+            ));
+        }
+
+        // Outgoing links, grouped by destination.
+        column = column.child(header(
+            "Outgoing links",
+            data.outgoing.iter().map(|group| group.count).sum(),
+        ));
+        if data.outgoing.is_empty() {
+            column = column.child(shell::hint(theme, "This note links nowhere yet."));
+        }
+        for (row, group) in data.outgoing.iter().enumerate() {
+            let group = group.clone();
+            let icon = match group.kind {
+                OutgoingKind::Note(_) => glyph::FileText,
+                OutgoingKind::Unresolved => glyph::FilePlus,
+                OutgoingKind::Attachment => glyph::File,
+                OutgoingKind::External => glyph::ExternalLink,
+                OutgoingKind::SelfLink => glyph::Link2,
+            };
+            let detail = match group.kind {
+                OutgoingKind::Unresolved => Some("Not created yet".to_string()),
+                OutgoingKind::Attachment => Some("Attachment".to_string()),
+                _ if !group.fragments.is_empty() => Some(
+                    group
+                        .fragments
+                        .iter()
+                        .map(|fragment| {
+                            if fragment.starts_with('^') {
+                                fragment.clone()
+                            } else {
+                                format!("#{fragment}")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ),
+                OutgoingKind::Note(_) | OutgoingKind::External | OutgoingKind::SelfLink => None,
+            };
+            let tooltip = group
+                .destination
+                .clone()
+                .unwrap_or_else(|| group.target.clone());
+            let mut item = shell::item(theme, ("outgoing", row))
+                .h(px(shell::TREE_ROW))
+                .gap(px(6.0))
+                .px(px(6.0))
+                .child(theme.icon(icon).size(px(14.0)).text_color(
+                    if group.kind == OutgoingKind::Unresolved {
+                        theme.text_faint
+                    } else {
+                        theme.text_muted
+                    },
+                ))
+                .child(shell::line(group.label.clone()));
+            if let Some(detail) = detail {
+                item = item.child(shell::text(TextStyle::Caption, theme.text_faint, detail));
+            }
+            if group.count > 1 {
+                item = item.child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    format!("{}", group.count),
+                ));
+            }
+            if group.kind == OutgoingKind::Unresolved {
+                item = item.child(shell::text(TextStyle::Caption, theme.accent, "Create"));
+            }
+            column = column.child(
+                item.tooltip(move |window, cx| Tooltip::text(tooltip.clone(), window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_outgoing(&group, window, cx)
+                    })),
+            );
+        }
+
+        // Unlinked mentions, grouped by the note holding them.
+        column = column.child(header("Unlinked mentions", data.mentions_total));
+        if data.mentions.is_empty() {
+            column = column.child(shell::hint(theme, "No unlinked mentions of this note."));
+        }
+        let mut last_source: Option<usize> = None;
+        for (row, mention_row) in data.mentions.iter().enumerate() {
+            let source = mention_row.source;
+            if last_source != Some(source) {
+                last_source = Some(source);
+                let count = data
+                    .mentions
+                    .iter()
+                    .filter(|other| other.source == source)
+                    .count();
+                column = column.child(
+                    shell::item(theme, ("mention-source", source))
+                        .h(px(shell::TREE_ROW))
+                        .gap(px(6.0))
+                        .px(px(6.0))
+                        .child(
+                            theme
+                                .icon(glyph::FileText)
+                                .size(px(14.0))
+                                .text_color(theme.text_muted),
+                        )
+                        .child(shell::line(self.notes[source].title.clone()))
+                        .child(shell::text(
+                            TextStyle::Caption,
+                            theme.text_faint,
+                            format!("{count}"),
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| this.show(source, cx))),
+                );
+            }
+            let mention = mention_row.mention.clone();
+            let matched = mention.matched.clone();
+            let start = mention.start;
+            let source_title = self.notes[source].title.clone();
+            column = column.child(
+                stack::row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .pl(px(20.0))
+                    .pr(px(2.0))
+                    .child(
+                        shell::item(theme, ("mention", row))
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(shell::TREE_ROW))
+                            .px(px(6.0))
+                            .child(shell::line(mention.context.clone()))
+                            .tooltip(move |window, cx| {
+                                Tooltip::text(
+                                    format!("Line {} in {source_title}", mention.line),
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| this.show(source, cx))),
+                    )
+                    .child(
+                        theme
+                            .button("Link", ButtonStyle::Secondary, None)
+                            .id(("mention-link", row))
+                            .tooltip(|window, cx| {
+                                Tooltip::text("Turn this mention into a link", window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.linkify_mention(note, source, start, matched.clone(), cx)
+                            })),
+                    ),
+            );
+        }
+        if data.mentions_total > data.mentions.len() {
+            column = column.child(shell::hint(
+                theme,
+                format!(
+                    "Showing the first {} of {} mentions.",
+                    data.mentions.len(),
+                    data.mentions_total
+                ),
+            ));
+        }
+        column.into_any_element()
+    }
+
+    /// A click on an outgoing row: open the note (landing on its
+    /// fragment), create the unresolved note, open the attachment or
+    /// the web destination — the same paths a clicked wikilink takes.
+    pub(super) fn open_outgoing(
+        &mut self,
+        group: &crate::links_pane::OutgoingGroup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::links_pane::OutgoingKind;
+        match group.kind {
+            OutgoingKind::Note(index) => match &group.destination {
+                Some(destination) => {
+                    let target = markdown::Wikilink::new(destination.clone());
+                    self.open_wikilink(&target, window, cx);
+                }
+                None => self.show(index, cx),
+            },
+            OutgoingKind::SelfLink => {
+                if let Some(destination) = &group.destination {
+                    let target = markdown::Wikilink::new(destination.clone());
+                    self.open_wikilink(&target, window, cx);
+                }
+            }
+            OutgoingKind::Unresolved => self.create_note_for_wikilink(&group.target, cx),
+            OutgoingKind::Attachment => self.open_wikilink_attachment(&group.target, cx),
+            OutgoingKind::External => {
+                cx.open_url(group.destination.as_deref().unwrap_or(&group.target))
+            }
+        }
+    }
+
+    /// Turn one unlinked mention in `source_note` into a wikilink to
+    /// `target_note`. The occurrence is re-found in the note's
+    /// current text first — if it moved or changed since the list
+    /// was built, nothing is edited and the list refreshes.
+    ///
+    /// The write follows the rename-rewrite policy: a dirty buffer
+    /// is edited in place and left dirty (autosave/recovery armed,
+    /// nothing silently saved); a clean note is rewritten atomically
+    /// with its previous version snapshotted, frontmatter verbatim;
+    /// an unopened note is read from disk, rewritten in its body
+    /// only, and written back the same way. A clean buffer whose
+    /// file changed on disk since load is refused, not overwritten.
+    pub(super) fn linkify_mention(
+        &mut self,
+        target_note: usize,
+        source_note: usize,
+        start: usize,
+        matched: String,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::links_pane;
+
+        if target_note == source_note
+            || self.notes.get(target_note).is_none()
+            || self.notes.get(source_note).is_none()
+        {
+            return;
+        }
+        let names = links_pane::mention_names(
+            &self.notes[target_note].title.clone(),
+            &self.note_aliases(target_note),
+        );
+        let candidates = self.wikilink_candidates();
+        let target = crate::wikilinks::target_for(target_note, &candidates);
+        let source_title = self.notes[source_note].title.clone();
+        // Re-find and rewrite one occurrence in `body`.
+        let rewrite = |body: &str| -> Option<String> {
+            let mention = links_pane::find_mentions(body, &names)
+                .into_iter()
+                .find(|mention| mention.start == start && mention.matched == matched)?;
+            links_pane::linkify(body, &mention, &target)
+        };
+        let stale = |this: &mut Self, cx: &mut Context<Self>| {
+            *this.links_cache.borrow_mut() = None;
+            this.show_notice(
+                format!(
+                    "That mention in {source_title} changed since the list was built; nothing was edited."
+                ),
+                cx,
+            );
+        };
+
+        self.commit(source_note, cx);
+        let dirty = self.dirty.contains(&source_note);
+        let path = self.notes[source_note].path.clone();
+        let loaded = self.open.contains_key(&source_note)
+            || dirty
+            || !self.notes[source_note].source.is_empty()
+            || self.notes[source_note].frontmatter.is_some();
+
+        if loaded {
+            if !dirty
+                && let Some(path) = &path
+                && let Some(baseline) = self.disk_hashes.get(path).copied()
+                && crate::watcher::disk_hash(path) != Some(baseline)
+            {
+                self.show_notice(
+                    format!("{source_title} changed on disk; its mention was left alone."),
+                    cx,
+                );
+                return;
+            }
+            let body = self.notes[source_note].source.clone();
+            let Some(new_body) = rewrite(&body) else {
+                stale(self, cx);
+                return;
+            };
+            if dirty || path.is_none() {
+                self.notes[source_note].source = new_body.clone();
+                self.reload_open_document(source_note, &new_body, cx);
+                // Marks dirty and arms autosave/recovery; a dirty
+                // note stays dirty, a file-less one becomes so.
+                self.on_note_edited(source_note, cx);
+                self.show_notice(
+                    if dirty {
+                        format!("Linked mention in {source_title} (kept with its unsaved changes).")
+                    } else {
+                        format!("Linked mention in {source_title}.")
+                    },
+                    cx,
+                );
+            } else if let Some(path) = path {
+                let full_source =
+                    frontmatter::join(self.notes[source_note].frontmatter.as_deref(), &new_body);
+                let previous = std::fs::read_to_string(&path).ok();
+                match self.write_rewritten_file(&path, &full_source) {
+                    Ok(()) => {
+                        if let Some(previous) = previous.filter(|old| *old != full_source) {
+                            self.snapshot_previous_version(&path, &previous);
+                        }
+                        self.notes[source_note].source = new_body.clone();
+                        self.index_note_content(source_note);
+                        self.reload_open_document(source_note, &new_body, cx);
+                        self.refresh_git_status(cx);
+                        self.show_notice(format!("Linked mention in {source_title}."), cx);
+                    }
+                    Err(error) => {
+                        self.show_notice(
+                            format!("Could not link the mention in {source_title}: {error}"),
+                            cx,
+                        );
+                    }
+                }
+            }
+        } else if let Some(path) = path {
+            // Unopened: read the file as it stands, rewrite its body
+            // only (frontmatter rejoined verbatim), write atomically.
+            let raw = match std::fs::read_to_string(&path) {
+                Ok(raw) => raw,
+                Err(error) => {
+                    self.show_notice(format!("Could not read {source_title}: {error}"), cx);
+                    return;
+                }
+            };
+            let (frontmatter, body) = frontmatter::split(&raw);
+            let Some(new_body) = rewrite(&body) else {
+                stale(self, cx);
+                return;
+            };
+            let full_source = frontmatter::join(frontmatter.as_deref(), &new_body);
+            match self.write_rewritten_file(&path, &full_source) {
+                Ok(()) => {
+                    if raw != full_source {
+                        self.snapshot_previous_version(&path, &raw);
+                    }
+                    self.index_path_from_disk(&path);
+                    self.refresh_git_status(cx);
+                    self.show_notice(format!("Linked mention in {source_title}."), cx);
+                }
+                Err(error) => {
+                    self.show_notice(
+                        format!("Could not link the mention in {source_title}: {error}"),
+                        cx,
+                    );
+                }
+            }
+        }
+        *self.links_cache.borrow_mut() = None;
+        cx.notify();
+    }
+
+    // ---- tags pane --------------------------------------------------------
+
+    /// Tags per note (by note index): the vault index for saved notes,
+    /// live extraction for dirty or file-less notes so the pane reflects
+    /// unsaved edits the index has not seen yet.
+    pub(super) fn note_tags(&self) -> Vec<Vec<String>> {
+        let indexed: HashMap<PathBuf, Vec<String>> = self.index.tag_entries().into_iter().collect();
+        self.notes
+            .iter()
+            .enumerate()
+            .map(|(index, note)| {
+                let live = self.dirty.contains(&index) || note.path.is_none();
+                if !live
+                    && let Some(path) = &note.path
+                    && let Some(tags) = indexed.get(path)
+                {
+                    return tags.clone();
+                }
+                let mut tags = note
+                    .frontmatter
+                    .as_deref()
+                    .map(|raw| crate::vault_index::parse_frontmatter_fields(raw).0)
+                    .unwrap_or_default();
+                let lines: Vec<&str> = note.source.lines().collect();
+                for tag in crate::vault_index::extract_tags(&lines) {
+                    if !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+                        tags.push(tag);
+                    }
+                }
+                tags
+            })
+            .collect()
+    }
+
+    /// Tags pane data from the cache when nothing it depends on has
+    /// moved. Rebuilding cloned every note's tag list out of the
+    /// index and re-aggregated the tree on every frame the pane was
+    /// open (including every keystroke elsewhere in the window).
+    pub(super) fn tags_data(
+        &self,
+    ) -> (
+        std::rc::Rc<Vec<Vec<String>>>,
+        std::rc::Rc<Vec<crate::tags::TagNode>>,
+    ) {
+        let mut fingerprint = 0xcbf2_9ce4_8422_2325u64;
+        fingerprint = fingerprint_usize(fingerprint, self.notes.len());
+        for note in &self.notes {
+            fingerprint = fingerprint_bytes(fingerprint, note.title.as_bytes());
+            if let Some(path) = &note.path {
+                fingerprint = fingerprint_bytes(fingerprint, path.as_os_str().as_encoded_bytes());
+            }
+        }
+        let live: Vec<(usize, u64, u64)> = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(index, note)| self.dirty.contains(index) || note.path.is_none())
+            .map(|(index, note)| {
+                (
+                    index,
+                    crate::watcher::content_hash(note.source.as_bytes()),
+                    note.frontmatter
+                        .as_deref()
+                        .map_or(0, |raw| crate::watcher::content_hash(raw.as_bytes())),
+                )
+            })
+            .collect();
+        let key = TagsCacheKey {
+            index_revision: self.index.revision(),
+            fingerprint,
+            live,
+        };
+        if let Some(cache) = self.tags_cache.borrow().as_ref()
+            && cache.key == key
+        {
+            return (cache.per_note.clone(), cache.tree.clone());
+        }
+        let per_note = std::rc::Rc::new(self.note_tags());
+        let tree = std::rc::Rc::new(crate::tags::aggregate(per_note.iter().map(Vec::as_slice)));
+        *self.tags_cache.borrow_mut() = Some(TagsCache {
+            key,
+            per_note: per_note.clone(),
+            tree: tree.clone(),
+        });
+        (per_note, tree)
+    }
+
+    pub(super) fn tags_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if self.vault_path.is_none() {
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .child(shell::hint(theme, "Open a vault to see its tags."))
+                .into_any_element();
+        }
+        let (per_note, tree) = self.tags_data();
+
+        // A selected tag lists its notes (descendants included).
+        if let Some(selected) = self.selected_tag.clone() {
+            let mut notes: Vec<usize> = per_note
+                .iter()
+                .enumerate()
+                .filter(|(_, tags)| tags.iter().any(|tag| crate::tags::matches(tag, &selected)))
+                .map(|(index, _)| index)
+                .collect();
+            notes.sort_by(|a, b| {
+                self.notes[*a]
+                    .title
+                    .to_lowercase()
+                    .cmp(&self.notes[*b].title.to_lowercase())
+            });
+            let header = stack::row()
+                .flex_none()
+                .items_center()
+                .gap(px(4.0))
+                .px(px(6.0))
+                .py(px(6.0))
+                .child(
+                    shell::icon(theme, self.painter, "tags-back", glyph::ChevronLeft, false)
+                        .id("tags-back")
+                        .tooltip(|window, cx| Tooltip::text("All tags", window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.selected_tag = None;
+                            cx.notify();
+                        })),
+                )
+                .child(shell::text(
+                    TextStyle::Callout,
+                    theme.text,
+                    format!("#{selected}"),
+                ))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    format!("{}", notes.len()),
+                ));
+            let total_tag_notes = notes.len();
+            let body: AnyElement = if notes.is_empty() {
+                shell::hint(theme, "No notes carry this tag anymore.").into_any_element()
+            } else {
+                stack::column()
+                    .gap(px(1.0))
+                    .children(notes.into_iter().take(500).map(|note| {
+                        let active = self.active_note() == Some(note);
+                        shell::item(theme, ("tag-note", note))
+                            .h(px(shell::TREE_ROW))
+                            .gap(px(8.0))
+                            .px(px(8.0))
+                            .child(
+                                theme
+                                    .icon(glyph::FileText)
+                                    .size(px(14.0))
+                                    .text_color(if active { theme.text } else { theme.text_muted }),
+                            )
+                            .child(shell::line(self.notes[note].title.clone()))
+                            .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)))
+                    }))
+                    .when(total_tag_notes > 500, |col| {
+                        col.child(shell::hint(
+                            theme,
+                            format!("Showing 500 of {total_tag_notes} notes."),
+                        ))
+                    })
+                    .into_any_element()
+            };
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .child(header)
+                .child(
+                    scroll::pane("bezel-tag-notes", Axes::Vertical)
+                        .flex_1()
+                        .min_h_0()
+                        .px(px(6.0))
+                        .pb(px(6.0))
+                        .child(body),
+                )
+                .into_any_element();
+        }
+
+        if tree.is_empty() {
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .child(theme.empty_state(
+                    glyph::Tag,
+                    "No tags",
+                    "Add #tags in a note, or a tags property.",
+                ))
+                .into_any_element();
+        }
+        let rows = crate::tags::flatten(&tree, &self.collapsed_tags);
+        let total_tag_rows = rows.len();
+        stack::column()
+            .flex_1()
+            .min_h_0()
+            .child(
+                scroll::pane("bezel-tags", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(6.0))
+                    .child(
+                        stack::column()
+                            .gap(px(1.0))
+                            .children(rows.into_iter().take(500).enumerate().map(|(row, tag)| {
+                                let path = tag.path.clone();
+                                let toggle_path = tag.path.to_lowercase();
+                                let chevron: AnyElement = if tag.has_children {
+                                    gpui::div()
+                                        .id(("tag-chevron", row))
+                                        .flex_none()
+                                        .cursor_pointer()
+                                        .child(
+                                            theme
+                                                .icon(if tag.collapsed {
+                                                    glyph::ChevronRight
+                                                } else {
+                                                    glyph::ChevronDown
+                                                })
+                                                .size(px(14.0))
+                                                .text_color(theme.text_faint),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if !this.collapsed_tags.remove(&toggle_path) {
+                                                this.collapsed_tags.insert(toggle_path.clone());
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .into_any_element()
+                                } else {
+                                    gpui::div().w(px(14.0)).flex_none().into_any_element()
+                                };
+                                stack::row()
+                                    .items_center()
+                                    .gap(px(2.0))
+                                    .pl(px(4.0 + tag.depth as f32 * 14.0))
+                                    .child(chevron)
+                                    .child(
+                                        shell::item(theme, ("tag", row))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h(px(shell::TREE_ROW))
+                                            .gap(px(6.0))
+                                            .px(px(6.0))
+                                            .child(shell::line(format!("#{}", tag.label)))
+                                            .child(shell::text(
+                                                TextStyle::Caption,
+                                                theme.text_faint,
+                                                format!("{}", tag.count),
+                                            ))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.selected_tag = Some(path.clone());
+                                                cx.notify();
+                                            })),
+                                    )
+                            }))
+                            .when(total_tag_rows > 500, |col| {
+                                col.child(shell::hint(
+                                    theme,
+                                    format!("Showing 500 of {total_tag_rows} tags."),
+                                ))
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    // ---- properties pane --------------------------------------------------
+
+    pub(super) fn properties_panel(
+        &self,
+        note: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(current) = self.notes.get(note) else {
+            return shell::hint(theme, "Open a note to see its properties.").into_any_element();
+        };
+        let props = crate::properties::parse(current.frontmatter.as_deref());
+        let painter = self.painter;
+        let mut column = stack::column().gap(px(2.0));
+
+        if props.is_empty() && self.prop_add.as_ref().is_none_or(|add| add.note != note) {
+            column = column.child(shell::hint(
+                theme,
+                "No properties. Add one to store metadata in this note's frontmatter.",
+            ));
+        }
+
+        for (index, prop) in props.into_iter().enumerate() {
+            let key = prop.key.clone();
+            let editing = self
+                .prop_edit
+                .as_ref()
+                .is_some_and(|edit| edit.note == note && edit.index == index);
+            let value: AnyElement = if editing {
+                let field = self
+                    .prop_edit
+                    .as_ref()
+                    .map(|edit| edit.field.clone())
+                    .unwrap_or_else(|| self.search.clone());
+                stack::row()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(stack::column().flex_1().min_w_0().child(field))
+                    .child(
+                        shell::icon(
+                            theme,
+                            painter,
+                            format!("prop-commit-{index}"),
+                            glyph::Check,
+                            false,
+                        )
+                        .id(("prop-commit", index))
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .tooltip(|window, cx| Tooltip::text("Save property", window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.commit_edit_property(cx);
+                        })),
+                    )
+                    .child(
+                        shell::icon(
+                            theme,
+                            painter,
+                            format!("prop-cancel-{index}"),
+                            glyph::X,
+                            false,
+                        )
+                        .id(("prop-cancel", index))
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .tooltip(|window, cx| Tooltip::text("Cancel", window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.prop_edit = None;
+                            cx.notify();
+                        })),
+                    )
+                    .into_any_element()
+            } else {
+                match &prop.value {
+                    crate::properties::PropValue::Bool(checked) => {
+                        let checked = *checked;
+                        gpui::div()
+                            .id(("prop-toggle", index))
+                            .flex_1()
+                            .cursor_pointer()
+                            .child(theme.toggle(checked))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_property(
+                                    note,
+                                    index,
+                                    &key,
+                                    crate::properties::PropValue::Bool(!checked),
+                                    cx,
+                                );
+                            }))
+                            .into_any_element()
+                    }
+                    crate::properties::PropValue::Raw(raw) => {
+                        let first = raw.lines().next().unwrap_or_default().to_string();
+                        stack::column()
+                            .flex_1()
+                            .min_w_0()
+                            .child(shell::line(first))
+                            .child(shell::text(
+                                TextStyle::Caption2,
+                                theme.text_faint,
+                                "Complex YAML — read-only here",
+                            ))
+                            .into_any_element()
+                    }
+                    value @ (crate::properties::PropValue::Text(_)
+                    | crate::properties::PropValue::Number(_)
+                    | crate::properties::PropValue::Date(_)
+                    | crate::properties::PropValue::List(_)
+                    | crate::properties::PropValue::Tags(_)
+                    | crate::properties::PropValue::Empty) => {
+                        let display = value.display();
+                        let empty = display.is_empty();
+                        shell::item(theme, ("prop-value", index))
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(6.0))
+                            .py(px(4.0))
+                            .child(shell::text(
+                                TextStyle::Callout,
+                                if empty { theme.text_faint } else { theme.text },
+                                if empty { "Empty".to_string() } else { display },
+                            ))
+                            .tooltip(|window, cx| Tooltip::text("Edit value", window, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.start_edit_property(note, index, cx);
+                            }))
+                            .into_any_element()
+                    }
+                }
+            };
+            let remove_key = prop.key.clone();
+            column = column.child(
+                stack::row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(4.0))
+                    .child(
+                        gpui::div()
+                            .w(px(104.0))
+                            .flex_none()
+                            .truncate()
+                            .child(shell::text(TextStyle::Callout, theme.text_muted, prop.key)),
+                    )
+                    .child(value)
+                    .child(
+                        shell::icon(
+                            theme,
+                            painter,
+                            format!("prop-remove-{index}"),
+                            glyph::X,
+                            false,
+                        )
+                        .id(("prop-remove", index))
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .tooltip(|window, cx| Tooltip::text("Remove property", window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.remove_property(note, index, &remove_key, cx);
+                        })),
+                    ),
+            );
+        }
+
+        // Add-property form, or the button that opens it.
+        if let Some(add) = self.prop_add.as_ref().filter(|add| add.note == note) {
+            let kind = add.kind;
+            let checked = add.checked;
+            let value: AnyElement = if kind == crate::properties::PropKind::Checkbox {
+                gpui::div()
+                    .id("prop-add-toggle")
+                    .cursor_pointer()
+                    .child(theme.toggle(checked))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(add) = &mut this.prop_add {
+                            add.checked = !add.checked;
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            } else {
+                stack::column()
+                    .flex_1()
+                    .min_w_0()
+                    .child(add.value_field.clone())
+                    .into_any_element()
+            };
+            column = column.child(
+                stack::column()
+                    .gap(px(6.0))
+                    .px(px(4.0))
+                    .py(px(6.0))
+                    .child(add.key_field.clone())
+                    .child(
+                        stack::row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                theme
+                                    .button(kind.label(), ButtonStyle::Secondary, None)
+                                    .id("prop-add-kind")
+                                    .tooltip(|window, cx| {
+                                        Tooltip::text("Property type", window, cx)
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(add) = &mut this.prop_add {
+                                            add.kind = add.kind.next();
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(value),
+                    )
+                    .child(
+                        stack::row()
+                            .gap(px(6.0))
+                            .child(
+                                theme
+                                    .button("Add", ButtonStyle::Prominent, None)
+                                    .id("prop-add-commit")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.commit_add_property(cx);
+                                    })),
+                            )
+                            .child(
+                                theme
+                                    .button("Cancel", ButtonStyle::Secondary, None)
+                                    .id("prop-add-cancel")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.prop_add = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        } else {
+            column = column.child(
+                shell::item(theme, "prop-add-open")
+                    .gap(px(6.0))
+                    .px(px(6.0))
+                    .py(px(6.0))
+                    .child(
+                        theme
+                            .icon(glyph::Plus)
+                            .size(px(14.0))
+                            .text_color(theme.text_muted),
+                    )
+                    .child(shell::text(
+                        TextStyle::Callout,
+                        theme.text_muted,
+                        "Add property",
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.start_add_property(cx))),
+            );
+        }
+
+        column.into_any_element()
+    }
+
+    pub(super) fn start_edit_property(
+        &mut self,
+        note: usize,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_loaded(note);
+        let Some(prop) = self.notes.get(note).and_then(|current| {
+            crate::properties::parse(current.frontmatter.as_deref())
+                .into_iter()
+                .nth(index)
+        }) else {
+            return;
+        };
+        let Some(kind) = prop.value.kind() else {
+            return;
+        };
+        let text = prop.value.edit_text();
+        let field = cx.new(|cx| {
+            let mut field = TextField::new(cx)
+                .with_placeholder(kind.label())
+                .with_key_context(PROPERTY_CONTEXT);
+            if !text.is_empty() {
+                field.set_content(text, cx);
+            }
+            field
+        });
+        self.prop_add = None;
+        self.prop_edit = Some(PropEdit {
+            note,
+            index,
+            key: prop.key,
+            kind,
+            field,
+        });
+        self.focus_prop_next = true;
+        cx.notify();
+    }
+
+    /// Open the add-property form for the active note (properties pane
+    /// button and the editor menu's "Add file property").
+    pub(super) fn start_add_property(&mut self, cx: &mut Context<Self>) {
+        let Some(note) = self.active_note() else {
+            self.show_notice("Open a note before adding a property", cx);
+            return;
+        };
+        self.ensure_loaded(note);
+        let key_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Property name")
+                .with_key_context(PROPERTY_CONTEXT)
+        });
+        let value_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Value")
+                .with_key_context(PROPERTY_CONTEXT)
+        });
+        self.prop_edit = None;
+        self.prop_add = Some(PropAdd {
+            note,
+            kind: crate::properties::PropKind::Text,
+            checked: false,
+            key_field,
+            value_field,
+        });
+        self.right_open = true;
+        self.right_tab = RightTab::Properties;
+        self.focus_prop_next = true;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(super) fn commit_property_action(
+        &mut self,
+        _: &CommitProperty,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.prop_add.is_some() {
+            self.commit_add_property(cx);
+        } else if self.prop_edit.is_some() {
+            self.commit_edit_property(cx);
+        }
+    }
+
+    pub(super) fn cancel_property_action(
+        &mut self,
+        _: &CancelProperty,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.prop_add.is_some() || self.prop_edit.is_some() {
+            self.prop_add = None;
+            self.prop_edit = None;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn commit_edit_property(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.prop_edit.take() else {
+            return;
+        };
+        let text = edit.field.read(cx).content().to_string();
+        match crate::properties::PropValue::from_edit(edit.kind, &text) {
+            Ok(value) => self.set_property(edit.note, edit.index, &edit.key, value, cx),
+            Err(error) => {
+                // Keep the field open so the typo can be fixed.
+                self.prop_edit = Some(edit);
+                self.show_notice(error, cx);
+            }
+        }
+    }
+
+    pub(super) fn commit_add_property(&mut self, cx: &mut Context<Self>) {
+        let Some(add) = self.prop_add.take() else {
+            return;
+        };
+        let key = add.key_field.read(cx).content().to_string();
+        let value = if add.kind == crate::properties::PropKind::Checkbox {
+            Ok(crate::properties::PropValue::Bool(add.checked))
+        } else {
+            let text = add.value_field.read(cx).content().to_string();
+            crate::properties::PropValue::from_edit(add.kind, &text)
+        };
+        let result = value.and_then(|value| {
+            self.ensure_loaded(add.note);
+            let block = self
+                .notes
+                .get(add.note)
+                .and_then(|current| current.frontmatter.as_deref());
+            crate::properties::add(block, &key, &value)
+        });
+        match result {
+            Ok(block) => self.apply_property_block(add.note, block, cx),
+            Err(error) => {
+                self.prop_add = Some(add);
+                self.show_notice(error, cx);
+            }
+        }
+    }
+
+    /// Write one property value, verifying the key at `index` is still
+    /// the one the user clicked.
+    pub(super) fn set_property(
+        &mut self,
+        note: usize,
+        index: usize,
+        key: &str,
+        value: crate::properties::PropValue,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_loaded(note);
+        let block = self
+            .notes
+            .get(note)
+            .and_then(|current| current.frontmatter.clone());
+        let current_key = crate::properties::parse(block.as_deref())
+            .into_iter()
+            .nth(index)
+            .map(|prop| prop.key);
+        if current_key.as_deref() != Some(key) {
+            self.show_notice("That property changed; reopen the properties pane", cx);
+            return;
+        }
+        match crate::properties::set_at(block.as_deref(), index, &value) {
+            Ok(block) => self.apply_property_block(note, block, cx),
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    pub(super) fn remove_property(
+        &mut self,
+        note: usize,
+        index: usize,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_loaded(note);
+        let block = self
+            .notes
+            .get(note)
+            .and_then(|current| current.frontmatter.clone());
+        let current_key = crate::properties::parse(block.as_deref())
+            .into_iter()
+            .nth(index)
+            .map(|prop| prop.key);
+        if current_key.as_deref() != Some(key) {
+            self.show_notice("That property changed; reopen the properties pane", cx);
+            return;
+        }
+        if self
+            .prop_edit
+            .as_ref()
+            .is_some_and(|edit| edit.note == note && edit.index == index)
+        {
+            self.prop_edit = None;
+        }
+        match crate::properties::remove_at(block.as_deref(), index) {
+            Ok(block) => self.apply_property_block(note, block, cx),
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    /// Land a rewritten frontmatter block on a note: re-index so tags
+    /// reflect it immediately, then mark dirty so autosave (or the
+    /// unsaved-changes guard) treats it like any other edit. The block
+    /// rejoins the body on save via `Note::full_source`, as always.
+    pub(super) fn apply_property_block(
+        &mut self,
+        note: usize,
+        block: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = self.notes.get_mut(note) else {
+            return;
+        };
+        current.frontmatter = block;
+        self.index_note_content(note);
+        self.on_note_edited(note, cx);
+    }
+
+    /// The help dialog: the app's actual keyboard shortcuts, nothing else.
+    pub(super) fn render_help(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let painter = self.painter;
+        let mut rows = stack::column().gap(px(2.0));
+        for (name, description, chord) in crate::commands::shortcuts(&self.hotkey_overrides) {
+            rows = rows.child(
+                stack::row()
+                    .w_full()
+                    .items_center()
+                    .gap(px(16.0))
+                    .py(px(8.0))
+                    .border_b_1()
+                    .border_color(theme.border_faint)
+                    .child(
+                        stack::column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.0))
+                            .child(
+                                gpui::div()
+                                    .text_size(px(13.0))
+                                    .text_color(theme.text)
+                                    .child(name),
+                            )
+                            .child(
+                                gpui::div()
+                                    .text_size(px(12.0))
+                                    .text_color(theme.text_muted)
+                                    .child(description),
+                            ),
+                    )
+                    .child(
+                        gpui::div()
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(theme.surface_raised)
+                            .border_1()
+                            .border_color(theme.border_faint)
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(chord),
+                    ),
+            );
+        }
+        let card = stack::column()
+            .w(px(560.0))
+            .max_w(px(560.0))
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface_overlay)
+            .p(px(24.0))
+            .gap(px(8.0))
+            .child(
+                stack::row()
+                    .items_center()
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .text_size(px(20.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child("Keyboard shortcuts"),
+                    )
+                    .child(
+                        shell::icon(theme, painter, "help-close", glyph::X, false)
+                            .id("help-close")
+                            .tooltip(|window, cx| Tooltip::text("Close help", window, cx))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_help(cx))),
+                    ),
+            )
+            .child(
+                scroll::pane("help-shortcuts", Axes::Vertical)
+                    .max_h(px(560.0))
+                    .child(rows),
+            );
+        gpui::div()
+            .id("help-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.scrim())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_help(cx)),
+            )
+            .child(
+                gpui::div()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(card),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn status_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let open = self.active_open();
+        // Word/char counts, cached by document revision: counting
+        // used to clone the whole document source and scan it twice
+        // on every frame. (During an IME composition the revision
+        // does not move, so counts lag the composed text by design.)
+        let (words, chars) = match (self.active_note(), open) {
+            (Some(note), Some(open)) => {
+                let revision = open.document.read(cx).revision();
+                let cached = *self.status_counts.borrow();
+                match cached {
+                    Some((cached_note, cached_revision, words, chars))
+                        if cached_note == note && cached_revision == revision =>
+                    {
+                        (words, chars)
+                    }
+                    _ => {
+                        let source = open.document.read(cx).source();
+                        let counts = (source.split_whitespace().count(), source.chars().count());
+                        *self.status_counts.borrow_mut() =
+                            Some((note, revision, counts.0, counts.1));
+                        counts
+                    }
+                }
+            }
+            _ => (0, 0),
+        };
+        let backlinks = self.active_note().map_or(0, |note| {
+            // Fingerprint the live buffers the in-memory fallback
+            // scans (open/dirty notes only, normally a handful).
+            let mut live: u64 = 0;
+            for (index, entry) in self.notes.iter().enumerate() {
+                if !entry.source.is_empty() {
+                    live = live.wrapping_mul(0x0000_0100_0000_01b3)
+                        ^ (index as u64).rotate_left(17)
+                        ^ entry.source.len() as u64
+                        ^ u64::from(self.dirty.contains(&index));
+                }
+            }
+            let key = (note, self.index.revision(), self.notes.len(), live);
+            if let Some((n, revision, len, fingerprint, count)) =
+                *self.backlinks_count_cache.borrow()
+                && (n, revision, len, fingerprint) == key
+            {
+                return count;
+            }
+            let count = self.backlinks(note).len();
+            *self.backlinks_count_cache.borrow_mut() = Some((key.0, key.1, key.2, key.3, count));
+            count
+        });
+        let source_mode = open
+            .map(|open| open.editor.read(cx).mode() == Mode::Source)
+            .unwrap_or(false);
+        let painter = self.painter;
+
+        theme
+            .status_bar()
+            .px(px(10.0))
+            .child(
+                shell::item(theme, "status-vault")
+                    .tooltip(|window, cx| Tooltip::text("Vault", window, cx))
+                    .gap(px(5.0))
+                    .px(px(3.0))
+                    .child(
+                        theme
+                            .icon(glyph::Vault)
+                            .size(px(12.0))
+                            .text_color(theme.text_faint),
+                    )
+                    .child(self.vault_name.clone())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.left_open = !this.left_open;
+                        this.persist_state(cx);
+                        cx.notify();
+                    })),
+            )
+            .when_some(self.active_workspace.clone(), |bar, workspace| {
+                bar.child(
+                    shell::item(theme, "status-workspace")
+                        .tooltip(|window, cx| Tooltip::text("Workspace", window, cx))
+                        .gap(px(5.0))
+                        .px(px(3.0))
+                        .child(
+                            theme
+                                .icon(glyph::LayoutGrid)
+                                .size(px(12.0))
+                                .text_color(theme.text_faint),
+                        )
+                        .child(workspace)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
+                )
+            })
+            .child(
+                shell::icon(
+                    theme,
+                    painter,
+                    "status-help",
+                    glyph::CircleQuestionMark,
+                    false,
+                )
+                .id("status-help")
+                .tooltip(|window, cx| Tooltip::text("Help", window, cx))
+                .h(px(22.0))
+                .w(px(22.0))
+                .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
+            )
+            .when_some(self.notice.clone(), |bar, notice| {
+                bar.child(
+                    shell::item(theme, "status-notice")
+                        .tooltip(|window, cx| Tooltip::text("Dismiss", window, cx))
+                        .px(px(6.0))
+                        .text_color(theme.accent)
+                        .child(notice)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.notice = None;
+                            cx.notify();
+                        })),
+                )
+            })
+            .when_some(self.save_error.clone(), |bar, error| {
+                bar.child(
+                    shell::item(theme, "status-save-error")
+                        .tooltip(|window, cx| {
+                            Tooltip::text(
+                                "The last save failed; the note is still unsaved",
+                                window,
+                                cx,
+                            )
+                        })
+                        .px(px(3.0))
+                        .child(
+                            shell::text(TextStyle::Caption, theme.danger, error)
+                                .max_w(px(420.0))
+                                .truncate(),
+                        ),
+                )
+            })
+            .when_some(self.save_status.clone(), |bar, status| {
+                bar.child(shell::text(TextStyle::Caption, theme.danger, status))
+            })
+            .when_some(self.status_message.clone(), |bar, (message, is_error)| {
+                bar.child(
+                    shell::item(theme, "status-message")
+                        .tooltip(|window, cx| Tooltip::text("Dismiss", window, cx))
+                        .px(px(3.0))
+                        .text_color(if is_error {
+                            theme.danger_muted
+                        } else {
+                            theme.text_muted
+                        })
+                        .child(message)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.status_message = None;
+                            cx.notify();
+                        })),
+                )
+            })
+            .when_some(self.watcher_status.clone(), |bar, message| {
+                bar.child(shell::text(TextStyle::Caption, theme.warning, message))
+            })
+            .when_some(self.vault_truncation.clone(), |bar, message| {
+                bar.child(
+                    shell::item(theme, "status-vault-truncation")
+                        .tooltip({
+                            let message = message.clone();
+                            move |window, cx| Tooltip::text(message.clone(), window, cx)
+                        })
+                        .px(px(3.0))
+                        .child(
+                            shell::text(
+                                TextStyle::Caption,
+                                theme.warning,
+                                format!("Vault truncated: {message}"),
+                            )
+                            .max_w(px(420.0))
+                            .truncate(),
+                        ),
+                )
+            })
+            .child(shell::spacer())
+            .child(
+                shell::item(theme, "status-backlinks")
+                    .tooltip(|window, cx| Tooltip::text("Backlinks", window, cx))
+                    .px(px(3.0))
+                    .child(match backlinks {
+                        0 => "No backlinks".to_string(),
+                        1 => "1 backlink".to_string(),
+                        n => format!("{n} backlinks"),
+                    })
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.show_in_right(RightTab::Backlinks, cx)),
+                    ),
+            )
+            .child(shell::text(
+                TextStyle::Caption,
+                theme.text_muted,
+                format!("{words} words"),
+            ))
+            .child(shell::text(
+                TextStyle::Caption,
+                theme.text_muted,
+                format!("{chars} characters"),
+            ))
+            .child(
+                shell::item(theme, "status-mode")
+                    .tooltip(shell::command_tip(
+                        "Toggle source/reading view",
+                        "toggle-source-mode",
+                        &self.hotkey_overrides,
+                    ))
+                    .px(px(3.0))
+                    .child(match source_mode {
+                        true => "Source mode",
+                        false => "Live preview",
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx))),
+            )
+            .into_any_element()
+    }
+}
