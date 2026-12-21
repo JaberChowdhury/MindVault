@@ -31,6 +31,7 @@
 
 #[cfg(feature = "gpui")]
 pub mod app;
+pub mod bidi;
 pub mod doc;
 pub mod edit;
 #[cfg(feature = "gpui")]
@@ -62,6 +63,7 @@ pub use app::{
     preview::Preview,
     typography::Typography,
 };
+pub use bidi::Direction;
 pub use doc::{
     Align, Block, BlockKind, Callout, Doc, Form, LinkTarget, Mark, MarkSpan, Part, QuoteKind,
     Quoted, RefStyle, Reference, SharedBlock, Text, Wikilink, footnote_label, footnote_url,

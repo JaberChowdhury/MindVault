@@ -80,12 +80,34 @@ impl Editor {
     /// The ranges the renderer washes, clamped because a block can change kind
     /// under an anchor and take its part with it.
     pub(super) fn annotations(&self) -> Vec<(Selection, Annotation)> {
-        self.anchors
+        let mut annotations: Vec<(Selection, Annotation)> = self
+            .anchors
             .iter()
             .filter(|anchor| !anchor.detached())
             .map(|anchor| (anchor.range, anchor.state))
             .chain(self.washes.iter().copied())
             .map(|(range, state)| (range.clamp(&self.doc), state))
-            .collect()
+            .collect();
+        // The composition under way, underlined where it sits in
+        // the caret's text. It was recorded as marked and never
+        // painted: preedit text read as committed text.
+        if let Some(marked) = &self.marked {
+            let at = self.cursor();
+            annotations.push((
+                Selection::new(
+                    Cursor {
+                        offset: marked.start,
+                        ..at
+                    },
+                    Cursor {
+                        offset: marked.end,
+                        ..at
+                    },
+                )
+                .clamp(&self.doc),
+                Annotation::Composing,
+            ));
+        }
+        annotations
     }
 }

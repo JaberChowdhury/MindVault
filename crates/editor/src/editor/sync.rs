@@ -53,6 +53,7 @@ impl Editor {
             };
             self.selection = selection.clamp(&self.doc);
             self.marked = None;
+            self.composing = None;
             self.stored.clear();
             self.goal = None;
             self.run.interrupt();

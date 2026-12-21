@@ -45,6 +45,10 @@ theme = { workspace = true, optional = true }
 ui = { workspace = true, optional = true }
 gpui = { workspace = true, optional = true }
 pulldown-cmark = { version = "0.13", default-features = false }
+# Grapheme and word boundaries for caret motion: a Bengali conjunct
+# is one step, and a word is UAX #29's, not a run of alphanumerics
+# (a virama is not alphanumeric, and splits the word it joins).
+unicode-segmentation = "1"
 mermaid = { workspace = true, optional = true }
 # The SVG a fence draws: parsed, laid out and shaped, and rasterized.
 usvg = { workspace = true, optional = true }

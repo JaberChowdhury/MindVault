@@ -22,8 +22,8 @@ use ui::{AppExt as _, widgets::Layout as _};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, CursorStyle, ElementId, FontStyle, FontWeight, Hsla,
     ImageSource, InteractiveText, MouseButton, ObjectFit, Pixels, Point, SharedString,
-    StrikethroughStyle, StyledImage as _, StyledText, TextLayout, TextRun, UnderlineStyle, Window,
-    canvas, div, font, img, point, prelude::*, px, quad, size,
+    StrikethroughStyle, StyledImage as _, StyledText, TextAlign, TextLayout, TextRun,
+    UnderlineStyle, Window, canvas, div, font, img, point, prelude::*, px, quad, size,
 };
 use theme::{TextStyle, Theme, Typeset};
 
@@ -178,6 +178,10 @@ pub enum Annotation {
     /// not (spellcheckers exclude code, and a wash there would read
     /// as a find hit).
     Misspelled,
+    /// An IME composition under way, underlined straight in the
+    /// text colour the way every platform marks preedit text.
+    /// Prose text paints it; code and source lines do not yet.
+    Composing,
 }
 
 /// An [`Annotation`] resolved to what actually paints: a wash under
@@ -186,6 +190,7 @@ pub enum Annotation {
 pub(crate) enum AnnotationPaint {
     Wash(Hsla),
     Misspelled(Hsla),
+    Composing(Hsla),
 }
 
 impl Annotation {
@@ -204,6 +209,7 @@ impl Annotation {
             Self::Match => AnnotationPaint::Wash(find(theme).0),
             Self::Current => AnnotationPaint::Wash(find(theme).1),
             Self::Misspelled => AnnotationPaint::Misspelled(theme.danger),
+            Self::Composing => AnnotationPaint::Composing(theme.text),
         }
     }
 }
@@ -1193,7 +1199,6 @@ fn block_box(
         Vec::new()
     };
     div()
-        .w_full()
         .relative()
         .children(guides)
         // Everything a block draws — cards, bands, captions — is set in the
@@ -1202,7 +1207,6 @@ fn block_box(
         .pl(px(block.indent as f32 * INDENT_WIDTH))
         .child(
             div()
-                .w_full()
                 .relative()
                 .children(frame)
                 // What a caret cannot enter still has to show it is inside the
@@ -2091,7 +2095,7 @@ fn marker_row(
         .flex_row()
         .gap(px(MARKER_GAP))
         .child(marker)
-        .child(div().flex_auto().min_w_0().child(content))
+        .child(div().flex_1().min_w_0().child(content))
         .into_any_element()
 }
 
