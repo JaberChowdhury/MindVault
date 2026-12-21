@@ -344,3 +344,35 @@ before building anything from scratch — reuse existing components.
 - [ ] **Rendering optimisation** — frame-time profiling, culling/virtualisation audit, large-note + large-vault smoothness budgets. _(M)_
 - [ ] **Persistent settings after every change** — audit ALL settings/config: every change writes through immediately and survives restart/crash; no apply-button-only state. _(S-M)_
 - [ ] **Obsidian-identical default keyboard bindings** — full default hotkey set matches Obsidian's; rebindable on top. _(S-M, with command registry)_
+
+---
+
+## Bezel reuse (check Bezel before building from scratch)
+
+Upstream: github.com/crabtalk/bezel · docs bezel.gallery (llms.txt) · MIT.
+Vendored 0.2.35 / bezel-gpui 0.3.34; upstream 0.3.2 / gpui 0.4.1 (2026-12-17).
+
+- [ ] Bezel sync wave: vendored 0.2.35 → upstream 0.3.x + bezel-gpui 0.4
+      (breaking: Doc::blocks Vec<SharedBlock>, editor History Rc<Doc>,
+      shortcut helpers take cx, blocks/chart crates gone); decide vendor
+      vs crates.io facade; upstream local markdown/editor changes if possible
+- [ ] Command palette on ui::palette::CommandPalette (+ ui::search rows);
+      hotkey settings read truth via ui::keys, chords via ui::pending
+- [ ] Calendar pane on ui::date::Calendar; date properties use same picker
+- [ ] Split panes + dockable sidebars on ui::split + ui::docking + ui::drag
+- [ ] Bases/table view on ui::table; filters via ui::multi_select/combobox
+- [ ] Virtualize explorer/search/tags with ui::list; tree via ui::tree
+- [ ] Theme configuration: Brand/Tint sliders + ui::color::ColorPicker +
+      set_palette custom colors, persisted per vault/global, live preview
+- [ ] Wikilink hover preview via ui::hover_card; autocomplete via editor
+      MentionSource; slash items via editor set_slash_items
+- [ ] Dataview/Tasks/Kanban fences via markdown set_block_renderer
+- [ ] Canvas: adopt upstream bezel-canvas (JSON Canvas import/export,
+      tools, snap, minimap, mindmap) for Obsidian .canvas parity
+- [ ] Iconize built-in via upstream ui::icon_picker + Icon::named
+- [ ] Integrated terminal via upstream bezel-terminal (host PTY)
+- [ ] Perf phase instrumentation: ui::stats meter (fps/GPU/memory) +
+      floating overlay; adopt upstream editor/markdown perf changes
+- [ ] MCP/CLI visual testing via ui::automation accessibility tree
+- [ ] Web viewer: bezel-browser is macOS/Windows/web only, Linux disabled —
+      needs separate decision
