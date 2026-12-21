@@ -126,6 +126,9 @@ pub struct Chrome {
     /// The mention menus over the app's [`crate::MentionSource`]s. Off by
     /// default.
     pub mention: bool,
+    /// The `[[` menu over the app's [`crate::WikilinkSource`]. On by
+    /// default, and inert until a source is installed.
+    pub wikilink: bool,
 }
 
 impl Default for Chrome {
@@ -136,6 +139,7 @@ impl Default for Chrome {
             language: true,
             paste: true,
             mention: false,
+            wikilink: true,
         }
     }
 }
@@ -375,6 +379,7 @@ pub struct Editor {
     /// The open slash menu, if `/` started one.
     slash: Option<Slash>,
     mention: Option<crate::mention::MentionMenu>,
+    wikilink: Option<crate::wikilink::WikilinkMenu>,
     /// The open paste menu, if a URL landed in a block of its own.
     pasted: Option<link::Paste>,
     /// The open prompt, if an image is waiting to be told where to look.
@@ -506,6 +511,7 @@ impl Editor {
             stored: Vec::new(),
             slash: None,
             mention: None,
+            wikilink: None,
             pasted: None,
             url_prompt: None,
             dropping: None,

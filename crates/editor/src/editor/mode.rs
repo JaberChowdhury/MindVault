@@ -223,6 +223,7 @@ impl Editor {
     /// a menu anchored to a block is concerned.
     pub(super) fn dismiss_menus(&mut self) {
         self.slash = None;
+        self.wikilink = None;
         self.pasted = None;
         self.url_prompt = None;
         self.hovered = None;

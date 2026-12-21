@@ -159,7 +159,11 @@ pub(super) fn linkify(text: &mut Text) {
             !text.marks.iter().any(|span| {
                 matches!(
                     span.mark,
-                    Mark::Link(_) | Mark::Mention { .. } | Mark::Image(_) | Mark::Code
+                    Mark::Link(_)
+                        | Mark::Wikilink(_)
+                        | Mark::Mention { .. }
+                        | Mark::Image(_)
+                        | Mark::Code
                 ) && span.range.start < range.end
                     && range.start < span.range.end
             })
@@ -223,9 +227,12 @@ pub(crate) fn normalize(text: &str, marks: &[MarkSpan]) -> Text {
             mark: span.mark.clone(),
         })
         // A mark left covering nothing has no spelling that survives a
-        // round trip — `****` is literal text, not empty bold. An image is the
-        // exception: `![](url)` is exactly a mark over no alt text.
-        .filter(|span| !span.range.is_empty() || matches!(span.mark, Mark::Image(_)))
+        // round trip — `****` is literal text, not empty bold. An image and
+        // a wikilink are the exceptions: `![](url)` is exactly a mark over
+        // no alt text, and `[[note|]]` over no alias.
+        .filter(|span| {
+            !span.range.is_empty() || matches!(span.mark, Mark::Image(_) | Mark::Wikilink(_))
+        })
         .collect();
 
     Text {
@@ -248,7 +255,10 @@ pub(super) fn merge_same_mark(mut marks: Vec<MarkSpan>) -> Vec<MarkSpan> {
         for other in ix + 1..marks.len() {
             let (a, b) = (&marks[ix], &marks[other]);
             if a.mark == b.mark
-                && !matches!(a.mark, Mark::Image(_) | Mark::Mention { .. })
+                && !matches!(
+                    a.mark,
+                    Mark::Image(_) | Mark::Mention { .. } | Mark::Wikilink(_)
+                )
                 && a.range.start <= b.range.end
                 && b.range.start <= a.range.end
             {

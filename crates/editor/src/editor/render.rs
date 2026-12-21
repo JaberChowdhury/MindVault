@@ -8,6 +8,9 @@ impl Render for Editor {
         if let Some(mention) = &mut self.mention {
             mention.refresh(cx);
         }
+        if let Some(wikilink) = &mut self.wikilink {
+            wikilink.refresh(cx);
+        }
         let theme = Theme::of(cx).clone();
         let layout = cx.editor_layout();
         let focused = self.focus_handle.is_focused(window);
@@ -548,6 +551,7 @@ impl Render for Editor {
             )
             .children(self.slash_menu(&theme, window, cx))
             .children(self.mention_menu(&theme, window, cx))
+            .children(self.wikilink_menu(&theme, window, cx))
             .children(self.paste_menu(&theme, window, cx))
             .children(self.url_prompt(&theme, cx))
             .children(self.image_target(cx))

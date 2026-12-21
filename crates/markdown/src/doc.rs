@@ -563,6 +563,160 @@ impl Form {
     }
 }
 
+/// An Obsidian wikilink: `[[note]]`, `[[note|alias]]`, `[[note#heading]]`,
+/// `[[note#^block]]`, and the embed spelling `![[note]]`.
+///
+/// The destination is kept exactly as written — note, `#heading`/`^block`
+/// fragment and all — because that spelling is what has to survive the round
+/// trip. Splitting it into fields at parse would normalize `[[ note ]]` or
+/// `[[note^block]]` (no `#`) on the first save. The mark's text is what the
+/// reader sees: the alias when one was written, the destination otherwise.
+/// Whether an alias was written is recorded rather than derived, so
+/// `[[note|note]]` keeps its pipe and an edited display text becomes the
+/// alias it now is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Wikilink {
+    /// Everything before the `|`, as written: `note`, `folder/note`,
+    /// `note#heading`, `#heading` (this note), `note#^block`.
+    pub destination: String,
+    /// A `|alias` was written, even one that repeats the destination.
+    pub piped: bool,
+    /// Written `![[…]]` rather than `[[…]]`. The embed is preserved and
+    /// painted as a link; transcluding the target is the app's business.
+    pub embed: bool,
+}
+
+impl Wikilink {
+    /// A plain `[[destination]]`.
+    pub fn new(destination: impl Into<String>) -> Self {
+        Self {
+            destination: destination.into(),
+            piped: false,
+            embed: false,
+        }
+    }
+
+    /// The note the link names, trimmed: the destination before any
+    /// `#heading` or `^block` fragment. Empty for a same-note `[[#heading]]`.
+    pub fn note(&self) -> &str {
+        let destination = self.destination.trim();
+        let end = destination.find(['#', '^']).unwrap_or(destination.len());
+        destination[..end].trim()
+    }
+
+    /// The fragment after `#` — a heading's text, or `^block-id` — trimmed.
+    /// `None` when there is no `#`, or nothing after it.
+    pub fn fragment(&self) -> Option<&str> {
+        let (_, fragment) = self.destination.trim().split_once('#')?;
+        let fragment = fragment.trim();
+        (!fragment.is_empty()).then_some(fragment)
+    }
+
+    /// The heading the link names: [`Self::fragment`] when it is not a block
+    /// reference. A nested `[[note#parent#child]]` names the last heading.
+    pub fn heading(&self) -> Option<&str> {
+        let fragment = self.fragment()?;
+        if fragment.starts_with('^') {
+            return None;
+        }
+        fragment
+            .rsplit('#')
+            .next()
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+    }
+
+    /// The block id of a `[[note#^id]]` (or `[[note^id]]`) link, without the
+    /// `^`.
+    pub fn block_id(&self) -> Option<&str> {
+        if let Some(fragment) = self.fragment() {
+            return fragment
+                .strip_prefix('^')
+                .map(str::trim)
+                .filter(|id| !id.is_empty());
+        }
+        let (_, id) = self.destination.trim().split_once('^')?;
+        let id = id.trim();
+        (!id.is_empty()).then_some(id)
+    }
+
+    /// What the link shows when no alias was written: the destination as
+    /// written. The serializer compares the mark's text against this (and its
+    /// trim, which block normalization may have taken) to decide whether a
+    /// pipe has to be written.
+    pub fn display(&self) -> &str {
+        &self.destination
+    }
+
+    /// The link as a URL, for the click channel every other link travels:
+    /// `wikilink:` (or `wikilink-embed:`) and the destination percent-encoded
+    /// where a URL cannot hold it as written. An app that installs
+    /// [`crate::Links`] decodes it back with [`Self::from_url`] and resolves
+    /// the note itself; without one, the click goes nowhere useful, which is
+    /// the honest outcome for a link only the app can resolve.
+    pub fn to_url(&self) -> String {
+        let mut url = String::from(if self.embed {
+            "wikilink-embed:"
+        } else {
+            "wikilink:"
+        });
+        for c in self.destination.chars() {
+            if c.is_ascii_alphanumeric() || "-_.~/".contains(c) {
+                url.push(c);
+            } else {
+                for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+                    url.push_str(&format!("%{byte:02X}"));
+                }
+            }
+        }
+        url
+    }
+
+    /// The wikilink a [`Self::to_url`] URL names, or `None` for any other
+    /// link. The alias is not in the URL — a click needs the destination,
+    /// not what it was called — so `piped` comes back false.
+    pub fn from_url(url: &str) -> Option<Self> {
+        let (embed, rest) = match url.strip_prefix("wikilink-embed:") {
+            Some(rest) => (true, rest),
+            None => (false, url.strip_prefix("wikilink:")?),
+        };
+        Some(Self {
+            destination: percent_decode(rest),
+            piped: false,
+            embed,
+        })
+    }
+}
+
+/// `%XX` decoding, lossy where the bytes are not UTF-8.
+fn percent_decode(value: &str) -> String {
+    if !value.contains('%') {
+        return value.to_string();
+    }
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |byte: u8| match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            b'A'..=b'F' => Some(byte - b'A' + 10),
+            _ => None,
+        };
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
+        {
+            out.push(hi * 16 + lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Mark {
     Bold,
@@ -570,6 +724,9 @@ pub enum Mark {
     Strike,
     Code,
     Link(String),
+    /// An Obsidian wikilink — see [`Wikilink`]. Painted as a link over its
+    /// display text; clicking it hands the app [`Wikilink::to_url`].
+    Wikilink(Wikilink),
     /// A link painted richly rather than as underlined text — a chip inline, a
     /// [`BlockKind::Bookmark`] with a block to itself.
     ///

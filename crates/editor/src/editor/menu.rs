@@ -39,6 +39,8 @@ const CHIP_PAD_Y: f32 = 3.0;
 
 /// Selector the interaction tests look the painted menu up by.
 pub const SLASH_MENU: &str = "slash-menu";
+/// The `[[` menu's, for the same reason.
+pub const WIKILINK_MENU: &str = "wikilink-menu";
 /// The gutter handle's, for the same reason.
 pub const BLOCK_HANDLE: &str = "block-handle";
 /// The menu that handle opens, so a test can ask whether a second press on it
@@ -1049,6 +1051,56 @@ impl Editor {
         .max_h(px(280.0));
         Some(ui::popover::menu_at(
             "mention-menu",
+            gpui::point(point.x, point.y + line_height),
+            card.into_any_element(),
+            None,
+        ))
+    }
+
+    /// The `[[` menu, under the brackets the way [`Self::mention_menu`]
+    /// hangs under its trigger. Nothing while the source has no rows for
+    /// the query.
+    pub(super) fn wikilink_menu(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let wikilink = self.wikilink.as_ref()?;
+        let items = wikilink.menu();
+        if items.is_empty() {
+            return None;
+        }
+        let (point, line_height) = self.layouts.position(wikilink.at, Affinity::Downstream)?;
+        let card = ui::menu::card(
+            theme,
+            "wikilink",
+            &items,
+            &wikilink.cursor,
+            None,
+            window,
+            cx,
+            |this: &mut Self, hit, _, cx| match hit {
+                Hit::Point(path) => {
+                    if let Some(wikilink) = this.wikilink.as_mut()
+                        && wikilink.cursor.point_at(&wikilink.menu(), &path)
+                    {
+                        cx.notify();
+                    }
+                }
+                Hit::Choose(path) => {
+                    this.confirm_wikilink(path.first().copied(), cx);
+                }
+                Hit::Dismiss => {
+                    this.wikilink = None;
+                    cx.notify();
+                }
+            },
+        )
+        .debug_selector(|| WIKILINK_MENU.to_string())
+        .max_h(px(280.0));
+        Some(ui::popover::menu_at(
+            "wikilink-menu",
             gpui::point(point.x, point.y + line_height),
             card.into_any_element(),
             None,
