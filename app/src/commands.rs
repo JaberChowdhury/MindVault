@@ -149,6 +149,7 @@ actions!(
         CmdUnfoldAll,
         CmdFoldMore,
         CmdFoldLess,
+        CmdPastePlain,
     ]
 );
 
@@ -950,6 +951,21 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::ChevronDown,
         CmdFoldLess
+    ),
+    // Paste as plain text ships unbound here for the same reason the
+    // fold commands do: its chord, Ctrl+Shift+V, belongs to the
+    // editor's own keymap, scoped to the editor, so it cannot paste
+    // into a note while the keyboard is in a search field. This entry
+    // is the palette row and the rebindable name.
+    command!(
+        "paste-as-plain-text",
+        "Paste as plain text",
+        "Editor",
+        "Paste the clipboard exactly as written, without formatting (Ctrl+Shift+V in the editor)",
+        "paste plain unformatted literal clipboard",
+        None,
+        glyph::Copy,
+        CmdPastePlain
     ),
     command!(
         "quick-capture",
@@ -1813,6 +1829,7 @@ where
     let root = on!(root, CmdUnfoldAll, "unfold-all");
     let root = on!(root, CmdFoldMore, "fold-more");
     let root = on!(root, CmdFoldLess, "fold-less");
+    let root = on!(root, CmdPastePlain, "paste-as-plain-text");
     let root = on!(root, CmdQuickCapture, "quick-capture");
     let root = on!(root, CmdNewUniqueNote, "new-unique-note");
     let root = on!(root, CmdInsertTemplate, "insert-template");
