@@ -253,6 +253,12 @@ impl VaultIndex {
         self.entries.insert(path.to_path_buf(), entry);
     }
 
+    /// Every indexed path (link rewriting uses this to tell whether a
+    /// note name is unambiguous across the vault).
+    pub(crate) fn paths(&self) -> Vec<PathBuf> {
+        self.entries.keys().cloned().collect()
+    }
+
     pub(crate) fn remove(&mut self, path: &Path) {
         self.entries.remove(path);
     }

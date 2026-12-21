@@ -2552,6 +2552,257 @@ impl NotesApp {
         self.index.rename(from, to);
     }
 
+    // ---- link rewriting on rename/move -----------------------------------
+
+    /// Files that might link to the note at `old_path`, gathered *before*
+    /// the rename lands in the index (afterwards the index knows the note
+    /// only by its new name). The vault index supplies backlinks over
+    /// unopened notes; open/dirty buffers are added because their unsaved
+    /// text may contain links the index has not seen, as is the renamed
+    /// note itself (self-links, and relative outgoing links to rebase).
+    /// While the index is still building it cannot be trusted to be
+    /// complete, so every known note is a candidate.
+    fn link_rewrite_candidates(&self, old_path: &Path) -> Vec<PathBuf> {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        let mut push = |path: PathBuf| {
+            if !candidates.contains(&path) {
+                candidates.push(path);
+            }
+        };
+        push(old_path.to_path_buf());
+        if self.index_building {
+            for note in &self.notes {
+                if let Some(path) = &note.path {
+                    push(path.clone());
+                }
+            }
+        } else {
+            let title = old_path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default();
+            for path in self.index.backlinks(title, Some(old_path)) {
+                push(path);
+            }
+        }
+        for (note, entry) in self.notes.iter().enumerate() {
+            if (self.open.contains_key(&note) || self.dirty.contains(&note))
+                && let Some(path) = &entry.path
+            {
+                push(path.clone());
+            }
+        }
+        candidates
+    }
+
+    /// After `old_path` has been renamed/moved to `new_path` (and the
+    /// explorer/index already updated), rewrite links to it in every
+    /// candidate file. See `crate::link_rewrite` for what is rewritten.
+    ///
+    /// Dirty buffers are rewritten in place and left dirty — their file on
+    /// disk is not touched, so no unsaved edit is ever clobbered or
+    /// silently saved; the rewritten links land with the user's next save
+    /// (discarding the buffer discards the rewrite with it). Clean notes
+    /// are rewritten on disk atomically and their open document, if any, is
+    /// reloaded (which resets that tab's undo history, as an external
+    /// reload does). A clean buffer whose file changed on disk since it was
+    /// loaded is skipped and reported rather than overwritten.
+    fn rewrite_links_for_rename(
+        &mut self,
+        candidates: Vec<PathBuf>,
+        old_path: &Path,
+        new_path: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::link_rewrite::LinkRename;
+
+        // A bare `[[Old]]` may only be rewritten when no other note shares
+        // the old stem; likewise the new stem's uniqueness decides whether
+        // the replacement can stay bare.
+        let stem_of = |path: &Path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().to_lowercase())
+                .unwrap_or_default()
+        };
+        let mut known_paths: Vec<PathBuf> = self
+            .notes
+            .iter()
+            .filter_map(|note| note.path.clone())
+            .collect();
+        known_paths.extend(self.index.paths());
+        let stem_is_unique = |stem: &str| {
+            !known_paths
+                .iter()
+                .any(|path| path != new_path && stem_of(path) == stem)
+        };
+        let renames = [LinkRename {
+            old_path: old_path.to_path_buf(),
+            new_path: new_path.to_path_buf(),
+            old_stem_unique: stem_is_unique(&stem_of(old_path)),
+            new_stem_unique: stem_is_unique(&stem_of(new_path)),
+        }];
+
+        let mut changed_files = 0usize;
+        let mut changed_links = 0usize;
+        let mut problems: Vec<String> = Vec::new();
+        for candidate in candidates {
+            let path = if candidate == old_path {
+                new_path.to_path_buf()
+            } else {
+                candidate
+            };
+            let moved_from = (path == new_path).then_some(old_path);
+            match self.rewrite_links_in_file(&path, moved_from, &renames, cx) {
+                Ok(0) => {}
+                Ok(count) => {
+                    changed_files += 1;
+                    changed_links += count;
+                }
+                Err(problem) => problems.push(problem),
+            }
+        }
+        if !problems.is_empty() {
+            self.set_status(
+                format!(
+                    "Renamed, but some links could not be updated: {}",
+                    problems.join("; ")
+                ),
+                true,
+            );
+        } else if changed_files > 0 {
+            self.set_status(
+                format!(
+                    "Updated {changed_links} link{} in {changed_files} note{}",
+                    if changed_links == 1 { "" } else { "s" },
+                    if changed_files == 1 { "" } else { "s" },
+                ),
+                false,
+            );
+        }
+    }
+
+    /// Rewrite links in one candidate file; returns how many link
+    /// destinations changed. See [`Self::rewrite_links_for_rename`] for the
+    /// dirty/clean policy.
+    fn rewrite_links_in_file(
+        &mut self,
+        path: &Path,
+        moved_from: Option<&Path>,
+        renames: &[crate::link_rewrite::LinkRename],
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        use crate::link_rewrite::rewrite_links;
+
+        let vault_root = self.vault_path.clone();
+        let note = self.note_index_for_path(path);
+        if let Some(note) = note {
+            self.commit(note, cx);
+            let dirty = self.dirty.contains(&note);
+            let loaded = self.open.contains_key(&note)
+                || dirty
+                || !self.notes[note].source.is_empty()
+                || self.notes[note].frontmatter.is_some();
+            if loaded {
+                // A clean buffer is only rewritten when the file on disk
+                // is still the one it was loaded from; otherwise the
+                // buffer is stale and writing it would lose the external
+                // edit. (Dirty buffers never write here at all.)
+                if !dirty
+                    && let Some(baseline) = self.disk_hashes.get(path).copied()
+                    && crate::watcher::disk_hash(path) != Some(baseline)
+                {
+                    return Err(format!(
+                        "{} changed on disk; its links were left alone",
+                        path.display()
+                    ));
+                }
+                let frontmatter = self.notes[note].frontmatter.clone();
+                let body = self.notes[note].source.clone();
+                let new_frontmatter = frontmatter.as_deref().and_then(|raw| {
+                    rewrite_links(raw, vault_root.as_deref(), path, moved_from, renames)
+                });
+                let new_body =
+                    rewrite_links(&body, vault_root.as_deref(), path, moved_from, renames);
+                let count = new_frontmatter.as_ref().map_or(0, |o| o.replacements)
+                    + new_body.as_ref().map_or(0, |o| o.replacements);
+                if count == 0 {
+                    return Ok(0);
+                }
+                if dirty {
+                    // Buffer only; the next save carries the rewrite.
+                    if let Some(outcome) = &new_frontmatter {
+                        self.notes[note].frontmatter = Some(outcome.content.clone());
+                    }
+                    if let Some(outcome) = &new_body {
+                        self.notes[note].source = outcome.content.clone();
+                        self.reload_open_document(note, &outcome.content, cx);
+                    }
+                    return Ok(count);
+                }
+                // Write first, mutate the buffer only once it lands, so a
+                // failed write leaves buffer and disk in agreement.
+                let full_source = frontmatter::join(
+                    new_frontmatter
+                        .as_ref()
+                        .map(|outcome| outcome.content.as_str())
+                        .or(frontmatter.as_deref()),
+                    new_body
+                        .as_ref()
+                        .map(|outcome| outcome.content.as_str())
+                        .unwrap_or(&body),
+                );
+                self.write_rewritten_file(path, &full_source)?;
+                if let Some(outcome) = &new_frontmatter {
+                    self.notes[note].frontmatter = Some(outcome.content.clone());
+                }
+                if let Some(outcome) = &new_body {
+                    self.notes[note].source = outcome.content.clone();
+                }
+                self.index_note_content(note);
+                if let Some(outcome) = &new_body {
+                    self.reload_open_document(note, &outcome.content, cx);
+                }
+                return Ok(count);
+            }
+        }
+        // Unopened (or unknown to the explorer): rewrite the file on disk
+        // directly, reading its current contents so nothing is clobbered.
+        let raw = match std::fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
+        let Some(outcome) =
+            rewrite_links(&raw, vault_root.as_deref(), path, moved_from, renames)
+        else {
+            return Ok(0);
+        };
+        self.write_rewritten_file(path, &outcome.content)?;
+        self.index_path_from_disk(path);
+        Ok(outcome.replacements)
+    }
+
+    /// Atomically write a link-rewritten file, recording the write so the
+    /// watcher does not report it back as an external change.
+    fn write_rewritten_file(&mut self, path: &Path, contents: &str) -> Result<(), String> {
+        let hash = crate::watcher::content_hash(contents.as_bytes());
+        self.own_writes.record_write(path, hash);
+        crate::save::atomic_write(path, contents)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        self.disk_hashes.insert(path.to_path_buf(), hash);
+        Ok(())
+    }
+
+    /// Point an open tab's document at rewritten body text. `Document::
+    /// reload` does not count as an edit, so this never marks the note
+    /// dirty by itself; it does reset the tab's undo history.
+    fn reload_open_document(&mut self, note: usize, body: &str, cx: &mut Context<Self>) {
+        if let Some(open) = self.open.get(&note) {
+            let document = open.document.clone();
+            document.update(cx, |document, cx| document.reload(body, cx));
+        }
+    }
+
     fn load_vault_from_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.load_vault_from_path_with_restore(path, true, cx);
     }
@@ -2768,6 +3019,7 @@ impl NotesApp {
 
         if let ChangeKind::Renamed { from } = &change.kind {
             if let Some(note) = self.note_index_for_path(from) {
+                let link_candidates = self.link_rewrite_candidates(from);
                 if let Some(hash) = self.disk_hashes.remove(from) {
                     self.disk_hashes.insert(change.path.clone(), hash);
                 }
@@ -2782,6 +3034,10 @@ impl NotesApp {
                 self.refresh_editor_base(note, cx);
                 self.missing.remove(&note);
                 self.index_rename_path(from, &change.path);
+                // A rename done outside the app gets the same link
+                // rewriting as one done inside it (our own renames are
+                // suppressed by `own_writes`, so this cannot double-fire).
+                self.rewrite_links_for_rename(link_candidates, from, &change.path, cx);
                 return true;
             }
         }
@@ -3810,6 +4066,9 @@ impl NotesApp {
         if new_path == old_path {
             return;
         }
+        // Gather link-rewrite candidates while the index still knows the
+        // note by its old name/path.
+        let link_candidates = self.link_rewrite_candidates(&old_path);
         self.commit(note, cx);
         self.own_writes.record_rename(
             &old_path,
@@ -3839,6 +4098,7 @@ impl NotesApp {
         self.refresh_editor_base(note, cx);
         self.index_rename_path(&old_path, &new_path);
         self.move_note_snapshots(&old_path, &new_path);
+        self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);
         self.schedule_recovery_sync(cx);
         self.refresh_git_status();
         self.persist_state(cx);
@@ -3953,6 +4213,7 @@ impl NotesApp {
         if new_path == old_path {
             return;
         }
+        let link_candidates = self.link_rewrite_candidates(&old_path);
         self.commit(note, cx);
         self.ensure_loaded(note);
         let source = self.notes[note].full_source();
@@ -3984,6 +4245,7 @@ impl NotesApp {
         self.refresh_editor_base(note, cx);
         self.index_rename_path(&old_path, &new_path);
         self.move_note_snapshots(&old_path, &new_path);
+        self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);
         self.schedule_recovery_sync(cx);
         self.refresh_git_status();
         self.persist_state(cx);

@@ -79,7 +79,7 @@
 - [x] **Full-text search must cover unopened notes** — notes are lazy-loaded with empty `source`, and `matches()` only searches title + in-memory source, so search misses every note not yet opened this session. Build a vault index (see below). _(M)_
 - [x] **Backlinks must cover unopened notes** — same root cause: `backlinks()` scans in-memory source only. Fix via index. _(M, shared with search)_
 - [x] **Vault index** — background indexer over all notes: content, links, tags, headings, frontmatter; incremental on file change. This unlocks search, backlinks, graph, tags, properties, Bases. _(L — the single most important architectural piece)_
-- [ ] **Rename/move must update links** — renaming or moving a note breaks every `[[link]]` to it; Obsidian rewrites them. Requires index + link rewriting. _(M)_
+- [x] **Rename/move must update links** — renaming or moving a note breaks every `[[link]]` to it; Obsidian rewrites them. Requires index + link rewriting. _(M)_
 - [x] **Wikilinks as real links** — no wikilink support in crates/markdown or crates/editor (no `[[...]]` parsing, no click-to-open, no autocomplete). Backlinks only string-match the syntax. Parse `[[note]]`, `[[note|alias]]`, `[[note#heading]]`, `[[note#^block]]`; click navigates; `[[` autocomplete. _(L)_
 - [x] **Attachments in explorer** — vault scan only collects `.md`; images/PDFs/audio in the vault are invisible. Show all files (with type icons), open non-md in viewer/default app. _(M)_
 - [x] **Image paste/drop actually stores files** — editor has an ImageStore hook but the app never installs one and never sets editor base dir, so pasted/dropped images have nowhere to go _(verify)_. Install store writing to vault attachments folder, insert relative link. _(M)_
