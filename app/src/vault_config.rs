@@ -231,6 +231,12 @@ pub(crate) struct VaultState {
     /// Settings → Linter change.
     #[serde(default)]
     pub(crate) linter: crate::linter::LinterConfig,
+    /// Plugin host decisions for this vault: safe mode, per-plugin
+    /// enable + permission grants, and plugin settings data (see
+    /// `plugins.rs` / `context/plugin-api.md`). All off by default;
+    /// written through immediately on every Settings → Plugins change.
+    #[serde(default)]
+    pub(crate) plugins: crate::plugins::PluginVaultSettings,
 }
 
 impl Default for VaultState {
@@ -263,6 +269,7 @@ impl Default for VaultState {
             terminal_open: false,
             terminal_height: default_terminal_height(),
             linter: crate::linter::LinterConfig::default(),
+            plugins: crate::plugins::PluginVaultSettings::default(),
         }
     }
 }

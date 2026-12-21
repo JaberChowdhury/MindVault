@@ -1145,11 +1145,65 @@ pub(crate) fn palette_filter(query: &str) -> Vec<&'static Command> {
         .collect()
 }
 
+/// One palette row: a built-in command or a loaded plugin's command
+/// (see `plugins.rs`). Plugin rows carry the plugin's name as their
+/// category, Obsidian-style, and dispatch through `run_command` with
+/// their `plugin:<plugin>:<command>` id like any other command.
+pub(crate) struct PaletteRow {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) category: String,
+    pub(crate) icon: &'static [u8],
+    /// Built-ins only; plugin commands have no chord in v1.
+    pub(crate) builtin: Option<&'static Command>,
+}
+
+/// Palette rows for `query`: built-ins (minus the palette itself)
+/// plus loaded plugin commands, one fuzzy ranking over both.
+pub(crate) fn palette_rows(app: &NotesApp, query: &str) -> Vec<PaletteRow> {
+    let mut scored: Vec<(i32, usize, PaletteRow)> = Vec::new();
+    for (index, command) in palette_filter(query).into_iter().enumerate() {
+        let score = fuzzy_score(query, command).unwrap_or(0);
+        scored.push((
+            score,
+            index,
+            PaletteRow {
+                id: command.id.to_string(),
+                title: command.title.to_string(),
+                category: command.category.to_string(),
+                icon: command.icon,
+                builtin: Some(command),
+            },
+        ));
+    }
+    let offset = scored.len();
+    for (index, command) in app.plugin_commands().into_iter().enumerate() {
+        let title = format!("{}: {}", command.plugin_name, command.title);
+        if let Some(score) =
+            fuzzy_score_parts(query, &title, &command.plugin_name, "plugin")
+        {
+            scored.push((
+                score,
+                offset + index,
+                PaletteRow {
+                    id: command.full_id(),
+                    title,
+                    category: command.plugin_name.clone(),
+                    icon: glyph::Sparkles,
+                    builtin: None,
+                },
+            ));
+        }
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    scored.into_iter().map(|(_, _, row)| row).collect()
+}
+
 impl NotesApp {
     /// Move the palette's active row, wrapping at both ends.
     pub(crate) fn palette_step(&mut self, delta: isize, cx: &mut Context<Self>) {
         let query = self.palette.query.read(cx).content().to_string();
-        let len = palette_filter(&query).len();
+        let len = palette_rows(self, &query).len();
         if len == 0 {
             return;
         }
@@ -1168,18 +1222,18 @@ impl NotesApp {
     /// Run the palette's active command and close the overlay.
     pub(crate) fn palette_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.palette.query.read(cx).content().to_string();
-        let rows = palette_filter(&query);
-        if let Some(command) = rows.get(self.palette.active.min(rows.len().saturating_sub(1))) {
-            let id = command.id;
+        let rows = palette_rows(self, &query);
+        if let Some(row) = rows.get(self.palette.active.min(rows.len().saturating_sub(1))) {
+            let id = row.id.clone();
             self.close_palette(cx);
-            self.run_command(id, window, cx);
+            self.run_command(&id, window, cx);
         }
     }
 
     /// Run one palette row by id (the mouse path).
     pub(crate) fn palette_run(
         &mut self,
-        id: &'static str,
+        id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1699,17 +1753,22 @@ where
 /// substring, word-start, and consecutive hits so the obvious command
 /// floats to the top.
 pub(crate) fn fuzzy_score(query: &str, command: &Command) -> Option<i32> {
+    fuzzy_score_parts(query, command.title, command.category, command.keywords)
+}
+
+/// [`fuzzy_score`] over loose parts, for plugin commands.
+pub(crate) fn fuzzy_score_parts(
+    query: &str,
+    title: &str,
+    category: &str,
+    keywords: &str,
+) -> Option<i32> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return Some(0);
     }
-    let title = command.title.to_lowercase();
-    let haystack = format!(
-        "{} {} {}",
-        title,
-        command.category.to_lowercase(),
-        command.keywords
-    );
+    let title = title.to_lowercase();
+    let haystack = format!("{} {} {}", title, category.to_lowercase(), keywords);
     let mut score = subsequence_score(&query, &haystack)?;
     if title.contains(&query) {
         score += 40;
@@ -1780,7 +1839,7 @@ pub(crate) fn render_palette(
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let query = app.palette.query.read(cx).content().to_string();
-    let rows = palette_filter(&query);
+    let rows = palette_rows(app, &query);
     let active = if rows.is_empty() {
         0
     } else {
@@ -1803,11 +1862,14 @@ pub(crate) fn render_palette(
                 .child("No matching commands"),
         );
     }
-    for (offset, command) in rows.iter().skip(start).take(VISIBLE).enumerate() {
+    for (offset, row) in rows.iter().skip(start).take(VISIBLE).enumerate() {
         let index = start + offset;
         let is_active = index == active;
-        let id = command.id;
-        let chord = effective_chord(command, overrides).map(|chord| chord.display());
+        let id = row.id.clone();
+        let chord = row
+            .builtin
+            .and_then(|command| effective_chord(command, overrides))
+            .map(|chord| chord.display());
         list = list.child(
             gpui::div()
                 .id(gpui::SharedString::from(format!("palette-row-{id}")))
@@ -1820,9 +1882,9 @@ pub(crate) fn render_palette(
                 .when(is_active, |row| row.bg(theme.element_hover))
                 .cursor_pointer()
                 .on_mouse_move(cx.listener(move |this, _, _, cx| this.palette_hover(index, cx)))
-                .on_click(cx.listener(move |this, _, window, cx| this.palette_run(id, window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.palette_run(&id, window, cx)))
                 .child(
-                    ui::icons::icon(command.icon)
+                    ui::icons::icon(row.icon)
                         .size(px(15.0))
                         .text_color(if is_active {
                             theme.accent
@@ -1836,14 +1898,14 @@ pub(crate) fn render_palette(
                         .min_w_0()
                         .text_size(px(13.0))
                         .text_color(theme.text)
-                        .child(command.title),
+                        .child(row.title.clone()),
                 )
                 .child(
                     gpui::div()
                         .flex_none()
                         .text_size(px(11.0))
                         .text_color(theme.text_faint)
-                        .child(command.category),
+                        .child(row.category.clone()),
                 )
                 .when_some(chord, |row, chord| {
                     row.child(chord_chip(theme, &chord, false))

@@ -47,3 +47,5 @@ mod linter;
 mod pdf_text;
 mod search;
 mod terminal_panel;
+mod plugins;
+mod secrets;
