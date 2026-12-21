@@ -31,7 +31,7 @@ use ui::widgets::{
     ButtonStyle, Buttons as _, Content as _, Icons as _, Layout as _, SplitStyle, Status as _,
 };
 
-use crate::shell;
+use crate::{frontmatter, shell};
 
 actions!(bezel_notes, [
     ToggleLeftSidebar,
@@ -58,9 +58,25 @@ const RIBBON_WIDTH: f32 = 46.0;
 /// at the vault root.
 struct Note {
     title: String,
+    /// The markdown body only. YAML frontmatter lives in `frontmatter`,
+    /// so the editor never sees it and editing can never rewrite it.
     source: String,
+    /// The verbatim frontmatter block, fences included, exactly as read
+    /// from disk; `None` when the note has none. Rejoined with the body
+    /// on every write (see [`Note::full_source`]) so saving a note can
+    /// never delete its properties.
+    frontmatter: Option<String>,
     folder: Option<usize>,
     path: Option<PathBuf>,
+}
+
+impl Note {
+    /// The complete file contents: frontmatter (if any) plus body.
+    /// Every path that writes a note to disk or the clipboard as a
+    /// whole note must use this, not `source` alone.
+    fn full_source(&self) -> String {
+        frontmatter::join(self.frontmatter.as_deref(), &self.source)
+    }
 }
 
 struct Folder {
@@ -915,49 +931,38 @@ impl NotesApp {
 
     // ---- the vault -------------------------------------------------------
 
-    /// Strip GitHub Flavens Markdown frontmatter (`---` delimited YAML at the top
-    /// of the file) so it does not get parsed as markdown blocks.
-    fn strip_frontmatter(source: &str) -> String {
-        let mut lines = source.lines().peekable();
-        // Look for the opening `---` delimiter.
-        let first = lines.next();
-        if first != Some("---") {
-            return source.to_string();
+    /// Load a note's frontmatter and body from disk if they are not in
+    /// memory yet. Notes are created empty (see `read_note`) and read
+    /// lazily, so every path that writes a note's content must call this
+    /// first or it would write an empty body over the file. A note that
+    /// is open or dirty already holds the live copy and is left alone.
+    fn ensure_loaded(&mut self, note: usize) {
+        if self.open.contains_key(&note) || self.dirty.contains(&note) {
+            return;
         }
-        // Skip the opening `---` and read until the closing `---`.
-        let mut found_closing = false;
-        let mut result = String::new();
-        for line in lines {
-            if line == "---" {
-                found_closing = true;
-                break;
-            }
-            // Only skip lines before the closing delimiter if we haven't found content yet.
-            // Once we hit content after the closing delimiter, keep everything.
-            if found_closing {
-                result.push_str(line);
-                result.push('\n');
-            }
+        let Some(current) = self.notes.get(note) else {
+            return;
+        };
+        if !current.source.is_empty() || current.frontmatter.is_some() {
+            return;
         }
-        // If we never found a closing `---`, return the original source (no frontmatter).
-        if !found_closing {
-            return source.to_string();
+        let Some(path) = current.path.clone() else {
+            return;
+        };
+        if let Ok(contents) = std::fs::read_to_string(&path) {
+            let (frontmatter, body) = frontmatter::split(&contents);
+            self.notes[note].frontmatter = frontmatter;
+            self.notes[note].source = body;
         }
-        result
     }
 
     fn ensure_open(&mut self, note: usize, cx: &mut Context<Self>) {
         if self.open.contains_key(&note) {
             return;
         }
-        if self.notes[note].source.is_empty() {
-            if let Some(path) = self.notes[note].path.clone() {
-                if let Ok(source) = std::fs::read_to_string(&path) {
-                    // Strip frontmatter so YAML blocks don't appear as markdown blocks.
-                    self.notes[note].source = Self::strip_frontmatter(&source);
-                }
-            }
-        }
+        // The editor gets the body only; frontmatter is kept aside on
+        // the note and rejoined on save.
+        self.ensure_loaded(note);
         let source = self.notes[note].source.clone();
         let scroll = ScrollHandle::new();
         let document = cx.new(|cx| Document::new(&source, cx));
@@ -1050,6 +1055,7 @@ impl NotesApp {
         self.notes.push(Note {
             title: title.clone(),
             source: format!("# {title}\n\n"),
+            frontmatter: None,
             folder: None,
             path: None,
         });
@@ -1699,11 +1705,13 @@ impl NotesApp {
         // "Publish" has no remote service configured. Perform a useful local publish action:
         // ensure latest content is committed/saved to disk when possible, then copy markdown to clipboard.
         self.commit(note, cx);
+        self.ensure_loaded(note);
+        let full_source = self.notes[note].full_source();
         if let Some(path) = self.note_path(note) {
-            let _ = std::fs::write(&path, &self.notes[note].source);
+            let _ = std::fs::write(&path, &full_source);
             self.dirty.remove(&note);
         }
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.notes[note].source.clone()));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(full_source));
         self.persist_state(cx);
         cx.notify();
     }
@@ -1720,7 +1728,10 @@ impl NotesApp {
 
     fn duplicate_note(&mut self, note: usize, cx: &mut Context<Self>) {
         self.commit(note, cx);
+        self.ensure_loaded(note);
         let source = self.notes[note].source.clone();
+        let note_frontmatter = self.notes[note].frontmatter.clone();
+        let full_source = self.notes[note].full_source();
         let title = self.note_title(note);
         let folder = self.notes[note].folder;
         let (new_title, new_path) = if let Some(path) = self.note_path(note) {
@@ -1736,7 +1747,7 @@ impl NotesApp {
                 .and_then(|s| s.to_str())
                 .unwrap_or(&copy_stem)
                 .to_string();
-            if std::fs::write(&new_path, &source).is_ok() {
+            if std::fs::write(&new_path, &full_source).is_ok() {
                 (new_title, Some(new_path))
             } else {
                 (format!("{title} copy"), None)
@@ -1749,6 +1760,7 @@ impl NotesApp {
         self.notes.push(Note {
             title: new_title,
             source,
+            frontmatter: note_frontmatter,
             folder,
             path: new_path,
         });
@@ -1816,6 +1828,10 @@ impl NotesApp {
 
     fn merge_note_with_picker(&mut self, note: usize, _window: &mut Window, cx: &mut Context<Self>) {
         self.commit(note, cx);
+        self.ensure_loaded(note);
+        // Append the body only: the target keeps its own frontmatter at
+        // the top of the file, and the source note itself is kept, so
+        // its properties are not lost.
         let source = self.notes[note].source.clone();
         let title = self.note_title(note);
         let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -1837,7 +1853,9 @@ impl NotesApp {
                 if std::fs::write(&target, &merged).is_ok() {
                     // If target is an open/known note, refresh it.
                     if let Some((i, _)) = this.notes.iter().enumerate().find(|(_, n)| n.path.as_ref() == Some(&target)) {
-                        this.notes[i].source = merged.clone();
+                        let (merged_frontmatter, merged_body) = frontmatter::split(&merged);
+                        this.notes[i].frontmatter = merged_frontmatter;
+                        this.notes[i].source = merged_body;
                         if this.open.contains_key(&i) {
                             // Recreate the open document/editor to reflect merged content.
                             this.open.remove(&i);
@@ -1850,7 +1868,14 @@ impl NotesApp {
                         let name = target.file_stem().and_then(|s| s.to_str()).unwrap_or("Merged note").to_string();
                         let folder = this.folder_for_path(&target);
                         let id = this.notes.len();
-                        this.notes.push(Note { title: name, source: merged, folder, path: Some(target) });
+                        let (merged_frontmatter, merged_body) = frontmatter::split(&merged);
+                        this.notes.push(Note {
+                            title: name,
+                            source: merged_body,
+                            frontmatter: merged_frontmatter,
+                            folder,
+                            path: Some(target),
+                        });
                         this.show(id, cx);
                     }
                 }
@@ -1891,7 +1916,8 @@ impl NotesApp {
             return;
         }
         self.commit(note, cx);
-        let source = self.notes[note].source.clone();
+        self.ensure_loaded(note);
+        let source = self.notes[note].full_source();
         // Ensure content exists at destination.
         if std::fs::rename(&old_path, &new_path).is_err() {
             if std::fs::write(&new_path, &source).is_err() {
@@ -2490,7 +2516,7 @@ impl NotesApp {
         if let Some(note) = self.tabs.active().copied() {
             self.commit(note, cx);
             if let Some(path) = self.notes.get(note).and_then(|n| n.path.clone()) {
-                let _ = std::fs::write(path, &self.notes[note].source);
+                let _ = std::fs::write(path, self.notes[note].full_source());
             }
             self.dirty.remove(&note);
             self.refresh_git_status();
@@ -2543,6 +2569,7 @@ impl NotesApp {
     pub(crate) fn active_note_export_info(&self) -> Option<(String, String, Option<std::path::PathBuf>)> {
         let note = self.active_note()?;
         let n = self.notes.get(note)?;
+        // Body only: frontmatter is metadata, not PDF document content.
         Some((n.title.clone(), n.source.clone(), n.path.clone()))
     }
 
@@ -3946,6 +3973,7 @@ fn read_note(path: &Path, folder: Option<usize>) -> Option<Note> {
     Some(Note {
         title,
         source: String::new(),
+        frontmatter: None,
         folder,
         path: Some(path.to_path_buf()),
     })
