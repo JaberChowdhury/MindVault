@@ -79,6 +79,13 @@ pub struct SettingsState {
     /// Folder inside the vault where pasted/dropped images are stored,
     /// relative to the vault root (see `attachments.rs`).
     pub attachments_folder: String,
+    /// MCP server master switch for the open vault (per-vault,
+    /// persisted in `.mindvault/state.json`; off by default). See
+    /// `mcp.rs` / `docs/mcp.md`.
+    pub mcp_enabled: bool,
+    /// MCP write capability for the open vault; only takes effect
+    /// while `mcp_enabled` is on.
+    pub mcp_allow_write: bool,
 }
 
 impl Default for SettingsState {
@@ -93,6 +100,8 @@ impl Default for SettingsState {
             diff_view_mode: "split".to_string(),
             diff_show_commits: true,
             attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
+            mcp_enabled: false,
+            mcp_allow_write: false,
         }
     }
 }
@@ -862,6 +871,38 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .child(group_title(theme, "Vault"))
         .child(info_row(theme, "Vault name", "The name of this vault.", app.vault_name()))
         .child(info_row(theme, "Vault path", "The folder this vault is loaded from.", &vault_path))
+        .child(group_title(theme, "MCP server"))
+        .child(setting_row(
+            theme,
+            "Enable MCP server for this vault",
+            "Let MCP clients (Claude Desktop, Claude Code, other agents) search and read this vault through the mindvault-mcp binary. Off by default, per vault: enabling this vault exposes no other. Turning it off revokes access for already-connected clients immediately.",
+            toggle_switch(
+                theme,
+                app.settings().mcp_enabled,
+                "mcp-enabled-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_mcp_enabled(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Allow MCP clients to write",
+            "Additionally let MCP clients create and update notes (and create the daily note) in this vault. Only applies while the MCP server is enabled above; leave off for read-only access.",
+            toggle_switch(
+                theme,
+                app.settings().mcp_allow_write,
+                "mcp-allow-write-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_mcp_allow_write(cx)),
+            ),
+        ))
+        .child(
+            gpui::div()
+                .py(px(8.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(format!(
+                    "Client setup: point your MCP client at the mindvault-mcp binary with this vault as its argument — {{\"command\": \"mindvault-mcp\", \"args\": [\"{vault_path}\"]}} — see docs/mcp.md for Claude Desktop/Code examples."
+                )),
+        )
         .child(group_title(theme, "Recent vaults"))
         .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child(
             "Switch between vaults. Each vault keeps its own tabs, bookmarks and panel layout in its .mindvault folder; switching saves unsaved notes first.",

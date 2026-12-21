@@ -50,6 +50,7 @@ alacritty_terminal = "0.26"
 
 # crates-io
 libc = "0.2"
+terminal = { package = "bezel-terminal", path = "crates/terminal", version = "0.3.2" }
 web-time = "1"
 tree-sitter = "0.27"
 tree-sitter-highlight = "0.27"

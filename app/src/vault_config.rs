@@ -183,6 +183,26 @@ pub(crate) struct VaultState {
     /// The workspace last saved or loaded, if any.
     #[serde(default)]
     pub(crate) active_workspace: Option<String>,
+    /// MCP server capabilities for this vault (off by default; see
+    /// [`McpSettings`]). Written through immediately when toggled in
+    /// Settings, and re-read by a running `mindvault-mcp` on every
+    /// request, so revoking access takes effect at once.
+    #[serde(default)]
+    pub(crate) mcp: McpSettings,
+    /// Graph pane settings (filters, groups, forces, display) for
+    /// this vault; written through on every graph control change.
+    #[serde(default)]
+    pub(crate) graph: crate::graph::GraphSettings,
+    /// Iconize assignments: vault-relative path -> icon/colour
+    /// (see `iconize.rs`).
+    #[serde(default)]
+    pub(crate) file_icons: crate::iconize::IconMap,
+    /// Integrated terminal panel: open + height (the shells are
+    /// session state, never restored).
+    #[serde(default)]
+    pub(crate) terminal_open: bool,
+    #[serde(default = "default_terminal_height")]
+    pub(crate) terminal_height: f32,
 }
 
 impl Default for VaultState {
@@ -206,6 +226,11 @@ impl Default for VaultState {
             layout: None,
             workspaces: Vec::new(),
             active_workspace: None,
+            mcp: McpSettings::default(),
+            graph: crate::graph::GraphSettings::default(),
+            file_icons: crate::iconize::IconMap::new(),
+            terminal_open: false,
+            terminal_height: default_terminal_height(),
         }
     }
 }
@@ -264,6 +289,32 @@ pub(crate) struct PersistedPdfState {
     pub(crate) margin_left: Option<String>,
 }
 
+/// MCP server capability toggles for one vault (see `mcp.rs` and
+/// `docs/mcp.md`). Both default off: an MCP client can do nothing
+/// until the user enables the server for this vault in Settings, and
+/// write tools stay hidden/refused until write access is separately
+/// switched on. Per-vault on purpose — enabling one vault never
+/// exposes another, and the server process only ever sees the vault
+/// folder it was launched with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct McpSettings {
+    /// Master switch: `mindvault-mcp` refuses to serve this vault
+    /// while this is off.
+    #[serde(default)]
+    pub(crate) enabled: bool,
+    /// Write capability (`create_note`, `update_note`, daily-note
+    /// creation). Only meaningful together with `enabled`.
+    #[serde(default)]
+    pub(crate) allow_write: bool,
+}
+
+impl McpSettings {
+    /// Whether write tools may run right now.
+    pub(crate) fn can_write(self) -> bool {
+        self.enabled && self.allow_write
+    }
+}
+
 fn default_glass_opacity() -> u8 {
     65
 }
@@ -278,6 +329,9 @@ fn default_left_width() -> f32 {
 }
 fn default_right_width() -> f32 {
     250.0
+}
+fn default_terminal_height() -> f32 {
+    crate::terminal_panel::DEFAULT_HEIGHT
 }
 
 // ---- paths ----------------------------------------------------------------
@@ -416,6 +470,22 @@ pub(crate) fn save_global(state: &GlobalState) {
 /// Persist a vault's state into its `.mindvault/` directory.
 pub(crate) fn save_vault_state(vault: &Path, state: &VaultState) {
     let _ = write_json(&vault_state_file(vault), state);
+}
+
+/// Read only the MCP capability toggles from a vault's state file.
+/// Defaults (everything off) when the file is missing or unreadable.
+/// Deliberately side-effect free — unlike [`load_vault_state`] it
+/// never migrates, renames or rewrites anything — because the
+/// `mindvault-mcp` server process calls it on every request.
+pub(crate) fn load_mcp_settings(vault: &Path) -> McpSettings {
+    #[derive(serde::Deserialize)]
+    struct Subset {
+        #[serde(default)]
+        mcp: McpSettings,
+    }
+    read_json::<Subset>(&vault_state_file(vault))
+        .map(|subset| subset.mcp)
+        .unwrap_or_default()
 }
 
 /// Where a loaded [`VaultState`] came from.

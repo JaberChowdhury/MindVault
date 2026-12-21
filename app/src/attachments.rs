@@ -29,6 +29,8 @@ pub enum Kind {
     /// An Obsidian `.canvas` board: opens in the canvas pane, not as a
     /// preview or in the default app.
     Canvas,
+    /// An Obsidian `.base` database view: opens in the base pane.
+    Base,
     Image,
     Pdf,
     Audio,
@@ -42,6 +44,7 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Kind::Canvas => "Canvas",
+            Kind::Base => "Base",
             Kind::Image => "Image",
             Kind::Pdf => "PDF",
             Kind::Audio => "Audio",
@@ -60,6 +63,7 @@ pub fn classify(path: &Path) -> Kind {
     };
     match extension.to_ascii_lowercase().as_str() {
         "canvas" => Kind::Canvas,
+        "base" => Kind::Base,
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff" | "avif"
         | "svg" => Kind::Image,
         "pdf" => Kind::Pdf,

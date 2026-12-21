@@ -2,6 +2,8 @@
 //! offscreen (see `examples/shot.rs`) without opening a real window.
 
 pub mod app;
+pub mod cli;
+pub mod mcp;
 pub mod perf;
 mod commands;
 mod find_replace;
@@ -21,10 +23,13 @@ mod properties;
 mod quick_capture;
 mod recovery;
 mod calendar_view;
+mod bases;
 mod canvas_pane;
+mod kanban;
 mod periodic;
 mod tags;
 mod tasks;
+mod dataview;
 mod templates;
 mod save;
 mod themes;
@@ -34,3 +39,5 @@ mod vault_index;
 mod watcher;
 mod embeds;
 mod wikilinks;
+mod iconize;
+mod terminal_panel;
