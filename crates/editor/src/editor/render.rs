@@ -283,6 +283,17 @@ impl Render for Editor {
             })
             .on_action(cx.listener(Self::outdent))
             .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(|this, _: &ToggleFold, _, cx| {
+                this.toggle_fold(cx);
+            }))
+            .on_action(cx.listener(|this, _: &FoldAll, _, cx| this.fold_all(cx)))
+            .on_action(cx.listener(|this, _: &UnfoldAll, _, cx| this.unfold_all(cx)))
+            .on_action(cx.listener(|this, _: &FoldMore, _, cx| {
+                this.fold_more(cx);
+            }))
+            .on_action(cx.listener(|this, _: &FoldLess, _, cx| {
+                this.fold_less(cx);
+            }))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
@@ -505,6 +516,9 @@ impl Render for Editor {
                                     },
                                 }),
                                 base: self.base.as_deref(),
+                                folded: &self.folded,
+                                fold_options: self.fold_settings.options,
+                                indent_guides: self.fold_settings.indent_guides,
                                 // A reveal owed to a caret nobody is focused on
                                 // still needs its block built to find it.
                                 keep: if self.reveal.is_some() {
@@ -572,6 +586,7 @@ impl Render for Editor {
             .children(self.url_prompt(&theme, cx))
             .children(self.image_target(cx))
             .children(self.resize_preview())
+            .children(self.fold_chevrons(focused, &theme, cx))
             .children(self.handle(focused, &theme, cx))
             .children(self.resize_handle(&theme, cx))
             .children(self.drop_indicator(&theme))

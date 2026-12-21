@@ -155,6 +155,7 @@ impl NotesApp {
                 self.notes[note].path = Some(change.path.clone());
                 self.notes[note].folder = self.ensure_folder_for_path(&change.path);
                 self.refresh_editor_base(note, cx);
+                self.folds_renamed(from, &change.path);
                 self.missing.remove(&note);
                 self.index_rename_path(from, &change.path);
                 // A rename done outside the app gets the same link
@@ -508,6 +509,9 @@ impl NotesApp {
                 .collect(),
             readable_line_length: self.readable_line_length,
             render_math: self.settings.render_math,
+            fold_heading: self.settings.fold_heading,
+            fold_indent: self.settings.fold_indent,
+            show_indent_guides: self.settings.show_indent_guides,
             show_stats: self.settings.show_stats,
             search_show_context: self.settings.search_show_context,
             search_sort_title: self.settings.search_sort_title,
@@ -562,6 +566,7 @@ impl NotesApp {
                     terminal_height: self.terminal.height,
                     linter: self.linter.clone(),
                     plugins: self.plugin_settings.clone(),
+                    folds: self.note_folds.clone(),
                 },
             );
         }
@@ -864,6 +869,9 @@ impl NotesApp {
         // App-level preferences come from the global state file.
         self.readable_line_length = global.readable_line_length;
         self.settings.render_math = global.render_math;
+        self.settings.fold_heading = global.fold_heading;
+        self.settings.fold_indent = global.fold_indent;
+        self.settings.show_indent_guides = global.show_indent_guides;
         <App as markdown::AppExt>::set_math_rendering(cx, global.render_math);
         self.settings.show_stats = global.show_stats;
         self.settings.search_show_context = global.search_show_context;
@@ -991,6 +999,7 @@ impl NotesApp {
             self.workspaces.clear();
             self.active_workspace = None;
             self.file_icons.clear();
+            self.note_folds.clear();
             self.icon_target = None;
             self.terminal.open = false;
             // No vault state: plugin decisions never carry over from
@@ -1003,6 +1012,8 @@ impl NotesApp {
         };
         self.file_icons = state.file_icons.clone();
         crate::iconize::sanitize(&mut self.file_icons);
+        self.note_folds = state.folds.clone();
+        crate::folding::sanitize(&mut self.note_folds);
         self.icon_target = None;
         self.terminal.open = state.terminal_open;
         self.terminal.height = state.terminal_height.clamp(120.0, 720.0);
@@ -1715,6 +1726,7 @@ impl NotesApp {
         // Re-map folder if destination is inside a known vault folder.
         self.notes[note].folder = self.folder_for_path(&new_path);
         self.refresh_editor_base(note, cx);
+        self.folds_renamed(&old_path, &new_path);
         self.icon_renamed(&old_path, &new_path);
         self.index_rename_path(&old_path, &new_path);
         self.move_note_snapshots(&old_path, &new_path);
@@ -1902,6 +1914,7 @@ impl NotesApp {
             .to_string();
         self.notes[note].folder = self.folder_for_path(&new_path);
         self.refresh_editor_base(note, cx);
+        self.folds_renamed(&old_path, &new_path);
         self.index_rename_path(&old_path, &new_path);
         self.move_note_snapshots(&old_path, &new_path);
         self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);

@@ -153,9 +153,9 @@
 - [x] **Obsidian comments** — `%% hidden %%` inline and block, hidden in preview, dimmed at the caret, literal content, preserved on save, omitted from HTML export. (Wave 7)
 - [x] **Highlight `==text==`** — Custom marks registry existed but the app never registered it; now registered + painted in `NotesApp::init`, `<mark>` reads as the same mark. (Wave 7)
 - [x] **Callouts: Obsidian syntax** — `[!type] Title`, foldable `[!note]-`/`+` (view-state fold, chevron), custom types preserved with label/icon/colour fallback, Obsidian type set + aliases, slash-menu rows, typing promotion, foldable exports as `<details>`. Gaps: fold state keyed by block index (not persisted), title is plain text (no inline formatting). (Wave 7)
-- [ ] **Find & replace in note** — "Find..." currently focuses vault search; "Replace..." is dead. In-document find bar with highlight, next/prev, replace/all. _(M)_
-- [ ] **Heading folding** — fold/unfold sections in editor; fold all/unfold all commands. _(M)_
-- [ ] **List folding + indent guides** — fold nested lists; show indent guides. _(M)_
+- [x] **Find & replace in note** — "Find..." currently focuses vault search; "Replace..." is dead. In-document find bar with highlight, next/prev, replace/all. _(M)_
+- [x] **Heading folding** — fold/unfold sections in editor; fold all/unfold all commands. _(M)_ Wave 7: chevrons on hover/caret/folded, ellipsis pill, Toggle fold / Fold all / Unfold all / Fold more / Fold less commands (unbound by default like Obsidian, rebindable), Settings → Editor Fold heading/Fold indent toggles write-through, folds persisted per note in `.mindvault/state.json`. Source mode does not fold (blocks view only).
+- [x] **List folding + indent guides** — fold nested lists; show indent guides. _(M)_ Wave 7: indent folding for nested lists/continuations, Show indentation guides toggle (Obsidian Editor settings), caret motion skips hidden blocks.
 - [x] **Table editor** — add/remove row/column, move row/column, sort by column, tab navigation, alignment controls. Tables render; editing depth _(verify)_. _(M)_
 - [ ] **Task management** — toggle checkbox hotkey, due dates/priorities syntax, global task query view (Obsidian Tasks parity is community, but core checkbox handling must be solid). _(M)_
 

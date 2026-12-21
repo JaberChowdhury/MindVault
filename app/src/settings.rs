@@ -112,6 +112,14 @@ pub struct SettingsState {
     /// written through on toggle; see `markdown::math`). Off paints
     /// the TeX source instead, still editable in place.
     pub render_math: bool,
+    /// Obsidian Editor settings: fold content under a heading.
+    /// Global, write-through; on by default.
+    pub fold_heading: bool,
+    /// Obsidian Editor settings: fold indented content such as lists.
+    pub fold_indent: bool,
+    /// Obsidian Editor settings: vertical relationship lines between
+    /// list items.
+    pub show_indent_guides: bool,
 }
 
 impl Default for SettingsState {
@@ -133,6 +141,9 @@ impl Default for SettingsState {
             search_sort_title: false,
             drawings_folder: crate::excalidraw::DEFAULT_FOLDER.to_string(),
             render_math: true,
+            fold_heading: true,
+            fold_indent: true,
+            show_indent_guides: true,
         }
     }
 }
@@ -1491,6 +1502,39 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 app.render_math(),
                 "render-math-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_render_math(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Fold heading",
+            "Fold all content under a heading by selecting the collapse icon next to it.",
+            toggle_switch(
+                theme,
+                app.settings().fold_heading,
+                "fold-heading-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_fold_heading(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Fold indent",
+            "Fold part of an indentation, such as lists, by selecting the collapse icon.",
+            toggle_switch(
+                theme,
+                app.settings().fold_indent,
+                "fold-indent-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_fold_indent(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Show indentation guides",
+            "Show vertical relationship lines between list items.",
+            toggle_switch(
+                theme,
+                app.settings().show_indent_guides,
+                "indent-guides-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_indent_guides(cx)),
             ),
         ))
         .child(crate::quick_capture::settings_section(app, theme, cx))

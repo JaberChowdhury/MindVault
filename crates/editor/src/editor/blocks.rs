@@ -85,7 +85,14 @@ impl Editor {
         self.anchors = step.anchors;
         let switched = step.mode != self.mode;
         self.mode = step.mode;
+        // Folds are not in the history, so a step back keeps them where
+        // they are, pruned to what the restored document still folds,
+        // and never hiding the restored caret.
+        let folds_changed = self.prune_folds() | self.reveal_caret_block();
         self.publish(Change::Replaced, cx);
+        if folds_changed {
+            cx.emit(EditorEvent::FoldsChanged);
+        }
         if switched {
             self.dismiss_menus();
             cx.emit(EditorEvent::ModeChanged(step.mode));

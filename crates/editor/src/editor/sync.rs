@@ -58,6 +58,19 @@ impl Editor {
             self.run.interrupt();
             self.dismiss_menus();
         }
+        // Folds are this view's own: another editor's edit carries the
+        // roots through its deltas, a wholesale replacement prunes them,
+        // and the caret is relocated out of anything newly hidden rather
+        // than unfolding what this view shut.
+        let folds_changed = match change {
+            Change::Edited(deltas) => self.remap_folds(deltas),
+            Change::Replaced | Change::Reloaded => self.prune_folds(),
+            Change::Composing | Change::Anchors => false,
+        };
+        self.keep_caret_visible();
+        if folds_changed {
+            cx.emit(EditorEvent::FoldsChanged);
+        }
         if !self.blocks() {
             self.drop_source_view();
         }

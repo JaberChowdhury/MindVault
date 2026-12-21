@@ -253,6 +253,138 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// The fold settings every editor paints with, from the Settings
+    /// toggles.
+    pub(super) fn fold_settings(&self) -> editor::FoldSettings {
+        editor::FoldSettings {
+            options: markdown::FoldOptions {
+                heading: self.settings.fold_heading,
+                indent: self.settings.fold_indent,
+            },
+            indent_guides: self.settings.show_indent_guides,
+        }
+    }
+
+    /// Push the fold settings into every open editor (both panes).
+    pub(super) fn apply_fold_settings(&mut self, cx: &mut Context<Self>) {
+        let settings = self.fold_settings();
+        let editors: Vec<Entity<Editor>> = self
+            .open
+            .values()
+            .map(|open| open.editor.clone())
+            .chain(
+                self.split_editor
+                    .iter()
+                    .map(|(_, open)| open.editor.clone()),
+            )
+            .collect();
+        for editor in editors {
+            editor.update(cx, |editor, cx| editor.set_fold_settings(settings, cx));
+        }
+    }
+
+    /// Settings → Editor "Fold heading", written through immediately
+    /// like every other toggle, and applied to open editors at once.
+    pub(crate) fn toggle_fold_heading(&mut self, cx: &mut Context<Self>) {
+        self.settings.fold_heading = !self.settings.fold_heading;
+        self.apply_fold_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Settings → Editor "Fold indent".
+    pub(crate) fn toggle_fold_indent(&mut self, cx: &mut Context<Self>) {
+        self.settings.fold_indent = !self.settings.fold_indent;
+        self.apply_fold_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Settings → Editor "Show indentation guides".
+    pub(crate) fn toggle_indent_guides(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_indent_guides = !self.settings.show_indent_guides;
+        self.apply_fold_settings(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// A note's folds changed in its editor: capture them into the
+    /// per-note map and write through. Notes without a file have
+    /// nowhere to persist to; their folds live in the editor only.
+    pub(super) fn note_folds_changed(
+        &mut self,
+        note: usize,
+        editor: &Entity<Editor>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.notes.get(note).and_then(|note| note.path.clone()) else {
+            return;
+        };
+        let folds = crate::folding::capture(editor.read(cx));
+        let key = match self.vault_path.as_deref() {
+            Some(vault) => crate::vault_config::relativize(vault, &path),
+            None => path.to_string_lossy().to_string(),
+        };
+        if folds.is_empty() {
+            self.note_folds.remove(&key);
+        } else {
+            self.note_folds.insert(key, folds);
+        }
+        self.persist_state(cx);
+    }
+
+    /// The persisted folds for a note, by vault-relative path (legacy
+    /// absolute keys still resolve).
+    pub(super) fn persisted_folds(&self, note: usize) -> Vec<crate::folding::PersistedFold> {
+        let Some(path) = self.notes.get(note).and_then(|note| note.path.as_deref()) else {
+            return Vec::new();
+        };
+        let relative = match self.vault_path.as_deref() {
+            Some(vault) => crate::vault_config::relativize(vault, path),
+            None => path.to_string_lossy().to_string(),
+        };
+        self.note_folds
+            .get(&relative)
+            .or_else(|| self.note_folds.get(&path.to_string_lossy().to_string()))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Follow a note/folder rename so its folds move with it.
+    pub(super) fn folds_renamed(&mut self, from: &Path, to: &Path) {
+        let Some(vault) = self.vault_path.as_deref() else {
+            return;
+        };
+        let from = crate::vault_config::relativize(vault, from);
+        let to = crate::vault_config::relativize(vault, to);
+        crate::folding::rename_prefix(&mut self.note_folds, &from, &to);
+    }
+
+    /// Run a fold command on the active editor, Obsidian's five:
+    /// toggle / fold all / unfold all / fold more / fold less.
+    pub(super) fn fold_command(&mut self, command: &str, cx: &mut Context<Self>) {
+        let Some(open) = self.active_open() else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let editor = open.editor.clone();
+        editor.update(cx, |editor, cx| match command {
+            "toggle-fold" => {
+                editor.toggle_fold(cx);
+            }
+            "fold-all" => editor.fold_all(cx),
+            "unfold-all" => editor.unfold_all(cx),
+            "fold-more" => {
+                editor.fold_more(cx);
+            }
+            "fold-less" => {
+                editor.fold_less(cx);
+            }
+            _ => {}
+        });
+        cx.notify();
+    }
+
     /// Flip the developer performance overlay and write it through
     /// to the global state immediately, like every other toggle.
     pub(crate) fn toggle_stats(&mut self, cx: &mut Context<Self>) {

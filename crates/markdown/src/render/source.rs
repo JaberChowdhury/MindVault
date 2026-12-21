@@ -322,6 +322,8 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         embed_capped: false,
         callout_toggle: None,
         folded: false,
+        indent_guides: false,
+        folded_root: false,
     };
     let style = cx.source_style();
     let count = source.ranges.len();
@@ -367,6 +369,8 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
     let column = Column {
         layouts: layouts.clone(),
         keys: sized.keys,
+        // The source view is one text; folding is a blocks-mode view.
+        hidden: Rc::from([]),
         gaps: sized.gaps,
         guesses: sized.guesses,
         keep: kept,
