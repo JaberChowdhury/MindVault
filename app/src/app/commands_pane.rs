@@ -144,6 +144,7 @@ impl NotesApp {
             "show-tags" => self.show_in_left(LeftView::Tags, cx),
             "show-outline" => self.show_in_right(RightTab::Outline, cx),
             "show-backlinks" => self.show_in_right(RightTab::Backlinks, cx),
+            "toggle-backlinks-in-document" => self.toggle_backlinks_in_document(cx),
             "show-properties" => self.show_in_right(RightTab::Properties, cx),
             "graph-global" => self.open_graph(crate::graph_view::GraphMode::Global, cx),
             "graph-local" => self.open_graph(crate::graph_view::GraphMode::Local, cx),

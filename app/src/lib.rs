@@ -25,6 +25,7 @@ mod iconize;
 mod kanban;
 mod large_note;
 mod layout;
+mod link_intel;
 mod link_rewrite;
 mod links_pane;
 mod linter;

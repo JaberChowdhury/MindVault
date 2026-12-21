@@ -158,6 +158,19 @@ pub struct SettingsState {
     /// Obsidian Editor settings: strict line breaks (off by
     /// default). Re-reads open notes under the new reading.
     pub strict_line_breaks: bool,
+    /// Page preview (Obsidian's core plugin): hovering a wikilink
+    /// previews the target note. On by default, write-through.
+    pub page_preview_enabled: bool,
+    /// Obsidian's "Require Ctrl to trigger page preview on hover"
+    /// (Cmd counts on macOS). Off by default.
+    pub page_preview_require_ctrl: bool,
+    /// How long the pointer rests on a wikilink before the preview
+    /// opens, milliseconds (see `link_intel::PREVIEW_DELAYS_MS`).
+    pub page_preview_delay_ms: u64,
+    /// Obsidian Backlinks' "Show backlinks in document": the
+    /// linked + unlinked mentions section at the note's end.
+    /// Off by default, as in Obsidian.
+    pub backlinks_in_document: bool,
 }
 
 impl Default for SettingsState {
@@ -196,6 +209,10 @@ impl Default for SettingsState {
             indent_tab_width: 4,
             auto_pair: true,
             strict_line_breaks: false,
+            page_preview_enabled: true,
+            page_preview_require_ctrl: false,
+            page_preview_delay_ms: crate::link_intel::PREVIEW_BASE_DELAY_MS,
+            backlinks_in_document: false,
         }
     }
 }
@@ -2044,9 +2061,105 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 cx.listener(|this, _, _, cx| this.toggle_vim_mode(cx)),
             ),
         ))
+        .child(links_section(app, theme, cx))
         .child(writing_section(app, theme, cx))
         .child(spellcheck_section(app, theme, cx))
         .child(crate::quick_capture::settings_section(app, theme, cx))
+        .into_any_element()
+}
+
+/// Page preview + backlinks in document (Obsidian's core plugins
+/// of those names). Every control writes through immediately.
+fn links_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let settings = app.settings();
+    let mut delays = stack::row().gap(px(6.0));
+    for delay_ms in crate::link_intel::PREVIEW_DELAYS_MS {
+        let active =
+            crate::link_intel::preview_delay_choice(settings.page_preview_delay_ms) == delay_ms;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        let text = if active {
+            theme.on_accent
+        } else {
+            theme.text_muted
+        };
+        delays = delays.child(
+            gpui::div()
+                .id(SharedString::from(format!("page-preview-delay-{delay_ms}")))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .text_size(px(13.0))
+                .text_color(text)
+                .hover(move |s| s.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .tooltip(|window, cx| {
+                    ui::tooltip::Tooltip::text(
+                        "How long the pointer rests on a link before its preview opens",
+                        window,
+                        cx,
+                    )
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_page_preview_delay(delay_ms, cx);
+                }))
+                .child(format!("{:.1}s", delay_ms as f32 / 1000.0)),
+        );
+    }
+    stack::column()
+        .gap(px(6.0))
+        .child(group_title(theme, "Links"))
+        .child(setting_row(
+            theme,
+            "Page preview",
+            "Hover a wikilink to preview the note it names — the whole note, \
+             or just the heading or block the link points at. The preview \
+             scrolls; click its title to open the note. It is read-only: \
+             editing happens in the note itself.",
+            toggle_switch(
+                theme,
+                settings.page_preview_enabled,
+                "page-preview-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_page_preview(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Require Ctrl for page preview",
+            "Only preview while Ctrl is held (Cmd on macOS), as in Obsidian. \
+             Holding it after the pointer is already resting works too: \
+             move slightly, or press it before you hover.",
+            toggle_switch(
+                theme,
+                settings.page_preview_require_ctrl,
+                "page-preview-require-ctrl-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_page_preview_require_ctrl(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Page preview delay",
+            "How long the pointer rests on a link before its preview opens.",
+            delays.into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Backlinks in document",
+            "Show linked and unlinked mentions in a section at the end of \
+             every note, collapsible from its header. The Backlinks pane \
+             keeps working either way.",
+            toggle_switch(
+                theme,
+                settings.backlinks_in_document,
+                "backlinks-in-document-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_backlinks_in_document(cx)),
+            ),
+        ))
         .into_any_element()
 }
 

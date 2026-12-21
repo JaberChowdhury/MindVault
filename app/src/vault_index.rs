@@ -739,44 +739,17 @@ pub(crate) fn extract_block_ids<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
     ids
 }
 
-/// `#tags` from prose lines: a `#` at the start of a line or after
-/// whitespace/`(`/`[`, followed by tag characters and containing at
-/// least one letter or underscore (so `# Heading`, `##x`, URL fragments
-/// and `#123` are not tags). Nested tags keep their `/`.
+/// `#tags` from prose lines, by the markdown crate's one scanner
+/// — the same reading live preview paints and clicks, so the
+/// index never counts a tag the page does not show (or misses one
+/// it does). Deduped case-insensitively, first spelling kept.
 pub(crate) fn extract_tags<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
     for line in lines {
-        let line = line.as_ref();
-        let bytes = line.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] != b'#' {
-                i += 1;
-                continue;
+        for tag in markdown::tags::inline_tags(line.as_ref(), None) {
+            if !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag.name)) {
+                tags.push(tag.name);
             }
-            let preceded_ok =
-                i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'(' | b'[' | b'"' | b'\'');
-            if !preceded_ok {
-                i += 1;
-                continue;
-            }
-            let start = i + 1;
-            let mut end = start;
-            for (offset, c) in line[start..].char_indices() {
-                if c.is_alphanumeric() || matches!(c, '_' | '-' | '/') {
-                    end = start + offset + c.len_utf8();
-                } else {
-                    break;
-                }
-            }
-            let tag = line[start..end].trim_matches(['-', '/']);
-            if !tag.is_empty()
-                && tag.chars().any(|c| c.is_alphabetic() || c == '_')
-                && !tags.iter().any(|t| t.eq_ignore_ascii_case(tag))
-            {
-                tags.push(tag.to_string());
-            }
-            i = end.max(i + 1);
         }
     }
     tags
