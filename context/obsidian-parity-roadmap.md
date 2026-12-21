@@ -292,3 +292,38 @@ Obsidian is Electron; MindVault is native Rust/GPUI. Win on speed, safety, and g
 6. **Settings completeness, search operators, find/replace, spellcheck, vim** — daily-driver polish.
 7. **CI, packaging, docs, plugin design** — make it shippable and extensible.
 8. **Differentiators** throughout: git, mermaid, performance, local AI.
+
+---
+
+## Built-in extension features (popular Obsidian plugins, native)
+
+Direction: top community plugins become built-in features, format-compatible
+with existing vaults. See notes/mindvault-extensions-gpui.md.
+
+### P1
+- [ ] **Calendar pane + periodic notes** — month view, daily/weekly/monthly/quarterly/yearly notes with templates (Calendar + Periodic Notes parity). _(M)_
+- [ ] **Advanced table editing** — cell nav, auto-format, row/column ops, sort, CSV (Advanced Tables parity). _(M)_
+- [ ] **Quick capture** — capture to note/heading/template with prompts + hotkeys (QuickAdd parity). _(M, needs command registry)_
+- [ ] **Tasks** — emoji-format tasks (📅⏳🛫✅🔁), recurrence, ```tasks queries, global tasks view (Tasks parity). _(M-L, needs index)_
+- [ ] **Dynamic templates** — Templater-compatible `<% tp.* %>` subset, prompts, cursor placement; clean-room, no AGPL code. _(M)_
+- [ ] **Dataview DQL** — ```dataview LIST/TABLE/TASK/CALENDAR, inline fields, inline expressions over vault index. _(L, with Bases)_
+- [ ] **Kanban boards** — Kanban-plugin markdown format, drag cards/columns. _(M-L)_
+- [ ] **Git panel** — stage/commit/pull/push, auto-commit opt-in, branch switcher (Git plugin parity). _(M)_
+- [ ] **Ranked search** — fuzzy + BM25, PDF text; evaluate tantivy (Omnisearch parity). _(M)_
+
+### P2
+- [ ] **Commander** — pin commands to ribbon/titlebar/statusbar, macros. _(S-M, needs registry)_
+- [ ] **Formatting toolbar** — toggleable editor toolbar (Editing Toolbar parity). _(S)_
+- [ ] **Icons** — per-file/folder Lucide icons + colors (Iconize parity). _(S-M)_
+- [ ] **Linter** — format-on-save rules for YAML/headings/spacing. _(M)_
+- [ ] **Mind map view** — heading tree map, click-to-jump, export. _(M)_
+- [ ] **Chart blocks** — ```chart YAML → native charts; query-fed later. _(M)_
+- [ ] **Drawing (Excalidraw-compat)** — render/edit `.excalidraw.md` scenes, SVG/PNG export, embeds. _(L, after Canvas)_
+- [ ] **Theme settings UI** — theme-declared sliders/toggles/colors (Style Settings parity). _(M)_
+- [ ] **Navigator explorer mode** — folder tree + note list with previews. _(M)_
+
+### P3 / evaluate
+- [ ] **GPUI Kit migration spike** — official gpui 0.3 + gpui-component/base/shell vs bezel-gpui fork; measure breakage before Bases/dock work. _(M spike)_
+- [ ] **Extension system** — JS (QuickJS/gpui-shell) or WASM plugins, capability-gated; enables DataviewJS-class features. _(L)_
+- [ ] **AI panel (BYO key)** — chat over vault, local-first options. _(L, product decision)_
+- [ ] **Remote sync targets** — S3/WebDAV (Remotely Save parity), after recovery/watcher hardening. _(L)_
