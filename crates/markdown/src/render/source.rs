@@ -319,14 +319,21 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         comment: crate::paint::comment::comment_paint_of(cx),
         jump: None,
         activate: None,
+        embed_capped: false,
     };
     let style = cx.source_style();
     let count = source.ranges.len();
     let gutter = Gutter::new(&style, count, &typography, &theme);
 
     let Some(layouts) = layouts else {
-        let (underlay, over, lines) =
-            code_lines(code, source.spans.clone(), overlay, &typography, &theme);
+        let (underlay, over, lines) = code_lines(
+            code,
+            source.spans.clone(),
+            overlay,
+            &typography,
+            &theme,
+            None,
+        );
         let lines = lines
             .into_iter()
             .enumerate()

@@ -37,6 +37,30 @@ use crate::app::NotesApp;
 /// fragments, which the cycle check alone cannot see.
 const MAX_DEPTH: usize = 4;
 
+/// Source bytes one note embed will clone, hash and parse per paint
+/// (Wave 6.5). An embed of a 5 MiB note otherwise cloned and hashed
+/// the whole note on every frame it was visible, then rendered every
+/// block of it — the transclusion is a preview, so it previews a
+/// bounded prefix and says so.
+const MAX_EMBED_SOURCE_BYTES: usize = 256 * 1024;
+
+/// Blocks one transclusion paints. The embedded render has no layout
+/// sink, so it is not virtualised: every block builds every frame.
+const MAX_EMBED_BLOCKS: usize = 200;
+
+/// `source` bounded to [`MAX_EMBED_SOURCE_BYTES`] at a char boundary,
+/// and whether anything was cut.
+fn capped_source(source: &str) -> (String, bool) {
+    if source.len() <= MAX_EMBED_SOURCE_BYTES {
+        return (source.to_string(), false);
+    }
+    let mut end = MAX_EMBED_SOURCE_BYTES;
+    while end > 0 && !source.is_char_boundary(end) {
+        end -= 1;
+    }
+    (source[..end].to_string(), true)
+}
+
 thread_local! {
     /// Targets whose transclusion is being painted right now, outermost
     /// first. See the module docs.
@@ -117,8 +141,11 @@ enum Gathered {
         /// Index into the app's notes, for nested same-note embeds.
         index: usize,
         title: String,
-        /// The note's markdown body, frontmatter already split off.
+        /// The note's markdown body, frontmatter already split off,
+        /// bounded to [`MAX_EMBED_SOURCE_BYTES`].
         source: String,
+        /// Whether `source` was cut at the cap.
+        truncated: bool,
         /// The folder relative links inside the transclusion resolve
         /// against: the target note's own folder.
         dir: Option<PathBuf>,
@@ -147,25 +174,29 @@ enum Gathered {
 /// folder of the note the embed is written in.
 fn gather(app: &NotesApp, target: &markdown::Wikilink, base: Option<&Path>) -> Gathered {
     let name = target.note();
+    // Resolve once. `wikilink_candidates` rebuilds a candidate (with
+    // allocations) for every note in the vault, and this used to run
+    // it up to three times per embed per frame — at 10k notes and a
+    // screenful of embeds that is the frame. Attachment names do not
+    // resolve at all unless they name a drawing.
+    let drawing_name = crate::excalidraw::is_drawing_name(name);
+    let resolved = if name.is_empty() || (crate::wikilinks::is_attachment(name) && !drawing_name) {
+        None
+    } else {
+        crate::wikilinks::resolve(name, &app.wikilink_candidates())
+    };
     // A drawing embed (`![[Sketch.excalidraw]]`, or `![[Sketch]]`
     // where Sketch is a drawing note) paints the rendered scene,
     // Obsidian-Excalidraw style, not the markdown face.
-    if crate::excalidraw::is_drawing_name(name)
-        || crate::wikilinks::resolve(name, &app.wikilink_candidates()).is_some_and(|found| {
-            app.notes
-                .get(found)
-                .and_then(|note| note.path.as_deref())
+    let drawing_note = resolved
+        .and_then(|found| app.notes.get(found))
+        .filter(|note| {
+            note.path
+                .as_deref()
                 .is_some_and(crate::excalidraw::is_drawing_path)
-        })
-    {
-        let found = crate::wikilinks::resolve(name, &app.wikilink_candidates())
-            .and_then(|found| app.notes.get(found))
-            .filter(|note| {
-                note.path
-                    .as_deref()
-                    .is_some_and(crate::excalidraw::is_drawing_path)
-            });
-        if let Some(note) = found
+        });
+    if drawing_name || drawing_note.is_some() {
+        if let Some(note) = drawing_note
             && let Some(path) = &note.path
         {
             let source = std::fs::read_to_string(path).unwrap_or_default();
@@ -175,7 +206,7 @@ fn gather(app: &NotesApp, target: &markdown::Wikilink, base: Option<&Path>) -> G
                 source,
             };
         }
-        if crate::excalidraw::is_drawing_name(name) {
+        if drawing_name {
             return Gathered::MissingAttachment;
         }
     }
@@ -190,7 +221,7 @@ fn gather(app: &NotesApp, target: &markdown::Wikilink, base: Option<&Path>) -> G
         // being transcluded when nested, else the active tab's.
         Painting::innermost_note().or_else(|| app.active_note())
     } else {
-        crate::wikilinks::resolve(name, &app.wikilink_candidates())
+        resolved
     };
     let Some(found) = found else {
         return Gathered::MissingNote;
@@ -202,18 +233,22 @@ fn gather(app: &NotesApp, target: &markdown::Wikilink, base: Option<&Path>) -> G
     // (an unopened note's in-memory source is empty), and only then the
     // file itself — the index is still building, or the note arrived by a
     // path that never indexed it.
-    let source = if app.open.contains_key(&found) {
-        note.source.clone()
+    // Bounded before cloning where the body is borrowed: embedding a
+    // huge note must not clone (then hash, then parse) all of it on
+    // every frame. See `MAX_EMBED_SOURCE_BYTES`.
+    let (source, truncated) = if app.open.contains_key(&found) {
+        capped_source(&note.source)
     } else if let Some(entry) = note.path.as_deref().and_then(|path| app.index.get(path)) {
-        entry.body.clone()
+        capped_source(&entry.body)
     } else if !note.source.is_empty() {
-        note.source.clone()
+        capped_source(&note.source)
     } else if let Some(path) = &note.path {
-        std::fs::read_to_string(path)
+        let body = std::fs::read_to_string(path)
             .map(|contents| crate::frontmatter::split(&contents).1)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        capped_source(&body)
     } else {
-        String::new()
+        (String::new(), false)
     };
     let identity = note
         .path
@@ -223,6 +258,7 @@ fn gather(app: &NotesApp, target: &markdown::Wikilink, base: Option<&Path>) -> G
         index: found,
         title: note.title.clone(),
         source,
+        truncated,
         dir: app.note_dir(found),
         key: format!(
             "{}#{}",
@@ -247,23 +283,28 @@ pub(crate) fn find_attachment(app: &NotesApp, name: &str, base: Option<&Path>) -
     if let Some(found) = places.into_iter().find(|path| path.is_file()) {
         return Some(found);
     }
-    let paths: Vec<PathBuf> = app
-        .attachments
-        .iter()
-        .map(|attachment| attachment.path.clone())
-        .collect();
-    pick_attachment(&paths, app.vault_path.as_deref(), name)
+    // Borrowed, not cloned into a Vec first: this runs per visible
+    // attachment embed per frame, over every attachment in the vault.
+    pick_attachment(
+        app.attachments.iter().map(|attachment| &attachment.path),
+        app.vault_path.as_deref(),
+        name,
+    )
 }
 
 /// The attachment a name picks out of `paths`: an exact vault-relative
 /// match first, then a file whose name matches (the shortest path, so the
 /// answer is stable), both case-insensitive.
-fn pick_attachment(paths: &[PathBuf], vault: Option<&Path>, name: &str) -> Option<PathBuf> {
+fn pick_attachment<'a>(
+    paths: impl IntoIterator<Item = &'a PathBuf>,
+    vault: Option<&Path>,
+    name: &str,
+) -> Option<PathBuf> {
     let wanted = name.trim().trim_start_matches('/').replace('\\', "/");
     let wanted_lower = wanted.to_lowercase();
     let basename = wanted_lower.rsplit('/').next().unwrap_or_default();
     paths
-        .iter()
+        .into_iter()
         .filter_map(|path| {
             let relative = vault
                 .and_then(|vault| path.strip_prefix(vault).ok())
@@ -402,10 +443,11 @@ pub(crate) fn element(
             index,
             title,
             source,
+            truncated,
             dir,
             key,
         } => note_element(
-            &host, &target, block, index, &title, &source, dir, &key, window, cx, &theme,
+            &host, &target, block, index, &title, &source, truncated, dir, &key, window, cx, &theme,
         ),
     })
 }
@@ -421,6 +463,7 @@ fn note_element(
     index: usize,
     title: &str,
     source: &str,
+    truncated: bool,
     dir: Option<PathBuf>,
     key: &str,
     window: &mut Window,
@@ -450,7 +493,7 @@ fn note_element(
             );
         }
     };
-    let Some(doc) = extracted(key, source, target, cx) else {
+    let Some(mut doc) = extracted(key, source, target, cx) else {
         let missing = match (target.heading(), target.block_id()) {
             (_, Some(id)) => format!("No block ^{id} in {title}"),
             (Some(heading), _) => format!("No heading \"{heading}\" in {title}"),
@@ -465,6 +508,12 @@ fn note_element(
             "Click to open the note",
         );
     };
+    // Bound the un-virtualised embedded render (see `MAX_EMBED_BLOCKS`).
+    let total_blocks = doc.blocks.len();
+    let blocks_cut = total_blocks > MAX_EMBED_BLOCKS;
+    if blocks_cut {
+        doc.blocks.truncate(MAX_EMBED_BLOCKS);
+    }
     let label = match (target.heading(), target.block_id()) {
         (_, Some(id)) => format!("{title} › ^{id}"),
         (Some(heading), _) => format!("{title} › {heading}"),
@@ -502,6 +551,20 @@ fn note_element(
         .py(px(4.0))
         .child(header(host, target, block, theme, label))
         .child(body)
+        .children((truncated || blocks_cut).then(|| {
+            div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(format!(
+                    "Embed preview truncated ({} of {title} shown). Click the header to open it in full.",
+                    if blocks_cut {
+                        format!("first {MAX_EMBED_BLOCKS} blocks")
+                    } else {
+                        format!("first {} KiB", MAX_EMBED_SOURCE_BYTES / 1024)
+                    }
+                ))
+                .into_any_element()
+        }))
         .into_any_element()
 }
 
@@ -859,6 +922,19 @@ mod tests {
             Some(PathBuf::from("/vault/deep/nested/pic.png"))
         );
         assert_eq!(pick_attachment(&paths, Some(vault), "missing.png"), None);
+    }
+
+    #[test]
+    fn embed_source_is_capped_at_a_char_boundary() {
+        let (small, cut) = capped_source("hello");
+        assert_eq!(small, "hello");
+        assert!(!cut);
+        // Multi-byte chars straddling the cap must not split.
+        let big = "é".repeat(MAX_EMBED_SOURCE_BYTES);
+        let (capped, cut) = capped_source(&big);
+        assert!(cut);
+        assert!(capped.len() <= MAX_EMBED_SOURCE_BYTES);
+        assert!(capped.chars().all(|c| c == 'é'));
     }
 
     #[test]

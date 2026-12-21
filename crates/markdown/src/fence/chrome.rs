@@ -74,7 +74,18 @@ pub(crate) fn copy_button(
 ) -> AnyElement {
     let copied = window.use_keyed_state(ElementId::named_usize("md-copied", ix), cx, |_, _| false);
     let showing = *copied.read(cx);
-    let text: SharedString = code.to_string().into();
+    // The click closure needs the code owned, but cloning it into a
+    // fresh string on every frame made a giant fence allocate its
+    // whole text per blink. Hold it in keyed state and only re-clone
+    // when it actually changed (a compare, no allocation, otherwise).
+    let held = window.use_keyed_state(ElementId::named_usize("md-copy-text", ix), cx, |_, _| {
+        SharedString::default()
+    });
+    if held.read(cx).as_ref() != code {
+        let text: SharedString = code.to_string().into();
+        held.update(cx, |held, _| *held = text);
+    }
+    let text = held.read(cx).clone();
 
     div()
         .id(ElementId::named_usize("md-copy", ix))

@@ -93,3 +93,71 @@ check `strings <bin> | grep VmRSS`) when a change seems missing.
 - Filtered explorer rows (search typing) are not cached.
 - RSS plateaus rather than shrinking after close-all; if that ever
   matters, allocator trimming (malloc_trim) is the lever, not app code.
+
+## Editor/render stress (Wave 6.5, editor worker)
+
+Fixtures (seeded, deterministic): 1.18MB/10k-paragraph note,
+5.94MB/50k-paragraph, 100x20 table, 5k-line rust fence, 500
+wikilinks, 100 embeds (50 note + 50 missing), small baseline.
+Screenshots `~/workspace/your_files/wave6-5-shots/editor-*-{before,after}.png`
+(headless `shot`, lavapipe, `SHOT_SETTLE_MS=900`). Unit timings:
+`cargo run -p markdown-editor --example editor_perf` (new).
+
+Shot wall/RSS are contention-inflated (6 workers, one flock, debug +
+software Vulkan); baseline small note moved 20.8s -> 11.3-12.4s
+between runs with no code change, so read deltas against baseline,
+not absolutes. Before -> after (two after runs): small 20.8 ->
+12.4/11.3s (346 -> ~330MiB), big1 18.2 -> 13.8/12.9s (357 ->
+~350MiB), big5 26.6 -> 17.8/16.8s (408 -> ~398MiB), table 22.4 ->
+10.0/11.7s (<=408 -> 401MiB), fence 29.1 -> 10.2/11.1s (<=408 ->
+344MiB), links 27.7 -> 13.0/13.2s (338MiB), embeds 24.2 ->
+10.5/13.0s (336MiB). Note: the shot example installs no syntax
+highlighter, so fence highlighting cost is unit-measured only:
+tree-sitter over the 307KiB fence code ~0.55-0.97s once, plus
+1.4ms/frame hashing the whole code for the span cache key and
+0.62ms/frame counting its lines for the height guess (debug).
+
+Unit (debug, best of N, contended): parse big1 ~155-292ms, big5
+~1.2-1.6s; serialize big1 ~0.39-0.49s, big5 ~2.0-2.7s (commit/
+autosave pay this); hash-all-blocks cold big5 ~88-103ms (ptr-cache
+hits after); table/links parse ~8-10ms.
+
+### Caps added (`crates/markdown/src/render/caps.rs`)
+
+The column virtualises blocks, but one block painted whole. Now,
+with honest notices, lifting while the selection touches the block:
+fence >64KiB paints unhighlighted (no per-frame hash either);
+fence paints <=600 lines; table paints <=200 rows / <=4000 cells,
+column widths estimated (not shaped) above 600 cells, >12 columns
+says "scroll sideways" above the table; >100 embeds per document
+paint a cap notice instead of transcluding. Embed target source
+capped at 256KiB and transclusion at 200 blocks (`app/src/embeds.rs`),
+with a truncation notice. Large-note banner >1MiB
+(`app/src/large_note.rs`, one hook in `document()`).
+
+Per-frame clones removed: fence copy button cloned the whole code
+every frame (now keyed-state cache); `code_lines` cloned every
+line's runs for the overlay canvas (now `Rc`); render gaps Vec
+cloned (now `Rc`); `Text::sole_embed` trimmed the full text of
+every paragraph-like block every frame (now mark-count fast reject
+— this was O(note bytes)/frame in height guesses); embed `gather`
+rebuilt wikilink candidates for the whole vault up to 3x per embed
+per frame (now once, and not at all for attachment names);
+`find_attachment` cloned every attachment path per embed (now
+borrowed).
+
+### Deferred
+
+- Intra-block virtualisation (paint only fence/table rows near the
+  viewport) — caps are the bound until then. Owner: Wave 13.
+- `wikilink_candidates()` still rebuilds O(notes) allocations per
+  visible embed; needs a cached candidate index invalidated on
+  rename/alias change. Owner: Wave 13 (or index worker follow-up).
+- Drawing embeds `read_to_string` the file every frame.
+- Per-frame O(blocks) Vecs in `render_with`/column (keys, guesses,
+  heights, tops, `doc.blocks.clone()`): 50k blocks is several
+  50k-element allocations per frame even when idle-blinking.
+- Parse/serialize of multi-MB notes are O(n) on open/commit with no
+  incremental path; serialize big5 is seconds in debug.
+- Source-mode highlighting spans the whole document (async job, but
+  unbounded); cap like fences.
