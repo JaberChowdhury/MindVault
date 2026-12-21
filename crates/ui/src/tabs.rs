@@ -338,6 +338,11 @@ pub enum Close {
 /// How wide one tab grows before its label truncates.
 pub const MAX_WIDTH: f32 = 180.0;
 
+/// The narrowest a plain (non-[`Track`]) tab shrinks to before its strip
+/// scrolls sideways instead. Wide enough for a few label characters, the
+/// dirty mark and the close button's reserved room.
+pub const MIN_WIDTH: f32 = 80.0;
+
 /// The narrowest a tab on a [`Track`] gets before its strip scrolls.
 pub const TRACK_MIN_WIDTH: f32 = 120.0;
 
@@ -366,8 +371,10 @@ const ICON_SIZE: f32 = 14.0;
 /// The strip. Tabs go in it; a `+`, a `···` and anything else on the row are
 /// the caller's, outside this.
 ///
-/// It scrolls sideways once the tabs no longer fit, by wheel and trackpad; it
-/// draws no scrollbar. Without [`TabBar::track_scroll`] it keeps its offset
+/// Tabs shrink to [`MIN_WIDTH`] as room runs out; past that it scrolls
+/// sideways, by wheel and trackpad, and draws no scrollbar. The reorderable
+/// bar also scrolls its active tab into view whenever activation
+/// changes. Without [`TabBar::track_scroll`] it keeps its offset
 /// across renders under `id`.
 /// `min_w_0` is what allows
 /// that — a flex child's `min-width: auto` refuses to shrink below its content,
@@ -398,8 +405,11 @@ pub fn tab(theme: &Theme, key: impl Into<SharedString>, label: Label, state: Sta
         .aria_selected(state != State::Resting)
         .group(group)
         // Sized to its label, not to the bar: a tab stretched across the strip
-        // reads as a field rather than a label.
-        .flex_none()
+        // reads as a field rather than a label. When the strip runs out of
+        // room tabs shrink towards MIN_WIDTH first (labels truncate), and
+        // only then does the bar scroll — Obsidian's overflow behaviour.
+        .flex_shrink_1()
+        .min_w(px(MIN_WIDTH))
         .max_w(px(MAX_WIDTH))
         .cursor_pointer()
         .when(state != State::Focused, |el| {

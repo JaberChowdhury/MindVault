@@ -1141,6 +1141,41 @@ impl NotesApp {
         if std::env::var_os("MINDVAULT_OPEN_CREATE_TASK").is_some() {
             this.open_create_task(cx);
         }
+        // SHOT_TABS=<count>[:<active position>] seeds that many
+        // in-memory notes with long titles (every third dirty) as the
+        // whole tab strip, active defaulting to the last tab — the
+        // tab-overflow stress shot. In-memory only: nothing persists
+        // (run against a temp HOME/vault regardless).
+        if let Ok(spec) = std::env::var("SHOT_TABS") {
+            let (count, active_at) = match spec.split_once(':') {
+                Some((count, at)) => (count.parse::<usize>().unwrap_or(0), at.parse::<usize>().ok()),
+                None => (spec.parse::<usize>().unwrap_or(0), None),
+            };
+            if count > 0 {
+                let first = this.notes.len();
+                for i in 0..count {
+                    let title = format!(
+                        "Overflow probe {:02} — a deliberately long note title that must truncate",
+                        i + 1
+                    );
+                    this.notes.push(Note {
+                        source: format!("# {title}\n\nTab-overflow stress seed.\n"),
+                        title,
+                        frontmatter: None,
+                        folder: None,
+                        path: None,
+                    });
+                    if i % 3 == 2 {
+                        this.dirty.insert(first + i);
+                    }
+                }
+                this.tabs = Strip::from_iter(first..first + count);
+                let active = first + active_at.unwrap_or(count - 1).min(count - 1);
+                this.tabs.activate(&active);
+                this.ensure_open(active, cx);
+                this.pending_focus = Some(active);
+            }
+        }
         // Headless screenshot hook: SHOT_SPLIT=right|down splits the
         // editor and opens another note in the new pane (SHOT_SPLIT=dup
         // keeps the duplicated active note); SHOT_WORKSPACES=1 opens
@@ -11465,7 +11500,10 @@ impl NotesApp {
                     } else {
                         self.tab_strip(theme, cx, &self.tabs.clone(), true, false)
                     })
-                    .child(shell::spacer())
+                    // No spacer beside the grip: spacer and grip are both
+                    // flex_1, which left the tab strip a third of the bar
+                    // however many tabs were open. The grip alone takes
+                    // whatever the (content-sized, shrinkable) strip leaves.
                     .child(titlebar::grip("notes-grip", &self.drag, window)),
             )
             .child({
@@ -11672,14 +11710,18 @@ impl NotesApp {
             this.add_note(cx);
         }));
 
+        // Content-sized but shrinkable: with few tabs the + sits right
+        // after the last one (Obsidian-style); with many, the strip
+        // shrinks, tabs narrow to their floor, then the bar scrolls —
+        // the + itself never shrinks or leaves the row.
         stack::row()
-            .flex_1()
+            .flex_shrink_1()
             .min_w_0()
             .h_full()
             .items_center()
             .gap(px(2.0))
             .child(bar)
-            .child(plus)
+            .child(plus.flex_none())
             .into_any_element()
     }
 
@@ -12690,6 +12732,7 @@ impl NotesApp {
             .px(px(6.0))
             .bg(theme.sidebar_bg())
             .child(self.tab_strip(theme, cx, strip, focused, visual_second))
+            .child(shell::spacer())
             .child(
                 shell::icon(
                     theme,
@@ -12698,6 +12741,7 @@ impl NotesApp {
                     glyph::X,
                     false,
                 )
+                .flex_none()
                 .id(SharedString::from(format!("close-pane-{pane}")))
                 .tooltip(|window, cx| Tooltip::text("Close pane", window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.close_pane_at(visual_second, cx))),
