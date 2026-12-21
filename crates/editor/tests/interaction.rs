@@ -315,7 +315,7 @@ fn tab_walks_the_cells_and_adds_a_row_past_the_last(cx: &mut TestAppContext) {
     cx.simulate_input("2");
     assert_eq!(
         source(&editor, &mut cx),
-        "| a | b1 |\n| --- | --- |\n| c | d2 |\n| x |  |"
+        "| a   | b1  |\n| --- | --- |\n| c   | d2  |\n| x   |     |"
     );
 }
 
@@ -328,7 +328,7 @@ fn enter_in_a_cell_goes_down_a_row(cx: &mut TestAppContext) {
     cx.simulate_input("2");
     assert_eq!(
         source(&editor, &mut cx),
-        "| a | b |\n| --- | --- |\n| c | d1 |\n|  | 2 |"
+        "| a   | b   |\n| --- | --- |\n| c   | d1  |\n|     | 2   |"
     );
 }
 
@@ -339,7 +339,7 @@ fn a_column_goes_into_the_header_and_every_row(cx: &mut TestAppContext) {
     cx.simulate_input("x");
     assert_eq!(
         source(&editor, &mut cx),
-        "| a | x | b |\n| --- | --- | --- |\n| c |  | d |"
+        "| a   | x   | b   |\n| --- | --- | --- |\n| c   |     | d   |"
     );
 }
 
@@ -350,20 +350,20 @@ fn rows_and_columns_go_in_and_out_anywhere(cx: &mut TestAppContext) {
     cx.simulate_input("x");
     assert_eq!(
         source(&editor, &mut cx),
-        "| a | b |\n| --- | --- |\n| x |  |\n| c | d |"
+        "| a   | b   |\n| --- | --- |\n| x   |     |\n| c   | d   |"
     );
     editor.update(&mut cx, |editor, cx| {
         editor.remove_column(0, 0, cx);
         editor.remove_row(0, 2, cx);
     });
-    assert_eq!(source(&editor, &mut cx), "| b |\n| --- |\n|  |");
+    assert_eq!(source(&editor, &mut cx), "| b   |\n| --- |\n|     |");
     editor.update(&mut cx, |editor, cx| {
         editor.remove_column(0, 0, cx);
         editor.remove_row(0, 0, cx);
     });
     assert_eq!(
         source(&editor, &mut cx),
-        "| b |\n| --- |\n|  |",
+        "| b   |\n| --- |\n|     |",
         "the last column and the header row stay"
     );
 }
@@ -1838,14 +1838,14 @@ fn table_add_controls_fit_inside_the_block_without_covering_cells(cx: &mut TestA
     cx.run_until_parked();
     assert_eq!(
         source(&editor, &mut cx),
-        "| a | b |\n| --- | --- |\n| c | d |\n|  |  |"
+        "| a   | b   |\n| --- | --- |\n| c   | d   |\n|     |     |"
     );
     let add_column = cx.debug_bounds("table-add-column").unwrap();
     cx.simulate_click(add_column.center(), gpui::Modifiers::default());
     cx.run_until_parked();
     assert_eq!(
         source(&editor, &mut cx),
-        "| a | b |  |\n| --- | --- | --- |\n| c | d |  |\n|  |  |  |"
+        "| a   | b   |     |\n| --- | --- | --- |\n| c   | d   |     |\n|     |     |     |"
     );
 }
 
@@ -1892,9 +1892,9 @@ fn a_table_column_handle_survives_the_pointer_crossing_cell_padding(cx: &mut Tes
 fn a_scrolled_table_cell_can_delete_its_row_or_column(cx: &mut TestAppContext) {
     for label in ["table-menu/Delete row", "table-menu/Delete column"] {
         let original = format!(
-            "| A | B |\n| --- | --- |\n{}",
+            "| A   | B   |\n| --- | --- |\n{}",
             (0..20)
-                .map(|row| format!("| a{row} | b{row} |"))
+                .map(|row| format!("| a{row:<2} | b{row:<2} |"))
                 .collect::<Vec<_>>()
                 .join("\n")
         );
@@ -1960,17 +1960,17 @@ fn a_scrolled_table_cell_can_delete_its_row_or_column(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn table_moves_from_the_menu_are_undoable(cx: &mut TestAppContext) {
-    let original = "| A | B |\n| --- | --- |\n| one | first |\n| two | second |\n| three | third |";
+    let original = "| A     | B      |\n| ----- | ------ |\n| one   | first  |\n| two   | second |\n| three | third  |";
     for (selector, label, expected) in [
         (
             "table-row-handle",
             "table-menu/Move down",
-            "| A | B |\n| --- | --- |\n| two | second |\n| one | first |\n| three | third |",
+            "| A     | B      |\n| ----- | ------ |\n| two   | second |\n| one   | first  |\n| three | third  |",
         ),
         (
             "table-column-handle",
             "table-menu/Move right",
-            "| B | A |\n| --- | --- |\n| first | one |\n| second | two |\n| third | three |",
+            "| B      | A     |\n| ------ | ----- |\n| first  | one   |\n| second | two   |\n| third  | three |",
         ),
     ] {
         let (editor, _, mut cx) = open_with(original, cx);
@@ -1997,7 +1997,7 @@ fn table_moves_from_the_menu_are_undoable(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn dragging_table_handles_reorders_without_opening_the_menu(cx: &mut TestAppContext) {
-    let original = "| A | B |\n| --- | --- |\n| one | first |\n| two | second |\n| three | third |";
+    let original = "| A     | B      |\n| ----- | ------ |\n| one   | first  |\n| two   | second |\n| three | third  |";
     for row in [true, false] {
         let (editor, _, mut cx) = open_with(original, cx);
         let (first, last) = cx.update(|_, cx| {
@@ -2041,9 +2041,9 @@ fn dragging_table_handles_reorders_without_opening_the_menu(cx: &mut TestAppCont
         cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::default());
         cx.run_until_parked();
         let expected = if row {
-            "| A | B |\n| --- | --- |\n| two | second |\n| three | third |\n| one | first |"
+            "| A     | B      |\n| ----- | ------ |\n| two   | second |\n| three | third  |\n| one   | first  |"
         } else {
-            "| B | A |\n| --- | --- |\n| first | one |\n| second | two |\n| third | three |"
+            "| B      | A     |\n| ------ | ----- |\n| first  | one   |\n| second | two   |\n| third  | three |"
         };
         assert_eq!(source(&editor, &mut cx), expected);
         assert!(cx.debug_bounds("table-menu/Delete row").is_none());
@@ -2056,7 +2056,7 @@ fn dragging_table_handles_reorders_without_opening_the_menu(cx: &mut TestAppCont
 #[gpui::test]
 fn table_reordering_carries_the_selection_and_anchors(cx: &mut TestAppContext) {
     use markdown::{Cursor, Part, Selection};
-    let original = "| A | B |\n| --- | --- |\n| one | first |\n| two | second |\n| three | third |";
+    let original = "| A     | B      |\n| ----- | ------ |\n| one   | first  |\n| two   | second |\n| three | third  |";
     let (editor, _, mut cx) = open_with(original, cx);
     let at = |row, column, offset| Cursor::new(0, Part::Cell { row, column }, offset);
     let anchored = Selection::new(at(1, 0, 0), at(1, 0, 3));
@@ -2090,7 +2090,7 @@ fn table_reordering_carries_the_selection_and_anchors(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn table_drags_can_be_cancelled(cx: &mut TestAppContext) {
-    let original = "| A | B |\n| --- | --- |\n| one | first |\n| two | second |";
+    let original = "| A   | B      |\n| --- | ------ |\n| one | first  |\n| two | second |";
     for escape in [true, false] {
         let (editor, _, mut cx) = open_with(original, cx);
         let cell = cx.update(|_, cx| {

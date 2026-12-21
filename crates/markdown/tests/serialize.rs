@@ -38,7 +38,7 @@ const CANONICAL: &[&str] = &[
     "![alt](</My Notes/x.png>)",
     "[link](<a b>)",
     "[link](https://en.wikipedia.org/wiki/Rust_(programming_language))",
-    "| a | b |\n| --- | ---: |\n| 1 | 2 |",
+    "| a   |   b |\n| --- | --: |\n| 1   |   2 |",
     "# Title\n\n- a\n- b\n\n> note\n\n```sh\nls\n```",
     "snake_case stays intact",
     "a #123 reference",
@@ -363,7 +363,7 @@ fn every_block_kind_can_be_quoted() {
         "> 1. one\n> 2. two",
         "> - [ ] task",
         "> ```rs\n> let x = 1;\n> ```",
-        "> | a | b |\n> | --- | --- |\n> | 1 | 2 |",
+        "> | a   | b   |\n> | --- | --- |\n> | 1   | 2   |",
         "> ---",
         "> [!NOTE]\n> - item\n>\n> text",
     ] {
