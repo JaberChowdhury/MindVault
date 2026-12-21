@@ -68,6 +68,9 @@ pub struct SettingsState {
     pub git_integration_enabled: bool,
     pub diff_view_mode: String,
     pub diff_show_commits: bool,
+    /// Folder inside the vault where pasted/dropped images are stored,
+    /// relative to the vault root (see `attachments.rs`).
+    pub attachments_folder: String,
 }
 
 impl Default for SettingsState {
@@ -80,6 +83,7 @@ impl Default for SettingsState {
             git_integration_enabled: true,
             diff_view_mode: "split".to_string(),
             diff_show_commits: true,
+            attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
         }
     }
 }
@@ -423,6 +427,16 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 "autosave-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_autosave(cx)),
             ),
+        ))
+        .child(group_title(theme, "Attachments"))
+        .child(setting_row(
+            theme,
+            "Attachments folder",
+            "Folder inside the vault where pasted and dropped images are stored, relative to the vault root. Leave empty to store them at the vault root. A path that escapes the vault falls back to \u{201c}attachments\u{201d}.",
+            gpui::div()
+                .w(px(220.0))
+                .child(app.attachments_field())
+                .into_any_element(),
         ))
         .child(group_title(theme, "Git integration"))
         .child(setting_row(
