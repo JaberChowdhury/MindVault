@@ -12,7 +12,17 @@ use super::*;
 /// changed what the source *means* — between a `#` and its space, inside a
 /// fence's delimiter.
 pub fn parse_at(source: &str, offset: usize, marks: &Marks) -> (Doc, Cursor) {
-    let (doc, at) = parse_at_many(source, &[offset], marks);
+    parse_at_with_options(source, offset, marks, ParseOptions::default())
+}
+
+/// [`parse_at`] under `options`.
+pub fn parse_at_with_options(
+    source: &str,
+    offset: usize,
+    marks: &Marks,
+    options: ParseOptions,
+) -> (Doc, Cursor) {
+    let (doc, at) = parse_at_many_with_options(source, &[offset], marks, options);
     let at = at[0].unwrap_or_else(|| Cursor::default().clamp(&doc));
     (doc, at)
 }
@@ -21,7 +31,17 @@ pub fn parse_at(source: &str, offset: usize, marks: &Marks) -> (Doc, Cursor) {
 /// for one whose sentinel would change what the source means or that is not
 /// on a character boundary.
 pub fn parse_at_many(source: &str, offsets: &[usize], marks: &Marks) -> (Doc, Vec<Option<Cursor>>) {
-    let plain = parse_with(source, marks);
+    parse_at_many_with_options(source, offsets, marks, ParseOptions::default())
+}
+
+/// [`parse_at_many`] under `options`.
+pub fn parse_at_many_with_options(
+    source: &str,
+    offsets: &[usize],
+    marks: &Marks,
+    options: ParseOptions,
+) -> (Doc, Vec<Option<Cursor>>) {
+    let plain = parse_with_options(source, marks, options);
     let mut at = vec![None; offsets.len()];
     if !source
         .chars()
@@ -34,7 +54,7 @@ pub fn parse_at_many(source: &str, offsets: &[usize], marks: &Marks) -> (Doc, Ve
             })
             .collect();
         which.sort_by_key(|&ix| offset(ix));
-        place(source, &offset, &which, &plain, marks, &mut at);
+        place(source, &offset, &which, &plain, marks, options, &mut at);
     }
     (plain, at)
 }
@@ -48,19 +68,20 @@ fn place(
     which: &[usize],
     plain: &Doc,
     marks: &Marks,
+    options: ParseOptions,
     out: &mut [Option<Cursor>],
 ) {
     if which.is_empty() {
         return;
     }
-    if let Some(found) = lifted(source, offset, which, plain, marks) {
+    if let Some(found) = lifted(source, offset, which, plain, marks, options) {
         for (ix, at) in found {
             out[ix] = Some(at);
         }
     } else if which.len() > 1 {
         let (left, right) = which.split_at(which.len() / 2);
-        place(source, offset, left, plain, marks, out);
-        place(source, offset, right, plain, marks, out);
+        place(source, offset, left, plain, marks, options, out);
+        place(source, offset, right, plain, marks, options, out);
     }
 }
 
@@ -72,6 +93,7 @@ fn lifted(
     which: &[usize],
     plain: &Doc,
     marks: &Marks,
+    options: ParseOptions,
 ) -> Option<Vec<(usize, Cursor)>> {
     let mut marked = String::with_capacity(source.len() + 4 * which.len());
     let mut from = 0;
@@ -82,7 +104,7 @@ fn lifted(
     }
     marked.push_str(&source[from..]);
 
-    let mut doc = parse_with(&marked, marks);
+    let mut doc = parse_with_options(&marked, marks, options);
     let mut found = Vec::with_capacity(which.len());
     for (block_ix, block) in doc.blocks.iter_mut().enumerate() {
         for part in block.parts() {

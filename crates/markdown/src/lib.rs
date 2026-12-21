@@ -83,8 +83,9 @@ pub use paint::{
     },
 };
 pub use parse::{
-    ParsedDoc, is_image, is_link, is_url, parse, parse_at, parse_at_many, parse_ranges,
-    parse_ranges_with, parse_with,
+    ParseOptions, ParsedDoc, is_image, is_link, is_url, parse, parse_at, parse_at_many,
+    parse_at_many_with_options, parse_at_with_options, parse_ranges, parse_ranges_with,
+    parse_ranges_with_options, parse_with, parse_with_options,
 };
 pub use quote::Quote;
 #[cfg(feature = "gpui")]
@@ -95,7 +96,10 @@ pub use render::{
     markdown, render, render_source, render_with,
 };
 pub use select::{Affinity, Cursor, Selection};
-pub use serialize::{serialize, serialize_at, serialize_at_many, serialize_with};
+pub use serialize::{
+    serialize, serialize_at, serialize_at_many, serialize_at_many_with_options,
+    serialize_at_with_options, serialize_with, serialize_with_options,
+};
 #[cfg(feature = "gpui")]
 pub use source::{spans as source_spans, style::SourceStyle};
 pub use synced::Synced;

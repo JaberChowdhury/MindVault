@@ -1341,6 +1341,18 @@ impl NotesApp {
             this.linter.heading_capitalization = true;
             this.linter.emphasis_style_enabled = true;
         }
+        // SHOT_INDENT=1: Settings -> Editor with the indent /
+        // auto-pair / strict-line-breaks rows seeded (spaces,
+        // width 2, pairing on, strict on) for the Wave 8 shot.
+        // In-memory only: nothing persists.
+        if std::env::var_os("SHOT_INDENT").is_some() {
+            this.settings.open = true;
+            this.settings.tab = crate::settings::SettingsTab::Editor;
+            this.settings.indent_use_tabs = false;
+            this.settings.indent_tab_width = 2;
+            this.settings.auto_pair = true;
+            this.settings.strict_line_breaks = true;
+        }
         // SHOT_PLUGINS=1: Settings -> Plugins, for the plugin-host
         // screenshot (seeded vault with the example plugin enabled).
         if std::env::var_os("SHOT_PLUGINS").is_some() {
@@ -1754,6 +1766,14 @@ impl NotesApp {
         // Command chords come from the registry plus the persisted
         // overrides, so a rebind survives restart without a second list.
         let global = crate::vault_config::load_global();
+        // The dialect documents are read in, installed before any
+        // document is constructed (strict line breaks).
+        markdown::AppExt::set_parse_options(
+            cx,
+            markdown::ParseOptions {
+                strict_line_breaks: global.strict_line_breaks,
+            },
+        );
         crate::commands::bind_all(
             cx,
             &crate::commands::clean_overrides(&global.hotkey_overrides),

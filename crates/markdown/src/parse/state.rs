@@ -52,6 +52,8 @@ pub(super) struct OpenFootnote {
 #[derive(Default)]
 pub(super) struct ParseState {
     pub(super) doc: Doc,
+    /// See [`super::ParseOptions::strict_line_breaks`].
+    pub(super) strict_line_breaks: bool,
     builder: TextBuilder,
     /// One entry per open list; `Some` counts an ordered list's next number.
     lists: Vec<Option<u64>>,
@@ -378,8 +380,13 @@ impl ParseState {
                 None => self.builder.html(&t),
             },
             Event::InlineHtml(t) => self.builder.html(&t),
-            // Soft and hard breaks are both just a line break in a block —
-            // the distinction has no meaning in this model, or in Notion.
+            // A hard break is a line break in the block. A soft one
+            // is too, unless strict line breaks are on, where it is
+            // the space CommonMark reads it as — the renderer then
+            // flows the lines together, which is the whole setting.
+            Event::SoftBreak if self.strict_line_breaks && self.code.is_none() => {
+                self.builder.push_text(" ")
+            }
             Event::SoftBreak | Event::HardBreak => match &mut self.code {
                 Some((_, _, code)) => code.push('\n'),
                 None => self.builder.push_text("\n"),

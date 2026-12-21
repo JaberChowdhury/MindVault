@@ -17,6 +17,7 @@ use crate::{
         SharedBlock, Text, Wikilink,
     },
     marks::Marks,
+    parse::ParseOptions,
     select::Cursor,
 };
 
@@ -37,8 +38,17 @@ impl From<&Doc> for String {
 
 /// [`serialize`] with the app's own marks — see [`crate::Marks`].
 pub fn serialize_with(doc: &Doc, marks: &Marks) -> String {
+    serialize_with_options(doc, marks, ParseOptions::default())
+}
+
+/// [`serialize_with`] under `options` — the same options the
+/// document was parsed with, so a line break written here reads
+/// back as one there. Under strict line breaks a break inside a
+/// block is spelled with a trailing backslash, the hard-break
+/// spelling that survives editors which trim trailing spaces.
+pub fn serialize_with_options(doc: &Doc, marks: &Marks, options: ParseOptions) -> String {
     let layout = Layout::of(&doc.blocks);
-    write_range(&doc.blocks, &layout, 0..doc.blocks.len(), marks)
+    write_range(&doc.blocks, &layout, 0..doc.blocks.len(), marks, options)
 }
 
 /// Where each block stands when written.
@@ -139,10 +149,11 @@ pub(crate) fn write_range(
     layout: &Layout,
     range: std::ops::Range<usize>,
     marks: &Marks,
+    options: ParseOptions,
 ) -> String {
     let mut out = String::new();
     for ix in range {
-        write_one(&mut out, blocks, layout, ix, marks);
+        write_one(&mut out, blocks, layout, ix, marks, options);
     }
     out
 }
@@ -154,8 +165,9 @@ pub(crate) fn write_one(
     layout: &Layout,
     ix: usize,
     marks: &Marks,
+    options: ParseOptions,
 ) {
-    write_one_as(out, &blocks[ix], blocks, layout, ix, marks);
+    write_one_as(out, &blocks[ix], blocks, layout, ix, marks, options);
 }
 
 /// [`write_one`] with `block`'s texts in place of block `ix`'s. Everything
@@ -167,9 +179,10 @@ pub(crate) fn write_one_as(
     layout: &Layout,
     ix: usize,
     marks: &Marks,
+    options: ParseOptions,
 ) {
     let Some(place) = layout.at[ix] else { return };
-    write_text(out, block, place, marks);
+    write_text(out, block, place, marks, options);
     write_gap_after(out, blocks, layout, ix);
 }
 
@@ -208,10 +221,10 @@ fn quote_prefix(place: Place) -> (String, u8) {
     }
 }
 
-fn write_text(out: &mut String, block: &Block, place: Place, marks: &Marks) {
+fn write_text(out: &mut String, block: &Block, place: Place, marks: &Marks, options: ParseOptions) {
     let (prefix, inner) = quote_prefix(place);
     let mut written = String::new();
-    write_block(&mut written, &block.kind, inner, marks);
+    write_block(&mut written, &block.kind, inner, marks, options);
     if let Some(alert) = block.quote.as_ref().and_then(|quote| quote.alert.as_ref())
         && place.run.is_some_and(|run| run.first)
     {
@@ -339,14 +352,20 @@ fn is_empty_marker(kind: &BlockKind) -> bool {
             .is_some_and(Text::is_empty)
 }
 
-fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
+fn write_block(
+    out: &mut String,
+    kind: &BlockKind,
+    indent: u8,
+    marks: &Marks,
+    options: ParseOptions,
+) {
     let pad = INDENT.repeat(indent as usize);
 
     match kind {
-        BlockKind::Paragraph(text) => write_lines(out, &pad, &pad, &inline(text, marks)),
+        BlockKind::Paragraph(text) => write_lines(out, &pad, &pad, &inline(text, marks, options)),
         BlockKind::Heading { level, text } => {
             let hashes = "#".repeat((*level).clamp(1, 6) as usize);
-            let body = inline_in(text, marks, Lead::Heading, false);
+            let body = inline_in(text, marks, Lead::Heading, false, options);
             write_lines(out, &format!("{pad}{hashes} "), &pad, &body);
         }
         // A bullet with no text would be written as a line holding nothing but
@@ -355,14 +374,14 @@ fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
         // cannot be read as one.
         BlockKind::Bullet(text) => {
             let marker = if text.is_empty() { "+ " } else { "- " };
-            write_marked(out, &pad, marker, text, marks)
+            write_marked(out, &pad, marker, text, marks, options)
         }
         BlockKind::Ordered { number, text } => {
-            write_marked(out, &pad, &format!("{number}. "), text, marks)
+            write_marked(out, &pad, &format!("{number}. "), text, marks, options)
         }
         BlockKind::Task { checked, text } => {
             let marker = if *checked { "- [x] " } else { "- [ ] " };
-            write_marked(out, &pad, marker, text, marks);
+            write_marked(out, &pad, marker, text, marks, options);
         }
         BlockKind::Code {
             language,
@@ -395,7 +414,7 @@ fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
         } => {
             out.push_str(&pad);
             out.push_str("![");
-            escape_inline(out, &alt.text, marks, Lead::Line, false, None);
+            escape_inline(out, &alt.text, marks, Lead::Line, false, None, options);
             // After the escaping, and bare: every `|` a caption holds is
             // written `\|` to keep two body lines from reconstituting into a
             // table, so an unescaped one is the delimiter and nothing else.
@@ -428,7 +447,12 @@ fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
                 // column, four spaces in — where the parser reads them
                 // back as this paragraph's, not a code block's.
                 let rest = format!("{pad}    ");
-                write_lines(out, &format!("{opener} "), &rest, &inline(text, marks));
+                write_lines(
+                    out,
+                    &format!("{opener} "),
+                    &rest,
+                    &inline(text, marks, options),
+                );
             }
         }
         BlockKind::LinkDefinition { label, url, title } => {
@@ -499,7 +523,14 @@ fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
 }
 
 /// A list item: the marker on the first line, its content column on the rest.
-fn write_marked(out: &mut String, pad: &str, marker: &str, text: &Text, marks: &Marks) {
+fn write_marked(
+    out: &mut String,
+    pad: &str,
+    marker: &str,
+    text: &Text,
+    marks: &Marks,
+    options: ParseOptions,
+) {
     // An empty item has nothing for the marker's space to hold apart from it,
     // so the space is trailing whitespace no one typed.
     let opener = if text.is_empty() {
@@ -509,7 +540,7 @@ fn write_marked(out: &mut String, pad: &str, marker: &str, text: &Text, marks: &
     };
     let first = format!("{pad}{opener}");
     let rest = format!("{pad}{}", " ".repeat(marker.chars().count()));
-    write_lines(out, &first, &rest, &inline(text, marks));
+    write_lines(out, &first, &rest, &inline(text, marks, options));
 }
 
 fn write_lines(out: &mut String, first: &str, rest: &str, body: &str) {
@@ -556,7 +587,7 @@ fn write_table(
                 .map(|ix| {
                     cells.get(ix).map_or_else(String::new, |cell| {
                         // `escape_span` already escapes the pipes.
-                        inline_in(cell, marks, Lead::Line, true)
+                        inline_in(cell, marks, Lead::Line, true, ParseOptions::default())
                     })
                 })
                 .collect()
@@ -636,8 +667,8 @@ fn line_delimiter(out: &mut String, align: Align, width: usize) {
 /// Render inline content with its marks. Marks are stored outermost first, so
 /// opening them in order and closing them in reverse reproduces the nesting —
 /// which is what keeps `**_x_**` and `_**x**_` distinct.
-fn inline(text: &Text, marks: &Marks) -> String {
-    inline_in(text, marks, Lead::Line, false)
+fn inline(text: &Text, marks: &Marks, options: ParseOptions) -> String {
+    inline_in(text, marks, Lead::Line, false, options)
 }
 
 /// What the first line of inline text follows.
@@ -652,7 +683,13 @@ enum Lead {
 
 /// `in_table` is a table cell, where a wikilink's alias pipe is written
 /// `\|` — a bare one would end the cell.
-fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
+fn inline_in(
+    text: &Text,
+    marks: &Marks,
+    lead: Lead,
+    in_table: bool,
+    options: ParseOptions,
+) -> String {
     let mut out = String::new();
     let mut open: Vec<usize> = Vec::new();
     let mut started = vec![false; text.marks.len()];
@@ -693,6 +730,7 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
             lead,
             open_brackets(text, &open, point),
             text.text[point..].chars().next(),
+            options,
         );
         cursor = point;
 
@@ -879,6 +917,7 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
         lead,
         open_brackets(text, &open, cursor.min(text.text.len())),
         None,
+        options,
     );
     while let Some(ix) = open.pop() {
         if literal[ix] {
@@ -1188,12 +1227,20 @@ fn escape_inline(
     lead: Lead,
     open_brackets: bool,
     next: Option<char>,
+    options: ParseOptions,
 ) {
     let mut line_start = out.is_empty() || out.ends_with('\n');
     let mut lead = if out.is_empty() { lead } else { Lead::Line };
     let lines: Vec<&str> = s.split('\n').collect();
     for (ix, line) in lines.iter().enumerate() {
         if ix > 0 {
+            // Under strict line breaks a bare newline reads back as
+            // a space, so a break the model holds is spelled hard.
+            // A blank line needs no help: it ends the paragraph
+            // either way, and a lone backslash would be text.
+            if options.strict_line_breaks && !lines[ix - 1].is_empty() && !line.is_empty() {
+                out.push('\\');
+            }
             out.push('\n');
             line_start = true;
             lead = Lead::Line;
@@ -1419,7 +1466,17 @@ fn carries_sentinel(doc: &Doc) -> bool {
 /// The offset is the end of the output for a caret this cannot place — a
 /// document already carrying a sentinel, or a part that no longer exists.
 pub fn serialize_at(doc: &Doc, at: Cursor, marks: &Marks) -> (String, usize) {
-    let (source, offsets) = serialize_at_many(doc, &[at], marks);
+    serialize_at_with_options(doc, at, marks, ParseOptions::default())
+}
+
+/// [`serialize_at`] under `options`.
+pub fn serialize_at_with_options(
+    doc: &Doc,
+    at: Cursor,
+    marks: &Marks,
+    options: ParseOptions,
+) -> (String, usize) {
+    let (source, offsets) = serialize_at_many_with_options(doc, &[at], marks, options);
     let end = source.len();
     (source, offsets[0].unwrap_or(end))
 }
@@ -1427,6 +1484,16 @@ pub fn serialize_at(doc: &Doc, at: Cursor, marks: &Marks) -> (String, usize) {
 /// [`serialize_at`] for many positions in one pass: where each of `at`
 /// landed, in the same order, `None` for one this cannot place.
 pub fn serialize_at_many(doc: &Doc, at: &[Cursor], marks: &Marks) -> (String, Vec<Option<usize>>) {
+    serialize_at_many_with_options(doc, at, marks, ParseOptions::default())
+}
+
+/// [`serialize_at_many`] under `options`.
+pub fn serialize_at_many_with_options(
+    doc: &Doc,
+    at: &[Cursor],
+    marks: &Marks,
+    options: ParseOptions,
+) -> (String, Vec<Option<usize>>) {
     let mut doc = doc.clone();
     let mut placed = vec![false; at.len()];
     if !carries_sentinel(&doc) {
@@ -1453,8 +1520,8 @@ pub fn serialize_at_many(doc: &Doc, at: &[Cursor], marks: &Marks) -> (String, Ve
     // Normalized *after* the sentinels go in, so the string this returns is
     // the one the offsets index into — a trailing space is only trailing
     // while nothing sits after it.
-    doc.normalize_with(marks);
-    let written = serialize_with(&doc, marks);
+    doc.normalize_with_options(marks, options);
+    let written = serialize_with_options(&doc, marks, options);
     if !placed.contains(&true) {
         return (written, vec![None; at.len()]);
     }

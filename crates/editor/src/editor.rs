@@ -36,6 +36,7 @@ mod caret;
 mod clipboard;
 mod folding;
 pub(crate) mod image;
+mod indent;
 mod input;
 pub mod keys;
 pub(crate) mod menu;
@@ -49,6 +50,7 @@ mod typing;
 mod vim;
 
 pub use folding::FoldSettings;
+pub use indent::IndentSettings;
 pub use keys::init;
 use keys::{
     Backspace, Copy, Cut, DecreaseTextSize, Delete, DeleteToHome, DeleteWordLeft, DeleteWordRight,
@@ -205,10 +207,6 @@ pub fn quotes() -> Vec<(gpui::SharedString, Option<markdown::Callout>)> {
 /// Shown on the focused block while it is empty — the only discoverable place
 /// to say that `/` does anything.
 const PLACEHOLDER: &str = "Type / for commands";
-
-/// What tab inserts in the source, where there are no blocks to indent. Two
-/// spaces, which is what markdown's own nesting is written in.
-const INDENT: &str = "  ";
 
 /// The handle's box. Wide enough to be hit without crowding the margin; how
 /// far left of the text it sits is [`Layout::text_inset`](crate::Layout).
@@ -375,6 +373,7 @@ pub struct Editor {
     /// history, not in the document. See `folding.rs`.
     folded: std::collections::BTreeSet<usize>,
     fold_settings: FoldSettings,
+    indent_settings: IndentSettings,
     placeholder: Option<SharedString>,
     /// In [`Mode::Source`] `doc` is one fenced block holding the markdown, so
     /// every operation below that is about *blocks* asks [`Editor::blocks`]
@@ -560,6 +559,7 @@ impl Editor {
             chrome: Chrome::default(),
             folded: std::collections::BTreeSet::new(),
             fold_settings: FoldSettings::default(),
+            indent_settings: IndentSettings::default(),
             placeholder: None,
             focus_handle: cx.focus_handle(),
             marked: None,

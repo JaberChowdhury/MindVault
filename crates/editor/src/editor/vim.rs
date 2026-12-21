@@ -1044,8 +1044,8 @@ impl Editor {
             return String::new();
         }
         let mut slice = self.doc.slice(selection);
-        slice.normalize_with(&self.marks);
-        markdown::serialize_with(&slice, &self.marks)
+        slice.normalize_with_options(&self.marks, self.indent_settings.parse_options());
+        markdown::serialize_with_options(&slice, &self.marks, self.indent_settings.parse_options())
     }
 
     fn vim_delete_range(&mut self, selection: Selection, cx: &mut Context<Self>) {
@@ -1186,7 +1186,11 @@ impl Editor {
             let slice = Doc {
                 blocks: self.doc.blocks[range.clone()].to_vec(),
             };
-            let mut text = markdown::serialize_with(&slice, &self.marks);
+            let mut text = markdown::serialize_with_options(
+                &slice,
+                &self.marks,
+                self.indent_settings.parse_options(),
+            );
             if !text.ends_with('\n') {
                 text.push('\n');
             }
@@ -1296,10 +1300,14 @@ impl Editor {
         self.edit(EditKind::Structure, cx, |this| {
             let removed = this.selection;
             let before_blocks = this.doc.blocks.len();
-            let head = this
-                .doc
-                .edit()
-                .splice(removed, markdown::parse_with(&text, &this.marks));
+            let head = this.doc.edit().splice(
+                removed,
+                markdown::parse_with_options(
+                    &text,
+                    &this.marks,
+                    this.indent_settings.parse_options(),
+                ),
+            );
             this.selection = Selection::at(head.clamp(&this.doc));
             vec![Delta::Spliced(Splice {
                 removed,
@@ -1344,7 +1352,11 @@ impl Editor {
         }
         // Blocks below (or above) the caret's block — after the block
         // itself, not its subtree, matching source-line paste.
-        let parsed = markdown::parse_with(&vec![body; count.max(1)].join("\n\n"), &self.marks);
+        let parsed = markdown::parse_with_options(
+            &vec![body; count.max(1)].join("\n\n"),
+            &self.marks,
+            self.indent_settings.parse_options(),
+        );
         if parsed.blocks.is_empty() {
             return;
         }

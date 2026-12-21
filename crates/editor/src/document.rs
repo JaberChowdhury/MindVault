@@ -103,6 +103,10 @@ pub struct Document {
     /// taken once at construction. One document, one spelling: a document that
     /// changed dialect between a read and a write would rewrite itself.
     pub(crate) marks: markdown::Marks,
+    /// The dialect half of the marks: strict line breaks. Taken
+    /// with them at construction; [`Self::set_parse_options`]
+    /// re-reads the document under a new one.
+    pub(crate) options: markdown::ParseOptions,
     /// Comment ranges, in positions of `doc`, mapped through every edit and
     /// snapshotted with the document. A [`SourceEdit`] does not map them.
     pub(crate) anchors: Vec<Anchor>,
@@ -231,7 +235,8 @@ impl EventEmitter<DocumentEvent> for Document {}
 impl Document {
     pub fn new(source: &str, cx: &mut Context<Self>) -> Self {
         let marks = cx.marks();
-        let synced = Synced::new(source, &marks);
+        let options = cx.parse_options();
+        let synced = Synced::with_options(source, &marks, options);
         let mut doc = Tracked::new(synced.doc().clone());
         doc.ensure_block();
         let mut document = Self {
@@ -239,6 +244,7 @@ impl Document {
             mode: Mode::default(),
             synced: Rc::new(RefCell::new(synced)),
             marks,
+            options,
             anchors: Vec::new(),
             history: History::default(),
             reported: String::new(),
@@ -261,12 +267,32 @@ impl Document {
     pub fn with_marks(mut self, marks: markdown::Marks) -> Self {
         let source = self.source();
         self.marks = marks;
-        let synced = Synced::new(source, &self.marks);
+        let synced = Synced::with_options(source, &self.marks, self.options);
         self.doc.share(synced.doc().clone());
         self.doc.ensure_block();
         *self.synced.borrow_mut() = synced;
         self.reported = self.source();
         self
+    }
+
+    /// The dialect this document is read and written in.
+    pub fn parse_options(&self) -> markdown::ParseOptions {
+        self.options
+    }
+
+    /// Re-read the document under `options` — the strict-line-breaks
+    /// toggle landing on a note already open. The markdown does not
+    /// change; what its single newlines mean does, so the blocks
+    /// are read again from it and the undo stack, whose snapshots
+    /// are blocks of the old reading, is cleared. Anchors go the
+    /// way [`Self::reload`] sends them.
+    pub fn set_parse_options(&mut self, options: markdown::ParseOptions, cx: &mut Context<Self>) {
+        if options == self.options {
+            return;
+        }
+        self.options = options;
+        let source = self.source();
+        self.reload(&source, cx);
     }
 
     /// Open in [`Mode::Source`] rather than on the document — an app whose
@@ -402,7 +428,7 @@ impl Document {
     /// Read the document again from `source`, in the form it is in. The undo
     /// stack and the anchors go with the old text.
     pub fn reload(&mut self, source: &str, cx: &mut Context<Self>) {
-        let synced = Synced::new(source, &self.marks);
+        let synced = Synced::with_options(source, &self.marks, self.options);
         self.doc.share(synced.doc().clone());
         self.doc.ensure_block();
         *self.synced.borrow_mut() = synced;

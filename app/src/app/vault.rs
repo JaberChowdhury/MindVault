@@ -105,9 +105,11 @@ impl NotesApp {
         // Fold settings from Settings, and this note's folds from the
         // last session, restored against the note as it stands.
         let fold_settings = self.fold_settings();
+        let indent_settings = self.indent_settings();
         let persisted = self.persisted_folds(note);
         editor.update(cx, |editor, cx| {
             editor.set_fold_settings(fold_settings, cx);
+            editor.set_indent_settings(indent_settings, cx);
             let roots = crate::folding::restore(&editor.doc().blocks, &persisted);
             editor.set_folded_blocks(roots, cx);
         });

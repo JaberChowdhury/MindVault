@@ -10,6 +10,15 @@ impl Editor {
     /// Typing, backspace, delete and IME all land here, so none of them has to
     /// ask whether a selection was empty.
     pub(super) fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
+        // Auto-pairing answers a single typed character before it
+        // lands: step over a closing half already there, wrap a
+        // selection, or carry the closing half in with the opening.
+        // A paste is many characters and none of this applies; a
+        // stored mark is waiting for the character itself.
+        let pair = self.pair_for(text);
+        if let Some(markdown::edit::PairAction::TypeOver) = pair {
+            return self.type_over(cx);
+        }
         let items = crate::slash::installed(cx);
         let trigger = crate::mention::Installed::source(cx, text);
         let wikilinks = crate::wikilink::Installed::source(cx);
@@ -24,8 +33,59 @@ impl Editor {
                     mark,
                 });
             }
-            let splice = this.doc.edit().replace(this.selection, typed);
-            this.selection = Selection::at(splice.caret.clamp(&this.doc));
+            let (splice, paired) = match pair {
+                Some(markdown::edit::PairAction::Pair(close)) => {
+                    let at = this.cursor();
+                    typed.text.push_str(close);
+                    let splice = this.doc.edit().replace(this.selection, typed);
+                    this.selection = Selection::at(
+                        Cursor::new(at.block, at.part, at.offset + text.len()).clamp(&this.doc),
+                    );
+                    (splice, Vec::new())
+                }
+                Some(markdown::edit::PairAction::Wrap(close)) => {
+                    let (start, end) = this.selection.ordered();
+                    let inner = start.offset + text.len()..end.offset + text.len();
+                    let mut wrapped = Text::plain(text);
+                    if let Some(body) = this
+                        .doc
+                        .blocks
+                        .get(start.block)
+                        .and_then(|block| block.text_at(start.part))
+                    {
+                        wrapped.text.push_str(&body.text[start.offset..end.offset]);
+                        // The selection's own marks ride along:
+                        // wrapping bold in `*` is bold-italic, not
+                        // plain again.
+                        for span in &body.marks {
+                            if span.range.start >= start.offset && span.range.end <= end.offset {
+                                wrapped.marks.push(markdown::MarkSpan {
+                                    range: span.range.start - start.offset + text.len()
+                                        ..span.range.end - start.offset + text.len(),
+                                    mark: span.mark.clone(),
+                                });
+                            }
+                        }
+                    }
+                    wrapped.text.push_str(close);
+                    let splice = this.doc.edit().replace(this.selection, wrapped);
+                    this.selection = Selection::new(
+                        Cursor::new(start.block, start.part, inner.start),
+                        Cursor::new(start.block, start.part, inner.end),
+                    );
+                    // A doubled delimiter collapses into its mark at
+                    // once, selection kept on the text inside:
+                    // `*` over a selection twice is bold, not `**`
+                    // spelled out around it.
+                    let collapsed = this.collapse_wrapped(close.len());
+                    (splice, collapsed)
+                }
+                _ => {
+                    let splice = this.doc.edit().replace(this.selection, typed);
+                    this.selection = Selection::at(splice.caret.clamp(&this.doc));
+                    (splice, Vec::new())
+                }
+            };
             let shortcut = this.apply_shortcut();
             let promoted = this.promote_quote_marker();
             let inline = this.apply_inline_rule();
@@ -34,11 +94,155 @@ impl Editor {
             this.track_wikilink(text, wikilinks);
             this.track_tag(text, tags);
             std::iter::once(Delta::Spliced(splice))
+                .chain(paired)
                 .chain(shortcut)
                 .chain(promoted)
                 .chain(inline)
                 .collect()
         });
+    }
+
+    /// What auto-pairing makes of typing `text` here, where it
+    /// applies at all: the setting on, one character, no stored mark
+    /// waiting for it, and a selection inside one text.
+    fn pair_for(&self, text: &str) -> Option<markdown::edit::PairAction> {
+        if !self.indent_settings.auto_pair || !self.stored.is_empty() {
+            return None;
+        }
+        let mut chars = text.chars();
+        let typed = chars.next()?;
+        if chars.next().is_some() {
+            return None;
+        }
+        let (start, end) = self.selection.ordered();
+        if start.block != end.block || start.part != end.part {
+            return None;
+        }
+        let body = self
+            .doc
+            .blocks
+            .get(start.block)
+            .and_then(|block| block.text_at(start.part))?;
+        Some(markdown::edit::pair_action(
+            &body.text,
+            start.offset..end.offset,
+            typed,
+            self.pairs_markdown(),
+        ))
+    }
+
+    /// Step over the closing half under the caret. Where that
+    /// completes a markdown delimiter (`**bold|**` and the last
+    /// `*`), the pair collapses into its mark as if the delimiter
+    /// had been typed out.
+    fn type_over(&mut self, cx: &mut Context<Self>) {
+        let at = self.cursor();
+        let step = self
+            .caret_text()
+            .and_then(|body| body.text[at.offset..].chars().next())
+            .map_or(0, char::len_utf8);
+        let landed = Cursor::new(at.block, at.part, at.offset + step);
+        let collapses = self.blocks()
+            && self.caret_text().is_some_and(|body| {
+                edit::inline_rule_with(&body.text, landed.offset, &self.marks).is_some()
+            });
+        if collapses {
+            self.edit(EditKind::Insert, cx, |this| {
+                this.selection = Selection::at(landed.clamp(&this.doc));
+                this.apply_inline_rule()
+            });
+        } else {
+            self.selection = Selection::at(landed.clamp(&self.doc));
+            self.reveal = Some(Reveal::Nearest);
+            self.caret_moved();
+            cx.notify();
+        }
+    }
+
+    /// After a wrap, collapse a doubled delimiter into its mark,
+    /// keeping the selection on the text inside. Only where the
+    /// rule that would fire is exactly this wrap — a selection
+    /// whose own text ends in a delimiter is left spelled out.
+    fn collapse_wrapped(&mut self, close_len: usize) -> Vec<Delta> {
+        if !self.blocks() {
+            return Vec::new();
+        }
+        let (start, end) = self.selection.ordered();
+        let Some(body) = self
+            .doc
+            .blocks
+            .get(start.block)
+            .and_then(|block| block.text_at(start.part))
+        else {
+            return Vec::new();
+        };
+        let caret = end.offset + close_len;
+        let Some((open, inner, mark)) = edit::inline_rule_with(&body.text, caret, &self.marks)
+        else {
+            return Vec::new();
+        };
+        if inner != (start.offset..end.offset) {
+            return Vec::new();
+        }
+        let width = open.len();
+        // Wrapping what already carries the mark is reaching for
+        // the next one, not toggling it off: `*` over italic is
+        // bold, `*` over bold is bold-italic. Anything else already
+        // marked stays spelled out rather than unmarking itself.
+        let carried: Vec<Mark> = body
+            .marks
+            .iter()
+            .filter(|span| span.range == inner)
+            .map(|span| span.mark.clone())
+            .collect();
+        if carried.contains(&mark) {
+            let upgrade = match mark {
+                Mark::Italic if !carried.contains(&Mark::Bold) => {
+                    Some((Some(Mark::Italic), Mark::Bold))
+                }
+                _ => None,
+            };
+            let Some((remove, add)) = upgrade else {
+                return Vec::new();
+            };
+            let at = Cursor::new(start.block, start.part, caret);
+            self.doc.edit().edit_at(at, |text| {
+                text.remove(inner.end..caret);
+                text.remove(open.clone());
+                let shifted = inner.start - width..inner.end - width;
+                if let Some(remove) = remove {
+                    text.toggle(shifted.clone(), remove);
+                }
+                text.toggle(shifted, add);
+            });
+            self.selection = Selection::new(
+                Cursor::new(start.block, start.part, inner.start - width),
+                Cursor::new(start.block, start.part, inner.end - width),
+            );
+            return vec![Self::taken(at, inner.end..caret), Self::taken(at, open)];
+        }
+        if mark == Mark::Italic && carried.contains(&Mark::Bold) {
+            // `*` over bold: bold-italic, delimiters taken off and
+            // the italic mark put on.
+            let at = Cursor::new(start.block, start.part, caret);
+            self.doc.edit().edit_at(at, |text| {
+                text.remove(inner.end..caret);
+                text.remove(open.clone());
+                text.toggle(inner.start - width..inner.end - width, Mark::Italic);
+            });
+            self.selection = Selection::new(
+                Cursor::new(start.block, start.part, inner.start - width),
+                Cursor::new(start.block, start.part, inner.end - width),
+            );
+            return vec![Self::taken(at, inner.end..caret), Self::taken(at, open)];
+        }
+        self.selection = Selection::at(Cursor::new(start.block, start.part, caret));
+        let deltas = self.apply_inline_rule();
+        self.selection = Selection::new(
+            Cursor::new(start.block, start.part, inner.start - width),
+            Cursor::new(start.block, start.part, inner.end - width),
+        );
+        deltas
     }
 
     /// Open the menu on a typed `/`, and keep its query in step afterwards.
@@ -238,6 +442,19 @@ impl Editor {
             return false;
         }
         self.wikilink = None;
+        // Auto-pairing put the `]]` there already; confirming takes
+        // it with the query, or it would stand after the link.
+        let caret = if self
+            .doc
+            .blocks
+            .get(caret.block)
+            .and_then(|block| block.text_at(caret.part))
+            .is_some_and(|body| body.text[caret.offset..].starts_with("]]"))
+        {
+            Cursor::new(caret.block, caret.part, caret.offset + 2)
+        } else {
+            caret
+        };
         let link = Text {
             marks: vec![markdown::MarkSpan {
                 range: 0..row.display.len(),
@@ -434,7 +651,8 @@ impl Editor {
             }
             return Vec::new();
         }
-        let Some((open, inner, mark)) = edit::inline_rule(&text.text, at.offset) else {
+        let Some((open, inner, mark)) = edit::inline_rule_with(&text.text, at.offset, &self.marks)
+        else {
             return Vec::new();
         };
         let width = open.len();
@@ -531,6 +749,14 @@ impl Editor {
         // Only from the very start of a block, and only up to the caret: a
         // `- ` typed in the middle of a sentence is a hyphen.
         let (hit, len) = shortcut(&text.text)?;
+        // `*|*` and a space is not a bullet: the second star is the
+        // closing half auto-pairing put there, not item text.
+        if hit == markdown::Shortcut::Bullet
+            && at.offset == len
+            && text.text[at.offset..].starts_with('*')
+        {
+            return None;
+        }
         let turns = match hit {
             markdown::Shortcut::Quote => block.quote.is_none(),
             _ => matches!(block.kind, BlockKind::Paragraph(_)),
@@ -570,6 +796,13 @@ impl Editor {
         }
         let text = &block.text_at(Part::Body)?.text;
         let first = text.split('\n').next().unwrap_or_default();
+        // Only once the caret has left the marker line: with
+        // auto-pairing the closing bracket stands there from the
+        // first keystroke, and `[!N]` is a callout only to a reader
+        // who cannot see the `OTE` still coming.
+        if at.offset <= first.len() {
+            return None;
+        }
         let kind = Self::quote_marker(first)?;
         // The marker line, and the break after it where a body follows.
         let len = first.len() + usize::from(text.len() > first.len());
@@ -616,8 +849,28 @@ impl Editor {
         };
         self.edit(kind, cx, |this| {
             let before = this.doc.blocks.len();
+            // Backspace inside an empty pair takes both halves, so
+            // no orphan closing delimiter is left behind.
+            let pair = (this.indent_settings.auto_pair && this.selection.is_collapsed())
+                .then(|| {
+                    let body = this
+                        .doc
+                        .blocks
+                        .get(at.block)
+                        .and_then(|block| block.text_at(at.part))?;
+                    markdown::edit::pair_backspace(&body.text, at.offset, this.pairs_markdown())
+                })
+                .flatten();
             let splice = if !this.selection.is_collapsed() {
                 this.doc.edit().replace(this.selection, Text::default())
+            } else if let Some(pair) = pair {
+                this.doc.edit().replace(
+                    Selection::new(
+                        Cursor::new(at.block, at.part, pair.start),
+                        Cursor::new(at.block, at.part, pair.end),
+                    ),
+                    Text::default(),
+                )
             } else if at.offset > 0 {
                 let from = at.left(&this.doc);
                 this.doc
@@ -709,6 +962,19 @@ impl Editor {
             return;
         }
         let at = self.cursor();
+        // In the source, Enter is a smart list's Enter: continue
+        // the item, renumber what follows, step out of an empty
+        // one. A fence's body in the blocks view is code, and
+        // Enter there is a newline.
+        if !self.blocks() && self.selection.is_collapsed() {
+            if let Some(body) = self.caret_text()
+                && let Some(smart) =
+                    markdown::edit::smart_enter(&body.text, at.offset, &self.indent_settings.unit())
+            {
+                return self.apply_smart(smart, cx);
+            }
+            return self.insert("\n", cx);
+        }
         match at.part {
             Part::Code => return self.insert("\n", cx),
             // A cell is one line by definition: Enter goes down a row.
@@ -741,6 +1007,23 @@ impl Editor {
                 .and_then(|block| block.text_at(Part::Body))
                 .is_some_and(Text::is_empty);
         self.edit(EditKind::Structure, cx, |this| {
+            // An empty nested item steps out one level first,
+            // marker kept — the way a smart list leaves itself.
+            if empty
+                && this
+                    .doc
+                    .blocks
+                    .get(at.block)
+                    .is_some_and(|block| block.indent > 0)
+                && matches!(
+                    this.doc.blocks.get(at.block).map(|block| &block.kind),
+                    Some(BlockKind::Bullet(_) | BlockKind::Ordered { .. } | BlockKind::Task { .. })
+                )
+                && this.doc.edit().outdent(at.block)
+            {
+                this.selection = Selection::at(at.clamp(&this.doc));
+                return vec![];
+            }
             if empty && this.doc.edit().peel(at.block) {
                 this.selection = Selection::at(at.clamp(&this.doc));
                 return vec![];
@@ -813,6 +1096,25 @@ impl Editor {
         });
     }
 
+    /// Apply a smart-list edit in the source text as one undo step.
+    fn apply_smart(&mut self, smart: markdown::edit::SmartEdit, cx: &mut Context<Self>) {
+        let at = self.cursor();
+        self.edit(EditKind::Structure, cx, |this| {
+            let splice = this.doc.edit().replace(
+                Selection::new(
+                    Cursor::new(at.block, at.part, smart.range.start),
+                    Cursor::new(at.block, at.part, smart.range.end),
+                ),
+                Text::plain(smart.text),
+            );
+            this.selection = Selection::new(
+                Cursor::new(at.block, at.part, smart.selection.start).clamp(&this.doc),
+                Cursor::new(at.block, at.part, smart.selection.end).clamp(&this.doc),
+            );
+            vec![Delta::Spliced(splice)]
+        });
+    }
+
     pub(super) fn indent(&mut self, _: &Indent, _: &mut Window, cx: &mut Context<Self>) {
         // Tab takes the highlighted note, the way Obsidian's popup does.
         if self.wikilink.as_ref().is_some_and(|menu| menu.has_rows())
@@ -823,33 +1125,74 @@ impl Editor {
         if self.tag.as_ref().is_some_and(|menu| menu.has_rows()) && self.confirm_tag(None, cx) {
             return;
         }
-        // In the source there is one block to indent and indenting it would be
-        // invisible, so tab is what it is in any text editor: two spaces.
         if !self.blocks() {
-            return self.insert(INDENT, cx);
+            return self.source_indent(false, cx);
         }
         if self.step_cell(true, cx) {
             return;
         }
-        self.edit(EditKind::Structure, cx, |this| {
-            let block = this.cursor().block;
-            this.doc.edit().indent(block);
-            vec![]
-        });
+        self.shift_blocks(1, cx);
     }
 
     pub(super) fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
         if !self.blocks() {
-            return self.unindent(cx);
+            return self.source_indent(true, cx);
         }
         if self.step_cell(false, cx) {
             return;
         }
+        self.shift_blocks(-1, cx);
+    }
+
+    /// Tab / Shift-Tab in the blocks view, over every block the
+    /// selection touches. Children travel with their parent, so a
+    /// block inside an already-shifted subtree is not shifted
+    /// twice.
+    fn shift_blocks(&mut self, by: i8, cx: &mut Context<Self>) {
         self.edit(EditKind::Structure, cx, |this| {
-            let block = this.cursor().block;
-            this.doc.edit().outdent(block);
+            let (start, end) = this.selection.ordered();
+            let mut shifted_until = 0usize;
+            for ix in start.block..=end.block.min(this.doc.blocks.len().saturating_sub(1)) {
+                if ix < shifted_until {
+                    continue;
+                }
+                let subtree_end = this.doc.subtree(ix).end;
+                let moved = if by > 0 {
+                    this.doc.edit().indent(ix)
+                } else {
+                    this.doc.edit().outdent(ix)
+                };
+                if moved {
+                    shifted_until = subtree_end;
+                }
+            }
             vec![]
         });
+    }
+
+    /// Tab / Shift-Tab in the source. Tab in a list item indents
+    /// the item (and every line a selection touches); elsewhere it
+    /// inserts one indent unit. Shift-Tab outdents the lines.
+    fn source_indent(&mut self, outdent: bool, cx: &mut Context<Self>) {
+        let unit = self.indent_settings.unit();
+        let (start, end) = self.selection.ordered();
+        let Some(body) = self.caret_text() else {
+            return;
+        };
+        let lines = !self.selection.is_collapsed()
+            || outdent
+            || markdown::edit::in_list(&body.text, start.offset);
+        if lines
+            && let Some(smart) =
+                markdown::edit::indent_lines(&body.text, start.offset..end.offset, &unit, outdent)
+        {
+            return self.apply_smart(smart, cx);
+        }
+        if outdent {
+            self.unindent(cx);
+        } else {
+            self.insert(&unit, cx);
+        }
     }
 
     pub(super) fn increase_text_size(
