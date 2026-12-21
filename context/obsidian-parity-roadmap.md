@@ -54,8 +54,8 @@
 - [x] **Atomic saves** — write to temp file + rename so a crash mid-write can't truncate a note. _(S)_
 - [x] **External change detection / file watching** — no watcher: edits from other apps, git pull, or sync tools are invisible and can be overwritten. Watch vault (notify crate), reload clean notes, conflict-prompt dirty ones. _(M)_
 - [x] **Delete goes to trash, with confirmation** — `delete_note` calls `remove_file` immediately, no confirm, no undo. Use OS trash + confirm dialog. _(S)_
-- [ ] **File recovery / snapshots** — Obsidian keeps local snapshots; MindVault has none if a note is mangled. Periodic snapshot store under vault `.mindvault/` or config dir, with restore UI. _(M)_
-- [ ] **Crash recovery** — persist dirty buffers so a crash doesn't lose work; restore session incl. unsaved text on relaunch. _(M)_
+- [x] **File recovery / snapshots** — previous version snapshotted on save (throttled 1/min, deduped, 50/note, 30 days) under vault `.mindvault/snapshots/`, manual + pre-restore snapshots, restore dialog in explorer/editor menus (`app/src/recovery.rs`). Original: Obsidian keeps local snapshots; MindVault has none if a note is mangled. Periodic snapshot store under vault `.mindvault/` or config dir, with restore UI. _(M)_
+- [x] **Crash recovery** — dirty buffers (incl. untitled) persisted throttled to `~/.config/mindvault/recovery.json`, restored marked-unsaved on relaunch/vault open, cleared on clean shutdown/discard; external-change conflicts preserved. Original: persist dirty buffers so a crash doesn't lose work; restore session incl. unsaved text on relaunch. _(M)_
 
 ### Broken / fake UI found in audit (fix or remove — fake buttons erode trust)
 

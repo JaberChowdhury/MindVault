@@ -52,6 +52,11 @@ actions!(bezel_notes, [
 /// only while the field is the one holding the keyboard.
 const SEARCH_CONTEXT: &str = "BezelNotesSearch";
 
+/// How often dirty buffers are written to the crash-recovery file at
+/// most. One second bounds crash loss to about a second of typing
+/// without writing the file on every keystroke.
+const RECOVERY_SYNC_INTERVAL: Duration = Duration::from_secs(1);
+
 const SIDEBAR_MIN: f32 = 190.0;
 const SIDEBAR_MAX: f32 = 460.0;
 const RIBBON_WIDTH: f32 = 46.0;
@@ -153,6 +158,19 @@ struct PendingDelete {
     kind: PendingDeleteKind,
     name: String,
     path: Option<PathBuf>,
+}
+
+/// The file-recovery dialog's state: snapshots of one note, listed
+/// newest first. Title/path are snapshotted when the dialog opens so a
+/// restore can verify the note index still points at the same file
+/// (hotkeys and the watcher still fire behind the modal).
+struct SnapshotBrowser {
+    note: usize,
+    title: String,
+    path: PathBuf,
+    entries: Vec<crate::recovery::SnapshotEntry>,
+    /// Feedback line inside the dialog (snapshot taken / why not).
+    message: Option<String>,
 }
 
 pub struct NotesApp {
@@ -262,6 +280,15 @@ pub struct NotesApp {
     index_pending: HashSet<PathBuf>,
     /// Transient status-bar message: `(text, is_error)`. Click dismisses it.
     status_message: Option<(String, bool)>,
+    /// File-recovery (snapshot list / restore) dialog, when open.
+    snapshot_browser: Option<SnapshotBrowser>,
+    /// When dirty buffers were last written to the crash-recovery file.
+    /// Syncs are throttled to about one per second (see
+    /// `schedule_recovery_sync`); `None` means never this session.
+    recovery_last_sync: Option<Instant>,
+    /// Trailing recovery-sync timer, armed when an edit lands inside
+    /// the throttle window so the last second of typing is not lost.
+    recovery_task: Option<gpui::Task<()>>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -303,13 +330,16 @@ impl NotesApp {
         // Quit cannot be cancelled in GPUI, so this is a flush, not a guard:
         // every path-backed dirty note is written synchronously before the
         // app exits. Notes with no file yet (or whose write fails) cannot be
-        // saved here and are lost; the window-close guard is what gives the
-        // user a chance to deal with those before quitting. Skipped only
-        // when the user explicitly confirmed discarding unsaved changes.
+        // saved here; they stay in the crash-recovery file and are restored
+        // on the next launch instead of being lost. The flush itself is
+        // skipped only when the user explicitly confirmed discarding
+        // unsaved changes, and then the recovery sync below clears those
+        // buffers too, so a deliberate discard is not resurrected.
         cx.on_app_quit(|this, cx| {
             if !this.discard_on_quit {
                 this.save_all_dirty(cx);
             }
+            this.sync_recovery_now(cx);
             async {}
         })
         .detach();
@@ -391,6 +421,9 @@ impl NotesApp {
             index_building: false,
             index_pending: HashSet::new(),
             status_message: None,
+            snapshot_browser: None,
+            recovery_last_sync: None,
+            recovery_task: None,
         };
         let handle = cx.entity().downgrade();
         markdown::fence::mermaid::set_viewer(cx, move |code, _, cx| {
@@ -429,6 +462,9 @@ impl NotesApp {
             this.load_vault_from_path_with_restore(path, true, cx);
         } else {
             this.restore_persisted_state(&state, cx);
+            // No vault: still restore any untitled buffers a previous
+            // session left in the crash-recovery file.
+            this.apply_recovery(cx);
         }
         this
     }
@@ -1079,9 +1115,14 @@ impl NotesApp {
     }
 
     fn on_close_settings(&mut self, _: &CloseSettings, _: &mut Window, cx: &mut Context<Self>) {
-        // Escape dismisses the topmost dialog: a pending delete first.
+        // Escape dismisses the topmost dialog: a pending delete first,
+        // then the file-recovery dialog.
         if self.pending_delete.is_some() {
             self.cancel_delete(cx);
+            return;
+        }
+        if self.snapshot_browser.is_some() {
+            self.close_snapshot_browser(cx);
             return;
         }
         self.close_settings(cx);
@@ -1226,6 +1267,9 @@ impl NotesApp {
         if let Some(next) = self.tabs.active().copied() {
             self.pending_focus = Some(next);
         }
+        // The closed note is no longer dirty (saved, or discarded via
+        // the guard): its crash-recovery entry must go with it.
+        self.schedule_recovery_sync(cx);
         cx.notify();
     }
 
@@ -1249,6 +1293,11 @@ impl NotesApp {
             let wait = self.autosave.time_until_next(now).unwrap_or(wakeup.wait);
             self.arm_autosave_timer(Wakeup { wait, ..wakeup }, cx);
         }
+        // Persist the dirty buffer for crash recovery, throttled: with
+        // autosave on this is belt-and-braces for the 1.5s before the
+        // save lands; with autosave off (or an untitled note) it is the
+        // only thing standing between a crash and lost work.
+        self.schedule_recovery_sync(cx);
         cx.notify();
     }
 
@@ -1298,6 +1347,7 @@ impl NotesApp {
             let generation = self.autosave.generation();
             self.arm_autosave_timer(Wakeup { generation, wait }, cx);
         }
+        self.schedule_recovery_sync(cx);
         cx.notify();
     }
 
@@ -1333,16 +1383,26 @@ impl NotesApp {
         }
         self.ensure_loaded(note);
         let full_source = self.notes[note].full_source();
+        // The version this save is about to destroy, for the snapshot
+        // store. Read before the write; `None` for a brand-new file.
+        let previous = std::fs::read_to_string(&path).ok();
         let hash = crate::watcher::content_hash(full_source.as_bytes());
         self.own_writes.record_write(&path, hash);
         crate::save::atomic_write(&path, &full_source)
             .map_err(|error| format!("Could not save '{title}': {error}"))?;
+        if let Some(previous) = previous.filter(|old| *old != full_source) {
+            self.snapshot_previous_version(&path, &previous);
+        }
         self.disk_hashes.insert(path, hash);
         self.conflicts.remove(&note);
         self.missing.remove(&note);
         self.dirty.remove(&note);
         self.autosave.cancel(note);
         self.index_note_content(note);
+        // Saved means no longer crash-recovery material. Throttled here
+        // (no Context to arm the trailing timer with); callers with one
+        // schedule the trailing sync, and quit/close sync immediately.
+        self.sync_recovery_throttled(cx);
         if self.close_guard_armed == Some(note) {
             self.close_guard_armed = None;
         }
@@ -1376,7 +1436,629 @@ impl NotesApp {
         } else {
             self.save_status = Some(failures.join("; "));
         }
+        // Immediate, unthrottled: this is the quit / window-close /
+        // vault-switch flush, so the recovery file must end up holding
+        // exactly what is still dirty (normally nothing = clean exit).
+        self.sync_recovery_now(cx);
         failures
+    }
+
+    // ---- file recovery: snapshots + crash recovery ------------------------
+    //
+    // Snapshots (previous versions, in `<vault>/.mindvault/snapshots/`)
+    // and crash recovery (dirty buffers, in the config dir) live in
+    // `crate::recovery`; this is only the wiring. See that module for
+    // the storage layout and retention bounds.
+
+    /// Snapshot the version a save just overwrote. Best effort: the save
+    /// already landed, so a snapshot failure is reported in the status
+    /// bar rather than failing the save retroactively. Throttle/dedupe
+    /// skips are the policy working, not failures, and stay silent.
+    fn snapshot_previous_version(&mut self, path: &Path, previous: &str) {
+        match self.take_snapshot_for(
+            path,
+            previous,
+            crate::recovery::SnapshotKind::Save,
+            false,
+        ) {
+            Ok(_) => {}
+            Err(error) => {
+                self.notice = Some(format!(
+                    "Saved, but the previous version could not be snapshotted: {error}"
+                ));
+            }
+        }
+    }
+
+    fn take_snapshot_for(
+        &self,
+        path: &Path,
+        content: &str,
+        kind: crate::recovery::SnapshotKind,
+        force: bool,
+    ) -> std::io::Result<crate::recovery::SnapshotOutcome> {
+        let vault = self.vault_path.as_deref().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "no vault is open")
+        })?;
+        let relative = crate::recovery::relative_note_path(vault, path).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "note is outside the open vault",
+            )
+        })?;
+        crate::recovery::take_snapshot(
+            vault,
+            &relative,
+            content,
+            kind,
+            crate::recovery::now_ms(),
+            force,
+        )
+    }
+
+    /// A renamed/moved note's snapshots follow it inside the vault.
+    fn move_note_snapshots(&self, from: &Path, to: &Path) {
+        let Some(vault) = self.vault_path.as_deref() else {
+            return;
+        };
+        if let (Some(from_rel), Some(to_rel)) = (
+            crate::recovery::relative_note_path(vault, from),
+            crate::recovery::relative_note_path(vault, to),
+        ) {
+            crate::recovery::move_snapshots(vault, &from_rel, &to_rel);
+        }
+    }
+
+    /// The current dirty buffers as crash-recovery entries. Empty when
+    /// the user confirmed discarding on quit: a deliberate discard must
+    /// not be resurrected by the next launch.
+    fn recovery_entries(&mut self, cx: &App) -> Vec<crate::recovery::RecoveryEntry> {
+        if self.discard_on_quit {
+            return Vec::new();
+        }
+        let mut dirty: Vec<usize> = self.dirty.iter().copied().collect();
+        dirty.sort_unstable();
+        let saved_at_ms = crate::recovery::now_ms();
+        let mut entries = Vec::new();
+        for note in dirty {
+            if self.notes.get(note).is_none() {
+                continue;
+            }
+            self.commit(note, cx);
+            let entry_note = &self.notes[note];
+            let (rel_path, abs_path) = match (&self.vault_path, &entry_note.path) {
+                (Some(vault), Some(path)) => {
+                    match crate::recovery::relative_note_path(vault, path) {
+                        Some(relative) => {
+                            (Some(relative.to_string_lossy().into_owned()), None)
+                        }
+                        None => (None, Some(path.to_string_lossy().into_owned())),
+                    }
+                }
+                (None, Some(path)) => (None, Some(path.to_string_lossy().into_owned())),
+                (_, None) => (None, None),
+            };
+            entries.push(crate::recovery::RecoveryEntry {
+                // Filled in by `sync_recovery` from the vault argument.
+                vault_path: None,
+                rel_path,
+                abs_path,
+                title: entry_note.title.clone(),
+                content: entry_note.full_source(),
+                base_hash: entry_note
+                    .path
+                    .as_ref()
+                    .and_then(|path| self.disk_hashes.get(path).copied()),
+                saved_at_ms,
+            });
+        }
+        entries
+    }
+
+    /// Write the crash-recovery file now, whatever the throttle says.
+    /// Used where there may be no later chance: quit, window close,
+    /// vault switch, and right after applying recovered buffers.
+    fn sync_recovery_now(&mut self, cx: &App) {
+        self.recovery_last_sync = Some(Instant::now());
+        let Some(file) = crate::recovery::recovery_file_path() else {
+            return;
+        };
+        let entries = self.recovery_entries(cx);
+        let vault = self.vault_path.clone();
+        if let Err(error) = crate::recovery::sync_recovery(&file, vault.as_deref(), entries) {
+            self.notice = Some(format!("Could not write crash-recovery data: {error}"));
+        }
+    }
+
+    /// Sync if the throttle window has passed. Returns whether it did,
+    /// so callers with a `Context` can arm the trailing timer.
+    fn sync_recovery_throttled(&mut self, cx: &App) -> bool {
+        let due = self
+            .recovery_last_sync
+            .is_none_or(|last| last.elapsed() >= RECOVERY_SYNC_INTERVAL);
+        if due {
+            self.sync_recovery_now(cx);
+        }
+        due
+    }
+
+    /// Sync now if due, otherwise arm one trailing timer for the end of
+    /// the throttle window. The timer reads the dirty state when it
+    /// fires, so continued typing is captured without a write per
+    /// keystroke, and at most ~1s of typing is ever unprotected.
+    fn schedule_recovery_sync(&mut self, cx: &mut Context<Self>) {
+        if self.sync_recovery_throttled(cx) || self.recovery_task.is_some() {
+            return;
+        }
+        let wait = self
+            .recovery_last_sync
+            .map(|last| RECOVERY_SYNC_INTERVAL.saturating_sub(last.elapsed()))
+            .unwrap_or(RECOVERY_SYNC_INTERVAL);
+        self.recovery_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| {
+                this.recovery_task = None;
+                this.sync_recovery_now(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// Put back dirty buffers a previous session left in the
+    /// crash-recovery file for the current vault (or, with no vault,
+    /// untitled buffers). Restored notes are opened and marked unsaved;
+    /// nothing is written to their files until the user saves, so a
+    /// second crash simply recovers them again. Entries whose content
+    /// already reached disk are dropped, and a file that also changed
+    /// externally since the buffer diverged becomes a conflict (the
+    /// usual banner), never a silent overwrite.
+    fn apply_recovery(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = crate::recovery::recovery_file_path() else {
+            return;
+        };
+        let stored = crate::recovery::load_recovery(&file);
+        let entries = crate::recovery::entries_for_vault(&stored, self.vault_path.as_deref());
+        if entries.is_empty() {
+            return;
+        }
+        let mut recovered: Vec<usize> = Vec::new();
+        let mut conflicted = 0usize;
+        for entry in entries {
+            let target = match (&entry.rel_path, &entry.abs_path, &self.vault_path) {
+                (Some(relative), _, Some(vault)) => Some(vault.join(relative)),
+                (_, Some(absolute), _) => Some(PathBuf::from(absolute)),
+                _ => None,
+            };
+            let note = if let Some(path) = target {
+                // The save landed before the crash; only the recovery
+                // sync did not. Nothing to recover.
+                if crate::watcher::disk_hash(&path)
+                    == Some(crate::watcher::content_hash(entry.content.as_bytes()))
+                {
+                    continue;
+                }
+                let note = match self.note_index_for_path(&path) {
+                    Some(note) => note,
+                    None => {
+                        // Deleted or moved since: keep the buffer as a
+                        // missing note (recreate from the banner) rather
+                        // than dropping the only copy of the text.
+                        let folder = self.ensure_folder_for_path(&path);
+                        self.notes.push(Note {
+                            title: entry.title.clone(),
+                            source: String::new(),
+                            frontmatter: None,
+                            folder,
+                            path: Some(path.clone()),
+                        });
+                        let note = self.notes.len() - 1;
+                        if !path.exists() {
+                            self.missing.insert(note);
+                        }
+                        note
+                    }
+                };
+                if let Some(base) = entry.base_hash {
+                    if crate::watcher::disk_hash(&path)
+                        .is_some_and(|current| current != base)
+                    {
+                        self.conflicts.insert(note);
+                        conflicted += 1;
+                    }
+                    // Baseline the save check against the version the
+                    // buffer diverged from, so saving over an external
+                    // edit is refused like any other conflict.
+                    self.disk_hashes.insert(path, base);
+                }
+                note
+            } else {
+                let title = if self.notes.iter().any(|note| note.title == entry.title) {
+                    format!("{} (recovered)", entry.title)
+                } else {
+                    entry.title.clone()
+                };
+                self.notes.push(Note {
+                    title,
+                    source: String::new(),
+                    frontmatter: None,
+                    folder: None,
+                    path: None,
+                });
+                self.notes.len() - 1
+            };
+            if self.dirty.contains(&note) {
+                // Already applied, or the live session has newer unsaved
+                // work in this note: never overwrite it with leftovers.
+                continue;
+            }
+            let (frontmatter, body) = frontmatter::split(&entry.content);
+            self.notes[note].frontmatter = frontmatter;
+            self.notes[note].source = body;
+            self.dirty.insert(note);
+            // Replace any open document so the editor shows the
+            // recovered text, not what was loaded from disk.
+            self.open.remove(&note);
+            self.ensure_open(note, cx);
+            self.tabs.open(note);
+            recovered.push(note);
+        }
+        if let Some(first) = recovered.first().copied() {
+            self.tabs.open(first);
+            self.pending_focus = Some(first);
+            let mut message = format!(
+                "Recovered unsaved changes for {} note(s) from the previous session. \
+                 They are marked unsaved \u{2014} save to keep them.",
+                recovered.len()
+            );
+            if conflicted > 0 {
+                message.push_str(&format!(
+                    " {conflicted} also changed on disk; resolve from the banner on the note."
+                ));
+            }
+            self.notice = Some(message);
+        }
+        // Rewrite the recovery file to match the current dirty state:
+        // already-saved entries drop out, recovered buffers stay until
+        // they are saved or discarded.
+        self.sync_recovery_now(cx);
+    }
+
+    fn open_snapshot_browser(&mut self, note: usize, cx: &mut Context<Self>) {
+        let (Some(vault), Some(path)) = (self.vault_path.clone(), self.note_path(note))
+        else {
+            self.show_notice(
+                "File recovery needs a note saved to a file in the open vault.",
+                cx,
+            );
+            return;
+        };
+        let Some(relative) = crate::recovery::relative_note_path(&vault, &path) else {
+            self.show_notice(
+                "File recovery snapshots live inside the vault; this note is outside it.",
+                cx,
+            );
+            return;
+        };
+        self.snapshot_browser = Some(SnapshotBrowser {
+            note,
+            title: self.note_title(note),
+            path,
+            entries: crate::recovery::list_snapshots(&vault, &relative),
+            message: None,
+        });
+        cx.notify();
+    }
+
+    fn close_snapshot_browser(&mut self, cx: &mut Context<Self>) {
+        if self.snapshot_browser.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn refresh_snapshot_browser(&mut self) {
+        let (Some(vault), Some(browser)) =
+            (self.vault_path.clone(), self.snapshot_browser.as_ref())
+        else {
+            return;
+        };
+        let Some(relative) = crate::recovery::relative_note_path(&vault, &browser.path)
+        else {
+            return;
+        };
+        let entries = crate::recovery::list_snapshots(&vault, &relative);
+        if let Some(browser) = self.snapshot_browser.as_mut() {
+            browser.entries = entries;
+        }
+    }
+
+    /// "Snapshot now" in the dialog: snapshot the live buffer (dirty or
+    /// not), bypassing the throttle. Feedback lands in the dialog.
+    fn snapshot_current_now(&mut self, cx: &mut Context<Self>) {
+        let Some(browser) = self.snapshot_browser.as_ref() else {
+            return;
+        };
+        let (note, path) = (browser.note, browser.path.clone());
+        if self.note_path(note).as_ref() != Some(&path) {
+            if let Some(browser) = self.snapshot_browser.as_mut() {
+                browser.message =
+                    Some("This note changed while the dialog was open.".into());
+            }
+            cx.notify();
+            return;
+        }
+        self.commit(note, cx);
+        self.ensure_loaded(note);
+        let content = self.notes[note].full_source();
+        let message = match self.take_snapshot_for(
+            &path,
+            &content,
+            crate::recovery::SnapshotKind::Manual,
+            true,
+        ) {
+            Ok(crate::recovery::SnapshotOutcome::Written(_)) => "Snapshot taken.".into(),
+            Ok(crate::recovery::SnapshotOutcome::SkippedUnchanged) => {
+                "Already snapshotted: unchanged since the newest snapshot.".into()
+            }
+            Ok(crate::recovery::SnapshotOutcome::SkippedTooLarge) => format!(
+                "Notes larger than {} MiB are not snapshotted.",
+                crate::recovery::MAX_SNAPSHOT_BYTES / (1024 * 1024)
+            ),
+            Ok(crate::recovery::SnapshotOutcome::SkippedThrottled) => {
+                "A snapshot was taken too recently.".into()
+            }
+            Err(error) => format!("Could not take snapshot: {error}"),
+        };
+        self.refresh_snapshot_browser();
+        if let Some(browser) = self.snapshot_browser.as_mut() {
+            browser.message = Some(message);
+        }
+        cx.notify();
+    }
+
+    /// Restore one snapshot into the note's buffer. The current version
+    /// is snapshotted first (so restore is undoable), and the restored
+    /// text goes through the normal edit path: marked dirty, autosaved,
+    /// and crash-recovery protected, rather than written straight to
+    /// disk behind the editor's back.
+    fn restore_snapshot(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(browser) = self.snapshot_browser.as_ref() else {
+            return;
+        };
+        let (note, path) = (browser.note, browser.path.clone());
+        let Some(entry) = browser.entries.get(index).cloned() else {
+            return;
+        };
+        if self.note_path(note).as_ref() != Some(&path) {
+            if let Some(browser) = self.snapshot_browser.as_mut() {
+                browser.message = Some(
+                    "This note changed while the dialog was open; nothing was restored."
+                        .into(),
+                );
+            }
+            cx.notify();
+            return;
+        }
+        let content = match crate::recovery::read_snapshot(&entry) {
+            Ok(content) => content,
+            Err(error) => {
+                if let Some(browser) = self.snapshot_browser.as_mut() {
+                    browser.message = Some(format!("Could not read snapshot: {error}"));
+                }
+                cx.notify();
+                return;
+            }
+        };
+        self.commit(note, cx);
+        self.ensure_loaded(note);
+        let current = self.notes[note].full_source();
+        if current == content {
+            self.snapshot_browser = None;
+            self.show_notice(
+                "That snapshot is identical to the current note; nothing changed.",
+                cx,
+            );
+            return;
+        }
+        if let Err(error) = self.take_snapshot_for(
+            &path,
+            &current,
+            crate::recovery::SnapshotKind::PreRestore,
+            true,
+        ) {
+            if let Some(browser) = self.snapshot_browser.as_mut() {
+                browser.message = Some(format!(
+                    "Could not snapshot the current version first, so nothing was restored: {error}"
+                ));
+            }
+            cx.notify();
+            return;
+        }
+        let (frontmatter, body) = frontmatter::split(&content);
+        self.notes[note].frontmatter = frontmatter;
+        self.notes[note].source = body;
+        self.open.remove(&note);
+        self.ensure_open(note, cx);
+        self.tabs.open(note);
+        self.pending_focus = Some(note);
+        self.snapshot_browser = None;
+        self.on_note_edited(note, cx);
+        self.show_notice(
+            format!(
+                "Restored snapshot from {}. The version it replaced was snapshotted first.",
+                snapshot_date_label(entry.taken_at_ms)
+            ),
+            cx,
+        );
+    }
+
+    /// The file-recovery dialog: snapshot list for one note, newest
+    /// first, each with a Restore button. Styled after the
+    /// delete-confirmation modal; backdrop click and Escape close it.
+    fn render_snapshot_browser(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(browser) = self.snapshot_browser.as_ref() else {
+            return gpui::div().into_any_element();
+        };
+        let hover = theme.element_hover;
+        let mut list = stack::column().gap(px(2.0)).p(px(8.0));
+        if browser.entries.is_empty() {
+            list = list.child(
+                gpui::div()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .text_size(px(13.0))
+                    .text_color(theme.text_muted)
+                    .child(
+                        "No snapshots yet. The previous version is snapshotted when \
+                         this note is saved (at most once a minute, newest 50 kept) \
+                         \u{2014} or take one now.",
+                    ),
+            );
+        }
+        for (index, entry) in browser.entries.iter().enumerate() {
+            let label = format!(
+                "{} \u{b7} {} \u{b7} {} KB",
+                snapshot_date_label(entry.taken_at_ms),
+                entry.kind.label(),
+                entry.size_bytes.div_ceil(1024)
+            );
+            list = list.child(
+                stack::row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(8.0))
+                    .hover(move |style| style.bg(hover))
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .text_size(px(13.0))
+                            .text_color(theme.text)
+                            .child(label),
+                    )
+                    .child(
+                        gpui::div()
+                            .id(("snapshot-restore", index))
+                            .px(px(12.0))
+                            .py(px(5.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(theme.border)
+                            .hover(move |style| style.bg(hover))
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .text_color(theme.text)
+                            .child("Restore")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.restore_snapshot(index, cx)
+                            })),
+                    ),
+            );
+        }
+        let mut card = gpui::div()
+            .id("snapshot-browser-card")
+            .w(px(560.0))
+            .h(px(600.0))
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface_dialog)
+            .p(px(20.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(
+                gpui::div()
+                    .text_size(px(15.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(format!("File recovery \u{2014} {}", browser.title)),
+            )
+            .child(
+                gpui::div()
+                    .text_size(px(13.0))
+                    .text_color(theme.text_muted)
+                    .child(
+                        "Previous versions kept in .mindvault/snapshots inside the \
+                         vault. Restoring replaces the note's current text (which is \
+                         snapshotted first) and marks it unsaved.",
+                    ),
+            );
+        if let Some(message) = &browser.message {
+            card = card.child(
+                gpui::div()
+                    .text_size(px(13.0))
+                    .text_color(theme.warning)
+                    .child(message.clone()),
+            );
+        }
+        let card = card
+            .child(
+                scroll::pane("snapshot-list", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .child(list),
+            )
+            .child(
+                stack::row()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(
+                        gpui::div()
+                            .id("snapshot-now")
+                            .px(px(14.0))
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(theme.border)
+                            .hover(move |style| style.bg(hover))
+                            .cursor_pointer()
+                            .text_size(px(13.0))
+                            .text_color(theme.text)
+                            .child("Snapshot now")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.snapshot_current_now(cx)
+                            })),
+                    )
+                    .child(
+                        gpui::div()
+                            .id("snapshot-close")
+                            .px(px(14.0))
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(theme.border)
+                            .hover(move |style| style.bg(hover))
+                            .cursor_pointer()
+                            .text_size(px(13.0))
+                            .text_color(theme.text)
+                            .child("Close")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_snapshot_browser(cx)
+                            })),
+                    ),
+            );
+        gpui::div()
+            .id("snapshot-browser-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.scrim())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_snapshot_browser(cx)),
+            )
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(card)
+            .into_any_element()
     }
 
     /// May the window close? Same guard as tab close, for all dirty notes:
@@ -1386,11 +2068,17 @@ impl NotesApp {
     /// discards. Returning `false` keeps the window open.
     fn guard_window_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.dirty.is_empty() {
+            // Clean close: clear any recovery entries left by edits that
+            // have since been saved, so the next launch does not offer
+            // to "recover" work that was never lost.
+            self.sync_recovery_now(cx);
             return true;
         }
         if self.window_close_guard_armed {
-            // Confirmed discard: stop the quit flush resurrecting these.
+            // Confirmed discard: stop the quit flush resurrecting these,
+            // in the recovery file as well as on disk.
             self.discard_on_quit = true;
+            self.sync_recovery_now(cx);
             return true;
         }
         if self.autosave.enabled() {
@@ -1444,6 +2132,9 @@ impl NotesApp {
         } else {
             self.autosave_task = None;
         }
+        // Turning autosave off makes crash recovery the only protection
+        // for the dirty backlog; make sure it is current either way.
+        self.schedule_recovery_sync(cx);
         self.persist_state(cx);
         cx.notify();
     }
@@ -1656,6 +2347,7 @@ impl NotesApp {
         self.missing.clear();
         self.disk_hashes.clear();
         self.watcher_status = None;
+        self.snapshot_browser = None;
         self.bookmarked.clear();
         self.history.clear();
         self.history_at = 0;
@@ -1675,6 +2367,11 @@ impl NotesApp {
                 self.ensure_open(active, cx);
             }
         }
+        // Leftover dirty buffers for this vault mean the previous
+        // session crashed (or was killed) before saving them: put them
+        // back, marked unsaved. On a mid-session vault switch this also
+        // picks up a crashed session's leftovers for the target vault.
+        self.apply_recovery(cx);
         // Replace any watcher for the previous vault; the generation bump
         // stops its drain loop.
         self.start_watcher(path.clone(), cx);
@@ -1919,6 +2616,9 @@ impl NotesApp {
                 self.pending_focus = Some(note);
             }
         }
+        // Discarding the dirty buffer (conflict reload) must also drop
+        // its crash-recovery entry.
+        self.schedule_recovery_sync(cx);
         true
     }
 
@@ -1945,10 +2645,16 @@ impl NotesApp {
         }
         self.ensure_loaded(note);
         let source = self.notes[note].full_source();
+        // Snapshot the version being overwritten (on the keep-mine /
+        // recreate paths this is the external edit or the last copy).
+        let previous = std::fs::read_to_string(&path).ok();
         let hash = crate::watcher::content_hash(source.as_bytes());
         self.own_writes.record_write(&path, hash);
         match crate::save::atomic_write(&path, &source) {
             Ok(()) => {
+                if let Some(previous) = previous.filter(|old| *old != source) {
+                    self.snapshot_previous_version(&path, &previous);
+                }
                 self.disk_hashes.insert(path, hash);
                 self.dirty.remove(&note);
                 self.autosave.cancel(note);
@@ -1957,6 +2663,7 @@ impl NotesApp {
                 self.missing.remove(&note);
                 self.save_error = None;
                 self.save_status = None;
+                self.schedule_recovery_sync(cx);
                 true
             }
             Err(error) => {
@@ -2203,6 +2910,7 @@ impl NotesApp {
             menu::Item::Separator,
             menu::Item::action("Copy path").with_icon(glyph::Copy),
             menu::Item::action("Open version history").with_icon(glyph::Clock),
+            menu::Item::action("File recovery (snapshots)...").with_icon(glyph::RotateCcw),
             menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
             menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
             menu::Item::action("Reveal file in navigation").with_icon(glyph::FolderSearch),
@@ -2232,9 +2940,10 @@ impl NotesApp {
             15 => { self.focus_search(window, cx); }
             17 => { if let Some(note) = self.active_note() { self.copy_note_path(note, cx); } }
             18 => { if let Some(note) = self.active_note() { self.open_version_history_for_note(note, cx); } }
-            19 => { if let Some(note) = self.active_note() { self.open_note_in_default_app(note, cx); } }
-            20 => { if let Some(note) = self.active_note() { self.reveal_note_in_system_explorer(note, cx); } }
-            21 => {
+            19 => { if let Some(note) = self.active_note() { self.open_snapshot_browser(note, cx); } }
+            20 => { if let Some(note) = self.active_note() { self.open_note_in_default_app(note, cx); } }
+            21 => { if let Some(note) = self.active_note() { self.reveal_note_in_system_explorer(note, cx); } }
+            22 => {
                 self.left_open = true;
                 self.left_view = LeftView::Files;
                 if let Some(note) = self.active_note() {
@@ -2242,7 +2951,7 @@ impl NotesApp {
                 }
                 cx.notify();
             }
-            23 => { if let Some(note) = self.active_note() { self.request_delete_note(note, cx); } }
+            24 => { if let Some(note) = self.active_note() { self.request_delete_note(note, cx); } }
             _ => {}
         }
     }
@@ -2417,6 +3126,7 @@ impl NotesApp {
                     menu::Item::Separator,
                     menu::Item::action("Copy path").with_icon(glyph::Copy),
                     menu::Item::action("Open version history").with_icon(glyph::Clock),
+                    menu::Item::action("File recovery (snapshots)...").with_icon(glyph::RotateCcw),
                     menu::Item::Separator,
                     menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
                     menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
@@ -2463,8 +3173,9 @@ impl NotesApp {
                 // 3 sep, 4 Make a copy, 5 Move file to..., 6 Bookmark,
                 // 7 Merge entire file with..., 8 Copy markdown to clipboard,
                 // 9 sep, 10 Copy path, 11 Open version history,
-                // 12 sep, 13 Open in default app, 14 Show in system explorer,
-                // 15 sep, 16 Rename..., 17 Delete
+                // 12 File recovery (snapshots)..., 13 sep,
+                // 14 Open in default app, 15 Show in system explorer,
+                // 16 sep, 17 Rename..., 18 Delete
                 match index {
                     0 => self.show(note, cx),
                     1 => self.open_note_to_right(note, cx),
@@ -2476,10 +3187,11 @@ impl NotesApp {
                     8 => self.copy_markdown_to_clipboard(note, cx),
                     10 => self.copy_note_path(note, cx),
                     11 => self.open_version_history_for_note(note, cx),
-                    13 => self.open_note_in_default_app(note, cx),
-                    14 => self.reveal_note_in_system_explorer(note, cx),
-                    16 => self.prompt_rename_note(note, window, cx),
-                    17 => self.request_delete_note(note, cx),
+                    12 => self.open_snapshot_browser(note, cx),
+                    14 => self.open_note_in_default_app(note, cx),
+                    15 => self.reveal_note_in_system_explorer(note, cx),
+                    17 => self.prompt_rename_note(note, window, cx),
+                    18 => self.request_delete_note(note, cx),
                     _ => {}
                 }
             }
@@ -2735,6 +3447,8 @@ impl NotesApp {
         // Re-map folder if destination is inside a known vault folder.
         self.notes[note].folder = self.folder_for_path(&new_path);
         self.index_rename_path(&old_path, &new_path);
+        self.move_note_snapshots(&old_path, &new_path);
+        self.schedule_recovery_sync(cx);
         self.refresh_git_status();
         self.persist_state(cx);
         cx.notify();
@@ -2877,6 +3591,8 @@ impl NotesApp {
             .to_string();
         self.notes[note].folder = self.folder_for_path(&new_path);
         self.index_rename_path(&old_path, &new_path);
+        self.move_note_snapshots(&old_path, &new_path);
+        self.schedule_recovery_sync(cx);
         self.refresh_git_status();
         self.persist_state(cx);
         cx.notify();
@@ -2949,7 +3665,11 @@ impl NotesApp {
         }
         match pending.kind {
             PendingDeleteKind::Note(note) => self.delete_note(note, cx),
-            PendingDeleteKind::Folder(folder) => self.delete_folder(folder, cx),
+            PendingDeleteKind::Folder(folder) => {
+                self.delete_folder(folder, cx);
+                self.snapshot_browser = None;
+                self.schedule_recovery_sync(cx);
+            }
         }
     }
 
@@ -3133,6 +3853,10 @@ impl NotesApp {
             },
             false,
         );
+        // Indices shifted: a snapshot dialog naming a note index would
+        // now point at a different note. Its snapshots stay on disk.
+        self.snapshot_browser = None;
+        self.schedule_recovery_sync(cx);
         self.refresh_git_status();
         self.persist_state(cx);
         cx.notify();
@@ -4000,6 +4724,7 @@ impl NotesApp {
                 // used to look exactly like a successful one.
                 Err(error) => self.save_status = Some(error),
             }
+            self.schedule_recovery_sync(cx);
             cx.notify();
         }
     }
@@ -5560,6 +6285,9 @@ impl Render for NotesApp {
         if self.pending_delete.is_some() {
             frame = frame.child(self.render_delete_confirm(&theme, cx));
         }
+        if self.snapshot_browser.is_some() {
+            frame = frame.child(self.render_snapshot_browser(&theme, cx));
+        }
         frame
     }
 }
@@ -5797,6 +6525,18 @@ fn save_state_file(state: &PersistedState) {
         // all over the app, and losing UI state is not losing a note.
         let _ = crate::save::atomic_write_bytes(&path, &json);
     }
+}
+
+/// A snapshot's taken-at time for the restore list, local time.
+fn snapshot_date_label(taken_at_ms: u64) -> String {
+    let millis = i64::try_from(taken_at_ms).unwrap_or(i64::MAX);
+    chrono::DateTime::from_timestamp_millis(millis)
+        .map(|utc| {
+            utc.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_else(|| format!("{taken_at_ms} ms"))
 }
 
 /// The daily note's title (and file stem) for a date: `YYYY-MM-DD`.
