@@ -21,6 +21,7 @@ mod properties;
 mod quick_capture;
 mod recovery;
 mod calendar_view;
+mod bases;
 mod canvas_pane;
 mod periodic;
 mod tags;
