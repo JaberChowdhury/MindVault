@@ -1752,7 +1752,7 @@ impl Parser {
         }
     }
 
-    fn expect(&mut self, text: &str) -> EvalResult<()> {
+    fn expect_token(&mut self, text: &str) -> EvalResult<()> {
         if self.eat(text) {
             Ok(())
         } else {
@@ -1831,7 +1831,7 @@ impl Parser {
         self.skip_space();
         if self.eat("{") {
             let statements = self.parse_statements(true)?;
-            self.expect("}")?;
+            self.expect_token("}")?;
             Ok(statements)
         } else {
             Ok(vec![self.parse_statement()?])
@@ -1851,9 +1851,9 @@ impl Parser {
             return Ok(Stmt::Declare { name, value });
         }
         if self.eat_keyword("if") {
-            self.expect("(")?;
+            self.expect_token("(")?;
             let condition = self.parse_expression()?;
-            self.expect(")")?;
+            self.expect_token(")")?;
             let then_branch = self.parse_block_or_statement()?;
             let else_branch = if self.eat_keyword("else") {
                 if self.peek_is_keyword("if") {
@@ -1871,7 +1871,7 @@ impl Parser {
             });
         }
         if self.eat_keyword("for") {
-            self.expect("(")?;
+            self.expect_token("(")?;
             let _ = self.eat_keyword("const") || self.eat_keyword("let") || self.eat_keyword("var");
             let name = self.parse_ident()?;
             if !self.eat_keyword("of") {
@@ -1880,7 +1880,7 @@ impl Parser {
                 );
             }
             let iterable = self.parse_expression()?;
-            self.expect(")")?;
+            self.expect_token(")")?;
             let body = self.parse_block_or_statement()?;
             return Ok(Stmt::ForOf {
                 name,
@@ -1950,7 +1950,7 @@ impl Parser {
         if self.peek() == Some('?') && self.peek_at(1) != Some('.') {
             self.pos += 1;
             let then_expr = self.parse_expression()?;
-            self.expect(":")?;
+            self.expect_token(":")?;
             let else_expr = self.parse_expression()?;
             return Ok(Expr::Ternary(
                 Box::new(condition),
@@ -2058,7 +2058,7 @@ impl Parser {
                 Some('[') => {
                     self.pos += 1;
                     let index = self.parse_expression()?;
-                    self.expect("]")?;
+                    self.expect_token("]")?;
                     expr = Expr::Index(Box::new(expr), Box::new(index));
                 }
                 Some('(') => {
@@ -2073,7 +2073,7 @@ impl Parser {
                             }
                         }
                     }
-                    self.expect(")")?;
+                    self.expect_token(")")?;
                     expr = Expr::Call(Box::new(expr), args);
                 }
                 _ => break,
@@ -2163,7 +2163,7 @@ impl Parser {
             Some('(') => {
                 self.pos += 1;
                 let expr = self.parse_expression()?;
-                self.expect(")")?;
+                self.expect_token(")")?;
                 Ok(expr)
             }
             Some('[') => {
@@ -2182,7 +2182,7 @@ impl Parser {
                         }
                     }
                 }
-                self.expect("]")?;
+                self.expect_token("]")?;
                 Ok(Expr::Array(items))
             }
             Some('{') => {
@@ -2196,7 +2196,7 @@ impl Parser {
                             Some('\'' | '"') => self.parse_string()?,
                             _ => self.parse_ident()?,
                         };
-                        self.expect(":")?;
+                        self.expect_token(":")?;
                         let value = self.parse_expression()?;
                         pairs.push((key, value));
                         if !self.eat(",") {
@@ -2208,7 +2208,7 @@ impl Parser {
                         }
                     }
                 }
-                self.expect("}")?;
+                self.expect_token("}")?;
                 Ok(Expr::Object(pairs))
             }
             Some('\'' | '"') => Ok(Expr::Literal(Value::Str(self.parse_string()?))),
@@ -2338,7 +2338,7 @@ impl Parser {
                     }
                     self.pos += 2;
                     let expr = self.parse_expression()?;
-                    self.expect("}")?;
+                    self.expect_token("}")?;
                     parts.push(TemplatePart::Expr(expr));
                 }
                 Some(ch) => {
