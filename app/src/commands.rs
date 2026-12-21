@@ -152,6 +152,9 @@ actions!(
         CmdFoldMore,
         CmdFoldLess,
         CmdPastePlain,
+        CmdZoomIn,
+        CmdZoomOut,
+        CmdZoomReset,
     ]
 );
 
@@ -689,6 +692,36 @@ pub(crate) const COMMANDS: &[Command] = &[
         Some("primary-shift-e"),
         glyph::Code,
         CmdToggleSource
+    ),
+    command!(
+        "zoom-in",
+        "Zoom in",
+        "View",
+        "Increase the document font size by one point (persisted)",
+        "font size bigger larger text",
+        Some("primary-="),
+        glyph::ZoomIn,
+        CmdZoomIn
+    ),
+    command!(
+        "zoom-out",
+        "Zoom out",
+        "View",
+        "Decrease the document font size by one point (persisted)",
+        "font size smaller text",
+        Some("primary--"),
+        glyph::ZoomOut,
+        CmdZoomOut
+    ),
+    command!(
+        "zoom-reset",
+        "Reset zoom",
+        "View",
+        "Return to the configured font sizes",
+        "font size default 100%",
+        Some("primary-0"),
+        glyph::RotateCcw,
+        CmdZoomReset
     ),
     command!(
         "toggle-readable-line-length",
@@ -1726,6 +1759,25 @@ pub(crate) fn bind_all(cx: &mut App, overrides: &Overrides) {
             )
         {
             bindings.push(binding);
+            // Zoom in answers to the literal `+` too, the way the
+            // editor's own chords do: on most layouts `+` is
+            // Shift+=, and Ctrl/Cmd+plus is the chord people reach
+            // for. Only while zoom-in keeps its default chord, so a
+            // rebind still means what Settings → Hotkeys says.
+            if command.id == "zoom-in" && Some(&chord) == default_chord(command).as_ref() {
+                let primary = if cfg!(target_os = "macos") {
+                    "cmd"
+                } else {
+                    "ctrl"
+                };
+                for alias in [format!("{primary}-+"), format!("{primary}-shift-=")] {
+                    if let Ok(binding) =
+                        KeyBinding::load(&alias, (command.action)(), None, false, None, cx)
+                    {
+                        bindings.push(binding);
+                    }
+                }
+            }
         }
     }
     cx.bind_keys(bindings);
@@ -1828,6 +1880,9 @@ where
     let root = on!(root, CmdToggleLeftSidebar, "toggle-left-sidebar");
     let root = on!(root, CmdToggleRightSidebar, "toggle-right-sidebar");
     let root = on!(root, CmdToggleSource, "toggle-source-mode");
+    let root = on!(root, CmdZoomIn, "zoom-in");
+    let root = on!(root, CmdZoomOut, "zoom-out");
+    let root = on!(root, CmdZoomReset, "zoom-reset");
     let root = on!(root, CmdToggleReadableLength, "toggle-readable-line-length");
     let root = on!(root, CmdToggleFocusMode, "toggle-focus-mode");
     let root = on!(root, CmdToggleLineNumbers, "toggle-line-numbers");
@@ -2384,6 +2439,18 @@ mod tests {
         }
         assert_eq!(Chord::parse("secondary-alt-esc").unwrap().key, "escape");
         assert_eq!(Chord::parse("primary--").unwrap().key, "-");
+        // Zoom chords: Ctrl/Cmd + = / - / 0.
+        for (id, chord) in [
+            ("zoom-in", "primary-="),
+            ("zoom-out", "primary--"),
+            ("zoom-reset", "primary-0"),
+        ] {
+            assert_eq!(
+                default_chord(command(id).unwrap()),
+                Chord::parse(chord),
+                "{id}"
+            );
+        }
         assert_eq!(Chord::parse("primary-,").unwrap().key, ",");
         assert!(Chord::parse("").is_none());
         assert!(Chord::parse("hyper-p").is_none());

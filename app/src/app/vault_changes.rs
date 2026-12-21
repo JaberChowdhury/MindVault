@@ -532,6 +532,7 @@ impl NotesApp {
             custom_theme: self.custom_theme.clone(),
             saved_themes: self.saved_themes.clone(),
             active_custom_theme: self.active_custom_theme.clone(),
+            fonts: Some(self.fonts.clone()),
         });
         // Vault-scoped: workspace + panel state into `<vault>/.mindvault/`.
         if let Some(vault) = self.vault_path.as_deref() {
@@ -911,6 +912,11 @@ impl NotesApp {
             saved.sanitize();
         }
         self.active_custom_theme = global.active_custom_theme.clone();
+        // Fonts before the theme install below, so the palette is
+        // stamped with the restored reading/mono faces and the
+        // zoom adjustment lands with it. Legacy files migrate
+        // from the custom-theme size (see `fonts_from_global`).
+        self.fonts = Self::fonts_from_global(global);
         if let Some(active) = self.active_custom_theme.clone() {
             self.theme_name_field
                 .update(cx, |field, cx| field.set_content(active, cx));

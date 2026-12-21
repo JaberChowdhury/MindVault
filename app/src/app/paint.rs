@@ -39,9 +39,15 @@ impl NotesApp {
         };
         let opacity = self.settings.glass_opacity;
         let custom = self.custom_theme.clone();
-        let built = crate::themes::build_custom(&def, opacity, &custom);
+        let fonts = self.fonts.clone();
+        let mut built = crate::themes::build_custom(&def, opacity, &custom);
+        fonts.apply_to_theme(&mut built);
         let brand = crate::themes::brand_for(&built, &def, &custom);
-        cx.set_palette(move |_| crate::themes::build_custom(&def, opacity, &custom));
+        cx.set_palette(move |_| {
+            let mut theme = crate::themes::build_custom(&def, opacity, &custom);
+            fonts.apply_to_theme(&mut theme);
+            theme
+        });
         // set_brand rebuilds from the palette builder and moves
         // every corner radius; the mirrored brand keeps glass and
         // ink exactly as built.
@@ -52,6 +58,10 @@ impl NotesApp {
             Appearance::Light => theme::appearance::AppearanceMode::Light,
         });
         self.theme_name = def.name;
+        // Per-editor font half (mode family/size, code size, zoom
+        // adjustment) follows the same install, so a theme or font
+        // change never leaves an open document on stale faces.
+        self.apply_fonts(cx);
         if persist {
             self.persist_state(cx);
         }
@@ -361,6 +371,26 @@ impl NotesApp {
         self.theme_message = Some("Loaded theme \u{201c}Midnight Violet\u{201d}.".into());
         self.install_theme_inner("DBDelve Dark", cx, false);
         self.sync_theme_pickers(cx);
+    }
+
+    /// SHOT_FONTS=1 seed: Settings → Appearance → Fonts with large
+    /// sizes, bundled families and zoom up, so the font controls
+    /// photograph without a compositor. In-memory only: nothing
+    /// here persists (run the shot against a temp HOME/vault).
+    pub(super) fn seed_fonts_shot(&mut self, cx: &mut Context<Self>) {
+        self.fonts = crate::fonts::FontSettings {
+            editor_family: Some("Geist Mono".into()),
+            editor_size: 18.0,
+            reading_family: Some("Geist".into()),
+            reading_size: 20.0,
+            mono_family: Some("Geist Mono".into()),
+            mono_size: 16.0,
+            zoom: 4.0,
+        };
+        self.settings.open = true;
+        self.settings.tab = crate::settings::SettingsTab::Appearance;
+        let name = self.theme_name;
+        self.install_theme_inner(name, cx, false);
     }
 
     pub(crate) fn apply_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {

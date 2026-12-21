@@ -332,6 +332,11 @@ pub struct Editing<'a> {
     /// passes [`Typography::scaled`].
     pub typography: Option<Typography>,
     pub text_color: Option<Hsla>,
+    /// The family this document's prose is set in, overriding
+    /// [`Theme::font_body`] for this render alone — a host whose
+    /// source and reading views take different faces, or one
+    /// document set apart from the rest. `None` follows the theme.
+    pub font_body: Option<SharedString>,
     /// Makes a task block's checkbox a control, and says who answers the
     /// press. `None` paints a mark.
     pub toggle: Option<Toggle>,
@@ -422,6 +427,9 @@ impl Editing<'_> {
         if let Some(color) = self.text_color {
             theme.text = color;
         }
+        if let Some(family) = &self.font_body {
+            theme.font_body = family.clone();
+        }
         theme
     }
 }
@@ -458,6 +466,7 @@ impl Default for Editing<'_> {
             caption: Caption::default(),
             typography: None,
             text_color: None,
+            font_body: None,
             toggle: None,
             image: None,
             image_menu: None,
@@ -778,6 +787,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         caption,
         typography,
         text_color: _,
+        font_body: _,
         toggle,
         image,
         image_menu,

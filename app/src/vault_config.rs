@@ -134,6 +134,13 @@ pub(crate) struct GlobalState {
     /// Editing any control clears it (the overrides no longer match).
     #[serde(default)]
     pub(crate) active_custom_theme: Option<String>,
+    /// Editor/reading/monospace font family + size and the zoom
+    /// adjustment (see `fonts.rs`). Global like the theme.
+    /// `None` in state files from before font settings existed:
+    /// restore migrates those from the custom-theme font size so
+    /// the document keeps the size it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fonts: Option<crate::fonts::FontSettings>,
 }
 
 impl Default for GlobalState {
@@ -166,6 +173,7 @@ impl Default for GlobalState {
             custom_theme: crate::themes::CustomTheme::default(),
             saved_themes: Vec::new(),
             active_custom_theme: None,
+            fonts: None,
         }
     }
 }
@@ -941,6 +949,9 @@ mod tests {
         let global_state: GlobalState = read_json(&global).unwrap();
         assert_eq!(global_state.theme_name.as_deref(), Some("DBDelve Light"));
         assert_eq!(global_state.glass_opacity, 40);
+        // No `fonts` in a legacy file: restore migrates from the
+        // custom-theme size rather than jumping to fresh defaults.
+        assert_eq!(global_state.fonts, None);
         assert_eq!(global_state.vault_path.as_deref(), vault.to_str());
 
         // Second load uses the vault file, not the global one.
@@ -1058,6 +1069,15 @@ mod tests {
             show_indent_guides: false,
             spellcheck_enabled: false,
             spellcheck_dictionary: "en_GB".to_string(),
+            fonts: Some(crate::fonts::FontSettings {
+                editor_family: Some("Geist Mono".to_string()),
+                editor_size: 15.0,
+                reading_family: Some("Georgia".to_string()),
+                reading_size: 18.5,
+                mono_family: Some("JetBrains Mono".to_string()),
+                mono_size: 13.0,
+                zoom: 3.0,
+            }),
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
@@ -1089,6 +1109,11 @@ mod tests {
         assert!(!loaded.show_indent_guides);
         assert!(!loaded.spellcheck_enabled);
         assert_eq!(loaded.spellcheck_dictionary, "en_GB");
+        // Font settings round-trip exactly, zoom included.
+        assert_eq!(loaded.fonts, state.fonts);
+        let fonts = loaded.fonts.as_ref().unwrap();
+        assert_eq!(fonts.reading_family.as_deref(), Some("Georgia"));
+        assert_eq!(fonts.zoom, 3.0);
 
         // The next change overwrites immediately; nothing stale stays.
         state.autosave_enabled = true;
