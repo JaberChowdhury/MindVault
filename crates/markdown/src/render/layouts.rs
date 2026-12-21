@@ -117,6 +117,10 @@ pub(super) struct Painted {
     range: Range<usize>,
     layout: TextLayout,
     shown: Shown,
+    /// Which edge the text hangs from. Gpui paints aligned glyphs
+    /// offset from the layout's origin without recording it, so
+    /// caret geometry and hit-testing need it told.
+    align: TextAlign,
 }
 
 pub(super) struct PaintedRow {
@@ -130,6 +134,9 @@ pub(super) struct PaintedRow {
     wrapped_row: usize,
     /// Whether it ends at a soft wrap rather than at the end of its line.
     wraps: bool,
+    /// Whether its line reads right to left, so its visual start
+    /// is its logical end.
+    rtl: bool,
 }
 
 impl BlockLayouts {
@@ -210,26 +217,44 @@ impl BlockLayouts {
             &painted.layout,
             painted.shown.at(at.offset - painted.range.start),
             affinity,
+            painted.align,
         )?;
         Some((point, painted.layout.line_height()))
     }
 
-    /// The start of the painted row holding `at`.
-    pub fn row_start(&self, at: Cursor, affinity: Affinity) -> Option<Cursor> {
+    /// The visual start of the painted row holding `at` — Home.
+    /// In an RTL row that is its logical end, with the affinity
+    /// that keeps the caret on this row at a wrap.
+    pub fn row_start(&self, at: Cursor, affinity: Affinity) -> Option<(Cursor, Affinity)> {
         let frames = self.0.borrow();
         let row = row_of(&frames, at, affinity)?;
-        Some(Cursor::new(row.block, row.part, row.range.start))
+        Some(match row.rtl {
+            true => (
+                Cursor::new(row.block, row.part, row.range.end),
+                end_affinity(row),
+            ),
+            false => (
+                Cursor::new(row.block, row.part, row.range.start),
+                Affinity::Downstream,
+            ),
+        })
     }
 
-    /// The end of the painted row holding `at`, and the affinity that keeps a
-    /// caret there on that row.
+    /// The visual end of the painted row holding `at` — End — and
+    /// the affinity that keeps a caret there on that row.
     pub fn row_end(&self, at: Cursor, affinity: Affinity) -> Option<(Cursor, Affinity)> {
         let frames = self.0.borrow();
         let row = row_of(&frames, at, affinity)?;
-        Some((
-            Cursor::new(row.block, row.part, row.range.end),
-            end_affinity(row),
-        ))
+        Some(match row.rtl {
+            true => (
+                Cursor::new(row.block, row.part, row.range.start),
+                Affinity::Downstream,
+            ),
+            false => (
+                Cursor::new(row.block, row.part, row.range.end),
+                end_affinity(row),
+            ),
+        })
     }
 
     /// Whether `at` is a soft wrap last frame: the end of one painted row and
@@ -270,7 +295,8 @@ impl BlockLayouts {
                 let range = first.saturating_sub(painted.range.start).min(len)
                     ..last.saturating_sub(painted.range.start).min(len);
                 let range = painted.shown.range(&range);
-                (range.start < range.end).then(|| range_rects(&painted.layout, &range, 0.0, 0.0))
+                (range.start < range.end)
+                    .then(|| range_rects(&painted.layout, &range, 0.0, 0.0, painted.align))
             })
             .flatten()
             .collect()
@@ -462,6 +488,7 @@ impl BlockLayouts {
         range: Range<usize>,
         layout: TextLayout,
         shown: Shown,
+        align: TextAlign,
     ) {
         let mut frames = self.0.borrow_mut();
         let painted = frames.texts.len();
@@ -480,6 +507,7 @@ impl BlockLayouts {
             range,
             layout,
             shown,
+            align,
         });
     }
 
@@ -657,14 +685,20 @@ pub(super) fn cursor_in_row(
 ) -> Option<(Cursor, Affinity)> {
     let painted = &frames.texts[row.painted];
     let line = painted.layout.line_layout_for_index(row.line_start)?;
-    let height = row.bounds.size.height;
-    let local = point(
+    let rows = line_rows(&line);
+    let visual = rows.get(row.wrapped_row).or_else(|| rows.last())?;
+    // The press resolved against the cells the shaper painted,
+    // in their visual order and at their aligned offset — gpui's
+    // own index-for-x reads logical order as visual and lands an
+    // RTL press on the wrong letter.
+    let offset = row_index_at(
+        visual,
         x - row.bounds.origin.x,
-        height * (row.wrapped_row as f32 + 0.5),
+        painted.align,
+        row.bounds.size.width,
     );
-    let (Ok(offset) | Err(offset)) = line.closest_index_for_position(local, height);
-    let offset =
-        (painted.range.start + painted.shown.offset(row.line_start + offset)).min(row.range.end);
+    let offset = (painted.range.start + painted.shown.offset(row.line_start + offset))
+        .clamp(row.range.start, row.range.end);
     let affinity = match offset == row.range.end {
         true => end_affinity(row),
         false => Affinity::Downstream,
@@ -686,21 +720,34 @@ pub(super) fn record_rows(
     let mut origin = bounds.origin;
     let mut line_start = 0;
     for line in layout.line_layouts() {
-        let shaped = &line.unwrapped_layout;
-        let row_ends = line
-            .wrap_boundaries()
-            .iter()
-            .map(|wrap| shaped.runs[wrap.run_ix].glyphs[wrap.glyph_ix].index)
-            .chain([line.len()]);
-        let rows_in_line = line.wrap_boundaries().len() + 1;
-        let mut row_start = 0;
-        for (row, row_end) in row_ends.enumerate() {
+        let visual = line_rows(&line);
+        let rows_in_line = visual.len();
+        for (row, visual) in visual.iter().enumerate() {
+            // The row's logical range from its cells: a wrapped
+            // RTL row's first visual glyph is its logical start,
+            // but the boundary glyph alone does not say where the
+            // row ends, and an inverted range would hold no caret.
+            let held = visual.range();
+            let held = if visual.cells.is_empty() {
+                0..line.len()
+            } else {
+                // The shaper may drop a trailing space's glyph;
+                // the first and last rows still own the line's
+                // ends, or a caret there belongs to no row.
+                let start = if row == 0 { 0 } else { held.start };
+                let end = if row + 1 == rows_in_line {
+                    line.len()
+                } else {
+                    held.end
+                };
+                start..end
+            };
             rows.push(PaintedRow {
                 painted,
                 block,
                 part,
-                range: range.start + shown.offset(line_start + row_start)
-                    ..range.start + shown.offset(line_start + row_end),
+                range: range.start + shown.offset(line_start + held.start)
+                    ..range.start + shown.offset(line_start + held.end),
                 bounds: Bounds::new(
                     origin + point(px(0.0), line_height * row as f32),
                     size(bounds.size.width, line_height),
@@ -708,8 +755,8 @@ pub(super) fn record_rows(
                 line_start,
                 wrapped_row: row,
                 wraps: row + 1 < rows_in_line,
+                rtl: crate::bidi::line_direction(&layout.text(), line_start).is_rtl(),
             });
-            row_start = row_end;
         }
         origin.y += line.size(line_height).height;
         line_start += line.len() + 1;

@@ -41,6 +41,19 @@ pub fn html(doc: &Doc) -> String {
     Html::new().render(doc)
 }
 
+/// ` dir="rtl"` for a block whose first strong character reads
+/// right to left, nothing otherwise: a browser's bidi algorithm
+/// reorders the runs either way, but without the attribute the
+/// paragraph itself hangs from the left and its trailing
+/// punctuation lands at the wrong end. LTR blocks stay bare, so
+/// an English export is byte-for-byte what it was.
+fn dir_attr(text: &str) -> &'static str {
+    match crate::bidi::paragraph_direction(text) {
+        crate::Direction::Rtl => " dir=\"rtl\"",
+        crate::Direction::Ltr => "",
+    }
+}
+
 impl Html {
     pub fn new() -> Self {
         Self::default()
@@ -174,13 +187,16 @@ impl Html {
     fn block(&self, out: &mut String, kind: &BlockKind, anchor: Option<&str>) {
         match kind {
             BlockKind::Paragraph(text) => {
-                out.push_str("<p>");
+                out.push_str("<p");
+                out.push_str(dir_attr(&text.text));
+                out.push('>');
                 self.inline(out, text);
                 out.push_str("</p>");
             }
             BlockKind::Heading { level, text } => {
                 let level = (*level).clamp(1, 6);
                 out.push_str(&format!("<h{level}"));
+                out.push_str(dir_attr(&text.text));
                 if let Some(anchor) = anchor {
                     out.push_str(" id=\"");
                     escape(out, anchor);
@@ -191,11 +207,15 @@ impl Html {
                 out.push_str(&format!("</h{level}>"));
             }
             BlockKind::Bullet(text) | BlockKind::Ordered { text, .. } => {
-                out.push_str("<li>");
+                out.push_str("<li");
+                out.push_str(dir_attr(&text.text));
+                out.push('>');
                 self.inline(out, text);
             }
             BlockKind::Task { checked, text } => {
-                out.push_str("<li class=\"md-task\"><input");
+                out.push_str("<li class=\"md-task\"");
+                out.push_str(dir_attr(&text.text));
+                out.push_str("><input");
                 if *checked {
                     out.push_str(" checked=\"\"");
                 }
@@ -224,7 +244,10 @@ impl Html {
                         out.push_str("</div>");
                     }
                     None => {
-                        out.push_str("<pre><code");
+                        // Code reads left to right whatever strings
+                        // it holds; say so, or an RTL page around
+                        // the export would flip it.
+                        out.push_str("<pre dir=\"ltr\"><code");
                         if let Some(language) = language {
                             out.push_str(" class=\"language-");
                             escape(out, language);
@@ -293,6 +316,9 @@ impl Html {
                     out.push_str("<tr>");
                     for column in 0..columns {
                         out.push_str(&format!("<{tag}"));
+                        if let Some(cell) = cells.get(column) {
+                            out.push_str(dir_attr(&cell.text));
+                        }
                         match align.get(column).copied().unwrap_or_default() {
                             Align::Left => {}
                             Align::Center => out.push_str(" style=\"text-align:center\""),
@@ -326,7 +352,9 @@ impl Html {
             BlockKind::FootnoteDefinition { label, text } => {
                 out.push_str("<div class=\"md-footnote\" id=\"fn-");
                 escape(out, label);
-                out.push_str("\"><p>");
+                out.push_str("\"><p");
+                out.push_str(dir_attr(&text.text));
+                out.push('>');
                 self.inline(out, text);
                 out.push_str("</p></div>");
             }

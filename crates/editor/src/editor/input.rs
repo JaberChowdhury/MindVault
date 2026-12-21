@@ -3,13 +3,63 @@
 use std::ops::Range;
 
 use gpui::{Context, EntityInputHandler, UTF16Selection, Window};
-use markdown::{Affinity, Cursor, Selection};
+use markdown::{Affinity, Cursor, Selection, Splice, Text};
 use ui::input::{composition_selection, offset_to_utf16, range_from_utf16, range_to_utf16};
 
 use crate::{
+    anchor::Delta,
     document::Change,
-    editor::{Editor, Reveal},
+    editor::{Editor, EditorEvent, Reveal},
 };
+
+impl Editor {
+    /// Commit a composition the platform has not: its text stays,
+    /// the undo step is the state from before it began, and the
+    /// document is told — a composition committed by `unmark_text`
+    /// alone used to reach neither history nor autosave, because
+    /// only the composing change had ever been published.
+    pub(super) fn commit_composition(&mut self, cx: &mut Context<Self>) {
+        if self.marked.is_none() && self.composing.is_none() {
+            return;
+        }
+        self.marked = None;
+        let Some((doc, selection, anchors)) = self.composing.take() else {
+            return;
+        };
+        let mode = self.mode;
+        self.document.update(cx, |document, _| {
+            document
+                .history
+                .record(false, mode, doc, selection, &anchors);
+        });
+        self.run.interrupt();
+        // The other editors already hold the composed text from
+        // the composing change; this delta only has to carry
+        // their carets, which is to say leave them where they are.
+        let at = self.cursor();
+        self.publish(
+            Change::Edited(
+                vec![Delta::Spliced(Splice {
+                    removed: Selection::at(at),
+                    caret: at,
+                    blocks: 0,
+                })]
+                .into(),
+            ),
+            cx,
+        );
+        cx.emit(EditorEvent::Changed);
+        cx.notify();
+    }
+
+    /// Remember the state a composition is about to edit over, the
+    /// first time it does.
+    fn begin_composition(&mut self) {
+        if self.marked.is_none() && self.composing.is_none() {
+            self.composing = Some((self.doc.shared(), self.selection, self.anchors.clone()));
+        }
+    }
+}
 
 /// Typed text and IME arrive here. Offsets are within the caret's block, which
 /// is the unit the platform is told about — a block is a paragraph's worth of
@@ -24,6 +74,7 @@ impl EntityInputHandler for Editor {
     ) -> Option<String> {
         let text = self.caret_text()?;
         let range = range_from_utf16(&text.text, range);
+        let range = range.start.min(range.end)..range.start.max(range.end);
         *adjusted = Some(range_to_utf16(&text.text, range.clone()));
         Some(text.text.get(range)?.to_string())
     }
@@ -46,7 +97,7 @@ impl EntityInputHandler for Editor {
             head.offset..head.offset
         };
         Some(UTF16Selection {
-            reversed: spans_one && self.selection.head == start,
+            reversed: spans_one && start != end && self.selection.head == start,
             range: range_to_utf16(&self.caret_text()?.text, range),
         })
     }
@@ -58,8 +109,8 @@ impl EntityInputHandler for Editor {
         ))
     }
 
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        self.marked = None;
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition(cx);
     }
 
     fn replace_text_in_range(
@@ -120,13 +171,13 @@ impl EntityInputHandler for Editor {
         if self.vim.enabled && self.vim.mode != crate::editor::vim::VimMode::Insert {
             return;
         }
-        if let Some(range) = range
-            .and_then(|range| {
-                self.caret_text()
-                    .map(|text| range_from_utf16(&text.text, range))
-            })
-            .or_else(|| self.marked.clone())
-        {
+        self.begin_composition();
+        let explicit = range.and_then(|range| {
+            self.caret_text()
+                .map(|text| range_from_utf16(&text.text, range))
+        });
+        if let Some(range) = explicit.or_else(|| self.marked.clone()) {
+            let range = range.start.min(range.end)..range.start.max(range.end);
             let at = self.cursor();
             self.doc
                 .edit()
@@ -135,6 +186,13 @@ impl EntityInputHandler for Editor {
                 offset: range.start,
                 ..at
             });
+        } else if !self.selection.is_collapsed() {
+            // No range and nothing marked yet: the composition
+            // replaces the selection, as typed text would. The
+            // Linux platforms always arrive this way, and the
+            // selected text used to survive beside the preedit.
+            let splice = self.doc.edit().replace(self.selection, Text::default());
+            self.place(splice.caret.clamp(&self.doc));
         }
         // Composition runs outside the shortcut path: a half-typed candidate is
         // not a markdown prefix, and turning it into one mid-composition would
@@ -187,8 +245,17 @@ impl EntityInputHandler for Editor {
             )
             .map(|(point, _)| point)
             .filter(|point| point.y == origin.y);
-        let width = end.map_or(gpui::px(0.0), |point| point.x - origin.x);
-        Some(gpui::Bounds::new(origin, gpui::size(width, line_height)))
+        // In an RTL run the range's logical end paints left of
+        // its start; the candidate window wants the box either
+        // way round, not a negative width at the wrong edge.
+        let (left, width) = match end {
+            Some(point) => (origin.x.min(point.x), (point.x - origin.x).abs()),
+            None => (origin.x, gpui::px(0.0)),
+        };
+        Some(gpui::Bounds::new(
+            gpui::point(left, origin.y),
+            gpui::size(width, line_height),
+        ))
     }
 
     fn character_index_for_point(

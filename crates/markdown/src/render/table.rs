@@ -149,6 +149,17 @@ pub(super) fn table(
                     .left(px(0.0))
                     .size_full()
                 }));
+                // The column's alignment, with auto-direction in
+                // the default case: an RTL cell in a left column
+                // hangs from the right, as its paragraph would.
+                let cell_align = match align.get(c).copied().unwrap_or_default() {
+                    Align::Center => TextAlign::Center,
+                    Align::Right => TextAlign::Right,
+                    Align::Left if crate::bidi::paragraph_direction(&flat.text).is_rtl() => {
+                        TextAlign::Right
+                    }
+                    Align::Left => TextAlign::Left,
+                };
                 cell_el = cell_el.child(painted_text(
                     flat,
                     len,
@@ -156,6 +167,7 @@ pub(super) fn table(
                     typography.body.line_height(),
                     overlay.at(part),
                     theme,
+                    cell_align,
                 ));
             }
             row_el = row_el.child(cell_el);

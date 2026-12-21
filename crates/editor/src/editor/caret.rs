@@ -97,6 +97,10 @@ impl Editor {
 
     /// Put the caret somewhere, collapsed.
     pub(super) fn place(&mut self, cursor: Cursor) {
+        // A motion ends the composition's claim on the text it
+        // marked; the text stays, and the commit is recorded by
+        // the next edit or the platform's unmark.
+        self.marked = None;
         self.selection = Selection::at(cursor.clamp(&self.doc));
     }
 
@@ -121,16 +125,24 @@ impl Editor {
         cx.notify();
     }
 
-    /// Left and right. At a soft wrap a collapsed caret first crosses to the
-    /// other row, keeping its offset.
+    /// Left and right, visually: in an RTL run Left steps to the
+    /// next grapheme in logical order, because that is the one
+    /// painted to the left. At a soft wrap a collapsed caret
+    /// first crosses to the other row, keeping its offset.
     pub(super) fn horizontal(&mut self, right: bool, extend: bool, cx: &mut Context<Self>) {
+        self.commit_composition(cx);
         let selection = self.selection;
+        let head = selection.head;
+        let rtl = self
+            .caret_text()
+            .is_some_and(|text| markdown::bidi::line_direction(&text.text, head.offset).is_rtl());
         let crossed = match (right, selection.affinity) {
             (false, Affinity::Downstream) => Affinity::Upstream,
             (true, Affinity::Upstream) => Affinity::Downstream,
             _ => selection.affinity,
         };
-        if !extend
+        if !rtl
+            && !extend
             && selection.is_collapsed()
             && crossed != selection.affinity
             && self.layouts.wraps_at(selection.head)
@@ -139,25 +151,63 @@ impl Editor {
             self.selection.affinity = crossed;
             return cx.notify();
         }
-        match right {
-            true => self.moved(extend, Cursor::right, cx),
-            false => self.moved(extend, Cursor::left, cx),
+        // The visual step inside the line; at its visual edge the
+        // step crosses to the neighbouring part or block, which
+        // in an RTL line is the logical step the other way.
+        let stepped = self
+            .caret_text()
+            .and_then(|text| markdown::bidi::visual_step(&text.text, head.offset, right));
+        match stepped {
+            Some(offset) => {
+                let to = Cursor { offset, ..head }.clamp(&self.doc);
+                let to = if extend {
+                    to
+                } else {
+                    self.skip_hidden(head, to)
+                };
+                self.head_to(to, extend);
+                cx.notify();
+            }
+            None => match right != rtl {
+                true => self.moved(extend, Cursor::right, cx),
+                false => self.moved(extend, Cursor::left, cx),
+            },
+        }
+    }
+
+    /// Alt-left and alt-right, visually: in an RTL line the word
+    /// to the left is the next one in logical order. Delete-word
+    /// keeps the logical reading, as every platform's does.
+    pub(super) fn word_horizontal(&mut self, right: bool, extend: bool, cx: &mut Context<Self>) {
+        self.commit_composition(cx);
+        let head = self.selection.head;
+        let rtl = self
+            .caret_text()
+            .is_some_and(|text| markdown::bidi::line_direction(&text.text, head.offset).is_rtl());
+        match right != rtl {
+            true => self.moved(extend, Cursor::word_right, cx),
+            false => self.moved(extend, Cursor::word_left, cx),
         }
     }
 
     /// Home and End: the edge of the painted row holding the caret, or of its
     /// line before anything has painted.
     pub(super) fn row_edge(&mut self, end: bool, extend: bool, cx: &mut Context<Self>) {
+        self.commit_composition(cx);
         let (head, affinity) = (self.selection.head, self.selection.affinity);
+        // Home and End are the row's visual edges: in an RTL row
+        // Home is its logical end. The layouts answer that where
+        // anything has painted; the fallback swaps by the line's
+        // direction the same way.
         let painted = match end {
             true => self.layouts.row_end(head, affinity),
-            false => self
-                .layouts
-                .row_start(head, affinity)
-                .map(|at| (at, Affinity::Downstream)),
+            false => self.layouts.row_start(head, affinity),
         };
         let (to, affinity) = painted.unwrap_or_else(|| {
-            let line = match end {
+            let rtl = self.caret_text().is_some_and(|text| {
+                markdown::bidi::line_direction(&text.text, head.offset).is_rtl()
+            });
+            let line = match end != rtl {
                 true => line_end(head, &self.doc),
                 false => line_home(head, &self.doc),
             };
@@ -210,6 +260,7 @@ impl Editor {
     }
 
     pub(super) fn head_to(&mut self, head: Cursor, extend: bool) {
+        self.marked = None;
         self.selection = if extend {
             self.selection.extend_to(head)
         } else {
@@ -237,16 +288,27 @@ impl Editor {
         // Any edit answers the paste menu by ignoring it — whatever it offered
         // was about a block that no longer holds only the link.
         self.pasted = None;
-        let joins =
-            self.run.joins(kind, self.selection) && self.document.read(cx).history.can_undo();
+        // An edit that lands while a composition is under way —
+        // its commit, its cancellation, a backspace the platform
+        // let through — records the state from before the
+        // composition began, as its own step: the document as it
+        // stands already holds the half-composed text.
+        let composing = self.composing.take();
+        let joins = composing.is_none()
+            && self.run.joins(kind, self.selection)
+            && self.document.read(cx).history.can_undo();
         if !joins {
             self.run.interrupt();
         }
         let (mode, selection) = (self.mode, self.selection);
+        let (doc, selection, anchors) = match composing {
+            Some((doc, selection, anchors)) => (doc, selection, anchors),
+            None => (self.doc.shared(), selection, self.anchors.clone()),
+        };
         self.document.update(cx, |document, _| {
             document
                 .history
-                .record(joins, mode, self.doc.shared(), selection, &self.anchors)
+                .record(joins, mode, doc, selection, &anchors)
         });
         // A list rather than one: Enter clears a selection *and* splits, and an
         // anchor mapped through only half of that lands in the wrong place.

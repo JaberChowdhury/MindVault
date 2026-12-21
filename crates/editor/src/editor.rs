@@ -387,6 +387,12 @@ pub struct Editor {
     /// The IME composition range within the caret's text, underlined while it
     /// is being composed.
     marked: Option<Range<usize>>,
+    /// The document, selection and anchors as they stood before the
+    /// composition under way began. Composition edits the document
+    /// in place, so without this the undo step a commit records
+    /// would restore the half-composed text, and a commit that
+    /// arrives as `unmark_text` alone would record nothing at all.
+    composing: Option<(Rc<Doc>, Selection, Vec<Anchor>)>,
     /// Where each text landed last frame, so a click can be turned into a
     /// caret. Only paint knows this, so the renderer fills it.
     layouts: BlockLayouts,
@@ -563,6 +569,7 @@ impl Editor {
             placeholder: None,
             focus_handle: cx.focus_handle(),
             marked: None,
+            composing: None,
             layouts: BlockLayouts::default(),
             run: Run::default(),
             blink: Default::default(),
