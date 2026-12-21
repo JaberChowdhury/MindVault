@@ -1366,26 +1366,26 @@ fn settings_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
             format!("Lane width {width:.0}"),
         ))
         .child(
-            small_button(theme, "kanban-width-narrow".into(), "−").on_click(cx.listener(
-                |this, _, _, cx| {
+            small_button(theme, "kanban-width-narrow".into(), "−")
+                .tooltip(|window, cx| Tooltip::text("Narrower lanes", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(state) = &mut this.kanban {
                         let width = state.board.lane_width() - 24.0;
                         state.board.set_lane_width(width);
                     }
                     this.kanban_write(cx);
-                },
-            )),
+                })),
         )
         .child(
-            small_button(theme, "kanban-width-wide".into(), "+").on_click(cx.listener(
-                |this, _, _, cx| {
+            small_button(theme, "kanban-width-wide".into(), "+")
+                .tooltip(|window, cx| Tooltip::text("Wider lanes", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(state) = &mut this.kanban {
                         let width = state.board.lane_width() + 24.0;
                         state.board.set_lane_width(width);
                     }
                     this.kanban_write(cx);
-                },
-            )),
+                })),
         )
         .child(
             chip(
@@ -1517,6 +1517,7 @@ fn render_lane(
             SharedString::from(format!("kanban-lane-menu-{index}")),
             "···",
         )
+        .tooltip(|window, cx| Tooltip::text("List actions", window, cx))
         .on_click(cx.listener(move |this, _, _, cx| {
             if let Some(state) = &mut this.kanban {
                 state.lane_menu = if state.lane_menu == Some(index) {

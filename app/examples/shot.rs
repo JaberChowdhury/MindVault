@@ -77,6 +77,33 @@ fn main() {
         .expect("drawing the settled frame");
     }
 
+    // SHOT_HOVER=x,y: park the pointer there and let the tooltip delay
+    // elapse, so the frame shows the hover tooltip (Wave 6 tooltip audit).
+    if let Ok(hover) = std::env::var("SHOT_HOVER")
+        && let Some((x, y)) = hover.split_once(',')
+        && let (Ok(x), Ok(y)) = (x.parse::<f32>(), y.parse::<f32>())
+    {
+        cx.update_window(handle, |_, window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: gpui::point(px(x), px(y)),
+                    pressed_button: None,
+                    modifiers: gpui::Modifiers::default(),
+                }),
+                cx,
+            );
+        })
+        .expect("dispatching hover");
+        // The headless dispatcher runs on a fake clock: advance past
+        // GPUI's 500ms tooltip show delay instead of sleeping.
+        cx.advance_clock(std::time::Duration::from_millis(900));
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .expect("drawing the hover frame");
+    }
+
     let image = cx.capture_screenshot(handle).expect("capturing the frame");
     image.save(&path).expect("writing the PNG");
     println!("wrote {}", path.display());

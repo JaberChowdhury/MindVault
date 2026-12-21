@@ -1055,6 +1055,9 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                         .rounded(px(6.0))
                         .cursor_pointer()
                         .hover(move |style| style.bg(hover))
+                        .tooltip(|window, cx| {
+                            ui::tooltip::Tooltip::text("Close quick capture", window, cx)
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.close_quick_capture(cx)))
                         .child(
                             ui::icons::icon(glyph::X)
@@ -1227,6 +1230,9 @@ pub(crate) fn settings_section(
                         .rounded(px(8.0))
                         .cursor_pointer()
                         .hover(move |style| style.bg(hover))
+                        .tooltip(|window, cx| {
+                            ui::tooltip::Tooltip::text("Delete this choice", window, cx)
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.delete_capture_choice(index, cx);
                         }))

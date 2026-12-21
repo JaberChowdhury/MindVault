@@ -429,6 +429,9 @@ impl NotesApp {
                             .size(px(16.0))
                             .rounded(px(4.0))
                             .hover(|button| button.bg(theme.element_active))
+                            .tooltip(|window, cx| {
+                                ui::tooltip::Tooltip::text("Close terminal tab", window, cx)
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.close_terminal_tab(id, cx);
