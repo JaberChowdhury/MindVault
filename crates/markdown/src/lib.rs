@@ -59,6 +59,7 @@ pub use app::{
 };
 pub use doc::{
     Align, Block, BlockKind, Doc, Form, Mark, MarkSpan, Part, QuoteKind, Quoted, Text, Wikilink,
+    is_block_id,
 };
 pub use edit::{Shortcut, Splice, shortcut};
 #[cfg(feature = "gpui")]

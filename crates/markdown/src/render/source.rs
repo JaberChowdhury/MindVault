@@ -328,6 +328,7 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         find: crate::paint::find::find_paint_of(cx),
         comment: crate::paint::comment::comment_paint_of(cx),
         jump: None,
+        activate: None,
     };
     let style = cx.source_style();
     let count = source.ranges.len();
