@@ -166,7 +166,6 @@ fn apply_glass(t: &mut Theme, appearance: Appearance, opacity_pct: u8) {
     t.input_bg = t.input_bg.opacity((alpha * 0.75).clamp(0.05, 0.98));
 }
 
-
 /// The same family's theme in `appearance`, keeping the glass variant:
 /// what Settings → Appearance's Dark/Light switch applies, so the
 /// choice lands in the persisted theme name instead of evaporating
@@ -186,7 +185,9 @@ fn counterpart_in(
     }
     defs.iter()
         .find(|def| {
-            def.family == current.family && def.glass == current.glass && def.appearance == appearance
+            def.family == current.family
+                && def.glass == current.glass
+                && def.appearance == appearance
         })
         .map(|def| def.name)
 }
@@ -196,7 +197,12 @@ mod counterpart_tests {
     use super::*;
 
     fn def(name: &'static str, appearance: Appearance, glass: bool) -> ThemeDef {
-        ThemeDef { name, appearance, family: "Fam", glass }
+        ThemeDef {
+            name,
+            appearance,
+            family: "Fam",
+            glass,
+        }
     }
 
     #[test]

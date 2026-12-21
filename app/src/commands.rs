@@ -37,8 +37,7 @@ use std::collections::BTreeMap;
 
 use gpui::{
     Action, AnyElement, App, Context, Entity, InteractiveElement as _, KeyBinding, NoAction,
-    SharedString,
-    Window, actions, prelude::*, px,
+    SharedString, Window, actions, prelude::*, px,
 };
 use theme::Theme;
 use ui::icons::glyph;
@@ -1179,9 +1178,7 @@ pub(crate) fn palette_rows(app: &NotesApp, query: &str) -> Vec<PaletteRow> {
     let offset = scored.len();
     for (index, command) in app.plugin_commands().into_iter().enumerate() {
         let title = format!("{}: {}", command.plugin_name, command.title);
-        if let Some(score) =
-            fuzzy_score_parts(query, &title, &command.plugin_name, "plugin")
-        {
+        if let Some(score) = fuzzy_score_parts(query, &title, &command.plugin_name, "plugin") {
             scored.push((
                 score,
                 offset + index,
@@ -1231,12 +1228,7 @@ impl NotesApp {
     }
 
     /// Run one palette row by id (the mouse path).
-    pub(crate) fn palette_run(
-        &mut self,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn palette_run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.close_palette(cx);
         self.run_command(id, window, cx);
     }
@@ -1723,9 +1715,9 @@ where
     let root = root
         .on_action(cx.listener(|this, _: &PaletteNext, _, cx| this.palette_step(1, cx)))
         .on_action(cx.listener(|this, _: &PalettePrevious, _, cx| this.palette_step(-1, cx)))
-        .on_action(cx.listener(|this, _: &PaletteConfirm, window, cx| {
-            this.palette_confirm(window, cx)
-        }))
+        .on_action(
+            cx.listener(|this, _: &PaletteConfirm, window, cx| this.palette_confirm(window, cx)),
+        )
         .on_action(cx.listener(|this, _: &PaletteDismiss, _, cx| this.close_palette(cx)));
     let root = on!(root, CmdCreateTask, "create-task");
     let root = on!(root, CmdEditTask, "edit-task");

@@ -23,12 +23,12 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, Pixels, Point, RenderImage, Rgba as GpuiRgba, SharedString,
     Size, WeakEntity, Window, div, img, prelude::*, px,
 };
+use std::rc::Rc;
 use std::{
     collections::{HashMap, VecDeque},
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
 };
-use std::rc::Rc;
 use theme::{TextStyle, Theme, Typeset};
 use ui::{
     icons::glyph,
@@ -58,7 +58,8 @@ pub fn set_viewer(cx: &mut App, open: impl Fn(String, &mut Window, &mut App) + '
 }
 
 fn viewer(cx: &App) -> Option<Viewer> {
-    cx.try_global::<ViewerInstalled>().map(|installed| installed.0.clone())
+    cx.try_global::<ViewerInstalled>()
+        .map(|installed| installed.0.clone())
 }
 
 /// Completed drawings retained beyond the fences displaying them.

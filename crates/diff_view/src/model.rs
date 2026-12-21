@@ -16,9 +16,13 @@ pub const MAX_SPLIT_BLOCK_ROWS: usize = 200;
 
 #[derive(Clone, Debug)]
 pub enum DiffRow {
-    Hunk { header: String },
+    Hunk {
+        header: String,
+    },
     /// Non-line diff metadata worth showing (binary, rename, delete…).
-    Notice { text: String },
+    Notice {
+        text: String,
+    },
     Line {
         old: Option<u32>,
         new: Option<u32>,
@@ -29,8 +33,13 @@ pub enum DiffRow {
 
 #[derive(Clone, Debug)]
 pub enum DiffDisplayRow {
-    Hunk { header: String },
-    Notice { text: String, tone: DiffNoticeTone },
+    Hunk {
+        header: String,
+    },
+    Notice {
+        text: String,
+        tone: DiffNoticeTone,
+    },
     Unified {
         old: Option<u32>,
         new: Option<u32>,
@@ -101,7 +110,9 @@ pub fn parse_unified_diff(diff: &str) -> (Vec<DiffRow>, usize, usize) {
             new_line = c;
             in_hunk = true;
             if stored.iter().sum::<usize>() < MAX_DIFF_LINES {
-                rows.push(DiffRow::Hunk { header: line.to_string() });
+                rows.push(DiffRow::Hunk {
+                    header: line.to_string(),
+                });
             }
             continue;
         }
@@ -115,51 +126,94 @@ pub fn parse_unified_diff(diff: &str) -> (Vec<DiffRow>, usize, usize) {
                     text: "Binary file changed — no textual diff to show.".to_string(),
                 });
             } else if line.starts_with("deleted file mode") {
-                rows.push(DiffRow::Notice { text: "File deleted in this commit.".to_string() });
+                rows.push(DiffRow::Notice {
+                    text: "File deleted in this commit.".to_string(),
+                });
             } else if line.starts_with("new file mode") {
-                rows.push(DiffRow::Notice { text: "File added in this commit.".to_string() });
+                rows.push(DiffRow::Notice {
+                    text: "File added in this commit.".to_string(),
+                });
             } else if line.starts_with("old mode") || line.starts_with("new mode") {
-                rows.push(DiffRow::Notice { text: format!("Mode change: {line}") });
+                rows.push(DiffRow::Notice {
+                    text: format!("Mode change: {line}"),
+                });
             } else if line.starts_with("mindvault: diff truncated") {
                 rows.push(DiffRow::Notice {
-                    text: "Diff truncated for performance — open the file in git for the full change.".to_string(),
+                    text:
+                        "Diff truncated for performance — open the file in git for the full change."
+                            .to_string(),
                 });
             }
             continue;
         }
         let row = if let Some(text) = line.strip_prefix('+') {
             additions += 1;
-            let row = DiffRow::Line { old: None, new: Some(new_line), kind: DiffLineKind::Add, text: text.to_string() };
+            let row = DiffRow::Line {
+                old: None,
+                new: Some(new_line),
+                kind: DiffLineKind::Add,
+                text: text.to_string(),
+            };
             new_line = new_line.saturating_add(1);
             Some(row)
         } else if let Some(text) = line.strip_prefix('-') {
             deletions += 1;
-            let row = DiffRow::Line { old: Some(old_line), new: None, kind: DiffLineKind::Del, text: text.to_string() };
+            let row = DiffRow::Line {
+                old: Some(old_line),
+                new: None,
+                kind: DiffLineKind::Del,
+                text: text.to_string(),
+            };
             old_line = old_line.saturating_add(1);
             Some(row)
         } else if let Some(text) = line.strip_prefix(' ') {
-            let row = DiffRow::Line { old: Some(old_line), new: Some(new_line), kind: DiffLineKind::Context, text: text.to_string() };
+            let row = DiffRow::Line {
+                old: Some(old_line),
+                new: Some(new_line),
+                kind: DiffLineKind::Context,
+                text: text.to_string(),
+            };
             old_line = old_line.saturating_add(1);
             new_line = new_line.saturating_add(1);
             Some(row)
         } else if line.is_empty() {
-            let row = DiffRow::Line { old: Some(old_line), new: Some(new_line), kind: DiffLineKind::Context, text: String::new() };
+            let row = DiffRow::Line {
+                old: Some(old_line),
+                new: Some(new_line),
+                kind: DiffLineKind::Context,
+                text: String::new(),
+            };
             old_line = old_line.saturating_add(1);
             new_line = new_line.saturating_add(1);
             Some(row)
         } else if line.starts_with("\\ No newline") {
-            Some(DiffRow::Notice { text: "No newline at end of file.".to_string() })
+            Some(DiffRow::Notice {
+                text: "No newline at end of file.".to_string(),
+            })
         } else {
             None
         };
         if let Some(row) = row {
             let slot = match &row {
-                DiffRow::Line { kind: DiffLineKind::Context, .. } => 0,
-                DiffRow::Line { kind: DiffLineKind::Add, .. } => 1,
-                DiffRow::Line { kind: DiffLineKind::Del, .. } => 2,
+                DiffRow::Line {
+                    kind: DiffLineKind::Context,
+                    ..
+                } => 0,
+                DiffRow::Line {
+                    kind: DiffLineKind::Add,
+                    ..
+                } => 1,
+                DiffRow::Line {
+                    kind: DiffLineKind::Del,
+                    ..
+                } => 2,
                 _ => 0,
             };
-            let cap = if slot == 0 { MAX_DIFF_LINES } else { MAX_DIFF_LINES / 2 };
+            let cap = if slot == 0 {
+                MAX_DIFF_LINES
+            } else {
+                MAX_DIFF_LINES / 2
+            };
             if stored[slot] < cap {
                 stored[slot] += 1;
                 rows.push(row);
@@ -170,7 +224,12 @@ pub fn parse_unified_diff(diff: &str) -> (Vec<DiffRow>, usize, usize) {
     }
 
     if let (Some(from), Some(to)) = (rename_from, rename_to) {
-        rows.insert(0, DiffRow::Notice { text: format!("Renamed: {from} → {to}") });
+        rows.insert(
+            0,
+            DiffRow::Notice {
+                text: format!("Renamed: {from} → {to}"),
+            },
+        );
     }
     if skipped_lines > 0 {
         rows.push(DiffRow::Notice {
@@ -192,11 +251,29 @@ pub fn display_rows(rows: &[DiffRow], mode: DiffViewMode) -> Vec<DiffDisplayRow>
         }];
     }
     match mode {
-        DiffViewMode::Unified => rows.iter().map(|row| match row {
-            DiffRow::Hunk { header } => DiffDisplayRow::Hunk { header: header.clone() },
-            DiffRow::Notice { text } => DiffDisplayRow::Notice { text: text.clone(), tone: DiffNoticeTone::Info },
-            DiffRow::Line { old, new, kind, text } => DiffDisplayRow::Unified { old: *old, new: *new, kind: *kind, text: text.clone() },
-        }).collect(),
+        DiffViewMode::Unified => rows
+            .iter()
+            .map(|row| match row {
+                DiffRow::Hunk { header } => DiffDisplayRow::Hunk {
+                    header: header.clone(),
+                },
+                DiffRow::Notice { text } => DiffDisplayRow::Notice {
+                    text: text.clone(),
+                    tone: DiffNoticeTone::Info,
+                },
+                DiffRow::Line {
+                    old,
+                    new,
+                    kind,
+                    text,
+                } => DiffDisplayRow::Unified {
+                    old: *old,
+                    new: *new,
+                    kind: *kind,
+                    text: text.clone(),
+                },
+            })
+            .collect(),
         DiffViewMode::Split => split_rows(rows),
     }
 }
@@ -206,15 +283,38 @@ fn split_rows(rows: &[DiffRow]) -> Vec<DiffDisplayRow> {
     let mut i = 0usize;
     while i < rows.len() {
         match &rows[i] {
-            DiffRow::Hunk { header } => { out.push(DiffDisplayRow::Hunk { header: header.clone() }); i += 1; }
-            DiffRow::Notice { text } => {
-                out.push(DiffDisplayRow::Notice { text: text.clone(), tone: DiffNoticeTone::Info });
+            DiffRow::Hunk { header } => {
+                out.push(DiffDisplayRow::Hunk {
+                    header: header.clone(),
+                });
                 i += 1;
             }
-            DiffRow::Line { kind: DiffLineKind::Context, old, new, text } => {
+            DiffRow::Notice { text } => {
+                out.push(DiffDisplayRow::Notice {
+                    text: text.clone(),
+                    tone: DiffNoticeTone::Info,
+                });
+                i += 1;
+            }
+            DiffRow::Line {
+                kind: DiffLineKind::Context,
+                old,
+                new,
+                text,
+            } => {
                 out.push(DiffDisplayRow::Split {
-                    left: Some(DiffSide { no: *old, kind: DiffLineKind::Context, text: text.clone(), highlights: Vec::new() }),
-                    right: Some(DiffSide { no: *new, kind: DiffLineKind::Context, text: text.clone(), highlights: Vec::new() }),
+                    left: Some(DiffSide {
+                        no: *old,
+                        kind: DiffLineKind::Context,
+                        text: text.clone(),
+                        highlights: Vec::new(),
+                    }),
+                    right: Some(DiffSide {
+                        no: *new,
+                        kind: DiffLineKind::Context,
+                        text: text.clone(),
+                        highlights: Vec::new(),
+                    }),
                 });
                 i += 1;
             }
@@ -223,9 +323,27 @@ fn split_rows(rows: &[DiffRow]) -> Vec<DiffDisplayRow> {
                 let mut adds: Vec<(Option<u32>, String)> = Vec::new();
                 while i < rows.len() {
                     match &rows[i] {
-                        DiffRow::Line { kind: DiffLineKind::Del, old, text, .. } => { dels.push((*old, text.clone())); i += 1; }
-                        DiffRow::Line { kind: DiffLineKind::Add, new, text, .. } => { adds.push((*new, text.clone())); i += 1; }
-                        DiffRow::Hunk { .. } | DiffRow::Notice { .. } | DiffRow::Line { .. } => break,
+                        DiffRow::Line {
+                            kind: DiffLineKind::Del,
+                            old,
+                            text,
+                            ..
+                        } => {
+                            dels.push((*old, text.clone()));
+                            i += 1;
+                        }
+                        DiffRow::Line {
+                            kind: DiffLineKind::Add,
+                            new,
+                            text,
+                            ..
+                        } => {
+                            adds.push((*new, text.clone()));
+                            i += 1;
+                        }
+                        DiffRow::Hunk { .. } | DiffRow::Notice { .. } | DiffRow::Line { .. } => {
+                            break;
+                        }
                     }
                 }
                 // Chunk giant change blocks: one SplitBlock per
@@ -241,15 +359,38 @@ fn split_rows(rows: &[DiffRow]) -> Vec<DiffDisplayRow> {
                         match (dels.get(j), adds.get(j)) {
                             (Some((no, text)), Some((new_no, new_text))) => {
                                 let (lh, rh) = word_diff(text, new_text);
-                                left_sides.push(DiffSide { no: *no, kind: DiffLineKind::Del, text: text.clone(), highlights: lh });
-                                right_sides.push(DiffSide { no: *new_no, kind: DiffLineKind::Add, text: new_text.clone(), highlights: rh });
+                                left_sides.push(DiffSide {
+                                    no: *no,
+                                    kind: DiffLineKind::Del,
+                                    text: text.clone(),
+                                    highlights: lh,
+                                });
+                                right_sides.push(DiffSide {
+                                    no: *new_no,
+                                    kind: DiffLineKind::Add,
+                                    text: new_text.clone(),
+                                    highlights: rh,
+                                });
                             }
-                            (Some((no, text)), None) => left_sides.push(DiffSide { no: *no, kind: DiffLineKind::Del, text: text.clone(), highlights: Vec::new() }),
-                            (None, Some((new_no, text))) => right_sides.push(DiffSide { no: *new_no, kind: DiffLineKind::Add, text: text.clone(), highlights: Vec::new() }),
+                            (Some((no, text)), None) => left_sides.push(DiffSide {
+                                no: *no,
+                                kind: DiffLineKind::Del,
+                                text: text.clone(),
+                                highlights: Vec::new(),
+                            }),
+                            (None, Some((new_no, text))) => right_sides.push(DiffSide {
+                                no: *new_no,
+                                kind: DiffLineKind::Add,
+                                text: text.clone(),
+                                highlights: Vec::new(),
+                            }),
                             (None, None) => {}
                         }
                     }
-                    out.push(DiffDisplayRow::SplitBlock { left: left_sides, right: right_sides });
+                    out.push(DiffDisplayRow::SplitBlock {
+                        left: left_sides,
+                        right: right_sides,
+                    });
                     start = end;
                 }
             }
@@ -262,26 +403,40 @@ pub fn word_diff(a: &str, b: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     const MAX_TOKENS: usize = 400;
     // Bail before tokenising multi-KB lines (minified/long-line notes):
     // the token cap below only helps after the whole line is scanned.
-    if a.len() > 4096 || b.len() > 4096 { return (Vec::new(), Vec::new()); }
+    if a.len() > 4096 || b.len() > 4096 {
+        return (Vec::new(), Vec::new());
+    }
     fn tokenize(s: &str) -> Vec<Range<usize>> {
         let mut out = Vec::new();
         let mut start = 0usize;
         let mut last: Option<u8> = None;
         for (i, ch) in s.char_indices() {
-            let class = if ch.is_alphanumeric() || ch == '_' { 1 } else if ch.is_whitespace() { 2 } else { 3 };
+            let class = if ch.is_alphanumeric() || ch == '_' {
+                1
+            } else if ch.is_whitespace() {
+                2
+            } else {
+                3
+            };
             if last.is_some_and(|c| c != class) {
-                if i > start { out.push(start..i); }
+                if i > start {
+                    out.push(start..i);
+                }
                 start = i;
             }
             last = Some(class);
         }
-        if start < s.len() { out.push(start..s.len()); }
+        if start < s.len() {
+            out.push(start..s.len());
+        }
         out
     }
     fn changed(tokens: &[Range<usize>], matched: &[bool], text: &str) -> Vec<Range<usize>> {
         let mut out: Vec<Range<usize>> = Vec::new();
         for (ix, range) in tokens.iter().enumerate() {
-            if matched[ix] || text[range.clone()].trim().is_empty() { continue; }
+            if matched[ix] || text[range.clone()].trim().is_empty() {
+                continue;
+            }
             match out.last_mut() {
                 Some(last) if last.end == range.start => last.end = range.end,
                 _ => out.push(range.clone()),
@@ -291,12 +446,18 @@ pub fn word_diff(a: &str, b: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     }
     let ta = tokenize(a);
     let tb = tokenize(b);
-    if ta.is_empty() || tb.is_empty() || ta.len() > MAX_TOKENS || tb.len() > MAX_TOKENS { return (Vec::new(), Vec::new()); }
+    if ta.is_empty() || tb.is_empty() || ta.len() > MAX_TOKENS || tb.len() > MAX_TOKENS {
+        return (Vec::new(), Vec::new());
+    }
     let (n, m) = (ta.len(), tb.len());
     let mut dp = vec![vec![0u16; m + 1]; n + 1];
     for i in 1..=n {
         for j in 1..=m {
-            dp[i][j] = if a[ta[i - 1].clone()] == b[tb[j - 1].clone()] { dp[i - 1][j - 1].saturating_add(1) } else { dp[i - 1][j].max(dp[i][j - 1]) };
+            dp[i][j] = if a[ta[i - 1].clone()] == b[tb[j - 1].clone()] {
+                dp[i - 1][j - 1].saturating_add(1)
+            } else {
+                dp[i - 1][j].max(dp[i][j - 1])
+            };
         }
     }
     let mut matched_a = vec![false; n];
@@ -304,10 +465,21 @@ pub fn word_diff(a: &str, b: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     let mut matches = 0usize;
     let (mut i, mut j) = (n, m);
     while i > 0 && j > 0 {
-        if a[ta[i - 1].clone()] == b[tb[j - 1].clone()] { matched_a[i - 1] = true; matched_b[j - 1] = true; matches += 1; i -= 1; j -= 1; }
-        else if dp[i - 1][j] >= dp[i][j - 1] { i -= 1; } else { j -= 1; }
+        if a[ta[i - 1].clone()] == b[tb[j - 1].clone()] {
+            matched_a[i - 1] = true;
+            matched_b[j - 1] = true;
+            matches += 1;
+            i -= 1;
+            j -= 1;
+        } else if dp[i - 1][j] >= dp[i][j - 1] {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
     }
-    if matches * 3 < n.max(m) { return (Vec::new(), Vec::new()); }
+    if matches * 3 < n.max(m) {
+        return (Vec::new(), Vec::new());
+    }
     (changed(&ta, &matched_a, a), changed(&tb, &matched_b, b))
 }
 
@@ -316,22 +488,27 @@ mod tests {
     use super::*;
 
     fn notices(rows: &[DiffRow]) -> Vec<&str> {
-        rows.iter().filter_map(|r| match r {
-            DiffRow::Notice { text } => Some(text.as_str()),
-            _ => None,
-        }).collect()
+        rows.iter()
+            .filter_map(|r| match r {
+                DiffRow::Notice { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
     fn binary_rename_delete_explain_themselves() {
         let (rows, _, _) = parse_unified_diff(
-            "diff --git a/img.png b/img.png\nBinary files a/img.png and b/img.png differ\n");
+            "diff --git a/img.png b/img.png\nBinary files a/img.png and b/img.png differ\n",
+        );
         assert!(notices(&rows).iter().any(|t| t.contains("Binary")));
         let (rows, _, _) = parse_unified_diff(
-            "diff --git a/old.md b/new.md\nsimilarity index 100%\nrename from old.md\nrename to new.md\n");
+            "diff --git a/old.md b/new.md\nsimilarity index 100%\nrename from old.md\nrename to new.md\n",
+        );
         assert!(notices(&rows).iter().any(|t| t.contains("Renamed: old.md")));
         let (rows, _, del) = parse_unified_diff(
-            "diff --git a/gone.md b/gone.md\ndeleted file mode 100644\n--- a/gone.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n");
+            "diff --git a/gone.md b/gone.md\ndeleted file mode 100644\n--- a/gone.md\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n",
+        );
         assert!(notices(&rows).iter().any(|t| t.contains("deleted")));
         assert_eq!(del, 1);
     }
@@ -339,14 +516,43 @@ mod tests {
     #[test]
     fn huge_diff_is_capped_but_counted() {
         let mut diff = String::from("@@ -1,10000 +1,10000 @@\n");
-        for i in 0..10000 { diff.push_str(&format!("-old {i}\n")); }
-        for i in 0..10000 { diff.push_str(&format!("+new {i}\n")); }
+        for i in 0..10000 {
+            diff.push_str(&format!("-old {i}\n"));
+        }
+        for i in 0..10000 {
+            diff.push_str(&format!("+new {i}\n"));
+        }
         let (rows, add, del) = parse_unified_diff(&diff);
         assert_eq!((add, del), (10000, 10000));
         assert!(rows.len() <= MAX_DIFF_LINES + 2, "rows={}", rows.len());
-        let adds = rows.iter().filter(|r| matches!(r, DiffRow::Line { kind: DiffLineKind::Add, .. })).count();
-        let dels = rows.iter().filter(|r| matches!(r, DiffRow::Line { kind: DiffLineKind::Del, .. })).count();
-        assert!(adds > 0 && dels > 0, "both sides survive the cap: +{adds} -{dels}");
+        let adds = rows
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r,
+                    DiffRow::Line {
+                        kind: DiffLineKind::Add,
+                        ..
+                    }
+                )
+            })
+            .count();
+        let dels = rows
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r,
+                    DiffRow::Line {
+                        kind: DiffLineKind::Del,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert!(
+            adds > 0 && dels > 0,
+            "both sides survive the cap: +{adds} -{dels}"
+        );
         assert!(notices(&rows).iter().any(|t| t.contains("truncated")));
         // Split display chunks the giant block so render budgets apply.
         let display = display_rows(&rows, DiffViewMode::Split);

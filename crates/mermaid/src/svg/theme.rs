@@ -189,9 +189,7 @@ pub fn resolve_style<S: AsRef<str>>(declarations: &[S]) -> ResolvedStyle {
         .as_deref()
         .filter(|size| RE_PX.test(size))
         .map(js::parse_float);
-    let label_fill = get(&shape, "fill")
-        .as_deref()
-        .and_then(text_on_fill);
+    let label_fill = get(&shape, "fill").as_deref().and_then(text_on_fill);
     let attr = |css: &str| {
         if css.is_empty() {
             String::new()

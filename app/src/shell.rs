@@ -39,7 +39,11 @@ pub fn side_pane(theme: &Theme) -> Div {
 
 /// The note pane: the page tone, holding the document and its strip.
 pub fn page(theme: &Theme) -> Div {
-    stack::column().flex_1().min_w_0().h_full().bg(theme.content_bg())
+    stack::column()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .bg(theme.content_bg())
 }
 
 /// A ghost icon control in the platform's hover fade. `active` paints the

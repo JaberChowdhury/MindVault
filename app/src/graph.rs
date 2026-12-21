@@ -240,9 +240,9 @@ impl Graph {
                     path: PathBuf::from(&display),
                     title: match kind {
                         NodeKind::Tag => format!("#{display}"),
-                        NodeKind::Note
-                        | NodeKind::Unresolved
-                        | NodeKind::Attachment => display.clone(),
+                        NodeKind::Note | NodeKind::Unresolved | NodeKind::Attachment => {
+                            display.clone()
+                        }
                     },
                     degree: 0,
                     kind,
@@ -1204,7 +1204,10 @@ mod tests {
             ("Orphan.md", "Nothing links here."),
         ]);
         let graph = Graph::build(&index);
-        assert_eq!(edge_titles(&graph), vec![("A", "B"), ("A", "Missing"), ("A", "pic.png")]);
+        assert_eq!(
+            edge_titles(&graph),
+            vec![("A", "B"), ("A", "Missing"), ("A", "pic.png")]
+        );
         // One distinct missing target from A; the external, mail and
         // image links are not unresolved note links.
         assert_eq!(graph.unresolved, 1);
@@ -1465,7 +1468,11 @@ mod tests {
         let notes_only = graph.filtered("", true);
         let by_folder = color_groups(&notes_only, GroupBy::Folder);
         // Tie at 2 each: key order puts "(vault root)" first.
-        assert!(by_folder.iter().any(|g| g.key == "Projects" && g.count == 2));
+        assert!(
+            by_folder
+                .iter()
+                .any(|g| g.key == "Projects" && g.count == 2)
+        );
         assert!(
             by_folder
                 .iter()

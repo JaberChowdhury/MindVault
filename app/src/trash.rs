@@ -38,13 +38,25 @@ impl fmt::Display for TrashError {
         match self {
             Self::NotFound(path) => write!(f, "{} does not exist", path.display()),
             Self::InvalidPath(path) => {
-                write!(f, "{} is not a file or folder that can be trashed", path.display())
+                write!(
+                    f,
+                    "{} is not a file or folder that can be trashed",
+                    path.display()
+                )
             }
             Self::Failed { path, message } => {
-                write!(f, "could not move {} to the trash: {message}", path.display())
+                write!(
+                    f,
+                    "could not move {} to the trash: {message}",
+                    path.display()
+                )
             }
             Self::StillExists(path) => {
-                write!(f, "{} is still present after moving it to the trash", path.display())
+                write!(
+                    f,
+                    "{} is still present after moving it to the trash",
+                    path.display()
+                )
             }
         }
     }
@@ -110,7 +122,10 @@ mod tests {
 
         move_to_trash(&file).unwrap();
 
-        assert!(!file.exists(), "trashed file should be gone from its folder");
+        assert!(
+            !file.exists(),
+            "trashed file should be gone from its folder"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -135,7 +150,10 @@ mod tests {
 
         let result = move_to_trash(&missing);
 
-        assert!(matches!(result, Err(TrashError::NotFound(_))), "got {result:?}");
+        assert!(
+            matches!(result, Err(TrashError::NotFound(_))),
+            "got {result:?}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -159,7 +177,10 @@ mod tests {
 
         move_to_trash(&link).unwrap();
 
-        assert!(link.symlink_metadata().is_err(), "trashed symlink should be gone");
+        assert!(
+            link.symlink_metadata().is_err(),
+            "trashed symlink should be gone"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

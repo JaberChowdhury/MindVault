@@ -482,8 +482,7 @@ fn remember_written(path: &Path, json: Vec<u8>) {
     }
 }
 
-fn written_cache(
-) -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<u8>>> {
+fn written_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<u8>>> {
     static CACHE: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<u8>>>,
     > = std::sync::OnceLock::new();
@@ -953,7 +952,10 @@ mod tests {
         save_vault_state(&vault, &state);
         let (loaded, _) = load_vault_state(&vault, None);
         assert!(loaded.templater_allow_execution);
-        assert_eq!(loaded.open_tabs, vec!["a.md".to_string(), "b.md".to_string()]);
+        assert_eq!(
+            loaded.open_tabs,
+            vec!["a.md".to_string(), "b.md".to_string()]
+        );
         assert!(!loaded.periodic.daily.enabled);
         assert_eq!(loaded.periodic.daily.folder, "Journal");
         assert_eq!(loaded.periodic.daily.format, "YYYY/MM/DD");

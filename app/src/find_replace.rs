@@ -766,9 +766,14 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
                     cx,
                     |this, cx| this.toggle_find_replace_row(cx),
                 ))
-                .child(icon_button("find-close", glyph::X, "Close find", Some("Esc"), cx, |this, cx| {
-                    this.close_find(cx)
-                })),
+                .child(icon_button(
+                    "find-close",
+                    glyph::X,
+                    "Close find",
+                    Some("Esc"),
+                    cx,
+                    |this, cx| this.close_find(cx),
+                )),
         );
 
     if state.replace_open {

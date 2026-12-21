@@ -12,12 +12,12 @@ use std::time::{Duration, Instant};
 use editor::{Document, DocumentEvent, Editor, Mode};
 use gpui::{
     AnyElement, App, AppContext as _, Context, DragMoveEvent, Entity, FocusHandle, Focusable,
-    KeyBinding, PathPromptOptions, Point, Render, ScrollHandle, SharedString,
-    Window, actions, prelude::*, px,
+    KeyBinding, PathPromptOptions, Point, Render, ScrollHandle, SharedString, Window, actions,
+    prelude::*, px,
 };
 use markdown::{Cursor, Part, Selection};
 use motion::Painter;
-use theme::{Appearance, AppExt as _, Selection as RowSelection, TextStyle, Theme, Typeset};
+use theme::{AppExt as _, Appearance, Selection as RowSelection, TextStyle, Theme, Typeset};
 use ui::context_menu::{ContextMenu, Place, SecondaryPress as _};
 use ui::icons::{Icon, glyph};
 use ui::input::{FieldEvent, TextField};
@@ -26,34 +26,37 @@ use ui::scroll::{self, Axes};
 use ui::stack;
 use ui::tabs::{self, Close, Label, Reorder, Strip};
 use ui::titlebar::{self, DragState};
-use ui::tree::{self, Direction, Row};
 use ui::tooltip::Tooltip;
+use ui::tree::{self, Direction, Row};
 use ui::widgets::{
-    ButtonStyle, Buttons as _, Content as _, Controls as _, Icons as _, Layout as _,
-    SplitStyle, Status as _,
+    ButtonStyle, Buttons as _, Content as _, Controls as _, Icons as _, Layout as _, SplitStyle,
+    Status as _,
 };
 
-use crate::{frontmatter, shell};
 use crate::autosave::{Autosave, Wakeup};
+use crate::{frontmatter, shell};
 
-actions!(bezel_notes, [
-    ToggleLeftSidebar,
-    ToggleRightSidebar,
-    NewNote,
-    CloseNote,
-    QuickSwitch,
-    ToggleSource,
-    SaveNote,
-    OpenSearchResult,
-    SearchNextResult,
-    SearchPreviousResult,
-    OpenSettings,
-    CloseSettings,
-    CommitProperty,
-    CancelProperty,
-    SubmitCapture,
-    SubmitTemplatePrompt,
-]);
+actions!(
+    bezel_notes,
+    [
+        ToggleLeftSidebar,
+        ToggleRightSidebar,
+        NewNote,
+        CloseNote,
+        QuickSwitch,
+        ToggleSource,
+        SaveNote,
+        OpenSearchResult,
+        SearchNextResult,
+        SearchPreviousResult,
+        OpenSettings,
+        CloseSettings,
+        CommitProperty,
+        CancelProperty,
+        SubmitCapture,
+        SubmitTemplatePrompt,
+    ]
+);
 
 /// The text field's key context, so `enter` can mean "open the first match"
 /// only while the field is the one holding the keyboard.
@@ -653,10 +656,7 @@ pub struct NotesApp {
         crate::periodic::PeriodField,
         Entity<TextField>,
     )>,
-    periodic_template_boxes: Vec<(
-        crate::periodic::Period,
-        Entity<ui::combobox::Combobox>,
-    )>,
+    periodic_template_boxes: Vec<(crate::periodic::Period, Entity<ui::combobox::Combobox>)>,
     /// Which month the calendar pane shows, and whether the template
     /// picker overlay is up.
     calendar: crate::calendar_view::CalendarState,
@@ -791,9 +791,8 @@ impl NotesApp {
             }
         })
         .detach();
-        let icon_picker = cx.new(|cx| {
-            ui::icon_picker::IconPicker::new(ui::icons::CATEGORIES, None, cx)
-        });
+        let icon_picker =
+            cx.new(|cx| ui::icon_picker::IconPicker::new(ui::icons::CATEGORIES, None, cx));
         cx.subscribe(&icon_picker, |this, _, event, cx| match event {
             ui::icon_picker::IconPickerEvent::Picked(name) => {
                 let name = name.to_string();
@@ -843,9 +842,8 @@ impl NotesApp {
         // `attachments.rs`); without this the editor has nowhere to put
         // screenshot bytes and drops them.
         crate::attachments::install(cx);
-        let attachments_field = cx.new(|cx| {
-            TextField::new(cx).with_placeholder(crate::attachments::DEFAULT_FOLDER)
-        });
+        let attachments_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder(crate::attachments::DEFAULT_FOLDER));
         cx.subscribe(&attachments_field, |this, field, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 let value = field.read(cx).content().to_string();
@@ -864,9 +862,8 @@ impl NotesApp {
         .detach();
 
         // Drawings folder settings field, same write-through pattern.
-        let drawings_field = cx.new(|cx| {
-            TextField::new(cx).with_placeholder(crate::excalidraw::DEFAULT_FOLDER)
-        });
+        let drawings_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder(crate::excalidraw::DEFAULT_FOLDER));
         cx.subscribe(&drawings_field, |this, field, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 let value = field.read(cx).content().to_string();
@@ -883,9 +880,8 @@ impl NotesApp {
         // of them writes through to the per-vault config immediately
         // (persist_state); restore sets the config before the field
         // contents, so the change echo compares equal and is a no-op.
-        let templates_field = cx.new(|cx| {
-            TextField::new(cx).with_placeholder(crate::templates::DEFAULT_FOLDER)
-        });
+        let templates_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder(crate::templates::DEFAULT_FOLDER));
         templates_field.update(cx, |field, cx| {
             field.set_content(crate::templates::DEFAULT_FOLDER, cx)
         });
@@ -918,18 +914,12 @@ impl NotesApp {
                     cx.new(|cx| ui::color::ColorPicker::new(picker_color(slot), false, cx));
                 cx.subscribe(&picker, move |this, _, event, cx| {
                     let ui::color::ColorPickerEvent::Changed(color) = event;
-                    this.set_custom_color(
-                        slot,
-                        Some(crate::themes::to_hex(*color)),
-                        cx,
-                    );
+                    this.set_custom_color(slot, Some(crate::themes::to_hex(*color)), cx);
                 })
                 .detach();
                 picker
             });
-        let theme_name_field = cx.new(|cx| {
-            TextField::new(cx).with_placeholder("Theme name")
-        });
+        let theme_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Theme name"));
         if let Some(active) = &initial_global.active_custom_theme {
             let active = active.clone();
             theme_name_field.update(cx, |field, cx| field.set_content(active, cx));
@@ -944,8 +934,7 @@ impl NotesApp {
                     crate::periodic::PeriodField::Folder => "(vault root)",
                     crate::periodic::PeriodField::Format => period.default_format(),
                 };
-                let field =
-                    cx.new(|cx| TextField::new(cx).with_placeholder(placeholder));
+                let field = cx.new(|cx| TextField::new(cx).with_placeholder(placeholder));
                 cx.subscribe(&field, move |this, field, event, cx| {
                     if let FieldEvent::Changed(_) = event {
                         let value = field.read(cx).content().to_string();
@@ -967,9 +956,7 @@ impl NotesApp {
             .map(|period| {
                 (
                     period,
-                    cx.new(|cx| {
-                        ui::combobox::Combobox::new(vec!["(none)".into()], "Template", cx)
-                    }),
+                    cx.new(|cx| ui::combobox::Combobox::new(vec!["(none)".into()], "Template", cx)),
                 )
             })
             .collect();
@@ -1035,7 +1022,13 @@ impl NotesApp {
                 let shot = std::env::var("SHOT_APPEARANCE").ok();
                 shot.as_deref()
                     .and_then(|v| {
-                        if v == "light" { Some("DBDelve Light") } else if v == "dark" { Some("DBDelve Dark") } else { None }
+                        if v == "light" {
+                            Some("DBDelve Light")
+                        } else if v == "dark" {
+                            Some("DBDelve Dark")
+                        } else {
+                            None
+                        }
                     })
                     .unwrap_or("DBDelve Dark")
             },
@@ -1330,7 +1323,10 @@ impl NotesApp {
         // (run against a temp HOME/vault regardless).
         if let Ok(spec) = std::env::var("SHOT_TABS") {
             let (count, active_at) = match spec.split_once(':') {
-                Some((count, at)) => (count.parse::<usize>().unwrap_or(0), at.parse::<usize>().ok()),
+                Some((count, at)) => (
+                    count.parse::<usize>().unwrap_or(0),
+                    at.parse::<usize>().ok(),
+                ),
                 None => (spec.parse::<usize>().unwrap_or(0), None),
             };
             if count > 0 {
@@ -1450,7 +1446,9 @@ impl NotesApp {
         // opens the tags panel; SHOT_SETTINGS=1 opens Settings.
         // (SHOT_SEARCH is handled with the earlier hooks above.)
         if std::env::var_os("SHOT_HISTORY").is_some()
-            && let Some(note) = this.active_note().or(if this.notes.is_empty() { None } else { Some(0) })
+            && let Some(note) =
+                this.active_note()
+                    .or(if this.notes.is_empty() { None } else { Some(0) })
         {
             this.open_version_history_for_note(note, cx);
         }
@@ -1844,8 +1842,6 @@ impl NotesApp {
         }
     }
 
-
-
     // ---- commands: palette, hotkeys, ribbon pins -------------------------
 
     pub(crate) fn hotkey_overrides(&self) -> &crate::commands::Overrides {
@@ -1894,12 +1890,7 @@ impl NotesApp {
     /// Run a registered command by id. Every id in `commands::COMMANDS`
     /// has an arm here dispatching to the existing app method; an unknown
     /// id says so instead of failing silently.
-    pub(crate) fn run_command(
-        &mut self,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         // Plugin commands: `plugin:<plugin-id>:<command-id>` (see
         // `plugins.rs`). The palette and ribbon dispatch through here
         // exactly like built-in commands.
@@ -1942,9 +1933,9 @@ impl NotesApp {
             }
             "next-tab" => self.cycle_tab(1, cx),
             "previous-tab" => self.cycle_tab(-1, cx),
-            "duplicate-note" => self.with_active_note(cx, |this, note, cx| {
-                this.duplicate_note(note, cx)
-            }),
+            "duplicate-note" => {
+                self.with_active_note(cx, |this, note, cx| this.duplicate_note(note, cx))
+            }
             "rename-note" => {
                 if let Some(note) = self.active_note() {
                     self.prompt_rename_note(note, window, cx);
@@ -1952,21 +1943,21 @@ impl NotesApp {
                     self.show_notice("Open a note first", cx);
                 }
             }
-            "delete-note" => self.with_active_note(cx, |this, note, cx| {
-                this.request_delete_note(note, cx)
-            }),
-            "toggle-bookmark" => self.with_active_note(cx, |this, note, cx| {
-                this.toggle_bookmark(note, cx)
-            }),
-            "copy-note-path" => self.with_active_note(cx, |this, note, cx| {
-                this.copy_note_path(note, cx)
-            }),
+            "delete-note" => {
+                self.with_active_note(cx, |this, note, cx| this.request_delete_note(note, cx))
+            }
+            "toggle-bookmark" => {
+                self.with_active_note(cx, |this, note, cx| this.toggle_bookmark(note, cx))
+            }
+            "copy-note-path" => {
+                self.with_active_note(cx, |this, note, cx| this.copy_note_path(note, cx))
+            }
             "reveal-note" => self.with_active_note(cx, |this, note, cx| {
                 this.reveal_note_in_system_explorer(note, cx)
             }),
-            "open-note-default-app" => self.with_active_note(cx, |this, note, cx| {
-                this.open_note_in_default_app(note, cx)
-            }),
+            "open-note-default-app" => {
+                self.with_active_note(cx, |this, note, cx| this.open_note_in_default_app(note, cx))
+            }
             "merge-note" => {
                 if let Some(note) = self.active_note() {
                     self.merge_note_with_picker(note, window, cx);
@@ -1978,9 +1969,9 @@ impl NotesApp {
             "version-history" => self.with_active_note(cx, |this, note, cx| {
                 this.open_version_history_for_note(note, cx)
             }),
-            "file-recovery" => self.with_active_note(cx, |this, note, cx| {
-                this.open_snapshot_browser(note, cx)
-            }),
+            "file-recovery" => {
+                self.with_active_note(cx, |this, note, cx| this.open_snapshot_browser(note, cx))
+            }
             "open-vault" => self.open_vault_picker(window, cx),
             "switch-vault" => self.open_vault_switcher(cx),
             "quick-switcher" | "show-search" => self.focus_search(window, cx),
@@ -2079,18 +2070,12 @@ impl NotesApp {
             "insert-template" => self.open_template_picker(cx),
             "create-note-from-template" => self.open_template_picker(cx),
             "show-calendar" => self.show_in_left(LeftView::Calendar, cx),
-            "weekly-note" => {
-                self.open_period_note_current(crate::periodic::Period::Weekly, cx)
-            }
-            "monthly-note" => {
-                self.open_period_note_current(crate::periodic::Period::Monthly, cx)
-            }
+            "weekly-note" => self.open_period_note_current(crate::periodic::Period::Weekly, cx),
+            "monthly-note" => self.open_period_note_current(crate::periodic::Period::Monthly, cx),
             "quarterly-note" => {
                 self.open_period_note_current(crate::periodic::Period::Quarterly, cx)
             }
-            "yearly-note" => {
-                self.open_period_note_current(crate::periodic::Period::Yearly, cx)
-            }
+            "yearly-note" => self.open_period_note_current(crate::periodic::Period::Yearly, cx),
             "lint-current-file" => self.lint_current_file(cx),
             "lint-vault" => self.lint_vault(cx),
             "show-git-panel" => self.show_git_panel(cx),
@@ -2670,11 +2655,7 @@ impl NotesApp {
     /// Feed a keystroke to an in-progress capture. Returns true when the
     /// keystroke was consumed (the interceptor then stops it reaching any
     /// binding or the editor).
-    fn capture_keystroke(
-        &mut self,
-        keystroke: &gpui::Keystroke,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    fn capture_keystroke(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.capturing_command else {
             return false;
         };
@@ -2714,8 +2695,7 @@ impl NotesApp {
             return false;
         };
         if let Some(chord) = &new
-            && let Some(other) =
-                crate::commands::conflict(&self.hotkey_overrides, id, chord)
+            && let Some(other) = crate::commands::conflict(&self.hotkey_overrides, id, chord)
         {
             self.hotkey_message = Some(format!(
                 "{} is already bound to “{}”. Unbind or rebind that command first.",
@@ -2731,7 +2711,9 @@ impl NotesApp {
         } else {
             self.hotkey_overrides.insert(
                 id.to_string(),
-                new.as_ref().map(|chord| chord.canonical()).unwrap_or_default(),
+                new.as_ref()
+                    .map(|chord| chord.canonical())
+                    .unwrap_or_default(),
             );
         }
         crate::commands::rebind(cx, command, old.as_ref(), new.as_ref());
@@ -2756,17 +2738,19 @@ impl NotesApp {
     }
 
     pub(crate) fn reset_all_hotkeys(&mut self, cx: &mut Context<Self>) {
-        let olds: Vec<(&'static crate::commands::Command, Option<crate::commands::Chord>)> =
-            crate::commands::COMMANDS
-                .iter()
-                .filter(|command| self.hotkey_overrides.contains_key(command.id))
-                .map(|command| {
-                    (
-                        command,
-                        crate::commands::effective_chord(command, &self.hotkey_overrides),
-                    )
-                })
-                .collect();
+        let olds: Vec<(
+            &'static crate::commands::Command,
+            Option<crate::commands::Chord>,
+        )> = crate::commands::COMMANDS
+            .iter()
+            .filter(|command| self.hotkey_overrides.contains_key(command.id))
+            .map(|command| {
+                (
+                    command,
+                    crate::commands::effective_chord(command, &self.hotkey_overrides),
+                )
+            })
+            .collect();
         self.hotkey_overrides.clear();
         self.capturing_command = None;
         for (command, old) in olds {
@@ -3257,7 +3241,6 @@ impl NotesApp {
         }
     }
 
-
     // ---- kanban -----------------------------------------------------------
     //
     // Thin host half for `kanban.rs`: the board logic lives there and
@@ -3539,11 +3522,7 @@ impl NotesApp {
         match event {
             CanvasEvent::Changed(_) => self.on_canvas_edited(cx),
             CanvasEvent::OpenRequested { id } => self.open_canvas_file_card(id, cx),
-            CanvasEvent::ContextMenu {
-                position,
-                at,
-                item,
-            } => {
+            CanvasEvent::ContextMenu { position, at, item } => {
                 self.pending_canvas_menu = Some((*position, *at, item.clone()));
                 cx.notify();
             }
@@ -3572,8 +3551,7 @@ impl NotesApp {
         pane.close_guard_armed = false;
         self.window_close_guard_armed = false;
         self.discard_on_quit = false;
-        let dirty =
-            crate::canvas_pane::boards_differ(&pane.current_text(cx), &pane.saved_text);
+        let dirty = crate::canvas_pane::boards_differ(&pane.current_text(cx), &pane.saved_text);
         if let Some(pane) = &mut self.canvas_pane {
             pane.dirty = dirty;
         }
@@ -3782,10 +3760,7 @@ impl NotesApp {
         // the explorer and wikilinks see it without a rescan.
         if self.note_index_for_path(&path).is_none() {
             let folder = self.ensure_folder_for_path(&path);
-            let title = name
-                .strip_suffix(".md")
-                .unwrap_or(&name)
-                .to_string();
+            let title = name.strip_suffix(".md").unwrap_or(&name).to_string();
             self.notes.push(Note {
                 title,
                 source: String::new(),
@@ -4091,10 +4066,9 @@ impl NotesApp {
             .strip_suffix(".md")
             .unwrap_or(&pane.name)
             .to_string();
-        let target = pane.path.with_file_name(format!(
-            "{stem}.{}",
-            if png { "png" } else { "svg" }
-        ));
+        let target = pane
+            .path
+            .with_file_name(format!("{stem}.{}", if png { "png" } else { "svg" }));
         let bytes = if png {
             crate::excalidraw::export_png(&scene)
         } else {
@@ -4245,10 +4219,7 @@ impl NotesApp {
                         if let Some(pane) = &mut self.drawing_pane {
                             pane.selected = None;
                             pane.drag = Some(Drag::Pan {
-                                last: (
-                                    f32::from(event.position.x),
-                                    f32::from(event.position.y),
-                                ),
+                                last: (f32::from(event.position.x), f32::from(event.position.y)),
                             });
                         }
                     }
@@ -4367,9 +4338,7 @@ impl NotesApp {
                 }
             }
             Drag::Draw {
-                start,
-                mut points,
-                ..
+                start, mut points, ..
             } => {
                 if pane.tool == crate::excalidraw::Tool::Freedraw {
                     let far = points.last().is_none_or(|last| {
@@ -4390,11 +4359,7 @@ impl NotesApp {
         }
     }
 
-    pub(crate) fn drawing_mouse_up(
-        &mut self,
-        event: &gpui::MouseUpEvent,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn drawing_mouse_up(&mut self, event: &gpui::MouseUpEvent, cx: &mut Context<Self>) {
         use crate::excalidraw::{Drag, Tool};
         let Some(pane) = &mut self.drawing_pane else {
             return;
@@ -4438,11 +4403,7 @@ impl NotesApp {
         let _ = event;
     }
 
-    pub(crate) fn drawing_scroll(
-        &mut self,
-        event: &gpui::ScrollEvent,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn drawing_scroll(&mut self, event: &gpui::ScrollEvent, cx: &mut Context<Self>) {
         let Some(pane) = &mut self.drawing_pane else {
             return;
         };
@@ -4460,11 +4421,8 @@ impl NotesApp {
             .set((pan_x, pan_y, (zoom * factor).clamp(0.05, 8.0)));
         let after = pane.to_scene(event.position);
         let (pan_x, pan_y, zoom) = pane.camera.get();
-        pane.camera.set((
-            pan_x + before.0 - after.0,
-            pan_y + before.1 - after.1,
-            zoom,
-        ));
+        pane.camera
+            .set((pan_x + before.0 - after.0, pan_y + before.1 - after.1, zoom));
         cx.notify();
     }
 
@@ -4569,8 +4527,15 @@ impl NotesApp {
                 // Rough auto-size: Excalidraw remeasures on load, and
                 // our painter wraps by lines, so an estimate suffices.
                 let lines = value.lines().count().max(1) as f32;
-                let widest = value.lines().map(|line| line.chars().count()).max().unwrap_or(0);
-                object.insert("width".into(), serde_json::json!((widest as f32 * 11.0).max(40.0)));
+                let widest = value
+                    .lines()
+                    .map(|line| line.chars().count())
+                    .max()
+                    .unwrap_or(0);
+                object.insert(
+                    "width".into(),
+                    serde_json::json!((widest as f32 * 11.0).max(40.0)),
+                );
                 object.insert("height".into(), serde_json::json!(lines * 25.0));
                 crate::excalidraw::bump_version(object);
             }
@@ -4596,7 +4561,10 @@ impl NotesApp {
     /// `files` map; until the picker lands, say so rather than
     /// dropping a broken placeholder into the drawing.
     pub(crate) fn drawing_insert_image(&mut self, cx: &mut Context<Self>) {
-        self.show_notice("Insert image is not wired yet — embed the drawing or paste into a note", cx);
+        self.show_notice(
+            "Insert image is not wired yet — embed the drawing or paste into a note",
+            cx,
+        );
     }
 
     /// Fullscreen canvas: both sidebars away (or back).
@@ -4614,11 +4582,7 @@ impl NotesApp {
         cx.notify();
     }
 
-    pub(crate) fn drawing_key_up(
-        &mut self,
-        event: &gpui::KeyUpEvent,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn drawing_key_up(&mut self, event: &gpui::KeyUpEvent, cx: &mut Context<Self>) {
         if event.keystroke.key == "space"
             && let Some(pane) = &mut self.drawing_pane
         {
@@ -4636,7 +4600,6 @@ impl NotesApp {
         }
         cx.notify();
     }
-
 
     // ---- bases ------------------------------------------------------------
     //
@@ -4860,7 +4823,10 @@ impl NotesApp {
             )
             .collect();
         let current = view.group_by.as_ref().map(|spec| spec.property.clone());
-        let at = choices.iter().position(|choice| *choice == current).unwrap_or(0);
+        let at = choices
+            .iter()
+            .position(|choice| *choice == current)
+            .unwrap_or(0);
         let next = choices[(at + 1) % choices.len()].clone();
         view.group_by = next.map(|property| crate::bases::SortSpec {
             property,
@@ -4911,7 +4877,9 @@ impl NotesApp {
             == crate::watcher::SaveDecision::RefuseChangedOnDisk
         {
             self.show_notice(
-                format!("'{name}' changed on disk — view edit not saved; reopen the base to reload it"),
+                format!(
+                    "'{name}' changed on disk — view edit not saved; reopen the base to reload it"
+                ),
                 cx,
             );
             cx.notify();
@@ -4943,10 +4911,7 @@ impl NotesApp {
             .position(|note| note.path.as_ref() == Some(&path))
         {
             Some(note) => self.show(note, cx),
-            None => self.show_notice(
-                format!("{} is no longer in the vault", path.display()),
-                cx,
-            ),
+            None => self.show_notice(format!("{} is no longer in the vault", path.display()), cx),
         }
     }
 
@@ -4991,10 +4956,7 @@ impl NotesApp {
                     file,
                 );
                 let id = node.id.clone();
-                editor.submit([canvas::Change::AddNode {
-                    node,
-                    index: None,
-                }]);
+                editor.submit([canvas::Change::AddNode { node, index: None }]);
                 editor.select(Some(id.clone()));
                 id
             })
@@ -5131,12 +5093,16 @@ impl NotesApp {
                 menu::Item::action("Edit").with_icon(glyph::Pencil),
                 menu::Item::Separator,
                 menu::Item::action("Duplicate").with_icon(glyph::CopyPlus),
-                menu::Item::action("Delete").with_icon(glyph::Trash).danger(),
+                menu::Item::action("Delete")
+                    .with_icon(glyph::Trash)
+                    .danger(),
                 menu::Item::Separator,
                 menu::Item::action("Fit view").with_icon(glyph::Square),
             ],
             Some(Item::Edge(_)) => vec![
-                menu::Item::action("Delete edge").with_icon(glyph::Trash).danger(),
+                menu::Item::action("Delete edge")
+                    .with_icon(glyph::Trash)
+                    .danger(),
                 menu::Item::Separator,
                 menu::Item::action("Fit view").with_icon(glyph::Square),
             ],
@@ -5222,13 +5188,9 @@ impl NotesApp {
         let view = pane.view.clone();
         let added = view.update(cx, |view, cx| {
             view.update_editor(cx, |editor| {
-                let node =
-                    crate::canvas_pane::make_card(kind, editor.canvas().mint(), at, None);
+                let node = crate::canvas_pane::make_card(kind, editor.canvas().mint(), at, None);
                 let id = node.id.clone();
-                editor.submit([canvas::Change::AddNode {
-                    node,
-                    index: None,
-                }]);
+                editor.submit([canvas::Change::AddNode { node, index: None }]);
                 editor.select(Some(id.clone()));
                 id
             })
@@ -5237,14 +5199,23 @@ impl NotesApp {
         cx.notify();
     }
 
-    fn render_commit_list(&self, theme: &Theme, state: &VersionHistoryState, cx: &mut Context<Self>) -> AnyElement {
+    fn render_commit_list(
+        &self,
+        theme: &Theme,
+        state: &VersionHistoryState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut list = stack::column().gap(px(2.0)).p(px(8.0));
         list = list.child(
             gpui::div()
                 .px(px(8.0))
                 .py(px(6.0))
                 .text_size(px(11.0))
-                .text_color(if state.loading { theme.accent } else { theme.text_muted })
+                .text_color(if state.loading {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                })
                 .child(state.progress_label.clone()),
         );
 
@@ -5257,10 +5228,16 @@ impl NotesApp {
                 .py(px(8.0))
                 .cursor_pointer()
                 .border_1()
-                .border_color(if selected { theme.border } else { gpui::transparent_black() })
+                .border_color(if selected {
+                    theme.border
+                } else {
+                    gpui::transparent_black()
+                })
                 .when(selected, |d| d.bg(theme.card_selected_bg()))
                 .when(!selected, |d| d.hover(|s| s.bg(theme.element_hover)))
-                .on_click(cx.listener(move |this, _, _, cx| this.select_version_history_commit(i, cx)))
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.select_version_history_commit(i, cx)),
+                )
                 .child(
                     stack::column()
                         .gap(px(3.0))
@@ -5309,7 +5286,12 @@ impl NotesApp {
             .into_any_element()
     }
 
-    fn render_version_history(&self, theme: &Theme, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_version_history(
+        &self,
+        theme: &Theme,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(state) = &self.version_history else {
             return gpui::div().into_any_element();
         };
@@ -5331,10 +5313,26 @@ impl NotesApp {
                 .rounded(px(6.0))
                 .text_size(px(11.0))
                 .cursor_pointer()
-                .bg(if active { theme.accent } else { theme.surface_raised })
-                .text_color(if active { theme.on_accent } else { theme.text_muted })
-                .hover(|s| s.bg(if active { theme.accent } else { theme.element_hover }))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_version_history_mode(m, cx)))
+                .bg(if active {
+                    theme.accent
+                } else {
+                    theme.surface_raised
+                })
+                .text_color(if active {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(|s| {
+                    s.bg(if active {
+                        theme.accent
+                    } else {
+                        theme.element_hover
+                    })
+                })
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.toggle_version_history_mode(m, cx)),
+                )
                 .child(label)
         };
 
@@ -5347,11 +5345,19 @@ impl NotesApp {
                 .rounded(px(6.0))
                 .text_size(px(11.0))
                 .cursor_pointer()
-                .bg(if active { theme.surface_raised } else { theme.element_hover })
+                .bg(if active {
+                    theme.surface_raised
+                } else {
+                    theme.element_hover
+                })
                 .text_color(theme.text_muted)
                 .hover(|s| s.bg(theme.element_hover))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_version_history_commits(cx)))
-                .child(if show_commits { "Hide commits" } else { "Show commits" })
+                .child(if show_commits {
+                    "Hide commits"
+                } else {
+                    "Show commits"
+                })
         };
 
         let header = gpui::div()
@@ -5431,9 +5437,9 @@ impl NotesApp {
                             cx,
                         )
                     })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.request_restore_history_version(cx)
-                    }))
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.request_restore_history_version(cx)),
+                    )
                     .child("Restore this version"),
             )
             .child(commits_toggle)
@@ -5498,19 +5504,18 @@ impl NotesApp {
             .overflow_hidden();
 
         if show_commits {
-            body = body
-                .child(
-                    gpui::div()
-                        .w(px(340.0))
-                        .min_w(px(240.0))
-                        .max_w(px(420.0))
-                        .h_full()
-                        .min_h_0()
-                        .border_r_1()
-                        .border_color(theme.border_faint)
-                        .overflow_hidden()
-                        .child(self.render_commit_list(theme, state, cx)),
-                );
+            body = body.child(
+                gpui::div()
+                    .w(px(340.0))
+                    .min_w(px(240.0))
+                    .max_w(px(420.0))
+                    .h_full()
+                    .min_h_0()
+                    .border_r_1()
+                    .border_color(theme.border_faint)
+                    .overflow_hidden()
+                    .child(self.render_commit_list(theme, state, cx)),
+            );
         }
         body = body.child(diff_pane);
 
@@ -5643,7 +5648,11 @@ impl NotesApp {
                                 stack::row()
                                     .items_center()
                                     .gap(gpui::px(4.0))
-                                    .child(make_zoom_btn("mermaid-viewer-zoom-out", "−", (zoom / 1.2).max(0.25)))
+                                    .child(make_zoom_btn(
+                                        "mermaid-viewer-zoom-out",
+                                        "−",
+                                        (zoom / 1.2).max(0.25),
+                                    ))
                                     .child(
                                         gpui::div()
                                             .min_w(gpui::px(52.0))
@@ -5652,7 +5661,11 @@ impl NotesApp {
                                             .text_color(theme.text_muted)
                                             .child(zoom_label),
                                     )
-                                    .child(make_zoom_btn("mermaid-viewer-zoom-in", "+", (zoom * 1.2).min(6.0)))
+                                    .child(make_zoom_btn(
+                                        "mermaid-viewer-zoom-in",
+                                        "+",
+                                        (zoom * 1.2).min(6.0),
+                                    ))
                                     .child({
                                         let theme = theme.clone();
                                         gpui::div()
@@ -5665,7 +5678,9 @@ impl NotesApp {
                                             .text_color(theme.text_muted)
                                             .text_size(gpui::px(12.0))
                                             .child("Reset")
-                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation()
+                                            })
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.mermaid_viewer_zoom = 1.0;
                                                 this.mermaid_viewer_pan = gpui::Point::default();
@@ -5683,8 +5698,12 @@ impl NotesApp {
                                             .cursor_pointer()
                                             .text_color(theme.text_muted)
                                             .child("Close")
-                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                            .on_click(cx.listener(|this, _, _, cx| this.close_mermaid_viewer(cx))),
+                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation()
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.close_mermaid_viewer(cx)
+                                            })),
                                     ),
                             ),
                     )
@@ -5697,14 +5716,19 @@ impl NotesApp {
                             .min_h_0()
                             .relative()
                             .overflow_hidden()
-                            .cursor(if dragging { gpui::CursorStyle::ClosedHand } else { gpui::CursorStyle::OpenHand })
+                            .cursor(if dragging {
+                                gpui::CursorStyle::ClosedHand
+                            } else {
+                                gpui::CursorStyle::OpenHand
+                            })
                             .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
                                 cx.stop_propagation();
                                 let delta = event.delta.pixel_delta(gpui::px(16.0));
                                 let y: f32 = delta.y.into();
                                 if y.abs() > 0.0 {
                                     let factor = if y > 0.0 { 1.08 } else { 1.0 / 1.08 };
-                                    this.mermaid_viewer_zoom = (this.mermaid_viewer_zoom * factor).clamp(0.25, 6.0);
+                                    this.mermaid_viewer_zoom =
+                                        (this.mermaid_viewer_zoom * factor).clamp(0.25, 6.0);
                                     cx.notify();
                                 }
                             }))
@@ -5712,20 +5736,23 @@ impl NotesApp {
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
-                                    this.mermaid_viewer_drag = Some((event.position, this.mermaid_viewer_pan));
+                                    this.mermaid_viewer_drag =
+                                        Some((event.position, this.mermaid_viewer_pan));
                                     cx.notify();
                                 }),
                             )
-                            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                                let Some((from, pan)) = this.mermaid_viewer_drag else {
-                                    return;
-                                };
-                                if !event.dragging() {
-                                    return;
-                                }
-                                this.mermaid_viewer_pan = pan + (event.position - from);
-                                cx.notify();
-                            }))
+                            .on_mouse_move(cx.listener(
+                                |this, event: &gpui::MouseMoveEvent, _, cx| {
+                                    let Some((from, pan)) = this.mermaid_viewer_drag else {
+                                        return;
+                                    };
+                                    if !event.dragging() {
+                                        return;
+                                    }
+                                    this.mermaid_viewer_pan = pan + (event.position - from);
+                                    cx.notify();
+                                },
+                            ))
                             .on_mouse_up(
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, _, _, cx| {
@@ -5764,7 +5791,11 @@ impl NotesApp {
         backdrop.child(card).into_any_element()
     }
 
-    pub(crate) fn set_settings_tab(&mut self, tab: crate::settings::SettingsTab, cx: &mut Context<Self>) {
+    pub(crate) fn set_settings_tab(
+        &mut self,
+        tab: crate::settings::SettingsTab,
+        cx: &mut Context<Self>,
+    ) {
         self.settings.tab = tab;
         if tab == crate::settings::SettingsTab::Templates {
             // Refresh the template comboboxes from the folder as it is now.
@@ -5912,54 +5943,57 @@ impl NotesApp {
             }
         });
         self.register_editor_target(note, editor.entity_id(), cx);
-        cx.subscribe(&document, move |this, _document, event: &DocumentEvent, cx| {
-            if !event.edited() {
-                return;
-            }
-            let before = this.notes[note].source.clone();
-            if let Some(open) = this.open.get(&note) {
-                this.notes[note].source = open.document.read(cx).source();
-            }
-            if this.lint_suppressed.remove(&note) {
-                // The linter's own format-on-save edit: the buffer
-                // is synced above, but the save that follows (or
-                // just landed) owns the dirty flag.
+        cx.subscribe(
+            &document,
+            move |this, _document, event: &DocumentEvent, cx| {
+                if !event.edited() {
+                    return;
+                }
+                let before = this.notes[note].source.clone();
+                if let Some(open) = this.open.get(&note) {
+                    this.notes[note].source = open.document.read(cx).source();
+                }
+                if this.lint_suppressed.remove(&note) {
+                    // The linter's own format-on-save edit: the buffer
+                    // is synced above, but the save that follows (or
+                    // just landed) owns the dirty flag.
+                    this.find_note_edited(note, cx);
+                    return;
+                }
+                this.on_note_edited(note, cx);
                 this.find_note_edited(note, cx);
-                return;
-            }
-            this.on_note_edited(note, cx);
-            this.find_note_edited(note, cx);
-            // A checkbox flip stamps (or un-stamps) the Tasks done
-            // date. Deferred: applying inside the document's own
-            // event would re-enter it, and the recompute against the
-            // then-current text keeps typing done meanwhile intact.
-            if crate::tasks::stamp_toggles(
-                &before,
-                &this.notes[note].source,
-                crate::tasks::today(),
-            )
-            .is_some()
-            {
-                cx.spawn(async move |this, cx| {
-                    this.update(cx, |this, cx| {
-                        let Some(current) =
-                            this.notes.get(note).map(|note| note.source.clone())
-                        else {
-                            return;
-                        };
-                        if let Some(stamped) = crate::tasks::stamp_toggles(
-                            &before,
-                            &current,
-                            crate::tasks::today(),
-                        ) {
-                            this.apply_task_source(note, &stamped, cx);
-                        }
+                // A checkbox flip stamps (or un-stamps) the Tasks done
+                // date. Deferred: applying inside the document's own
+                // event would re-enter it, and the recompute against the
+                // then-current text keeps typing done meanwhile intact.
+                if crate::tasks::stamp_toggles(
+                    &before,
+                    &this.notes[note].source,
+                    crate::tasks::today(),
+                )
+                .is_some()
+                {
+                    cx.spawn(async move |this, cx| {
+                        this.update(cx, |this, cx| {
+                            let Some(current) =
+                                this.notes.get(note).map(|note| note.source.clone())
+                            else {
+                                return;
+                            };
+                            if let Some(stamped) = crate::tasks::stamp_toggles(
+                                &before,
+                                &current,
+                                crate::tasks::today(),
+                            ) {
+                                this.apply_task_source(note, &stamped, cx);
+                            }
+                        })
+                        .ok();
                     })
-                    .ok();
-                })
-                .detach();
-            }
-        })
+                    .detach();
+                }
+            },
+        )
         .detach();
         self.open.insert(
             note,
@@ -5984,8 +6018,7 @@ impl NotesApp {
     /// Tell the attachment store where `editor`'s pasted/dropped pictures
     /// belong, from the current vault and attachments-folder setting.
     fn register_editor_target(&self, note: usize, editor: gpui::EntityId, cx: &mut App) {
-        let (Some(vault), Some(note_dir)) = (self.vault_path.clone(), self.note_dir(note))
-        else {
+        let (Some(vault), Some(note_dir)) = (self.vault_path.clone(), self.note_dir(note)) else {
             return;
         };
         crate::attachments::register(
@@ -5993,9 +6026,7 @@ impl NotesApp {
             editor,
             crate::attachments::Target {
                 vault,
-                folder: crate::attachments::effective_folder(
-                    &self.settings.attachments_folder,
-                ),
+                folder: crate::attachments::effective_folder(&self.settings.attachments_folder),
                 note_dir,
             },
         );
@@ -6480,12 +6511,7 @@ impl NotesApp {
     /// bar rather than failing the save retroactively. Throttle/dedupe
     /// skips are the policy working, not failures, and stay silent.
     fn snapshot_previous_version(&mut self, path: &Path, previous: &str) {
-        match self.take_snapshot_for(
-            path,
-            previous,
-            crate::recovery::SnapshotKind::Save,
-            false,
-        ) {
+        match self.take_snapshot_for(path, previous, crate::recovery::SnapshotKind::Save, false) {
             Ok(_) => {}
             Err(error) => {
                 self.notice = Some(format!(
@@ -6554,9 +6580,7 @@ impl NotesApp {
             let (rel_path, abs_path) = match (&self.vault_path, &entry_note.path) {
                 (Some(vault), Some(path)) => {
                     match crate::recovery::relative_note_path(vault, path) {
-                        Some(relative) => {
-                            (Some(relative.to_string_lossy().into_owned()), None)
-                        }
+                        Some(relative) => (Some(relative.to_string_lossy().into_owned()), None),
                         None => (None, Some(path.to_string_lossy().into_owned())),
                     }
                 }
@@ -6684,9 +6708,7 @@ impl NotesApp {
                     }
                 };
                 if let Some(base) = entry.base_hash {
-                    if crate::watcher::disk_hash(&path)
-                        .is_some_and(|current| current != base)
-                    {
+                    if crate::watcher::disk_hash(&path).is_some_and(|current| current != base) {
                         self.conflicts.insert(note);
                         conflicted += 1;
                     }
@@ -6749,8 +6771,7 @@ impl NotesApp {
     }
 
     fn open_snapshot_browser(&mut self, note: usize, cx: &mut Context<Self>) {
-        let (Some(vault), Some(path)) = (self.vault_path.clone(), self.note_path(note))
-        else {
+        let (Some(vault), Some(path)) = (self.vault_path.clone(), self.note_path(note)) else {
             self.show_notice(
                 "File recovery needs a note saved to a file in the open vault.",
                 cx,
@@ -6786,8 +6807,7 @@ impl NotesApp {
         else {
             return;
         };
-        let Some(relative) = crate::recovery::relative_note_path(&vault, &browser.path)
-        else {
+        let Some(relative) = crate::recovery::relative_note_path(&vault, &browser.path) else {
             return;
         };
         let entries = crate::recovery::list_snapshots(&vault, &relative);
@@ -6805,8 +6825,7 @@ impl NotesApp {
         let (note, path) = (browser.note, browser.path.clone());
         if self.note_path(note).as_ref() != Some(&path) {
             if let Some(browser) = self.snapshot_browser.as_mut() {
-                browser.message =
-                    Some("This note changed while the dialog was open.".into());
+                browser.message = Some("This note changed while the dialog was open.".into());
             }
             cx.notify();
             return;
@@ -6856,8 +6875,7 @@ impl NotesApp {
         if self.note_path(note).as_ref() != Some(&path) {
             if let Some(browser) = self.snapshot_browser.as_mut() {
                 browser.message = Some(
-                    "This note changed while the dialog was open; nothing was restored."
-                        .into(),
+                    "This note changed while the dialog was open; nothing was restored.".into(),
                 );
             }
             cx.notify();
@@ -6919,11 +6937,7 @@ impl NotesApp {
     /// The file-recovery dialog: snapshot list for one note, newest
     /// first, each with a Restore button. Styled after the
     /// delete-confirmation modal; backdrop click and Escape close it.
-    fn render_snapshot_browser(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_snapshot_browser(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let Some(browser) = self.snapshot_browser.as_ref() else {
             return gpui::div().into_any_element();
         };
@@ -6978,9 +6992,9 @@ impl NotesApp {
                             .text_size(px(12.0))
                             .text_color(theme.text)
                             .child("Restore")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.restore_snapshot(index, cx)
-                            })),
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.restore_snapshot(index, cx)),
+                            ),
                     ),
             );
         }
@@ -7047,9 +7061,7 @@ impl NotesApp {
                             .text_size(px(13.0))
                             .text_color(theme.text)
                             .child("Snapshot now")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.snapshot_current_now(cx)
-                            })),
+                            .on_click(cx.listener(|this, _, _, cx| this.snapshot_current_now(cx))),
                     )
                     .child(
                         gpui::div()
@@ -7064,9 +7076,9 @@ impl NotesApp {
                             .text_size(px(13.0))
                             .text_color(theme.text)
                             .child("Close")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.close_snapshot_browser(cx)
-                            })),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.close_snapshot_browser(cx)),
+                            ),
                     ),
             );
         gpui::div()
@@ -7121,7 +7133,11 @@ impl NotesApp {
             self.save_status = Some(format!(
                 "{} note(s){} have unsaved changes (autosave is off). Save first, or close the window again to discard them.",
                 self.dirty.len(),
-                if self.canvas_dirty() || self.drawing_dirty() { " and the open board/drawing" } else { "" }
+                if self.canvas_dirty() || self.drawing_dirty() {
+                    " and the open board/drawing"
+                } else {
+                    ""
+                }
             ));
         }
         cx.notify();
@@ -7182,8 +7198,7 @@ impl NotesApp {
             result.skipped_kanban = true;
             return result;
         }
-        let stem = self
-            .notes[note]
+        let stem = self.notes[note]
             .path
             .as_deref()
             .and_then(|path| path.file_stem())
@@ -7410,7 +7425,11 @@ impl NotesApp {
             notes.len()
         );
         if !failures.is_empty() {
-            message.push_str(&format!("; {} failed: {}", failures.len(), failures.join("; ")));
+            message.push_str(&format!(
+                "; {} failed: {}",
+                failures.len(),
+                failures.join("; ")
+            ));
         }
         self.show_notice(message, cx);
         cx.notify();
@@ -7506,7 +7525,11 @@ impl NotesApp {
             name = format!("New folder {n}");
         }
         let id = self.folders.len();
-        self.folders.push(Folder { name, path: None, parent: None });
+        self.folders.push(Folder {
+            name,
+            path: None,
+            parent: None,
+        });
         self.expanded.insert(id);
         cx.notify();
     }
@@ -7527,9 +7550,14 @@ impl NotesApp {
             prompt: Some("Open vault".into()),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = receiver.await else { return; };
-            let Some(path) = paths.into_iter().next() else { return; };
-            this.update(cx, |this, cx| this.load_vault_from_path(path, cx)).ok();
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| this.load_vault_from_path(path, cx))
+                .ok();
         })
         .detach();
     }
@@ -7578,8 +7606,12 @@ impl NotesApp {
 
     /// Index a note from the content the app already holds (save path).
     fn index_note_content(&mut self, note: usize) {
-        let Some(entry) = self.notes.get(note) else { return };
-        let Some(path) = entry.path.clone() else { return };
+        let Some(entry) = self.notes.get(note) else {
+            return;
+        };
+        let Some(path) = entry.path.clone() else {
+            return;
+        };
         if self.index_building {
             self.index_pending.insert(path);
             return;
@@ -7838,8 +7870,7 @@ impl NotesApp {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
-        let Some(outcome) =
-            rewrite_links(&raw, vault_root.as_deref(), path, moved_from, renames)
+        let Some(outcome) = rewrite_links(&raw, vault_root.as_deref(), path, moved_from, renames)
         else {
             return Ok(0);
         };
@@ -7874,7 +7905,12 @@ impl NotesApp {
         self.load_vault_from_path_with_restore(path, true, cx);
     }
 
-    fn load_vault_from_path_with_restore(&mut self, path: PathBuf, restore: bool, cx: &mut Context<Self>) {
+    fn load_vault_from_path_with_restore(
+        &mut self,
+        path: PathBuf,
+        restore: bool,
+        cx: &mut Context<Self>,
+    ) {
         // Switching vaults replaces every note index, so dirty notes are
         // flushed first (like quit, regardless of the autosave setting).
         // If any cannot be saved the switch is aborted rather than
@@ -7934,7 +7970,8 @@ impl NotesApp {
         self.history.clear();
         self.history_at = 0;
         self.filter.clear();
-        self.search.update(cx, |field, cx| field.set_content("", cx));
+        self.search
+            .update(cx, |field, cx| field.set_content("", cx));
         self.graph = None;
         self.base_pane = None;
         self.canvas_pane = None;
@@ -8051,7 +8088,9 @@ impl NotesApp {
     }
 
     pub(crate) fn note_index_for_path(&self, path: &Path) -> Option<usize> {
-        self.notes.iter().position(|n| n.path.as_deref() == Some(path))
+        self.notes
+            .iter()
+            .position(|n| n.path.as_deref() == Some(path))
     }
 
     /// Folder index for `path`'s parent, creating explorer folders for any
@@ -8130,9 +8169,7 @@ impl NotesApp {
             open: note.is_some_and(|n| self.open.contains_key(&n)),
         };
         match decide_action(&change, state) {
-            ChangeAction::Reload => {
-                note.is_some_and(|n| self.reload_note_from_disk(n, cx, false))
-            }
+            ChangeAction::Reload => note.is_some_and(|n| self.reload_note_from_disk(n, cx, false)),
             ChangeAction::Conflict => {
                 let Some(note) = note else { return false };
                 // A touch that left the bytes identical is not a conflict.
@@ -8281,8 +8318,10 @@ impl NotesApp {
                 true
             }
             Err(error) => {
-                self.watcher_status =
-                    Some(format!("Could not save \u{201c}{}\u{201d}: {error}", self.notes[note].title));
+                self.watcher_status = Some(format!(
+                    "Could not save \u{201c}{}\u{201d}: {error}",
+                    self.notes[note].title
+                ));
                 cx.notify();
                 false
             }
@@ -8538,7 +8577,11 @@ impl NotesApp {
         ];
         for &note in self.tabs.tabs() {
             let active = self.tabs.active() == Some(&note);
-            let title = self.notes.get(note).map(|n| n.title.clone()).unwrap_or_else(|| "Untitled".to_string());
+            let title = self
+                .notes
+                .get(note)
+                .map(|n| n.title.clone())
+                .unwrap_or_else(|| "Untitled".to_string());
             items.push(menu::Item::action(title).checked(active));
         }
         if count == 0 {
@@ -8548,7 +8591,9 @@ impl NotesApp {
     }
 
     fn handle_tabs_menu(&mut self, path: &[usize], cx: &mut Context<Self>) {
-        let Some(index) = path.first().copied() else { return; };
+        let Some(index) = path.first().copied() else {
+            return;
+        };
         match index {
             0 => self.split_pane(crate::layout::SplitAxis::Right, cx),
             1 => self.split_pane(crate::layout::SplitAxis::Down, cx),
@@ -8572,27 +8617,49 @@ impl NotesApp {
 
     fn editor_menu_items(&self, cx: &App) -> Vec<menu::Item> {
         let has_note = self.active_note().is_some();
-        let has_path = self.active_note().and_then(|n| self.notes.get(n)).and_then(|n| n.path.as_ref()).is_some();
-        let bookmarked = self.active_note().map(|n| self.bookmarked.contains(&n)).unwrap_or(false);
-        let source_mode = self.active_open().map(|open| open.editor.read(cx).mode() == Mode::Source).unwrap_or(false);
+        let has_path = self
+            .active_note()
+            .and_then(|n| self.notes.get(n))
+            .and_then(|n| n.path.as_ref())
+            .is_some();
+        let bookmarked = self
+            .active_note()
+            .map(|n| self.bookmarked.contains(&n))
+            .unwrap_or(false);
+        let source_mode = self
+            .active_open()
+            .map(|open| open.editor.read(cx).mode() == Mode::Source)
+            .unwrap_or(false);
         let _ = (has_note, has_path);
         vec![
-            menu::Item::action("Readable line length").with_icon(glyph::TextWrap).checked(self.readable_line_length),
+            menu::Item::action("Readable line length")
+                .with_icon(glyph::TextWrap)
+                .checked(self.readable_line_length),
             menu::Item::Separator,
             menu::Item::action("Backlinks in document").with_icon(glyph::Link2),
             menu::Item::action("Add file property").with_icon(glyph::Plus),
-            menu::Item::action("Reading view").with_icon(glyph::BookOpen).checked(!source_mode),
-            menu::Item::action("Source mode").with_icon(glyph::Code).checked(source_mode),
+            menu::Item::action("Reading view")
+                .with_icon(glyph::BookOpen)
+                .checked(!source_mode),
+            menu::Item::action("Source mode")
+                .with_icon(glyph::Code)
+                .checked(source_mode),
             menu::Item::Separator,
             menu::Item::action("Open in new window").with_icon(glyph::ExternalLink),
             menu::Item::action("Split right").with_icon(glyph::PanelRight),
             menu::Item::action("Split down").with_icon(glyph::PanelBottom),
-            menu::Item::action("Focus other pane").with_icon(glyph::ArrowRightLeft).disabled(self.split.is_none()),
-            menu::Item::action("Close pane").with_icon(glyph::X).disabled(self.split.is_none()),
+            menu::Item::action("Focus other pane")
+                .with_icon(glyph::ArrowRightLeft)
+                .disabled(self.split.is_none()),
+            menu::Item::action("Close pane")
+                .with_icon(glyph::X)
+                .disabled(self.split.is_none()),
             menu::Item::Separator,
             menu::Item::action("Rename...").with_icon(glyph::Pencil),
             menu::Item::action("Move file to...").with_icon(glyph::FolderInput),
-            menu::Item::action("Bookmark").with_icon(glyph::Bookmark).checked(bookmarked),
+            menu::Item::action("Bookmark")
+                .with_icon(glyph::Bookmark)
+                .checked(bookmarked),
             menu::Item::action("Merge entire file with...").with_icon(glyph::Merge),
             menu::Item::action("Copy markdown to clipboard").with_icon(glyph::Copy),
             menu::Item::action("Export to PDF...").with_icon(glyph::FileDown),
@@ -8626,27 +8693,91 @@ impl NotesApp {
                 self.persist_state(cx);
                 cx.notify();
             }
-            2 => { self.show_in_right(RightTab::Backlinks, cx); }
-            3 => { self.start_add_property(cx); }
-            4 => { self.set_editor_mode(Mode::Blocks, cx); }
-            5 => { self.set_editor_mode(Mode::Source, cx); }
-            7 => { if let Some(note) = self.active_note() { self.open_note_in_new_window(note, window, cx); } }
-            8 => { self.split_pane(crate::layout::SplitAxis::Right, cx); }
-            9 => { self.split_pane(crate::layout::SplitAxis::Down, cx); }
-            10 => { self.focus_other_pane(cx); }
-            11 => { self.close_pane(cx); }
-            14 => { if let Some(note) = self.active_note() { self.prompt_rename_note(note, window, cx); } }
-            15 => { if let Some(note) = self.active_note() { self.move_note_to_folder_picker(note, window, cx); } }
-            16 => { if let Some(note) = self.active_note() { self.toggle_bookmark(note, cx); } }
-            17 => { if let Some(note) = self.active_note() { self.merge_note_with_picker(note, window, cx); } }
-            18 => { if let Some(note) = self.active_note() { self.copy_markdown_to_clipboard(note, cx); } }
-            19 => { self.open_pdf_export(cx); }
-            21 => { self.focus_search(window, cx); }
-            23 => { if let Some(note) = self.active_note() { self.copy_note_path(note, cx); } }
-            24 => { if let Some(note) = self.active_note() { self.open_version_history_for_note(note, cx); } }
-            25 => { if let Some(note) = self.active_note() { self.open_snapshot_browser(note, cx); } }
-            26 => { if let Some(note) = self.active_note() { self.open_note_in_default_app(note, cx); } }
-            27 => { if let Some(note) = self.active_note() { self.reveal_note_in_system_explorer(note, cx); } }
+            2 => {
+                self.show_in_right(RightTab::Backlinks, cx);
+            }
+            3 => {
+                self.start_add_property(cx);
+            }
+            4 => {
+                self.set_editor_mode(Mode::Blocks, cx);
+            }
+            5 => {
+                self.set_editor_mode(Mode::Source, cx);
+            }
+            7 => {
+                if let Some(note) = self.active_note() {
+                    self.open_note_in_new_window(note, window, cx);
+                }
+            }
+            8 => {
+                self.split_pane(crate::layout::SplitAxis::Right, cx);
+            }
+            9 => {
+                self.split_pane(crate::layout::SplitAxis::Down, cx);
+            }
+            10 => {
+                self.focus_other_pane(cx);
+            }
+            11 => {
+                self.close_pane(cx);
+            }
+            14 => {
+                if let Some(note) = self.active_note() {
+                    self.prompt_rename_note(note, window, cx);
+                }
+            }
+            15 => {
+                if let Some(note) = self.active_note() {
+                    self.move_note_to_folder_picker(note, window, cx);
+                }
+            }
+            16 => {
+                if let Some(note) = self.active_note() {
+                    self.toggle_bookmark(note, cx);
+                }
+            }
+            17 => {
+                if let Some(note) = self.active_note() {
+                    self.merge_note_with_picker(note, window, cx);
+                }
+            }
+            18 => {
+                if let Some(note) = self.active_note() {
+                    self.copy_markdown_to_clipboard(note, cx);
+                }
+            }
+            19 => {
+                self.open_pdf_export(cx);
+            }
+            21 => {
+                self.focus_search(window, cx);
+            }
+            23 => {
+                if let Some(note) = self.active_note() {
+                    self.copy_note_path(note, cx);
+                }
+            }
+            24 => {
+                if let Some(note) = self.active_note() {
+                    self.open_version_history_for_note(note, cx);
+                }
+            }
+            25 => {
+                if let Some(note) = self.active_note() {
+                    self.open_snapshot_browser(note, cx);
+                }
+            }
+            26 => {
+                if let Some(note) = self.active_note() {
+                    self.open_note_in_default_app(note, cx);
+                }
+            }
+            27 => {
+                if let Some(note) = self.active_note() {
+                    self.reveal_note_in_system_explorer(note, cx);
+                }
+            }
             28 => {
                 self.left_open = true;
                 self.left_view = LeftView::Files;
@@ -8656,12 +8787,24 @@ impl NotesApp {
                 self.persist_state(cx);
                 cx.notify();
             }
-            30 => { if let Some(note) = self.active_note() { self.request_delete_note(note, cx); } }
+            30 => {
+                if let Some(note) = self.active_note() {
+                    self.request_delete_note(note, cx);
+                }
+            }
             // The picker offers both Insert and New note per template.
-            32 | 33 => { self.open_template_picker(cx); }
-            34 => { self.open_daily_note(cx); }
-            35 => { self.period_nav(-1, cx); }
-            36 => { self.period_nav(1, cx); }
+            32 | 33 => {
+                self.open_template_picker(cx);
+            }
+            34 => {
+                self.open_daily_note(cx);
+            }
+            35 => {
+                self.period_nav(-1, cx);
+            }
+            36 => {
+                self.period_nav(1, cx);
+            }
             _ => {}
         }
     }
@@ -8749,30 +8892,65 @@ impl NotesApp {
             };
         }
         if let Some(v) = global.pdf.page_size.as_deref() {
-            if let Some(ps) = crate::pdf_export::PageSize::ALL.into_iter().find(|p| p.label() == v) {
+            if let Some(ps) = crate::pdf_export::PageSize::ALL
+                .into_iter()
+                .find(|p| p.label() == v)
+            {
                 self.pdf_export.page_size = ps;
             }
         }
         if let Some(v) = global.pdf.orientation.as_deref() {
-            if let Some(o) = crate::pdf_export::Orientation::ALL.into_iter().find(|p| p.label() == v) {
+            if let Some(o) = crate::pdf_export::Orientation::ALL
+                .into_iter()
+                .find(|p| p.label() == v)
+            {
                 self.pdf_export.orientation = o;
             }
         }
         if let Some(v) = global.pdf.align.as_deref() {
-            if let Some(a) = crate::pdf_export::Align::ALL.into_iter().find(|p| p.label() == v) {
+            if let Some(a) = crate::pdf_export::Align::ALL
+                .into_iter()
+                .find(|p| p.label() == v)
+            {
                 self.pdf_export.align = a;
             }
         }
         self.pdf_export.toc = global.pdf.toc;
-        if let Some(v) = &global.pdf.body_font { if !v.trim().is_empty() { self.pdf_export.body_font = v.clone(); } }
-        if let Some(v) = &global.pdf.code_font { if !v.trim().is_empty() { self.pdf_export.code_font = v.clone(); } }
+        if let Some(v) = &global.pdf.body_font {
+            if !v.trim().is_empty() {
+                self.pdf_export.body_font = v.clone();
+            }
+        }
+        if let Some(v) = &global.pdf.code_font {
+            if !v.trim().is_empty() {
+                self.pdf_export.code_font = v.clone();
+            }
+        }
         let pdf = &mut self.pdf_export;
-        if let Some(v) = &global.pdf.font_size { pdf.font_size.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
-        if let Some(v) = &global.pdf.line_height { pdf.line_height.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
-        if let Some(v) = &global.pdf.margin_top { pdf.margin_top.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
-        if let Some(v) = &global.pdf.margin_right { pdf.margin_right.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
-        if let Some(v) = &global.pdf.margin_bottom { pdf.margin_bottom.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
-        if let Some(v) = &global.pdf.margin_left { pdf.margin_left.update(cx, |f, cx| f.set_content(v.clone(), cx)); }
+        if let Some(v) = &global.pdf.font_size {
+            pdf.font_size
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
+        if let Some(v) = &global.pdf.line_height {
+            pdf.line_height
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
+        if let Some(v) = &global.pdf.margin_top {
+            pdf.margin_top
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
+        if let Some(v) = &global.pdf.margin_right {
+            pdf.margin_right
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
+        if let Some(v) = &global.pdf.margin_bottom {
+            pdf.margin_bottom
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
+        if let Some(v) = &global.pdf.margin_left {
+            pdf.margin_left
+                .update(cx, |f, cx| f.set_content(v.clone(), cx));
+        }
 
         // Workspace + panel state come from this vault's own
         // `.mindvault/state.json` (already migrated from the legacy
@@ -8883,7 +9061,11 @@ impl NotesApp {
             let expanded: Vec<PathBuf> = state.expanded.iter().map(|p| resolve(p)).collect();
             self.expanded.clear();
             for (i, folder) in self.folders.iter().enumerate() {
-                if folder.path.as_ref().is_some_and(|path| expanded.contains(path)) {
+                if folder
+                    .path
+                    .as_ref()
+                    .is_some_and(|path| expanded.contains(path))
+                {
                     self.expanded.insert(i);
                 }
             }
@@ -8891,7 +9073,11 @@ impl NotesApp {
             let bookmarked: Vec<PathBuf> = state.bookmarked.iter().map(|p| resolve(p)).collect();
             self.bookmarked.clear();
             for (i, note) in self.notes.iter().enumerate() {
-                if note.path.as_ref().is_some_and(|path| bookmarked.contains(path)) {
+                if note
+                    .path
+                    .as_ref()
+                    .is_some_and(|path| bookmarked.contains(path))
+                {
                     self.bookmarked.insert(i);
                 }
             }
@@ -8990,14 +9176,18 @@ impl NotesApp {
                     menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
                     menu::Item::Separator,
                     menu::Item::action("Rename...").with_icon(glyph::Pencil),
-                    menu::Item::action("Delete").with_icon(glyph::Trash).danger(),
+                    menu::Item::action("Delete")
+                        .with_icon(glyph::Trash)
+                        .danger(),
                     menu::Item::Separator,
                     menu::Item::action("Set icon...").with_icon(glyph::Sparkles),
                     menu::Item::action("Remove icon")
                         .with_icon(glyph::X)
-                        .disabled(!self.has_own_icon(
-                            self.notes.get(_note).and_then(|n| n.path.as_deref()),
-                        )),
+                        .disabled(
+                            !self.has_own_icon(
+                                self.notes.get(_note).and_then(|n| n.path.as_deref()),
+                            ),
+                        ),
                 ]
             }
             ExplorerMenu::Attachment(index) => {
@@ -9018,55 +9208,66 @@ impl NotesApp {
                     items.push(menu::Item::action("Preview").with_icon(glyph::Image));
                 }
                 if is_canvas {
-                    items.push(
-                        menu::Item::action("Open canvas").with_icon(glyph::SquareDashed),
-                    );
+                    items.push(menu::Item::action("Open canvas").with_icon(glyph::SquareDashed));
                 }
                 if is_base {
                     items.push(menu::Item::action("Open base").with_icon(glyph::Table));
                 }
-                items.push(
-                    menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
-                );
+                items.push(menu::Item::action("Open in default app").with_icon(glyph::AppWindow));
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Copy markdown link").with_icon(glyph::Link2));
                 items.push(menu::Item::action("Copy path").with_icon(glyph::Copy));
                 items.push(
-                    menu::Item::action("Show in system explorer")
-                        .with_icon(glyph::FolderOpen),
+                    menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
                 );
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Set icon...").with_icon(glyph::Sparkles));
                 items.push(
                     menu::Item::action("Remove icon")
                         .with_icon(glyph::X)
-                        .disabled(!self.has_own_icon(
-                            self.attachments.get(index).map(|a| a.path.as_path()),
-                        )),
+                        .disabled(
+                            !self.has_own_icon(
+                                self.attachments.get(index).map(|a| a.path.as_path()),
+                            ),
+                        ),
                 );
                 items
             }
             ExplorerMenu::Folder(folder) => {
                 let expanded = self.expanded.contains(&folder);
                 let mut items = vec![
-                    menu::Item::action(if expanded { "Collapse" } else { "Expand" })
-                        .with_icon(if expanded { glyph::ChevronDown } else { glyph::ChevronRight }),
+                    menu::Item::action(if expanded { "Collapse" } else { "Expand" }).with_icon(
+                        if expanded {
+                            glyph::ChevronDown
+                        } else {
+                            glyph::ChevronRight
+                        },
+                    ),
                 ];
-                if self.folders.get(folder).and_then(|f| f.path.as_ref()).is_some() {
+                if self
+                    .folders
+                    .get(folder)
+                    .and_then(|f| f.path.as_ref())
+                    .is_some()
+                {
                     items.push(menu::Item::Separator);
-                    items.push(menu::Item::action("Reveal in file manager").with_icon(glyph::FolderOpen));
+                    items.push(
+                        menu::Item::action("Reveal in file manager").with_icon(glyph::FolderOpen),
+                    );
                     items.push(menu::Item::action("Copy path").with_icon(glyph::Copy));
                 }
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("New note").with_icon(glyph::FilePlus));
-                items.push(
-                    menu::Item::action("New canvas").with_icon(glyph::SquareDashed),
-                );
+                items.push(menu::Item::action("New canvas").with_icon(glyph::SquareDashed));
                 items.push(menu::Item::action("New base").with_icon(glyph::Table));
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Open vault...").with_icon(glyph::Folder));
                 items.push(menu::Item::Separator);
-                items.push(menu::Item::action("Delete").with_icon(glyph::Trash).danger());
+                items.push(
+                    menu::Item::action("Delete")
+                        .with_icon(glyph::Trash)
+                        .danger(),
+                );
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Set icon...").with_icon(glyph::Sparkles));
                 items.push(
@@ -9078,7 +9279,6 @@ impl NotesApp {
                 );
                 items
             }
-
         }
     }
 
@@ -9089,7 +9289,9 @@ impl NotesApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(&index) = path.first() else { return; };
+        let Some(&index) = path.first() else {
+            return;
+        };
         match key {
             ExplorerMenu::Note(note) => {
                 // Menu order (see explorer_menu_items):
@@ -9189,7 +9391,11 @@ impl NotesApp {
                 }
             }
             ExplorerMenu::Folder(folder) => {
-                let has_path = self.folders.get(folder).and_then(|f| f.path.as_ref()).is_some();
+                let has_path = self
+                    .folders
+                    .get(folder)
+                    .and_then(|f| f.path.as_ref())
+                    .is_some();
                 // no path:  [Expand/Collapse, sep, New note, New canvas, New base, sep, Open vault..., sep, Delete, sep, Set icon, Remove icon]
                 // has path: [Expand/Collapse, sep, Reveal, Copy path, sep, New note, New canvas, New base, sep, Open vault..., sep, Delete, sep, Set icon, Remove icon]
                 match (index, has_path) {
@@ -9201,7 +9407,9 @@ impl NotesApp {
                     }
                     (3, true) => {
                         if let Some(path) = self.folders.get(folder).and_then(|f| f.path.clone()) {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.display().to_string()));
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                path.display().to_string(),
+                            ));
                         }
                     }
                     (2, false) | (5, true) => self.add_note(cx),
@@ -9210,8 +9418,7 @@ impl NotesApp {
                     (6, false) | (9, true) => self.open_vault_picker(window, cx),
                     (8, false) | (11, true) => self.request_delete_folder(folder, cx),
                     (10, false) | (13, true) => {
-                        let path =
-                            self.folders.get(folder).and_then(|f| f.path.clone());
+                        let path = self.folders.get(folder).and_then(|f| f.path.clone());
                         let label = self
                             .folders
                             .get(folder)
@@ -9220,14 +9427,12 @@ impl NotesApp {
                         self.open_icon_picker(path.as_deref(), label, true, window, cx);
                     }
                     (11, false) | (14, true) => {
-                        let path =
-                            self.folders.get(folder).and_then(|f| f.path.clone());
+                        let path = self.folders.get(folder).and_then(|f| f.path.clone());
                         self.remove_icon_for_path(path.as_deref(), cx);
                     }
                     _ => {}
                 }
             }
-
         }
     }
 
@@ -9236,7 +9441,10 @@ impl NotesApp {
     }
 
     fn note_title(&self, note: usize) -> String {
-        self.notes.get(note).map(|n| n.title.clone()).unwrap_or_else(|| "Untitled".into())
+        self.notes
+            .get(note)
+            .map(|n| n.title.clone())
+            .unwrap_or_else(|| "Untitled".into())
     }
 
     /// Obsidian's "Open to the right": the note opens in the right
@@ -9250,7 +9458,12 @@ impl NotesApp {
         self.show(note, cx);
     }
 
-    fn open_note_in_new_window(&mut self, note: usize, _window: &mut Window, cx: &mut Context<Self>) {
+    fn open_note_in_new_window(
+        &mut self,
+        note: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let vault = self.vault_path.clone();
         let note_path = self.note_path(note);
         let bounds = gpui::Bounds::centered(None, gpui::size(px(1200.0), px(800.0)), cx);
@@ -9280,7 +9493,12 @@ impl NotesApp {
                         app.load_vault_from_path(vault, cx);
                     }
                     if let Some(path) = note_path.clone() {
-                        if let Some((i, _)) = app.notes.iter().enumerate().find(|(_, n)| n.path.as_ref() == Some(&path)) {
+                        if let Some((i, _)) = app
+                            .notes
+                            .iter()
+                            .enumerate()
+                            .find(|(_, n)| n.path.as_ref() == Some(&path))
+                        {
                             app.show(i, cx);
                         }
                     }
@@ -9288,7 +9506,9 @@ impl NotesApp {
                 });
                 let theme = Theme::of(cx);
                 let appearance = match (theme.window_background_appearance(), client_frame) {
-                    (gpui::WindowBackgroundAppearance::Opaque, true) => gpui::WindowBackgroundAppearance::Transparent,
+                    (gpui::WindowBackgroundAppearance::Opaque, true) => {
+                        gpui::WindowBackgroundAppearance::Transparent
+                    }
                     (appearance, _) => appearance,
                 };
                 window.set_background_appearance(appearance);
@@ -9337,7 +9557,12 @@ impl NotesApp {
     fn unique_note_path(&self, dir: &Path, stem: &str) -> PathBuf {
         let mut candidate = dir.join(format!("{stem}.md"));
         let mut n = 2usize;
-        while candidate.exists() || self.notes.iter().any(|n| n.path.as_ref() == Some(&candidate)) {
+        while candidate.exists()
+            || self
+                .notes
+                .iter()
+                .any(|n| n.path.as_ref() == Some(&candidate))
+        {
             candidate = dir.join(format!("{stem} {n}.md"));
             n += 1;
         }
@@ -9354,10 +9579,7 @@ impl NotesApp {
         let folder = self.notes[note].folder;
         let (new_title, new_path) = if let Some(path) = self.note_path(note) {
             let dir = path.parent().unwrap_or_else(|| Path::new("."));
-            let stem = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or(&title);
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or(&title);
             let copy_stem = format!("{stem} copy");
             let new_path = self.unique_note_path(dir, &copy_stem);
             let new_title = new_path
@@ -9367,7 +9589,10 @@ impl NotesApp {
                 .to_string();
             let hash = crate::watcher::content_hash(full_source.as_bytes());
             self.own_writes.record_write(&new_path, hash);
-            if self.apply_save_result(&new_path, crate::save::atomic_write(&new_path, &full_source)) {
+            if self.apply_save_result(
+                &new_path,
+                crate::save::atomic_write(&new_path, &full_source),
+            ) {
                 self.disk_hashes.insert(new_path.clone(), hash);
                 (new_title, Some(new_path))
             } else {
@@ -9389,8 +9614,15 @@ impl NotesApp {
         self.show(id, cx);
     }
 
-    fn move_note_to_folder_picker(&mut self, note: usize, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.note_path(note) else { return; };
+    fn move_note_to_folder_picker(
+        &mut self,
+        note: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.note_path(note) else {
+            return;
+        };
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -9398,8 +9630,12 @@ impl NotesApp {
             prompt: Some("Move file to folder".into()),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = receiver.await else { return; };
-            let Some(dest_dir) = paths.into_iter().next() else { return; };
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(dest_dir) = paths.into_iter().next() else {
+                return;
+            };
             this.update(cx, |this, cx| {
                 this.move_note_to_dir(note, path, dest_dir, cx);
             })
@@ -9408,8 +9644,16 @@ impl NotesApp {
         .detach();
     }
 
-    fn move_note_to_dir(&mut self, note: usize, old_path: PathBuf, dest_dir: PathBuf, cx: &mut Context<Self>) {
-        let Some(file_name) = old_path.file_name() else { return; };
+    fn move_note_to_dir(
+        &mut self,
+        note: usize,
+        old_path: PathBuf,
+        dest_dir: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(file_name) = old_path.file_name() else {
+            return;
+        };
         let new_path = dest_dir.join(file_name);
         if new_path == old_path {
             return;
@@ -9466,7 +9710,12 @@ impl NotesApp {
             .next_back()
     }
 
-    fn merge_note_with_picker(&mut self, note: usize, _window: &mut Window, cx: &mut Context<Self>) {
+    fn merge_note_with_picker(
+        &mut self,
+        note: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.commit(note, cx);
         self.ensure_loaded(note);
         // Append the body only: the target keeps its own frontmatter at
@@ -9481,8 +9730,12 @@ impl NotesApp {
             prompt: Some("Merge entire file with...".into()),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = receiver.await else { return; };
-            let Some(target) = paths.into_iter().next() else { return; };
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(target) = paths.into_iter().next() else {
+                return;
+            };
             this.update(cx, |this, cx| {
                 let mut merged = std::fs::read_to_string(&target).unwrap_or_default();
                 if !merged.ends_with('\n') && !merged.is_empty() {
@@ -9495,7 +9748,12 @@ impl NotesApp {
                 if this.apply_save_result(&target, crate::save::atomic_write(&target, &merged)) {
                     this.disk_hashes.insert(target.clone(), merged_hash);
                     // If target is an open/known note, refresh it.
-                    if let Some((i, _)) = this.notes.iter().enumerate().find(|(_, n)| n.path.as_ref() == Some(&target)) {
+                    if let Some((i, _)) = this
+                        .notes
+                        .iter()
+                        .enumerate()
+                        .find(|(_, n)| n.path.as_ref() == Some(&target))
+                    {
                         this.conflicts.remove(&i);
                         this.missing.remove(&i);
                         let (merged_frontmatter, merged_body) = frontmatter::split(&merged);
@@ -9546,11 +9804,20 @@ impl NotesApp {
         let Some(old_path) = self.note_path(note) else {
             return;
         };
-        let dir = old_path.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-        let suggested = old_path.file_name().and_then(|s| s.to_str()).unwrap_or("note.md").to_string();
+        let dir = old_path
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let suggested = old_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("note.md")
+            .to_string();
         let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(new_path))) = receiver.await else { return; };
+            let Ok(Ok(Some(new_path))) = receiver.await else {
+                return;
+            };
             this.update(cx, |this, cx| {
                 this.rename_note_to_path(note, old_path, new_path, cx);
             })
@@ -9559,7 +9826,13 @@ impl NotesApp {
         .detach();
     }
 
-    fn rename_note_to_path(&mut self, note: usize, old_path: PathBuf, mut new_path: PathBuf, cx: &mut Context<Self>) {
+    fn rename_note_to_path(
+        &mut self,
+        note: usize,
+        old_path: PathBuf,
+        mut new_path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         if new_path.extension().is_none() {
             new_path.set_extension("md");
         }
@@ -9615,7 +9888,9 @@ impl NotesApp {
     /// editor context menus) lands here; nothing is removed until the
     /// dialog's Delete button calls [`Self::confirm_delete`].
     fn request_delete_note(&mut self, note: usize, cx: &mut Context<Self>) {
-        let Some(entry) = self.notes.get(note) else { return; };
+        let Some(entry) = self.notes.get(note) else {
+            return;
+        };
         self.pending_delete = Some(PendingDelete {
             kind: PendingDeleteKind::Note(note),
             name: entry.title.clone(),
@@ -9625,7 +9900,9 @@ impl NotesApp {
     }
 
     fn request_delete_folder(&mut self, folder: usize, cx: &mut Context<Self>) {
-        let Some(entry) = self.folders.get(folder) else { return; };
+        let Some(entry) = self.folders.get(folder) else {
+            return;
+        };
         if entry.path.is_some() && entry.path == self.vault_path {
             self.set_status("The vault folder itself cannot be deleted.".into(), true);
             cx.notify();
@@ -9646,7 +9923,9 @@ impl NotesApp {
     }
 
     fn confirm_delete(&mut self, cx: &mut Context<Self>) {
-        let Some(pending) = self.pending_delete.take() else { return; };
+        let Some(pending) = self.pending_delete.take() else {
+            return;
+        };
         // Indices may have shifted while the dialog was up; only delete the
         // exact note/folder the dialog named.
         let still_same = match pending.kind {
@@ -9721,7 +10000,8 @@ impl NotesApp {
             // version, not the stale one already on disk.
             if self.dirty.contains(&note) {
                 self.ensure_loaded(note);
-                if let Err(error) = crate::save::atomic_write(path, &self.notes[note].full_source()) {
+                if let Err(error) = crate::save::atomic_write(path, &self.notes[note].full_source())
+                {
                     self.set_status(
                         format!(
                             "Could not save \u{201c}{title}\u{201d} before deleting it: {error}"
@@ -9878,13 +10158,14 @@ impl NotesApp {
         cx.notify();
     }
 
-
     /// Delete a confirmed folder. A folder on disk is trashed whole, with
     /// every note and subfolder in it; a virtual folder (no path) is only
     /// removed from the explorer and its children move up to its parent.
     /// On any failure nothing is removed and the error lands in the status bar.
     fn delete_folder(&mut self, folder: usize, cx: &mut Context<Self>) {
-        let Some(entry) = self.folders.get(folder) else { return; };
+        let Some(entry) = self.folders.get(folder) else {
+            return;
+        };
         let name = entry.name.clone();
         let path = entry.path.clone();
         let parent = entry.parent;
@@ -9908,7 +10189,9 @@ impl NotesApp {
                 self.commit(note, cx);
                 if let Some(note_path) = self.note_path(note) {
                     self.ensure_loaded(note);
-                    if let Err(error) = crate::save::atomic_write(&note_path, &self.notes[note].full_source()) {
+                    if let Err(error) =
+                        crate::save::atomic_write(&note_path, &self.notes[note].full_source())
+                    {
                         self.set_status(
                             format!(
                                 "Could not save \u{201c}{}\u{201d} before deleting the folder: {error}",
@@ -10016,8 +10299,7 @@ impl NotesApp {
                 .is_none_or(|folder| !removed_folders.contains(&folder))
         });
         for attachment in &mut self.attachments {
-            attachment.folder =
-                attachment.folder.and_then(|f| folder_map.get(&f).copied());
+            attachment.folder = attachment.folder.and_then(|f| folder_map.get(&f).copied());
         }
         if let Some(preview) = &self.attachment_preview {
             if !self.attachments.iter().any(|a| &a.path == preview) {
@@ -10425,8 +10707,7 @@ impl NotesApp {
         path: Option<&str>,
         cx: &mut Context<Self>,
     ) -> String {
-        let (transformed, effects, errors) =
-            self.plugins.apply_post_processors(markdown, path);
+        let (transformed, effects, errors) = self.plugins.apply_post_processors(markdown, path);
         self.apply_plugin_effects(effects, cx, true);
         if let Some(error) = errors.first() {
             self.show_notice(format!("Plugin post-processor error: {error}"), cx);
@@ -10577,11 +10858,10 @@ impl NotesApp {
         if current.as_deref() == Some(value.as_str()) {
             return;
         }
-        match self.plugins.set_setting_value(
-            plugin_id,
-            key,
-            serde_json::Value::String(value),
-        ) {
+        match self
+            .plugins
+            .set_setting_value(plugin_id, key, serde_json::Value::String(value))
+        {
             Ok(effects) => self.apply_plugin_effects(effects, cx, false),
             Err(error) => self.show_notice(error, cx),
         }
@@ -10626,10 +10906,7 @@ impl NotesApp {
         self.git_status.status_for_folder(path)
     }
 
-    fn git_status_for_attachment(
-        &self,
-        index: usize,
-    ) -> Option<crate::git::GitFileStatus> {
+    fn git_status_for_attachment(&self, index: usize) -> Option<crate::git::GitFileStatus> {
         if !self.settings.git_integration_enabled {
             return None;
         }
@@ -10640,8 +10917,12 @@ impl NotesApp {
     fn git_status_color(&self, theme: &Theme, status: crate::git::GitFileStatus) -> gpui::Hsla {
         match status {
             crate::git::GitFileStatus::Modified => theme.warning,
-            crate::git::GitFileStatus::Added | crate::git::GitFileStatus::Untracked => theme.success,
-            crate::git::GitFileStatus::Deleted | crate::git::GitFileStatus::Conflict => theme.danger,
+            crate::git::GitFileStatus::Added | crate::git::GitFileStatus::Untracked => {
+                theme.success
+            }
+            crate::git::GitFileStatus::Deleted | crate::git::GitFileStatus::Conflict => {
+                theme.danger
+            }
             crate::git::GitFileStatus::Renamed => theme.accent,
             crate::git::GitFileStatus::Ignored => theme.text_faint,
         }
@@ -10684,7 +10965,11 @@ impl NotesApp {
                 text: "Scanning git history…".to_string(),
                 tone: DiffNoticeTone::Loading,
             }],
-            mode: if self.settings.diff_view_mode == "unified" { DiffViewMode::Unified } else { DiffViewMode::Split },
+            mode: if self.settings.diff_view_mode == "unified" {
+                DiffViewMode::Unified
+            } else {
+                DiffViewMode::Split
+            },
             loading: true,
             show_commits: self.settings.diff_show_commits,
             scanned_commits: 0,
@@ -10707,7 +10992,9 @@ impl NotesApp {
                 })
                 .await;
             this.update(cx, |this, cx| {
-                let Some(state) = this.version_history.as_mut() else { return; };
+                let Some(state) = this.version_history.as_mut() else {
+                    return;
+                };
                 if state.path != path {
                     return;
                 }
@@ -10729,30 +11016,28 @@ impl NotesApp {
 
             // Phase 2: load commits (bounded) + first diff.
             let path_bg2 = path.clone();
-            let Ok(result) = this
-                .update(cx, |_this, cx| {
-                    cx.background_spawn(async move {
-                        let commits = crate::git::file_history(&path_bg2, 200);
-                        let diff = commits
-                            .first()
-                            .and_then(|c| crate::git::show_commit_diff(&path_bg2, &c.hash))
-                            .unwrap_or_else(|| "No diff available for this file.".to_string());
-                        let (diff, notice) = crate::git::cap_diff(&diff);
-                        let mut parsed = diff_view::parse_unified_diff(&diff);
-                        if let Some(notice) = notice {
-                            parsed.0.insert(0, DiffRow::Hunk { header: notice });
-                        } else if parsed.0.is_empty() && diff.contains("Binary files") {
-                            parsed.0.insert(
-                                0,
-                                DiffRow::Hunk {
-                                    header: "Binary file: no text diff.".to_string(),
-                                },
-                            );
-                        }
-                        (commits, diff, parsed)
-                    })
+            let Ok(result) = this.update(cx, |_this, cx| {
+                cx.background_spawn(async move {
+                    let commits = crate::git::file_history(&path_bg2, 200);
+                    let diff = commits
+                        .first()
+                        .and_then(|c| crate::git::show_commit_diff(&path_bg2, &c.hash))
+                        .unwrap_or_else(|| "No diff available for this file.".to_string());
+                    let (diff, notice) = crate::git::cap_diff(&diff);
+                    let mut parsed = diff_view::parse_unified_diff(&diff);
+                    if let Some(notice) = notice {
+                        parsed.0.insert(0, DiffRow::Hunk { header: notice });
+                    } else if parsed.0.is_empty() && diff.contains("Binary files") {
+                        parsed.0.insert(
+                            0,
+                            DiffRow::Hunk {
+                                header: "Binary file: no text diff.".to_string(),
+                            },
+                        );
+                    }
+                    (commits, diff, parsed)
                 })
-            else {
+            }) else {
                 return;
             };
 
@@ -10760,7 +11045,9 @@ impl NotesApp {
 
             this.update(cx, |this, cx| {
                 {
-                    let Some(state) = this.version_history.as_mut() else { return; };
+                    let Some(state) = this.version_history.as_mut() else {
+                        return;
+                    };
                     if state.path != path {
                         return;
                     }
@@ -10796,8 +11083,12 @@ impl NotesApp {
 
     fn select_version_history_commit(&mut self, index: usize, cx: &mut Context<Self>) {
         let (path, hash) = {
-            let Some(state) = self.version_history.as_mut() else { return; };
-            let Some(commit) = state.commits.get(index) else { return; };
+            let Some(state) = self.version_history.as_mut() else {
+                return;
+            };
+            let Some(commit) = state.commits.get(index) else {
+                return;
+            };
             state.selected = Some(index);
             state.loading = true;
             state.diff.clear();
@@ -10837,7 +11128,9 @@ impl NotesApp {
                 .await;
             this.update(cx, |this, cx| {
                 {
-                    let Some(state) = this.version_history.as_mut() else { return; };
+                    let Some(state) = this.version_history.as_mut() else {
+                        return;
+                    };
                     if state.path != path || state.selected != Some(index) {
                         return;
                     }
@@ -10857,7 +11150,9 @@ impl NotesApp {
 
     fn toggle_version_history_mode(&mut self, mode: DiffViewMode, cx: &mut Context<Self>) {
         let changed = {
-            let Some(state) = self.version_history.as_mut() else { return; };
+            let Some(state) = self.version_history.as_mut() else {
+                return;
+            };
             if state.mode == mode {
                 false
             } else {
@@ -10866,7 +11161,10 @@ impl NotesApp {
             }
         };
         if changed {
-            self.settings.diff_view_mode = match mode { DiffViewMode::Unified => "unified".into(), DiffViewMode::Split => "split".into() };
+            self.settings.diff_view_mode = match mode {
+                DiffViewMode::Unified => "unified".into(),
+                DiffViewMode::Split => "split".into(),
+            };
             self.persist_state(cx);
             self.refresh_diff_display();
             cx.notify();
@@ -10913,8 +11211,7 @@ impl NotesApp {
     ) -> Result<(), String> {
         if self.note_path(note).as_deref() != Some(path) {
             return Err(
-                "This note changed while history was open; nothing was restored."
-                    .to_string(),
+                "This note changed while history was open; nothing was restored.".to_string(),
             );
         }
         let content = crate::git::show_commit_file(path, hash).ok_or_else(|| {
@@ -11030,25 +11327,28 @@ impl NotesApp {
             .collect();
         folder_ids.sort_by(|a, b| {
             if self.sort_alpha {
-                self.folders[*a].name.to_lowercase().cmp(&self.folders[*b].name.to_lowercase())
+                self.folders[*a]
+                    .name
+                    .to_lowercase()
+                    .cmp(&self.folders[*b].name.to_lowercase())
             } else {
                 self.folders[*a].name.cmp(&self.folders[*b].name)
             }
         });
 
         for folder in folder_ids {
-            let has_visible_notes = self
-                .notes
-                .iter()
-                .any(|note| note.folder == Some(folder) && (!filtered || self.matches(note, needle)))
-                || self.attachments.iter().any(|attachment| {
-                    attachment.folder == Some(folder)
-                        && (!filtered || attachment.name.to_lowercase().contains(needle))
-                });
+            let has_visible_notes = self.notes.iter().any(|note| {
+                note.folder == Some(folder) && (!filtered || self.matches(note, needle))
+            }) || self.attachments.iter().any(|attachment| {
+                attachment.folder == Some(folder)
+                    && (!filtered || attachment.name.to_lowercase().contains(needle))
+            });
             let has_child_folders = self.folders.iter().any(|f| f.parent == Some(folder));
-            let has_any_descendant =
-                has_child_folders || self.folder_has_descendants(folder);
-            if filtered && !has_visible_notes && !self.folder_has_matching_descendant(folder, needle) {
+            let has_any_descendant = has_child_folders || self.folder_has_descendants(folder);
+            if filtered
+                && !has_visible_notes
+                && !self.folder_has_matching_descendant(folder, needle)
+            {
                 continue;
             }
             if !filtered && !has_any_descendant && !has_visible_notes {
@@ -11075,7 +11375,10 @@ impl NotesApp {
             .collect();
         root_notes.sort_by(|a, b| {
             if self.sort_alpha {
-                self.notes[*a].title.to_lowercase().cmp(&self.notes[*b].title.to_lowercase())
+                self.notes[*a]
+                    .title
+                    .to_lowercase()
+                    .cmp(&self.notes[*b].title.to_lowercase())
             } else {
                 self.notes[*a].title.cmp(&self.notes[*b].title)
             }
@@ -11129,10 +11432,14 @@ impl NotesApp {
     }
 
     fn folder_has_matching_descendant(&self, folder: usize, needle: &str) -> bool {
-        if self.notes.iter().any(|n| n.folder == Some(folder) && self.matches(n, needle))
-            || self.attachments.iter().any(|a| {
-                a.folder == Some(folder) && a.name.to_lowercase().contains(needle)
-            })
+        if self
+            .notes
+            .iter()
+            .any(|n| n.folder == Some(folder) && self.matches(n, needle))
+            || self
+                .attachments
+                .iter()
+                .any(|a| a.folder == Some(folder) && a.name.to_lowercase().contains(needle))
         {
             return true;
         }
@@ -11410,7 +11717,9 @@ impl NotesApp {
             .copied()
             .and_then(|active| self.note_dir(active));
         match crate::embeds::find_attachment(self, note, base.as_deref()) {
-            Some(path) if crate::attachments::classify(&path) == crate::attachments::Kind::Image => {
+            Some(path)
+                if crate::attachments::classify(&path) == crate::attachments::Kind::Image =>
+            {
                 self.history_tab_active = false;
                 self.attachment_preview = Some(path);
                 cx.notify();
@@ -11503,11 +11812,14 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) {
         if let Some(heading) = target.heading() {
-            let found = self.outline(note, cx).into_iter().find_map(|(block, _, text)| {
-                (text.eq_ignore_ascii_case(heading)
-                    || markdown::doc::slug(&text) == markdown::doc::slug(heading))
-                .then_some(block)
-            });
+            let found = self
+                .outline(note, cx)
+                .into_iter()
+                .find_map(|(block, _, text)| {
+                    (text.eq_ignore_ascii_case(heading)
+                        || markdown::doc::slug(&text) == markdown::doc::slug(heading))
+                    .then_some(block)
+                });
             match found {
                 Some(block) => self.jump_to(block, window, cx),
                 None => self.show_notice(
@@ -11522,10 +11834,9 @@ impl NotesApp {
                 .and_then(|open| open.document.read(cx).doc().block_index_for_id(id));
             match found {
                 Some(block) => self.jump_to(block, window, cx),
-                None => self.show_notice(
-                    format!("No block ^{id} in {}", self.note_title(note)),
-                    cx,
-                ),
+                None => {
+                    self.show_notice(format!("No block ^{id} in {}", self.note_title(note)), cx)
+                }
             }
         }
     }
@@ -11821,7 +12132,9 @@ impl NotesApp {
             }
             _ => format!("{title}.md"),
         };
-        let metadata = path.as_deref().and_then(|path| std::fs::metadata(path).ok());
+        let metadata = path
+            .as_deref()
+            .and_then(|path| std::fs::metadata(path).ok());
         let file_time = |time: Option<std::time::SystemTime>| {
             time.map(|time| chrono::DateTime::<chrono::Local>::from(time).naive_local())
         };
@@ -11907,11 +12220,7 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) {
         if self.template_prompt.is_some() {
-            self.template_failed(
-                action,
-                "another template is waiting for an answer",
-                cx,
-            );
+            self.template_failed(action, "another template is waiting for an answer", cx);
             return;
         }
         let title = context.title.clone();
@@ -12013,10 +12322,7 @@ impl NotesApp {
         match &pending.question {
             crate::templater::Question::Prompt { .. } => {
                 let answer = pending.field.read(cx).content().to_string();
-                self.answer_template_question(
-                    Some(crate::templater::Value::Str(answer)),
-                    cx,
-                );
+                self.answer_template_question(Some(crate::templater::Value::Str(answer)), cx);
             }
             crate::templater::Question::Suggester { .. } => {
                 // Enter in the filter field chooses the first match.
@@ -12041,9 +12347,7 @@ impl NotesApp {
     pub(crate) fn choose_template_option(&mut self, index: usize, cx: &mut Context<Self>) {
         let value = match &self.template_prompt {
             Some(pending) => match &pending.question {
-                crate::templater::Question::Suggester { values, .. } => {
-                    values.get(index).cloned()
-                }
+                crate::templater::Question::Suggester { values, .. } => values.get(index).cloned(),
                 crate::templater::Question::Prompt { .. } => None,
             },
             None => None,
@@ -12121,8 +12425,7 @@ impl NotesApp {
                 end,
                 name,
             } => {
-                let (new_source, caret) =
-                    crate::templates::splice(&source, start, end, &expanded);
+                let (new_source, caret) = crate::templates::splice(&source, start, end, &expanded);
                 if let Some(current) = self.notes.get_mut(note) {
                     current.source = new_source.clone();
                 }
@@ -12184,11 +12487,7 @@ impl NotesApp {
     }
 
     /// The calendar grid / ribbon daily-note path: always allowed.
-    pub(crate) fn open_daily_for_date(
-        &mut self,
-        date: chrono::NaiveDate,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn open_daily_for_date(&mut self, date: chrono::NaiveDate, cx: &mut Context<Self>) {
         self.open_period_note_inner(crate::periodic::Period::Daily, date, true, cx);
     }
 
@@ -12249,12 +12548,10 @@ impl NotesApp {
         // when the dialog finishes (or as a plain note if the
         // template is abandoned or fails).
         if !path.is_file()
-            && let Some((contents, name)) =
-                self.period_template(period, &config, cx)
+            && let Some((contents, name)) = self.period_template(period, &config, cx)
         {
             let when = date.and_time(chrono::Local::now().time());
-            let relative =
-                crate::vault_config::relativize(&vault, &path).replace('\\', "/");
+            let relative = crate::vault_config::relativize(&vault, &path).replace('\\', "/");
             let context = self.new_note_template_context(&title, &relative, &contents, when);
             self.begin_template(
                 contents,
@@ -12421,13 +12718,7 @@ impl NotesApp {
     }
 
     /// Put `note`'s caret at byte `offset` into its body `source`.
-    fn place_caret(
-        &mut self,
-        note: usize,
-        source: &str,
-        offset: usize,
-        cx: &mut Context<Self>,
-    ) {
+    fn place_caret(&mut self, note: usize, source: &str, offset: usize, cx: &mut Context<Self>) {
         let Some(open) = self.open.get(&note) else {
             return;
         };
@@ -12669,9 +12960,11 @@ impl NotesApp {
                 }
             })
             .collect();
-        let selected = self.capture.picked_note.as_ref().and_then(|picked| {
-            notes.iter().position(|(path, _, _)| path == picked)
-        });
+        let selected = self
+            .capture
+            .picked_note
+            .as_ref()
+            .and_then(|picked| notes.iter().position(|(path, _, _)| path == picked));
         self.capture.picker_paths = notes.into_iter().map(|(path, _, _)| path).collect();
         let picker = cx.new(|cx| {
             let combobox = ui::combobox::Combobox::new(items, "Pick a note\u{2026}", cx);
@@ -12680,12 +12973,15 @@ impl NotesApp {
                 None => combobox,
             }
         });
-        cx.subscribe(&picker, |this, _, event: &ui::combobox::ComboboxEvent, cx| {
-            let ui::combobox::ComboboxEvent::Selected(index) = event;
-            this.capture.picked_note = this.capture.picker_paths.get(*index).cloned();
-            this.capture.error = None;
-            cx.notify();
-        })
+        cx.subscribe(
+            &picker,
+            |this, _, event: &ui::combobox::ComboboxEvent, cx| {
+                let ui::combobox::ComboboxEvent::Selected(index) = event;
+                this.capture.picked_note = this.capture.picker_paths.get(*index).cloned();
+                this.capture.error = None;
+                cx.notify();
+            },
+        )
         .detach();
         self.capture.note_picker = picker;
     }
@@ -13018,12 +13314,13 @@ impl NotesApp {
         let Some(vault) = self.vault_path.clone() else {
             return Err("Open a vault before creating a unique note".to_string());
         };
-        let dir = resolve_in_vault(&vault, &self.capture.config.unique.folder).ok_or_else(|| {
-            format!(
-                "Unique-note folder \u{201c}{}\u{201d} is outside the vault",
-                self.capture.config.unique.folder
-            )
-        })?;
+        let dir =
+            resolve_in_vault(&vault, &self.capture.config.unique.folder).ok_or_else(|| {
+                format!(
+                    "Unique-note folder \u{201c}{}\u{201d} is outside the vault",
+                    self.capture.config.unique.folder
+                )
+            })?;
         let base = unique_stem(
             &self.capture.config.unique.format,
             chrono::Local::now().naive_local(),
@@ -13171,8 +13468,7 @@ impl NotesApp {
             return;
         }
         if self.capture.config.choices.len() <= 1 {
-            self.capture.settings_message =
-                Some("Keep at least one capture choice.".to_string());
+            self.capture.settings_message = Some("Keep at least one capture choice.".to_string());
             cx.notify();
             return;
         }
@@ -13213,8 +13509,20 @@ impl NotesApp {
             cx.notify();
             return;
         }
-        let format = self.capture.unique_format.read(cx).content().trim().to_string();
-        let folder = self.capture.unique_folder.read(cx).content().trim().to_string();
+        let format = self
+            .capture
+            .unique_format
+            .read(cx)
+            .content()
+            .trim()
+            .to_string();
+        let folder = self
+            .capture
+            .unique_folder
+            .read(cx)
+            .content()
+            .trim()
+            .to_string();
         if format.is_empty() {
             self.capture.settings_message =
                 Some("The unique-note format cannot be empty.".to_string());
@@ -13224,8 +13532,9 @@ impl NotesApp {
         if let Some(vault) = self.vault_path.as_deref()
             && crate::quick_capture::resolve_in_vault(vault, &folder).is_none()
         {
-            self.capture.settings_message =
-                Some(format!("Folder \u{201c}{folder}\u{201d} is outside the vault."));
+            self.capture.settings_message = Some(format!(
+                "Folder \u{201c}{folder}\u{201d} is outside the vault."
+            ));
             cx.notify();
             return;
         }
@@ -13308,12 +13617,7 @@ impl NotesApp {
         self.focus_search(window, cx);
     }
 
-    fn toggle_source_action(
-        &mut self,
-        _: &ToggleSource,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn toggle_source_action(&mut self, _: &ToggleSource, _: &mut Window, cx: &mut Context<Self>) {
         self.toggle_source(cx);
     }
 
@@ -13323,36 +13627,27 @@ impl NotesApp {
         self.save_active(cx);
     }
 
-    fn open_search_result(
-        &mut self,
-        _: &OpenSearchResult,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_search_result(&mut self, _: &OpenSearchResult, _: &mut Window, cx: &mut Context<Self>) {
         if self.filter.trim().is_empty() {
             return;
         }
         let Ok(results) = self.search_results() else {
             return;
         };
-        let Some((_, target)) = results
-            .get(self.search_cursor.min(results.len().saturating_sub(1)))
+        let Some((_, target)) =
+            results.get(self.search_cursor.min(results.len().saturating_sub(1)))
         else {
             return;
         };
         let target = target.clone();
         self.filter.clear();
         self.search_cursor = 0;
-        self.search.update(cx, |field, cx| field.set_content("", cx));
+        self.search
+            .update(cx, |field, cx| field.set_content("", cx));
         self.open_search_target(target, cx);
     }
 
-    fn search_next_result(
-        &mut self,
-        _: &SearchNextResult,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn search_next_result(&mut self, _: &SearchNextResult, _: &mut Window, cx: &mut Context<Self>) {
         let count = self.search_results().map(|r| r.len()).unwrap_or(0);
         if count > 0 {
             self.search_cursor = (self.search_cursor + 1).min(count - 1);
@@ -13411,7 +13706,9 @@ impl NotesApp {
         self.tabs.active().copied()
     }
 
-    pub(crate) fn active_note_export_info(&self) -> Option<(String, String, Option<std::path::PathBuf>)> {
+    pub(crate) fn active_note_export_info(
+        &self,
+    ) -> Option<(String, String, Option<std::path::PathBuf>)> {
         let note = self.active_note()?;
         let n = self.notes.get(note)?;
         // Body only: frontmatter is metadata, not PDF document content.
@@ -13488,10 +13785,7 @@ impl NotesApp {
         }
         let mut docs: Vec<crate::search::DocRef<'_>> = Vec::new();
         for (index, note) in self.notes.iter().enumerate() {
-            let indexed = note
-                .path
-                .as_deref()
-                .and_then(|path| self.index.get(path));
+            let indexed = note.path.as_deref().and_then(|path| self.index.get(path));
             let loaded = self.open.contains_key(&index)
                 || !note.source.is_empty()
                 || self.dirty.contains(&index);
@@ -13630,12 +13924,7 @@ impl NotesApp {
     /// Brand (corner radius), and base text size. `persist` is
     /// false during startup/restore, where writing state back
     /// would clobber fields not yet read.
-    fn install_theme_inner(
-        &mut self,
-        name: &str,
-        cx: &mut Context<Self>,
-        persist: bool,
-    ) -> bool {
+    fn install_theme_inner(&mut self, name: &str, cx: &mut Context<Self>, persist: bool) -> bool {
         let Some(def) = crate::themes::find_def(name) else {
             return false;
         };
@@ -13734,8 +14023,7 @@ impl NotesApp {
                     crate::themes::ColorSlot::Background => theme.bg,
                     crate::themes::ColorSlot::Text => theme.text,
                 });
-            self.theme_pickers[slot as usize]
-                .update(cx, |picker, cx| picker.set_color(color, cx));
+            self.theme_pickers[slot as usize].update(cx, |picker, cx| picker.set_color(color, cx));
         }
     }
 
@@ -13855,7 +14143,9 @@ impl NotesApp {
             .unwrap_or_else(|| PathBuf::from("."));
         let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = receiver.await else { return };
+            let Ok(Ok(Some(path))) = receiver.await else {
+                return;
+            };
             let result = crate::save::atomic_write(&path, &json);
             this.update(cx, |this, cx| {
                 this.theme_message = Some(match result {
@@ -13878,8 +14168,12 @@ impl NotesApp {
             prompt: Some("Import theme".into()),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = receiver.await else { return };
-            let Some(path) = paths.into_iter().next() else { return };
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
             let loaded = std::fs::read_to_string(&path)
                 .map_err(|error| error.to_string())
                 .and_then(|text| crate::themes::CustomTheme::from_json(&text));
@@ -13966,7 +14260,10 @@ impl NotesApp {
             let theme = Theme::of(cx);
             // Client-decorated windows must stay transparent so the frame's
             // rounded corners and shadow band don't get painted over.
-            let appearance = match (theme.window_background_appearance(), window.window_decorations()) {
+            let appearance = match (
+                theme.window_background_appearance(),
+                window.window_decorations(),
+            ) {
                 (gpui::WindowBackgroundAppearance::Opaque, gpui::Decorations::Client { .. }) => {
                     gpui::WindowBackgroundAppearance::Transparent
                 }
@@ -13999,7 +14296,12 @@ impl NotesApp {
         }
     }
 
-    pub(crate) fn set_glass_opacity(&mut self, opacity: u8, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_glass_opacity(
+        &mut self,
+        opacity: u8,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.settings.glass_opacity = opacity.min(100);
         let name = self.theme_name;
         self.apply_theme(name, window, cx);
@@ -14035,7 +14337,11 @@ impl NotesApp {
                             self.left_open,
                         )
                         .id("toggle-left")
-                        .tooltip(shell::command_tip("Toggle left sidebar", "toggle-left-sidebar", &self.hotkey_overrides))
+                        .tooltip(shell::command_tip(
+                            "Toggle left sidebar",
+                            "toggle-left-sidebar",
+                            &self.hotkey_overrides,
+                        ))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.left_open = !this.left_open;
                             this.persist_state(cx);
@@ -14044,12 +14350,18 @@ impl NotesApp {
                     )
                     .when(self.left_open, |row| {
                         row.child(
-                            view("view-files", glyph::Files, self.left_view == LeftView::Files)
-                                .tooltip(|window, cx| Tooltip::text("Files", window, cx))
-                                .ml(px(12.0))
-                                .on_click(cx.listener(|this, _, _, cx| {
+                            view(
+                                "view-files",
+                                glyph::Files,
+                                self.left_view == LeftView::Files,
+                            )
+                            .tooltip(|window, cx| Tooltip::text("Files", window, cx))
+                            .ml(px(12.0))
+                            .on_click(
+                                cx.listener(|this, _, _, cx| {
                                     this.show_in_left(LeftView::Files, cx)
-                                })),
+                                }),
+                            ),
                         )
                         .child(
                             view(
@@ -14121,16 +14433,15 @@ impl NotesApp {
                     (),
                     cx,
                 );
-                let tabs_dropdown = gpui::div()
-                    .relative()
-                    .child(tabs_dropdown)
-                    .children(self.tabs_menu.render_for(
+                let tabs_dropdown = gpui::div().relative().child(tabs_dropdown).children(
+                    self.tabs_menu.render_for(
                         &(),
                         "tabs-menu",
                         |this: &mut NotesApp| &mut this.tabs_menu,
                         window,
                         cx,
-                    ));
+                    ),
+                );
 
                 let controls = window.window_controls();
                 let maximized = window.is_maximized();
@@ -14142,14 +14453,24 @@ impl NotesApp {
                     .pr(px(4.0))
                     .child(tabs_dropdown)
                     .child(
-                        shell::icon(theme, painter, "toggle-right-top", glyph::PanelRight, self.right_open)
-                            .id("toggle-right-top")
-                            .tooltip(shell::command_tip("Toggle right sidebar", "toggle-right-sidebar", &self.hotkey_overrides))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.right_open = !this.right_open;
-                                this.persist_state(cx);
-                                cx.notify();
-                            })),
+                        shell::icon(
+                            theme,
+                            painter,
+                            "toggle-right-top",
+                            glyph::PanelRight,
+                            self.right_open,
+                        )
+                        .id("toggle-right-top")
+                        .tooltip(shell::command_tip(
+                            "Toggle right sidebar",
+                            "toggle-right-sidebar",
+                            &self.hotkey_overrides,
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.right_open = !this.right_open;
+                            this.persist_state(cx);
+                            cx.notify();
+                        })),
                     )
                     .child(gpui::div().w(px(4.0)))
                     .when(controls.minimize, |row| {
@@ -14164,10 +14485,20 @@ impl NotesApp {
                             shell::caption_button(
                                 theme,
                                 "window-maximize",
-                                if maximized { glyph::Copy } else { glyph::Square },
+                                if maximized {
+                                    glyph::Copy
+                                } else {
+                                    glyph::Square
+                                },
                                 false,
                             )
-                            .tooltip(move |window, cx| Tooltip::text(if maximized { "Restore" } else { "Maximize" }, window, cx))
+                            .tooltip(move |window, cx| {
+                                Tooltip::text(
+                                    if maximized { "Restore" } else { "Maximize" },
+                                    window,
+                                    cx,
+                                )
+                            })
                             .on_click(|_, window, _| window.zoom_window()),
                         )
                     })
@@ -14212,7 +14543,11 @@ impl NotesApp {
                     tabs::State::Resting | tabs::State::Front => Close::OnHover,
                 },
             )
-            .tooltip(shell::command_tip("Close tab", "close-tab", &self.hotkey_overrides))
+            .tooltip(shell::command_tip(
+                "Close tab",
+                "close-tab",
+                &self.hotkey_overrides,
+            ))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.focus_pane(visual_second, cx);
                 this.close(note, cx);
@@ -14294,7 +14629,11 @@ impl NotesApp {
             false,
         )
         .id(SharedString::from(format!("tab-new-note-{pane}")))
-        .tooltip(shell::command_tip("New note", "new-note", &self.hotkey_overrides))
+        .tooltip(shell::command_tip(
+            "New note",
+            "new-note",
+            &self.hotkey_overrides,
+        ))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.focus_pane(visual_second, cx);
             this.add_note(cx);
@@ -14354,8 +14693,15 @@ impl NotesApp {
             .gap(px(3.0))
             .py(px(8.0))
             .bg(theme.sidebar_bg())
-            .child(item("ribbon-files", glyph::Files, files, "Files", Some("show-files")).on_click(
-                cx.listener(|this, _, _, cx| {
+            .child(
+                item(
+                    "ribbon-files",
+                    glyph::Files,
+                    files,
+                    "Files",
+                    Some("show-files"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
                     if this.left_open && this.left_view == LeftView::Files {
                         this.left_open = false;
                     } else {
@@ -14364,22 +14710,39 @@ impl NotesApp {
                     }
                     this.persist_state(cx);
                     cx.notify();
-                }),
-            ))
-            .child(
-                item("ribbon-search", glyph::Search, search, "Search", Some("show-search"))
-                    .on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx))),
+                })),
             )
             .child(
-                item("ribbon-bookmarks", glyph::Bookmark, bookmarks, "Bookmarks", Some("show-bookmarks")).on_click(
-                    cx.listener(|this, _, _, cx| this.show_in_left(LeftView::Bookmarks, cx)),
-                ),
+                item(
+                    "ribbon-search",
+                    glyph::Search,
+                    search,
+                    "Search",
+                    Some("show-search"),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx))),
             )
             .child(
-                item("ribbon-graph", glyph::GitGraph, self.graph.is_some(), "Graph view", Some("graph-global"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_graph(crate::graph_view::GraphMode::Global, cx)
-                    })),
+                item(
+                    "ribbon-bookmarks",
+                    glyph::Bookmark,
+                    bookmarks,
+                    "Bookmarks",
+                    Some("show-bookmarks"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.show_in_left(LeftView::Bookmarks, cx))),
+            )
+            .child(
+                item(
+                    "ribbon-graph",
+                    glyph::GitGraph,
+                    self.graph.is_some(),
+                    "Graph view",
+                    Some("graph-global"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_graph(crate::graph_view::GraphMode::Global, cx)
+                })),
             )
             .child(
                 item(
@@ -14401,9 +14764,16 @@ impl NotesApp {
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.create_drawing(cx))),
             )
-            .child(item("ribbon-daily", glyph::CalendarDays, false, "Daily note", Some("daily-note")).on_click(
-                cx.listener(|this, _, _, cx| this.open_daily_note(cx)),
-            ))
+            .child(
+                item(
+                    "ribbon-daily",
+                    glyph::CalendarDays,
+                    false,
+                    "Daily note",
+                    Some("daily-note"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_daily_note(cx))),
+            )
             .child(
                 item(
                     "ribbon-quick-capture",
@@ -14415,8 +14785,14 @@ impl NotesApp {
                 .on_click(cx.listener(|this, _, _, cx| this.open_quick_capture(cx))),
             )
             .child(
-                item("ribbon-command", glyph::Command, self.palette_open, "Command palette", Some("open-command-palette"))
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
+                item(
+                    "ribbon-command",
+                    glyph::Command,
+                    self.palette_open,
+                    "Command palette",
+                    Some("open-command-palette"),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
             );
 
         // Commander-lite: commands pinned in Settings → Hotkeys.
@@ -14435,34 +14811,26 @@ impl NotesApp {
                     .w(px(34.0))
                     .h(px(32.0))
                     .tooltip({
-                        let chord = crate::commands::effective_chord(
-                            command,
-                            &self.hotkey_overrides,
-                        )
-                        .map(|chord| chord.display());
+                        let chord =
+                            crate::commands::effective_chord(command, &self.hotkey_overrides)
+                                .map(|chord| chord.display());
                         move |window, cx| match &chord {
-                            Some(chord) => Tooltip::with_keystroke(
-                                command.title,
-                                chord.clone(),
-                                window,
-                                cx,
-                            ),
+                            Some(chord) => {
+                                Tooltip::with_keystroke(command.title, chord.clone(), window, cx)
+                            }
                             None => Tooltip::text(command.title, window, cx),
                         }
                     })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.run_command(id, window, cx)
-                    })),
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.run_command(id, window, cx)),
+                    ),
                 );
             }
         }
         // Plugin ribbon items (host-rendered; click runs the
         // plugin's command through the same dispatch as the palette).
         for ribbon_item in self.plugins.ribbon_items() {
-            let full_id = format!(
-                "plugin:{}:{}",
-                ribbon_item.plugin_id, ribbon_item.command
-            );
+            let full_id = format!("plugin:{}:{}", ribbon_item.plugin_id, ribbon_item.command);
             let element_id = SharedString::from(format!(
                 "ribbon-plugin-{}-{}",
                 ribbon_item.plugin_id, ribbon_item.id
@@ -14480,70 +14848,98 @@ impl NotesApp {
                 .w(px(34.0))
                 .h(px(32.0))
                 .tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.run_command(&full_id, window, cx)
-                })),
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.run_command(&full_id, window, cx)),
+                ),
             );
         }
-                rail = rail.child(item("ribbon-calendar", glyph::CalendarDays, calendar, "Calendar", Some("show-calendar")).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        if this.left_open && this.left_view == LeftView::Calendar {
-                            this.left_open = false;
-                        } else {
-                            this.show_in_left(LeftView::Calendar, cx);
-                        }
-                        this.persist_state(cx);
-                        cx.notify();
-                    }),
-                ),
+        rail = rail
+            .child(
+                item(
+                    "ribbon-calendar",
+                    glyph::CalendarDays,
+                    calendar,
+                    "Calendar",
+                    Some("show-calendar"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.left_open && this.left_view == LeftView::Calendar {
+                        this.left_open = false;
+                    } else {
+                        this.show_in_left(LeftView::Calendar, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
             )
             .child(
-                item("ribbon-templates", glyph::CopyPlus, false, "Insert template", Some("insert-template")).on_click(
-                    cx.listener(|this, _, _, cx| this.open_template_picker(cx)),
-                ),
+                item(
+                    "ribbon-templates",
+                    glyph::CopyPlus,
+                    false,
+                    "Insert template",
+                    Some("insert-template"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_template_picker(cx))),
             );
 
-        rail.child(item("ribbon-outline", glyph::ListTree, outline, "Outline", Some("show-outline")).on_click(
-                cx.listener(|this, _, _, cx| {
-                    if this.right_open && this.right_tab == RightTab::Outline {
-                        this.right_open = false;
-                    } else {
-                        this.show_in_right(RightTab::Outline, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                }),
-            ))
-            .child(item("ribbon-backlinks", glyph::Link2, backlinks, "Backlinks", Some("show-backlinks")).on_click(
-                cx.listener(|this, _, _, cx| {
-                    if this.right_open && this.right_tab == RightTab::Backlinks {
-                        this.right_open = false;
-                    } else {
-                        this.show_in_right(RightTab::Backlinks, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                }),
-            ))
-            .child(item(
+        rail.child(
+            item(
+                "ribbon-outline",
+                glyph::ListTree,
+                outline,
+                "Outline",
+                Some("show-outline"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.right_open && this.right_tab == RightTab::Outline {
+                    this.right_open = false;
+                } else {
+                    this.show_in_right(RightTab::Outline, cx);
+                }
+                this.persist_state(cx);
+                cx.notify();
+            })),
+        )
+        .child(
+            item(
+                "ribbon-backlinks",
+                glyph::Link2,
+                backlinks,
+                "Backlinks",
+                Some("show-backlinks"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.right_open && this.right_tab == RightTab::Backlinks {
+                    this.right_open = false;
+                } else {
+                    this.show_in_right(RightTab::Backlinks, cx);
+                }
+                this.persist_state(cx);
+                cx.notify();
+            })),
+        )
+        .child(
+            item(
                 "ribbon-links",
                 glyph::ArrowRight,
                 links,
                 "Links: outgoing & unlinked mentions",
                 None,
-            ).on_click(
-                cx.listener(|this, _, _, cx| {
-                    if this.right_open && this.right_tab == RightTab::Links {
-                        this.right_open = false;
-                    } else {
-                        this.show_in_right(RightTab::Links, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                }),
-            ))
-            .child(item("ribbon-tags", glyph::Tag, tags, "Tags", Some("show-tags")).on_click(
-                cx.listener(|this, _, _, cx| {
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.right_open && this.right_tab == RightTab::Links {
+                    this.right_open = false;
+                } else {
+                    this.show_in_right(RightTab::Links, cx);
+                }
+                this.persist_state(cx);
+                cx.notify();
+            })),
+        )
+        .child(
+            item("ribbon-tags", glyph::Tag, tags, "Tags", Some("show-tags")).on_click(cx.listener(
+                |this, _, _, cx| {
                     if this.left_open && this.left_view == LeftView::Tags {
                         this.left_open = false;
                     } else {
@@ -14551,76 +14947,90 @@ impl NotesApp {
                     }
                     this.persist_state(cx);
                     cx.notify();
-                }),
-            ))
-            .child(item(
+                },
+            )),
+        )
+        .child(
+            item(
                 "ribbon-git",
                 glyph::Merge,
                 self.left_open && self.left_view == LeftView::Git,
                 "Git panel",
                 Some("show-git-panel"),
-            ).on_click(
-                cx.listener(|this, _, _, cx| this.toggle_git_panel(cx)),
-            ))
-            .child(shell::spacer())
-            .child(
-                item(
-                    "ribbon-workspaces",
-                    glyph::LayoutGrid,
-                    self.workspace_switcher_open,
-                    "Workspaces",
-                    Some("manage-workspaces"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
             )
-            .child(
-                item("ribbon-vaults", glyph::Vault, false, "Switch vault", Some("switch-vault"))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_vault_switcher(cx))),
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_git_panel(cx))),
+        )
+        .child(shell::spacer())
+        .child(
+            item(
+                "ribbon-workspaces",
+                glyph::LayoutGrid,
+                self.workspace_switcher_open,
+                "Workspaces",
+                Some("manage-workspaces"),
             )
-            .child(
-                item("ribbon-settings", glyph::Settings, false, "Settings", Some("open-settings"))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+            .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
+        )
+        .child(
+            item(
+                "ribbon-vaults",
+                glyph::Vault,
+                false,
+                "Switch vault",
+                Some("switch-vault"),
             )
-            .child(
-                item("ribbon-help", glyph::CircleQuestionMark, false, "Help", Some("open-help"))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
+            .on_click(cx.listener(|this, _, _, cx| this.open_vault_switcher(cx))),
+        )
+        .child(
+            item(
+                "ribbon-settings",
+                glyph::Settings,
+                false,
+                "Settings",
+                Some("open-settings"),
             )
-            .into_any_element()
+            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+        )
+        .child(
+            item(
+                "ribbon-help",
+                glyph::CircleQuestionMark,
+                false,
+                "Help",
+                Some("open-help"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
+        )
+        .into_any_element()
     }
 
-    fn workspace(
-        &self,
-        theme: &Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn workspace(&self, theme: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         stack::row()
             .flex_1()
             .min_w_0()
             .h_full()
             .gap(px(0.0))
-            .on_drag_move::<LeftDrag>(cx.listener(|this, event: &DragMoveEvent<LeftDrag>, _, cx| {
-                let pointer = f32::from(event.event.position.x - event.bounds.origin.x);
-                this.left_width = pointer.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
-                this.persist_state(cx);
-                cx.notify();
-            }))
-            .on_drag_move::<RightDrag>(
-                cx.listener(|this, event: &DragMoveEvent<RightDrag>, _, cx| {
+            .on_drag_move::<LeftDrag>(cx.listener(
+                |this, event: &DragMoveEvent<LeftDrag>, _, cx| {
+                    let pointer = f32::from(event.event.position.x - event.bounds.origin.x);
+                    this.left_width = pointer.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                    this.persist_state(cx);
+                    cx.notify();
+                },
+            ))
+            .on_drag_move::<RightDrag>(cx.listener(
+                |this, event: &DragMoveEvent<RightDrag>, _, cx| {
                     let right = event.bounds.origin.x + event.bounds.size.width;
                     let pointer = f32::from(right - event.event.position.x);
                     this.right_width = pointer.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
                     this.persist_state(cx);
                     cx.notify();
-                }),
-            )
+                },
+            ))
             .when(self.left_open, |row| {
                 row.child(self.file_explorer(theme, window, cx)).child(
                     theme
-                        .split_handle(
-                            gpui::Axis::Horizontal,
-                            SplitStyle::Line { dragging: false },
-                        )
+                        .split_handle(gpui::Axis::Horizontal, SplitStyle::Line { dragging: false })
                         .id("left-divider")
                         .on_drag(LeftDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
                 )
@@ -14629,10 +15039,7 @@ impl NotesApp {
             .when(self.right_open, |row| {
                 row.child(
                     theme
-                        .split_handle(
-                            gpui::Axis::Horizontal,
-                            SplitStyle::Line { dragging: false },
-                        )
+                        .split_handle(gpui::Axis::Horizontal, SplitStyle::Line { dragging: false })
                         .id("right-divider")
                         .on_drag(RightDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
                 )
@@ -14653,28 +15060,62 @@ impl NotesApp {
             .gap(px(2.0))
             .px(px(10.0))
             .child(
-                shell::icon(theme, painter, "sidebar-open-vault", glyph::FolderOpen, false)
-                    .id("sidebar-open-vault")
-                    .tooltip(shell::command_tip("Open vault", "open-vault", &self.hotkey_overrides))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_vault_picker(window, cx))),
+                shell::icon(
+                    theme,
+                    painter,
+                    "sidebar-open-vault",
+                    glyph::FolderOpen,
+                    false,
+                )
+                .id("sidebar-open-vault")
+                .tooltip(shell::command_tip(
+                    "Open vault",
+                    "open-vault",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, window, cx| this.open_vault_picker(window, cx))),
             )
             .child(
                 shell::icon(theme, painter, "sidebar-new-note", glyph::SquarePen, false)
                     .id("sidebar-new-note")
-                    .tooltip(shell::command_tip("New note", "new-note", &self.hotkey_overrides))
+                    .tooltip(shell::command_tip(
+                        "New note",
+                        "new-note",
+                        &self.hotkey_overrides,
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| this.add_note(cx))),
             )
             .child(
-                shell::icon(theme, painter, "sidebar-new-canvas", glyph::SquareDashed, false)
-                    .id("sidebar-new-canvas")
-                    .tooltip(shell::command_tip("New canvas", "new-canvas", &self.hotkey_overrides))
-                    .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
+                shell::icon(
+                    theme,
+                    painter,
+                    "sidebar-new-canvas",
+                    glyph::SquareDashed,
+                    false,
+                )
+                .id("sidebar-new-canvas")
+                .tooltip(shell::command_tip(
+                    "New canvas",
+                    "new-canvas",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
             )
             .child(
-                shell::icon(theme, painter, "sidebar-new-folder", glyph::FolderPlus, false)
-                    .id("sidebar-new-folder")
-                    .tooltip(shell::command_tip("New folder", "new-folder", &self.hotkey_overrides))
-                    .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
+                shell::icon(
+                    theme,
+                    painter,
+                    "sidebar-new-folder",
+                    glyph::FolderPlus,
+                    false,
+                )
+                .id("sidebar-new-folder")
+                .tooltip(shell::command_tip(
+                    "New folder",
+                    "new-folder",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
             )
             .child(
                 shell::icon(
@@ -14745,7 +15186,10 @@ impl NotesApp {
             return stack::column()
                 .flex_1()
                 .min_h_0()
-                .child(shell::hint(theme, "Open a vault folder to browse your Markdown files."))
+                .child(shell::hint(
+                    theme,
+                    "Open a vault folder to browse your Markdown files.",
+                ))
                 .into_any_element();
         }
         let rows = self.tree_rows();
@@ -14758,7 +15202,9 @@ impl NotesApp {
             &self.file_list_scroll,
             {
                 move |range, window, cx| {
-                    let Some(view) = view.upgrade() else { return Vec::new(); };
+                    let Some(view) = view.upgrade() else {
+                        return Vec::new();
+                    };
                     view.update(cx, |this, cx| {
                         let rows = this.tree_rows();
                         let focused = this.tree_focus.is_focused(window);
@@ -14769,13 +15215,10 @@ impl NotesApp {
                                 let entry = rows.get(index)?.clone();
                                 let selected = match entry.kind {
                                     TreeKind::Note(note) => {
-                                        active == Some(note)
-                                            && this.attachment_preview.is_none()
+                                        active == Some(note) && this.attachment_preview.is_none()
                                     }
-                                    TreeKind::Attachment(index) => this
-                                        .attachments
-                                        .get(index)
-                                        .is_some_and(|a| {
+                                    TreeKind::Attachment(index) => {
+                                        this.attachments.get(index).is_some_and(|a| {
                                             this.attachment_preview.as_ref() == Some(&a.path)
                                                 || this
                                                     .canvas_pane
@@ -14785,19 +15228,19 @@ impl NotesApp {
                                                     .base_pane
                                                     .as_ref()
                                                     .is_some_and(|pane| pane.path == a.path)
-                                        }),
+                                        })
+                                    }
                                     TreeKind::Folder(_) => false,
                                 };
                                 let dirty = match entry.kind {
                                     TreeKind::Note(note) => this.dirty.contains(&note),
-                                    TreeKind::Attachment(index) => this
-                                        .attachments
-                                        .get(index)
-                                        .is_some_and(|a| {
+                                    TreeKind::Attachment(index) => {
+                                        this.attachments.get(index).is_some_and(|a| {
                                             this.canvas_pane.as_ref().is_some_and(|pane| {
                                                 pane.path == a.path && pane.dirty
                                             })
-                                        }),
+                                        })
+                                    }
                                     TreeKind::Folder(_) => false,
                                 };
                                 let flagged = match entry.kind {
@@ -14818,10 +15261,19 @@ impl NotesApp {
                                 };
                                 let default_icon = match entry.kind {
                                     TreeKind::Folder(folder) => {
-                                        if this.expanded.contains(&folder) { glyph::FolderOpen } else { glyph::FolderClosed }
+                                        if this.expanded.contains(&folder) {
+                                            glyph::FolderOpen
+                                        } else {
+                                            glyph::FolderClosed
+                                        }
                                     }
                                     TreeKind::Note(note) => {
-                                        if this.notes.get(note).and_then(|n| n.path.as_deref()).is_some_and(crate::excalidraw::is_drawing_path) {
+                                        if this
+                                            .notes
+                                            .get(note)
+                                            .and_then(|n| n.path.as_deref())
+                                            .is_some_and(crate::excalidraw::is_drawing_path)
+                                        {
                                             glyph::Pencil
                                         } else {
                                             glyph::FileText
@@ -14845,18 +15297,15 @@ impl NotesApp {
                                 // colour for this path (own or inherited
                                 // from a folder) replaces the default.
                                 let entry_path: Option<PathBuf> = match entry.kind {
-                                    TreeKind::Folder(folder) => this
-                                        .folders
-                                        .get(folder)
-                                        .and_then(|f| f.path.clone()),
-                                    TreeKind::Note(note) => this
-                                        .notes
-                                        .get(note)
-                                        .and_then(|n| n.path.clone()),
-                                    TreeKind::Attachment(index) => this
-                                        .attachments
-                                        .get(index)
-                                        .map(|a| a.path.clone()),
+                                    TreeKind::Folder(folder) => {
+                                        this.folders.get(folder).and_then(|f| f.path.clone())
+                                    }
+                                    TreeKind::Note(note) => {
+                                        this.notes.get(note).and_then(|n| n.path.clone())
+                                    }
+                                    TreeKind::Attachment(index) => {
+                                        this.attachments.get(index).map(|a| a.path.clone())
+                                    }
                                 };
                                 let custom = this.resolved_icon(entry_path.as_deref());
                                 let icon: Icon = match custom.icon.as_deref() {
@@ -14869,16 +15318,12 @@ impl NotesApp {
                                         .unwrap_or_else(|| Icon::glyph(default_icon)),
                                     None => Icon::glyph(default_icon),
                                 };
-                                let custom_color = custom
-                                    .color
-                                    .as_deref()
-                                    .and_then(crate::themes::parse_hex);
+                                let custom_color =
+                                    custom.color.as_deref().and_then(crate::themes::parse_hex);
                                 let menu_key = match entry.kind {
                                     TreeKind::Folder(folder) => ExplorerMenu::Folder(folder),
                                     TreeKind::Note(note) => ExplorerMenu::Note(note),
-                                    TreeKind::Attachment(index) => {
-                                        ExplorerMenu::Attachment(index)
-                                    }
+                                    TreeKind::Attachment(index) => ExplorerMenu::Attachment(index),
                                 };
                                 let git_status = match entry.kind {
                                     TreeKind::Note(note) => this.git_status_for_note(note),
@@ -14887,7 +15332,8 @@ impl NotesApp {
                                         this.git_status_for_attachment(index)
                                     }
                                 };
-                                let git_color = git_status.map(|status| this.git_status_color(&theme, status));
+                                let git_color =
+                                    git_status.map(|status| this.git_status_color(&theme, status));
                                 let label_color = if let Some(color) = custom_color {
                                     color
                                 } else if selected {
@@ -14915,17 +15361,36 @@ impl NotesApp {
                                 .id(id)
                                 .h(px(shell::TREE_ROW))
                                 .gap(px(8.0))
-                                .on_secondary_press(cx.listener(move |this, position: &Point<gpui::Pixels>, window, cx| {
-                                    let items = this.explorer_menu_items(menu_key);
-                                    this.explorer_menu.open(menu_key, Place::At(*position), items, move |this, path, window, cx| {
-                                        this.handle_explorer_menu(menu_key, path, window, cx);
-                                    }, window, cx);
-                                }))
+                                .on_secondary_press(cx.listener(
+                                    move |this, position: &Point<gpui::Pixels>, window, cx| {
+                                        let items = this.explorer_menu_items(menu_key);
+                                        this.explorer_menu.open(
+                                            menu_key,
+                                            Place::At(*position),
+                                            items,
+                                            move |this, path, window, cx| {
+                                                this.handle_explorer_menu(
+                                                    menu_key, path, window, cx,
+                                                );
+                                            },
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.tree_click(index, window, cx)
                                 }))
                                 .child(theme.icon(icon).size(px(14.0)).text_color(icon_color))
-                                .child(gpui::div().flex_1().min_w_0().overflow_hidden().text_ellipsis().text_color(label_color).child(entry.label.clone()))
+                                .child(
+                                    gpui::div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .text_color(label_color)
+                                        .child(entry.label.clone()),
+                                )
                                 .when_some(git_status, |row, status| {
                                     row.child(
                                         gpui::div()
@@ -14936,7 +15401,12 @@ impl NotesApp {
                                     )
                                 })
                                 .when(bookmarked, |row| {
-                                    row.child(theme.icon(glyph::Bookmark).size(px(12.0)).text_color(theme.text_faint))
+                                    row.child(
+                                        theme
+                                            .icon(glyph::Bookmark)
+                                            .size(px(12.0))
+                                            .text_color(theme.text_faint),
+                                    )
                                 })
                                 .when(flagged, |row| {
                                     row.child(
@@ -14955,7 +15425,13 @@ impl NotesApp {
                                             .text_color(theme.text_faint),
                                     )
                                 });
-                                let row = row.children(this.explorer_menu.render_for(&menu_key, SharedString::from(format!("explorer-menu-{index}")), |this| &mut this.explorer_menu, window, cx));
+                                let row = row.children(this.explorer_menu.render_for(
+                                    &menu_key,
+                                    SharedString::from(format!("explorer-menu-{index}")),
+                                    |this| &mut this.explorer_menu,
+                                    window,
+                                    cx,
+                                ));
                                 Some(row.into_any_element())
                             })
                             .collect::<Vec<_>>()
@@ -14972,15 +15448,17 @@ impl NotesApp {
             .on_action(cx.listener(|this, _: &tree::SelectPrevious, _, cx| {
                 this.tree_step(Direction::Up, cx)
             }))
-            .on_action(cx.listener(|this, _: &tree::SelectNext, _, cx| {
-                this.tree_step(Direction::Down, cx)
-            }))
-            .on_action(cx.listener(|this, _: &tree::Collapse, _, cx| {
-                this.tree_step(Direction::Left, cx)
-            }))
-            .on_action(cx.listener(|this, _: &tree::Expand, _, cx| {
-                this.tree_step(Direction::Right, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &tree::SelectNext, _, cx| {
+                    this.tree_step(Direction::Down, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &tree::Collapse, _, cx| this.tree_step(Direction::Left, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &tree::Expand, _, cx| this.tree_step(Direction::Right, cx)),
+            )
             .child(
                 gpui::div()
                     .relative()
@@ -15034,8 +15512,9 @@ impl NotesApp {
                 let count = results.len();
                 let cursor = self.search_cursor.min(count - 1);
                 let show_context = self.settings.search_show_context;
-                let rows = stack::column().gap(px(1.0)).children(
-                    results.into_iter().enumerate().map(|(row, (hit, target))| {
+                let rows = stack::column()
+                    .gap(px(1.0))
+                    .children(results.into_iter().enumerate().map(|(row, (hit, target))| {
                         let folder = hit
                             .rel_path
                             .rsplit_once('/')
@@ -15077,34 +15556,30 @@ impl NotesApp {
                             .child(shell::text(TextStyle::Caption2, theme.text_faint, meta));
                         if show_context {
                             for snippet in &hit.snippets {
-                                item = item.child(
-                                    gpui::div()
-                                        .w_full()
-                                        .pl(px(19.0))
-                                        .child(highlighted_text(
-                                            theme,
-                                            &snippet.text,
-                                            &snippet.ranges,
-                                            TextStyle::Caption,
-                                            theme.text_muted,
-                                        )),
-                                );
+                                item = item.child(gpui::div().w_full().pl(px(19.0)).child(
+                                    highlighted_text(
+                                        theme,
+                                        &snippet.text,
+                                        &snippet.ranges,
+                                        TextStyle::Caption,
+                                        theme.text_muted,
+                                    ),
+                                ));
                             }
                         }
                         item.on_click(cx.listener(move |this, _, _, cx| {
                             this.open_search_target(target.clone(), cx)
                         }))
-                    }),
-                )
-                // The engine caps at 200 hits (the scenario audit's
-                // painted-row cap); say so instead of implying these
-                // are all the matches there are.
-                .when(count >= 200, |col| {
-                    col.child(shell::hint(
-                        theme,
-                        "Showing the top 200 matches — refine the search if yours is missing.",
-                    ))
-                });
+                    }))
+                    // The engine caps at 200 hits (the scenario audit's
+                    // painted-row cap); say so instead of implying these
+                    // are all the matches there are.
+                    .when(count >= 200, |col| {
+                        col.child(shell::hint(
+                            theme,
+                            "Showing the top 200 matches — refine the search if yours is missing.",
+                        ))
+                    });
                 (
                     format!("{count} result{}", if count == 1 { "" } else { "s" }),
                     rows.into_any_element(),
@@ -15117,7 +15592,11 @@ impl NotesApp {
             .items_center()
             .px(px(10.0))
             .pb(px(4.0))
-            .child(shell::text(TextStyle::Caption2, theme.text_faint, count_label))
+            .child(shell::text(
+                TextStyle::Caption2,
+                theme.text_faint,
+                count_label,
+            ))
             .child(shell::spacer())
             .child(
                 shell::icon(
@@ -15140,9 +15619,7 @@ impl NotesApp {
                     self.settings.search_sort_title,
                 )
                 .id("search-sort-toggle")
-                .tooltip(|window, cx| {
-                    Tooltip::text("Sort by title (off: relevance)", window, cx)
-                })
+                .tooltip(|window, cx| Tooltip::text("Sort by title (off: relevance)", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_search_sort(cx))),
             );
 
@@ -15163,8 +15640,18 @@ impl NotesApp {
     }
 
     fn bookmarks_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let mut notes: Vec<usize> = self.bookmarked.iter().copied().filter(|n| *n < self.notes.len()).collect();
-        notes.sort_by(|a, b| self.notes[*a].title.to_lowercase().cmp(&self.notes[*b].title.to_lowercase()));
+        let mut notes: Vec<usize> = self
+            .bookmarked
+            .iter()
+            .copied()
+            .filter(|n| *n < self.notes.len())
+            .collect();
+        notes.sort_by(|a, b| {
+            self.notes[*a]
+                .title
+                .to_lowercase()
+                .cmp(&self.notes[*b].title.to_lowercase())
+        });
 
         if notes.is_empty() {
             return stack::column()
@@ -15189,16 +15676,22 @@ impl NotesApp {
                     .min_h_0()
                     .p(px(6.0))
                     .child(
-                        stack::column().gap(px(1.0)).children(notes.into_iter().map(|note| {
-                            let active = self.tabs.active() == Some(&note);
-                            shell::item(theme, ("bookmark", note))
-                                .h(px(shell::TREE_ROW))
-                                .gap(px(8.0))
-                                .px(px(8.0))
-                                .child(theme.icon(glyph::Bookmark).size(px(14.0)).text_color(if active { theme.text } else { theme.text_muted }))
-                                .child(shell::line(self.notes[note].title.clone()))
-                                .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)))
-                        })),
+                        stack::column()
+                            .gap(px(1.0))
+                            .children(notes.into_iter().map(|note| {
+                                let active = self.tabs.active() == Some(&note);
+                                shell::item(theme, ("bookmark", note))
+                                    .h(px(shell::TREE_ROW))
+                                    .gap(px(8.0))
+                                    .px(px(8.0))
+                                    .child(theme.icon(glyph::Bookmark).size(px(14.0)).text_color(
+                                        if active { theme.text } else { theme.text_muted },
+                                    ))
+                                    .child(shell::line(self.notes[note].title.clone()))
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| this.show(note, cx)),
+                                    )
+                            })),
                     ),
             )
             .into_any_element()
@@ -15207,11 +15700,7 @@ impl NotesApp {
     /// An image attachment previewed in the editor area: the picture at
     /// its natural size (capped to the pane), its name and path, and the
     /// way out — back to the note, or into the default application.
-    fn render_attachment_preview(
-        &self,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_attachment_preview(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let Some(path) = self.attachment_preview.clone() else {
             return gpui::div().into_any_element();
         };
@@ -15303,9 +15792,7 @@ impl NotesApp {
                         )
                         .id("attachment-preview-back")
                         .tooltip(|window, cx| Tooltip::text("Back to note", window, cx))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.close_attachment_preview(cx)
-                        })),
+                        .on_click(cx.listener(|this, _, _, cx| this.close_attachment_preview(cx))),
                     )
                     .child(
                         stack::column()
@@ -15352,27 +15839,33 @@ impl NotesApp {
         let painter = self.painter;
 
         let more_button = ContextMenu::trigger(
-            shell::icon(theme, painter, "editor-more", glyph::EllipsisVertical, false)
-                .id("editor-more")
-                .tooltip(|window, cx| Tooltip::text("More options", window, cx))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    ContextMenu::toggle(
-                        this,
-                        |this: &mut NotesApp| &mut this.editor_menu,
-                        (),
-                        Place::BelowEnd,
-                        |this, _, cx| {
-                            (
-                                this.editor_menu_items(cx),
-                                move |this: &mut NotesApp, path: &[usize], window, cx| {
-                                    this.handle_editor_menu(path, window, cx);
-                                },
-                            )
-                        },
-                        window,
-                        cx,
-                    );
-                })),
+            shell::icon(
+                theme,
+                painter,
+                "editor-more",
+                glyph::EllipsisVertical,
+                false,
+            )
+            .id("editor-more")
+            .tooltip(|window, cx| Tooltip::text("More options", window, cx))
+            .on_click(cx.listener(|this, _, window, cx| {
+                ContextMenu::toggle(
+                    this,
+                    |this: &mut NotesApp| &mut this.editor_menu,
+                    (),
+                    Place::BelowEnd,
+                    |this, _, cx| {
+                        (
+                            this.editor_menu_items(cx),
+                            move |this: &mut NotesApp, path: &[usize], window, cx| {
+                                this.handle_editor_menu(path, window, cx);
+                            },
+                        )
+                    },
+                    window,
+                    cx,
+                );
+            })),
             |this: &mut NotesApp| &mut this.editor_menu,
             (),
             cx,
@@ -15399,18 +15892,32 @@ impl NotesApp {
             .child(
                 shell::icon(theme, painter, "history-back", glyph::ArrowLeft, back)
                     .id("history-back")
-                    .tooltip(shell::command_tip("Navigate back", "go-back", &self.hotkey_overrides))
+                    .tooltip(shell::command_tip(
+                        "Navigate back",
+                        "go-back",
+                        &self.hotkey_overrides,
+                    ))
                     .when(back, |button| {
                         button.on_click(cx.listener(|this, _, _, cx| this.back(cx)))
                     }),
             )
             .child(
-                shell::icon(theme, painter, "history-forward", glyph::ArrowRight, forward)
-                    .id("history-forward")
-                    .tooltip(shell::command_tip("Navigate forward", "go-forward", &self.hotkey_overrides))
-                    .when(forward, |button| {
-                        button.on_click(cx.listener(|this, _, _, cx| this.forward(cx)))
-                    }),
+                shell::icon(
+                    theme,
+                    painter,
+                    "history-forward",
+                    glyph::ArrowRight,
+                    forward,
+                )
+                .id("history-forward")
+                .tooltip(shell::command_tip(
+                    "Navigate forward",
+                    "go-forward",
+                    &self.hotkey_overrides,
+                ))
+                .when(forward, |button| {
+                    button.on_click(cx.listener(|this, _, _, cx| this.forward(cx)))
+                }),
             )
             .child(shell::spacer())
             .child(
@@ -15425,7 +15932,11 @@ impl NotesApp {
                     ),
                 )
                 .id("tab-local-graph")
-                .tooltip(shell::command_tip("Local graph", "graph-local", &self.hotkey_overrides))
+                .tooltip(shell::command_tip(
+                    "Local graph",
+                    "graph-local",
+                    &self.hotkey_overrides,
+                ))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open_graph(crate::graph_view::GraphMode::Local, cx)
                 })),
@@ -15433,7 +15944,11 @@ impl NotesApp {
             .child(
                 shell::icon(theme, painter, "tab-source", glyph::Code, source)
                     .id("tab-source")
-                    .tooltip(shell::command_tip("Toggle source/reading view", "toggle-source-mode", &self.hotkey_overrides))
+                    .tooltip(shell::command_tip(
+                        "Toggle source/reading view",
+                        "toggle-source-mode",
+                        &self.hotkey_overrides,
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx))),
             )
             .children(kanban_toggle)
@@ -15639,7 +16154,10 @@ impl NotesApp {
             .pb(px(120.0))
             .child(open.editor.clone());
         let content = if self.readable_line_length {
-            content.max_w(px(self.custom_theme.line_width)).mx_auto().px(px(34.0))
+            content
+                .max_w(px(self.custom_theme.line_width))
+                .mx_auto()
+                .px(px(34.0))
         } else {
             content.px(px(24.0))
         };
@@ -15836,11 +16354,20 @@ impl NotesApp {
     fn empty_state(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         // An open-but-empty vault is not "no vault open" (scenario audit).
         let (title, body) = if self.vault_path.is_none() {
-            ("No vault open", "Open a folder to load your Markdown vault.")
+            (
+                "No vault open",
+                "Open a folder to load your Markdown vault.",
+            )
         } else if self.notes.is_empty() {
-            ("This vault is empty", "Create your first note to get started.")
+            (
+                "This vault is empty",
+                "Create your first note to get started.",
+            )
         } else {
-            ("No note open", "Pick a note from the explorer, or create a new one.")
+            (
+                "No note open",
+                "Pick a note from the explorer, or create a new one.",
+            )
         };
         stack::column()
             .flex_1()
@@ -15862,9 +16389,9 @@ impl NotesApp {
                         theme
                             .button("Open vault", ButtonStyle::Secondary, None)
                             .id("empty-open-vault")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.open_vault_picker(window, cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_vault_picker(window, cx)
+                            })),
                     )
                     .child(
                         theme
@@ -15886,12 +16413,37 @@ impl NotesApp {
         // where four labels + close squeezed past the pane edge.
         let icon_only = inspector_icon_only(self.right_width);
         let tabs: [(RightTab, &'static str, &'static str, &'static [u8]); 4] = [
-            (RightTab::Outline, "Outline", "inspector-outline", glyph::ListTree),
-            (RightTab::Backlinks, "Backlinks", "inspector-backlinks", glyph::Link2),
-            (RightTab::Links, "Links", "inspector-links", glyph::ArrowRight),
-            (RightTab::Properties, "Properties", "inspector-properties", glyph::Settings2),
+            (
+                RightTab::Outline,
+                "Outline",
+                "inspector-outline",
+                glyph::ListTree,
+            ),
+            (
+                RightTab::Backlinks,
+                "Backlinks",
+                "inspector-backlinks",
+                glyph::Link2,
+            ),
+            (
+                RightTab::Links,
+                "Links",
+                "inspector-links",
+                glyph::ArrowRight,
+            ),
+            (
+                RightTab::Properties,
+                "Properties",
+                "inspector-properties",
+                glyph::Settings2,
+            ),
         ];
-        let mut tab_bar = theme.tab_bar().flex_1().min_w_0().overflow_hidden().border_b_0();
+        let mut tab_bar = theme
+            .tab_bar()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .border_b_0();
         for (tab, label, id, icon) in tabs {
             let active = self.right_tab == tab;
             tab_bar = if icon_only {
@@ -15907,33 +16459,26 @@ impl NotesApp {
                         })),
                 )
             } else {
-                tab_bar.child(
-                    theme
-                        .tab(label, active)
-                        .id(id)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.right_tab = tab;
-                            this.persist_state(cx);
-                            cx.notify();
-                        })),
-                )
-            };
-        }
-        let tabs_row = shell::bar()
-            .h(px(38.0))
-            .px(px(8.0))
-            .child(tab_bar)
-            .child(
-                shell::icon(theme, painter, "inspector-close", glyph::X, false)
-                    .id("inspector-close")
-                    .flex_none()
-                    .tooltip(|window, cx| Tooltip::text("Close right sidebar", window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.right_open = false;
+                tab_bar.child(theme.tab(label, active).id(id).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.right_tab = tab;
                         this.persist_state(cx);
                         cx.notify();
-                    })),
-            );
+                    },
+                )))
+            };
+        }
+        let tabs_row = shell::bar().h(px(38.0)).px(px(8.0)).child(tab_bar).child(
+            shell::icon(theme, painter, "inspector-close", glyph::X, false)
+                .id("inspector-close")
+                .flex_none()
+                .tooltip(|window, cx| Tooltip::text("Close right sidebar", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.right_open = false;
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
+        );
 
         let body = match note {
             None => shell::hint(theme, "Open a note to see its outline.").into_any_element(),
@@ -15993,7 +16538,7 @@ impl NotesApp {
                                 .rounded(px(4.0))
                                 .bg(theme.surface_raised)
                                 .border_1()
-                                .border_color(theme.border_faint)
+                                .border_color(theme.border_faint),
                         )
                     })
                     .on_click(
@@ -16012,8 +16557,7 @@ impl NotesApp {
             .gap(px(1.0))
             .children(links.into_iter().map(|link| {
                 let link_title = self.notes[link].title.clone();
-                let preview = self
-                    .notes[link]
+                let preview = self.notes[link]
                     .source
                     .lines()
                     .next()
@@ -16122,9 +16666,7 @@ impl NotesApp {
                         || self.dirty.contains(index)
                         || note.path.is_none()
                 })
-                .map(|(index, note)| {
-                    (index, crate::watcher::content_hash(note.source.as_bytes()))
-                })
+                .map(|(index, note)| (index, crate::watcher::content_hash(note.source.as_bytes())))
                 .collect(),
         };
         if let Some(cache) = self.links_cache.borrow().as_ref()
@@ -16156,8 +16698,7 @@ impl NotesApp {
                     .map_or("", |(dir, _)| dir)
                     .to_string()
             });
-        let outgoing =
-            links_pane::outgoing(&current.source, &candidates, current_dir.as_deref());
+        let outgoing = links_pane::outgoing(&current.source, &candidates, current_dir.as_deref());
 
         // Unlinked mentions: the index's bodies for notes at rest,
         // live buffers for open/dirty/file-less ones — the same
@@ -16173,8 +16714,7 @@ impl NotesApp {
                 || other.path.is_none();
             let body: &str = if live {
                 &other.source
-            } else if let Some(entry) =
-                other.path.as_deref().and_then(|path| self.index.get(path))
+            } else if let Some(entry) = other.path.as_deref().and_then(|path| self.index.get(path))
             {
                 &entry.body
             } else if !other.source.is_empty() {
@@ -16220,7 +16760,11 @@ impl NotesApp {
                 .px(px(6.0))
                 .pt(px(8.0))
                 .pb(px(4.0))
-                .child(shell::text(TextStyle::Callout, theme.text, label.to_string()))
+                .child(shell::text(
+                    TextStyle::Callout,
+                    theme.text,
+                    label.to_string(),
+                ))
                 .child(shell::text(
                     TextStyle::Caption,
                     theme.text_faint,
@@ -16280,16 +16824,13 @@ impl NotesApp {
                 .h(px(shell::TREE_ROW))
                 .gap(px(6.0))
                 .px(px(6.0))
-                .child(
-                    theme
-                        .icon(icon)
-                        .size(px(14.0))
-                        .text_color(if group.kind == OutgoingKind::Unresolved {
-                            theme.text_faint
-                        } else {
-                            theme.text_muted
-                        }),
-                )
+                .child(theme.icon(icon).size(px(14.0)).text_color(
+                    if group.kind == OutgoingKind::Unresolved {
+                        theme.text_faint
+                    } else {
+                        theme.text_muted
+                    },
+                ))
                 .child(shell::line(group.label.clone()));
             if let Some(detail) = detail {
                 item = item.child(shell::text(TextStyle::Caption, theme.text_faint, detail));
@@ -16315,10 +16856,7 @@ impl NotesApp {
         // Unlinked mentions, grouped by the note holding them.
         column = column.child(header("Unlinked mentions", data.mentions_total));
         if data.mentions.is_empty() {
-            column = column.child(shell::hint(
-                theme,
-                "No unlinked mentions of this note.",
-            ));
+            column = column.child(shell::hint(theme, "No unlinked mentions of this note."));
         }
         let mut last_source: Option<usize> = None;
         for (row, mention_row) in data.mentions.iter().enumerate() {
@@ -16427,9 +16965,7 @@ impl NotesApp {
                 }
             }
             OutgoingKind::Unresolved => self.create_note_for_wikilink(&group.target, cx),
-            OutgoingKind::Attachment => {
-                self.open_wikilink_attachment(&group.target, cx)
-            }
+            OutgoingKind::Attachment => self.open_wikilink_attachment(&group.target, cx),
             OutgoingKind::External => {
                 cx.open_url(group.destination.as_deref().unwrap_or(&group.target))
             }
@@ -16528,16 +17064,12 @@ impl NotesApp {
                     cx,
                 );
             } else if let Some(path) = path {
-                let full_source = frontmatter::join(
-                    self.notes[source_note].frontmatter.as_deref(),
-                    &new_body,
-                );
+                let full_source =
+                    frontmatter::join(self.notes[source_note].frontmatter.as_deref(), &new_body);
                 let previous = std::fs::read_to_string(&path).ok();
                 match self.write_rewritten_file(&path, &full_source) {
                     Ok(()) => {
-                        if let Some(previous) =
-                            previous.filter(|old| *old != full_source)
-                        {
+                        if let Some(previous) = previous.filter(|old| *old != full_source) {
                             self.snapshot_previous_version(&path, &previous);
                         }
                         self.notes[source_note].source = new_body.clone();
@@ -16560,10 +17092,7 @@ impl NotesApp {
             let raw = match std::fs::read_to_string(&path) {
                 Ok(raw) => raw,
                 Err(error) => {
-                    self.show_notice(
-                        format!("Could not read {source_title}: {error}"),
-                        cx,
-                    );
+                    self.show_notice(format!("Could not read {source_title}: {error}"), cx);
                     return;
                 }
             };
@@ -16600,8 +17129,7 @@ impl NotesApp {
     /// live extraction for dirty or file-less notes so the pane reflects
     /// unsaved edits the index has not seen yet.
     fn note_tags(&self) -> Vec<Vec<String>> {
-        let indexed: HashMap<PathBuf, Vec<String>> =
-            self.index.tag_entries().into_iter().collect();
+        let indexed: HashMap<PathBuf, Vec<String>> = self.index.tag_entries().into_iter().collect();
         self.notes
             .iter()
             .enumerate()
@@ -16747,11 +17275,7 @@ impl NotesApp {
                                 theme
                                     .icon(glyph::FileText)
                                     .size(px(14.0))
-                                    .text_color(if active {
-                                        theme.text
-                                    } else {
-                                        theme.text_muted
-                                    }),
+                                    .text_color(if active { theme.text } else { theme.text_muted }),
                             )
                             .child(shell::line(self.notes[note].title.clone()))
                             .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)))
@@ -16802,80 +17326,77 @@ impl NotesApp {
                     .flex_1()
                     .min_h_0()
                     .p(px(6.0))
-                    .child(stack::column().gap(px(1.0)).children(
-                        rows.into_iter().take(500).enumerate().map(|(row, tag)| {
-                            let path = tag.path.clone();
-                            let toggle_path = tag.path.to_lowercase();
-                            let chevron: AnyElement = if tag.has_children {
-                                gpui::div()
-                                    .id(("tag-chevron", row))
-                                    .flex_none()
-                                    .cursor_pointer()
-                                    .child(
-                                        theme
-                                            .icon(if tag.collapsed {
-                                                glyph::ChevronRight
-                                            } else {
-                                                glyph::ChevronDown
-                                            })
-                                            .size(px(14.0))
-                                            .text_color(theme.text_faint),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if !this.collapsed_tags.remove(&toggle_path) {
-                                            this.collapsed_tags.insert(toggle_path.clone());
-                                        }
-                                        cx.notify();
-                                    }))
-                                    .into_any_element()
-                            } else {
-                                gpui::div().w(px(14.0)).flex_none().into_any_element()
-                            };
-                            stack::row()
-                                .items_center()
-                                .gap(px(2.0))
-                                .pl(px(4.0 + tag.depth as f32 * 14.0))
-                                .child(chevron)
-                                .child(
-                                    shell::item(theme, ("tag", row))
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h(px(shell::TREE_ROW))
-                                        .gap(px(6.0))
-                                        .px(px(6.0))
-                                        .child(shell::line(format!("#{}", tag.label)))
-                                        .child(shell::text(
-                                            TextStyle::Caption,
-                                            theme.text_faint,
-                                            format!("{}", tag.count),
-                                        ))
+                    .child(
+                        stack::column()
+                            .gap(px(1.0))
+                            .children(rows.into_iter().take(500).enumerate().map(|(row, tag)| {
+                                let path = tag.path.clone();
+                                let toggle_path = tag.path.to_lowercase();
+                                let chevron: AnyElement = if tag.has_children {
+                                    gpui::div()
+                                        .id(("tag-chevron", row))
+                                        .flex_none()
+                                        .cursor_pointer()
+                                        .child(
+                                            theme
+                                                .icon(if tag.collapsed {
+                                                    glyph::ChevronRight
+                                                } else {
+                                                    glyph::ChevronDown
+                                                })
+                                                .size(px(14.0))
+                                                .text_color(theme.text_faint),
+                                        )
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.selected_tag = Some(path.clone());
+                                            if !this.collapsed_tags.remove(&toggle_path) {
+                                                this.collapsed_tags.insert(toggle_path.clone());
+                                            }
                                             cx.notify();
-                                        })),
-                                )
-                        }),
-                    ).when(total_tag_rows > 500, |col| {
-                        col.child(shell::hint(
-                            theme,
-                            format!("Showing 500 of {total_tag_rows} tags."),
-                        ))
-                    })),
+                                        }))
+                                        .into_any_element()
+                                } else {
+                                    gpui::div().w(px(14.0)).flex_none().into_any_element()
+                                };
+                                stack::row()
+                                    .items_center()
+                                    .gap(px(2.0))
+                                    .pl(px(4.0 + tag.depth as f32 * 14.0))
+                                    .child(chevron)
+                                    .child(
+                                        shell::item(theme, ("tag", row))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h(px(shell::TREE_ROW))
+                                            .gap(px(6.0))
+                                            .px(px(6.0))
+                                            .child(shell::line(format!("#{}", tag.label)))
+                                            .child(shell::text(
+                                                TextStyle::Caption,
+                                                theme.text_faint,
+                                                format!("{}", tag.count),
+                                            ))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.selected_tag = Some(path.clone());
+                                                cx.notify();
+                                            })),
+                                    )
+                            }))
+                            .when(total_tag_rows > 500, |col| {
+                                col.child(shell::hint(
+                                    theme,
+                                    format!("Showing 500 of {total_tag_rows} tags."),
+                                ))
+                            }),
+                    ),
             )
             .into_any_element()
     }
 
     // ---- properties pane --------------------------------------------------
 
-    fn properties_panel(
-        &self,
-        note: usize,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn properties_panel(&self, note: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let Some(current) = self.notes.get(note) else {
-            return shell::hint(theme, "Open a note to see its properties.")
-                .into_any_element();
+            return shell::hint(theme, "Open a note to see its properties.").into_any_element();
         };
         let props = crate::properties::parse(current.frontmatter.as_deref());
         let painter = self.painter;
@@ -16907,25 +17428,37 @@ impl NotesApp {
                     .gap(px(2.0))
                     .child(stack::column().flex_1().min_w_0().child(field))
                     .child(
-                        shell::icon(theme, painter, format!("prop-commit-{index}"), glyph::Check, false)
-                            .id(("prop-commit", index))
-                            .w(px(26.0))
-                            .h(px(26.0))
-                            .tooltip(|window, cx| Tooltip::text("Save property", window, cx))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.commit_edit_property(cx);
-                            })),
+                        shell::icon(
+                            theme,
+                            painter,
+                            format!("prop-commit-{index}"),
+                            glyph::Check,
+                            false,
+                        )
+                        .id(("prop-commit", index))
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .tooltip(|window, cx| Tooltip::text("Save property", window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.commit_edit_property(cx);
+                        })),
                     )
                     .child(
-                        shell::icon(theme, painter, format!("prop-cancel-{index}"), glyph::X, false)
-                            .id(("prop-cancel", index))
-                            .w(px(26.0))
-                            .h(px(26.0))
-                            .tooltip(|window, cx| Tooltip::text("Cancel", window, cx))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.prop_edit = None;
-                                cx.notify();
-                            })),
+                        shell::icon(
+                            theme,
+                            painter,
+                            format!("prop-cancel-{index}"),
+                            glyph::X,
+                            false,
+                        )
+                        .id(("prop-cancel", index))
+                        .w(px(26.0))
+                        .h(px(26.0))
+                        .tooltip(|window, cx| Tooltip::text("Cancel", window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.prop_edit = None;
+                            cx.notify();
+                        })),
                     )
                     .into_any_element()
             } else {
@@ -16998,24 +17531,24 @@ impl NotesApp {
                             .w(px(104.0))
                             .flex_none()
                             .truncate()
-                            .child(shell::text(
-                                TextStyle::Callout,
-                                theme.text_muted,
-                                prop.key,
-                            )),
+                            .child(shell::text(TextStyle::Callout, theme.text_muted, prop.key)),
                     )
                     .child(value)
                     .child(
-                        shell::icon(theme, painter, format!("prop-remove-{index}"), glyph::X, false)
-                            .id(("prop-remove", index))
-                            .w(px(24.0))
-                            .h(px(24.0))
-                            .tooltip(|window, cx| {
-                                Tooltip::text("Remove property", window, cx)
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.remove_property(note, index, &remove_key, cx);
-                            })),
+                        shell::icon(
+                            theme,
+                            painter,
+                            format!("prop-remove-{index}"),
+                            glyph::X,
+                            false,
+                        )
+                        .id(("prop-remove", index))
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .tooltip(|window, cx| Tooltip::text("Remove property", window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.remove_property(note, index, &remove_key, cx);
+                        })),
                     ),
             );
         }
@@ -17117,15 +17650,11 @@ impl NotesApp {
 
     fn start_edit_property(&mut self, note: usize, index: usize, cx: &mut Context<Self>) {
         self.ensure_loaded(note);
-        let Some(prop) = self
-            .notes
-            .get(note)
-            .and_then(|current| {
-                crate::properties::parse(current.frontmatter.as_deref())
-                    .into_iter()
-                    .nth(index)
-            })
-        else {
+        let Some(prop) = self.notes.get(note).and_then(|current| {
+            crate::properties::parse(current.frontmatter.as_deref())
+                .into_iter()
+                .nth(index)
+        }) else {
             return;
         };
         let Some(kind) = prop.value.kind() else {
@@ -17284,13 +17813,7 @@ impl NotesApp {
         }
     }
 
-    fn remove_property(
-        &mut self,
-        note: usize,
-        index: usize,
-        key: &str,
-        cx: &mut Context<Self>,
-    ) {
+    fn remove_property(&mut self, note: usize, index: usize, key: &str, cx: &mut Context<Self>) {
         self.ensure_loaded(note);
         let block = self
             .notes
@@ -17321,12 +17844,7 @@ impl NotesApp {
     /// reflect it immediately, then mark dirty so autosave (or the
     /// unsaved-changes guard) treats it like any other edit. The block
     /// rejoins the body on save via `Note::full_source`, as always.
-    fn apply_property_block(
-        &mut self,
-        note: usize,
-        block: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    fn apply_property_block(&mut self, note: usize, block: Option<String>, cx: &mut Context<Self>) {
         let Some(current) = self.notes.get_mut(note) else {
             return;
         };
@@ -17353,7 +17871,12 @@ impl NotesApp {
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.0))
-                            .child(gpui::div().text_size(px(13.0)).text_color(theme.text).child(name))
+                            .child(
+                                gpui::div()
+                                    .text_size(px(13.0))
+                                    .text_color(theme.text)
+                                    .child(name),
+                            )
                             .child(
                                 gpui::div()
                                     .text_size(px(12.0))
@@ -17497,18 +18020,22 @@ impl NotesApp {
                                 .text_color(theme.text_faint),
                         )
                         .child(workspace)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_workspace_switcher(cx)
-                        })),
+                        .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
                 )
             })
             .child(
-                shell::icon(theme, painter, "status-help", glyph::CircleQuestionMark, false)
-                    .id("status-help")
-                    .tooltip(|window, cx| Tooltip::text("Help", window, cx))
-                    .h(px(22.0))
-                    .w(px(22.0))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
+                shell::icon(
+                    theme,
+                    painter,
+                    "status-help",
+                    glyph::CircleQuestionMark,
+                    false,
+                )
+                .id("status-help")
+                .tooltip(|window, cx| Tooltip::text("Help", window, cx))
+                .h(px(22.0))
+                .w(px(22.0))
+                .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
             )
             .when_some(self.notice.clone(), |bar, notice| {
                 bar.child(
@@ -17523,7 +18050,6 @@ impl NotesApp {
                         })),
                 )
             })
-
             .when_some(self.save_error.clone(), |bar, error| {
                 bar.child(
                     shell::item(theme, "status-save-error")
@@ -17575,9 +18101,9 @@ impl NotesApp {
                         1 => "1 backlink".to_string(),
                         n => format!("{n} backlinks"),
                     })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_in_right(RightTab::Backlinks, cx)
-                    })),
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.show_in_right(RightTab::Backlinks, cx)),
+                    ),
             )
             .child(shell::text(
                 TextStyle::Caption,
@@ -17591,7 +18117,11 @@ impl NotesApp {
             ))
             .child(
                 shell::item(theme, "status-mode")
-                    .tooltip(shell::command_tip("Toggle source/reading view", "toggle-source-mode", &self.hotkey_overrides))
+                    .tooltip(shell::command_tip(
+                        "Toggle source/reading view",
+                        "toggle-source-mode",
+                        &self.hotkey_overrides,
+                    ))
                     .px(px(3.0))
                     .child(match source_mode {
                         true => "Source mode",
@@ -17738,7 +18268,10 @@ impl Render for NotesApp {
             .child(self.status_bar(&theme, cx));
         let root = crate::commands::register_handlers(root, cx);
 
-        let mut frame = gpui::div().relative().size_full().child(ui::window::frame(root, window, cx));
+        let mut frame = gpui::div()
+            .relative()
+            .size_full()
+            .child(ui::window::frame(root, window, cx));
         if self.settings.open {
             frame = frame.child(crate::settings::render(self, &theme, window, cx));
         }
@@ -17859,8 +18392,16 @@ fn load_dir(
         .filter_map(|e| e.ok().map(|e| e.path()))
         .collect();
     entries.sort_by(|a, b| {
-        let an = a.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_lowercase();
-        let bn = b.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_lowercase();
+        let an = a
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_lowercase();
+        let bn = b
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_lowercase();
         an.cmp(&bn)
     });
 
@@ -17876,15 +18417,30 @@ fn load_dir(
             continue;
         }
         let meta = std::fs::symlink_metadata(&entry).ok();
-        let is_symlink = meta.as_ref().map(|m| m.file_type().is_symlink()).unwrap_or(false);
-        let is_dir = meta.as_ref().map(|m| m.file_type().is_dir()).unwrap_or(false);
-        let is_file = meta.as_ref().map(|m| m.file_type().is_file()).unwrap_or(false);
+        let is_symlink = meta
+            .as_ref()
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        let is_dir = meta
+            .as_ref()
+            .map(|m| m.file_type().is_dir())
+            .unwrap_or(false);
+        let is_file = meta
+            .as_ref()
+            .map(|m| m.file_type().is_file())
+            .unwrap_or(false);
         if is_dir {
             if is_symlink || should_skip_dir(file_name) {
                 continue;
             }
             child_dirs.push(entry);
-        } else if is_file && entry.extension().and_then(|x| x.to_str()).map(|x| x.eq_ignore_ascii_case("md")).unwrap_or(false) {
+        } else if is_file
+            && entry
+                .extension()
+                .and_then(|x| x.to_str())
+                .map(|x| x.eq_ignore_ascii_case("md"))
+                .unwrap_or(false)
+        {
             md_files.push(entry);
         } else if is_file {
             // Attachments: every other regular file (hidden files and
