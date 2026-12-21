@@ -1,12 +1,14 @@
 //! Split-pane layout and named workspaces: the pure, persisted shape.
 //!
 //! The app supports two editor panes (Obsidian's split right / split
-//! down). Nested splits, drag-a-tab-between-panes (Bezel's
-//! `ui::docking`/`ui::drag` could host that later), dockable sidebars,
-//! and stacked tabs are not implemented yet; everything here is shaped
-//! so a second pane is the only special case, and the live layout is
-//! auto-saved into the per-vault state on every change (write-through),
-//! exactly like Obsidian's workspace auto-save.
+//! down), each with pinned tabs, stacked (sliding) mode and named
+//! tab groups (see `tab_state.rs` for the live form). Nested splits,
+//! drag-a-tab-between-panes (Bezel's `ui::docking`/`ui::drag` could
+//! host that later) and dockable sidebars are not implemented yet;
+//! everything here is shaped so a second pane is the only special
+//! case, and the live layout is auto-saved into the per-vault state
+//! on every change (write-through), exactly like Obsidian's
+//! workspace auto-save.
 //!
 //! Paths in here are vault-relative strings, matching `vault_config`:
 //! a layout travels with the vault folder. This module is pure data +
@@ -41,6 +43,23 @@ pub(crate) struct PaneLayout {
     pub(crate) tabs: Vec<String>,
     #[serde(default)]
     pub(crate) active: Option<String>,
+    /// Pinned tab paths (subset of `tabs`): refuse close, survive
+    /// close-all. Absent in state files from before pinned tabs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pinned: Vec<String>,
+    /// Stacked tabs (Obsidian's sliding panes) for this pane.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) stacked: bool,
+    /// Named/coloured tab groups in this pane.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) groups: Vec<crate::tab_state::TabGroup>,
+    /// Tab path -> group id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) group_assignments: std::collections::BTreeMap<String, String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl PaneLayout {
@@ -61,6 +80,43 @@ impl PaneLayout {
         {
             self.active = self.tabs.first().cloned();
         }
+        // Pins only for tabs that survived, deduped.
+        let mut pinned_seen: Vec<String> = Vec::new();
+        self.pinned.retain(|pin| {
+            if !self.tabs.contains(pin) || pinned_seen.contains(pin) {
+                false
+            } else {
+                pinned_seen.push(pin.clone());
+                true
+            }
+        });
+        // Groups: unique ids, bounded count/name; assignments only
+        // for surviving tabs into surviving groups; a group nobody
+        // is assigned to (its notes were deleted or never had
+        // paths) does not persist as an empty chip.
+        let mut group_seen: Vec<String> = Vec::new();
+        self.groups.retain_mut(|group| {
+            group.name = group
+                .name
+                .trim()
+                .chars()
+                .take(crate::tab_state::MAX_GROUP_NAME)
+                .collect();
+            if group.id.is_empty()
+                || group.name.is_empty()
+                || group_seen.contains(&group.id)
+                || group_seen.len() >= crate::tab_state::MAX_GROUPS
+            {
+                false
+            } else {
+                group_seen.push(group.id.clone());
+                true
+            }
+        });
+        self.group_assignments
+            .retain(|tab, group_id| self.tabs.contains(tab) && group_seen.contains(group_id));
+        let used: Vec<String> = self.group_assignments.values().cloned().collect();
+        self.groups.retain(|group| used.contains(&group.id));
         self
     }
 }
@@ -214,10 +270,12 @@ mod tests {
             first: PaneLayout {
                 tabs: vec!["a.md".into(), "sub/b.md".into()],
                 active: Some("sub/b.md".into()),
+                ..PaneLayout::default()
             },
             second: Some(PaneLayout {
                 tabs: vec!["c.md".into()],
                 active: Some("c.md".into()),
+                ..PaneLayout::default()
             }),
             axis: SplitAxis::Down,
             ratio: 0.35,
@@ -254,6 +312,7 @@ mod tests {
             first: PaneLayout {
                 tabs: vec!["a.md".into(), "a.md".into(), "".into()],
                 active: Some("gone.md".into()),
+                ..PaneLayout::default()
             },
             second: Some(PaneLayout::default()),
             ratio: f32::NAN,
@@ -277,10 +336,12 @@ mod tests {
             first: PaneLayout {
                 tabs: vec!["a.md".into()],
                 active: Some("a.md".into()),
+                ..PaneLayout::default()
             },
             second: Some(PaneLayout {
                 tabs: vec!["a.md".into()],
                 active: Some("a.md".into()),
+                ..PaneLayout::default()
             }),
             ..Layout::default()
         }
@@ -307,6 +368,53 @@ mod tests {
         assert!(remove_workspace(&mut workspaces, "WRITING"));
         assert!(workspaces.is_empty());
         assert!(!remove_workspace(&mut workspaces, "Writing"));
+    }
+
+    #[test]
+    fn pinned_stacked_groups_round_trip_and_sanitize() {
+        use crate::tab_state::{GroupColor, TabGroup};
+        let pane = PaneLayout {
+            tabs: vec!["a.md".into(), "b.md".into(), "c.md".into()],
+            active: Some("b.md".into()),
+            pinned: vec!["a.md".into(), "a.md".into(), "gone.md".into()],
+            stacked: true,
+            groups: vec![
+                TabGroup {
+                    id: "group-1".into(),
+                    name: " Research ".into(),
+                    color: GroupColor::Teal,
+                    collapsed: true,
+                },
+                TabGroup {
+                    id: "group-2".into(),
+                    name: "Empty".into(),
+                    color: GroupColor::Red,
+                    collapsed: false,
+                },
+            ],
+            group_assignments: [
+                ("b.md".to_string(), "group-1".to_string()),
+                ("c.md".to_string(), "group-1".to_string()),
+                ("gone.md".to_string(), "group-1".to_string()),
+                ("a.md".to_string(), "group-999".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+        }
+        .sanitized();
+        assert_eq!(pane.pinned, vec!["a.md".to_string()]);
+        assert!(pane.stacked);
+        assert_eq!(pane.groups.len(), 1, "empty group drops");
+        assert_eq!(pane.groups[0].name, "Research");
+        assert!(pane.groups[0].collapsed);
+        assert_eq!(pane.group_assignments.len(), 2);
+        let json = serde_json::to_string(&pane).unwrap();
+        let restored: PaneLayout = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, pane);
+        // Legacy pane JSON (no pin/stack/group fields) still loads.
+        let legacy: PaneLayout =
+            serde_json::from_str(r#"{"tabs":["a.md"],"active":"a.md"}"#).unwrap();
+        assert!(legacy.pinned.is_empty() && !legacy.stacked && legacy.groups.is_empty());
     }
 
     #[test]

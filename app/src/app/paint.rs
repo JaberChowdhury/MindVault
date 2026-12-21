@@ -542,7 +542,7 @@ impl NotesApp {
                         // Each pane paints its own tab strip.
                         shell::spacer().into_any_element()
                     } else {
-                        self.tab_strip(theme, cx, &self.tabs.clone(), true, false)
+                        self.tab_strip(theme, window, cx, &self.tabs.clone(), true, false)
                     })
                     // No spacer beside the grip: spacer and grip are both
                     // flex_1, which left the tab strip a third of the bar
@@ -657,22 +657,85 @@ impl NotesApp {
             .into_any_element()
     }
 
+    /// A tab group's swatch colour in this theme.
+    pub(super) fn group_color(color: crate::tab_state::GroupColor) -> gpui::Hsla {
+        crate::themes::parse_hex(color.hex()).unwrap_or(gpui::Hsla {
+            h: 0.6,
+            s: 0.5,
+            l: 0.5,
+            a: 1.0,
+        })
+    }
+
     /// One pane's tab strip. `focused_pane` is whether this strip
     /// belongs to the pane holding the keyboard; `visual_second`
     /// which side of a split it paints on (false when unsplit).
     /// Clicking a tab in the unfocused pane focuses that pane first.
+    /// Pinned tabs show a pin and no close button; group members
+    /// carry their group's colour, with a chip before each group.
     pub(super) fn tab_strip(
         &self,
         theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
         strip: &Strip<NoteId>,
         focused_pane: bool,
         visual_second: bool,
     ) -> AnyElement {
         let pane = usize::from(visual_second);
+        let pane_state = self.tab_state_for(visual_second).clone();
+        // Painted items: visible tabs with group chips interleaved
+        // (collapsed members hide, the active tab never does).
+        // This list is also the reorder bar's strip, so drag
+        // indices translate back through `reorder_items`.
+        let item_ids = pane_state.strip_items(strip.tabs(), strip.active().copied());
         let mut items = Vec::new();
-        for id in strip.tabs() {
+        for id in &item_ids {
             let id = *id;
+            // Group chip: name + colour + member count; click
+            // collapses/expands, right-click edits the group.
+            if let Some(group_id) = pane_state.chip_group(id).map(str::to_string) {
+                let Some(group) = pane_state.group(&group_id).cloned() else {
+                    continue;
+                };
+                let color = Self::group_color(group.color);
+                let mut wash = color;
+                wash.a = 0.18;
+                let count = pane_state.members(strip.tabs(), &group_id).len();
+                let dot = gpui::div()
+                    .size(px(9.0))
+                    .rounded(px(5.0))
+                    .bg(color)
+                    .flex_none();
+                let label = Label::new(group.name.clone())
+                    .with_lead(dot)
+                    .with_badge(count.to_string());
+                let key = SharedString::from(format!("group-chip-{pane}-{group_id}"));
+                let tip = if group.collapsed {
+                    format!("{} group ({count} tabs) — click to expand", group.name)
+                } else {
+                    format!("{} group ({count} tabs) — click to collapse", group.name)
+                };
+                let toggle_id = group_id.clone();
+                let edit_id = group_id;
+                let chip = tabs::tab(theme, key, label, tabs::State::Resting)
+                    .h(px(32.0))
+                    .bg(wash)
+                    .border_color(color)
+                    .tooltip(move |window, cx| Tooltip::text(tip.clone(), window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.focus_pane(visual_second, cx);
+                        this.toggle_group_collapsed(&toggle_id, cx);
+                    }))
+                    .on_secondary_press(cx.listener(
+                        move |this, _: &Point<gpui::Pixels>, _, cx| {
+                            this.focus_pane(visual_second, cx);
+                            this.open_tab_group_editor(&edit_id, cx);
+                        },
+                    ));
+                items.push((id, chip));
+                continue;
+            }
             // A tab whose note is gone paints nothing; delete prunes
             // ids, so this is only a guard against stale state.
             let Some(note) = self.note_index(id) else {
@@ -684,43 +747,108 @@ impl NotesApp {
                 (false, true) => tabs::State::Front,
                 _ => tabs::State::Resting,
             };
-            let close = tabs::close(
-                theme,
-                key.clone(),
-                match state {
-                    tabs::State::Focused => Close::Always,
-                    tabs::State::Resting | tabs::State::Front => Close::OnHover,
-                },
-            )
-            .tooltip(shell::command_tip(
-                "Close tab",
-                "close-tab",
-                &self.hotkey_overrides,
-            ))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.focus_pane(visual_second, cx);
-                this.close(note, cx);
-            }));
+            let pinned = pane_state.is_pinned(id);
+            let group = pane_state.group_of(id).cloned();
             let title = if self.conflicts.contains(&note) || self.missing.contains(&note) {
                 format!("! {}", self.notes[note].title)
             } else {
                 self.notes[note].title.clone()
             };
             let mut label = Label::new(title);
+            if pinned {
+                // Pin indicator, and no close button: a pinned tab
+                // can't be closed by a stray click (unpin via the
+                // tab menu / command first).
+                label = label.with_icon(glyph::Pin);
+            }
+            // Group members carry the colour as their border
+            // (below), not a lead dot: at the 80px overflow floor
+            // a dot would eat the whole label.
             if self.dirty.contains(&note) {
                 label = label.mark(Icon::glyph(glyph::Circle).solid());
             }
-            let tab = tabs::tab(theme, key, label.with_close(close), state)
+            if !pinned {
+                let close = tabs::close(
+                    theme,
+                    key.clone(),
+                    match state {
+                        tabs::State::Focused => Close::Always,
+                        tabs::State::Resting | tabs::State::Front => Close::OnHover,
+                    },
+                )
+                .tooltip(shell::command_tip(
+                    "Close tab",
+                    "close-tab",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.focus_pane(visual_second, cx);
+                    this.close(note, cx);
+                }));
+                label = label.with_close(close);
+            }
+            let tip = match (&group, pinned) {
+                (Some(group), true) => {
+                    format!(
+                        "{} — pinned, in {} group",
+                        self.notes[note].title, group.name
+                    )
+                }
+                (Some(group), false) => {
+                    format!("{} — {} group", self.notes[note].title, group.name)
+                }
+                (None, true) => format!("{} — pinned", self.notes[note].title),
+                (None, false) => self.notes[note].title.clone(),
+            };
+            let menu_key = TabMenuKey { visual_second, id };
+            let mut tab = tabs::tab(theme, key, label, state)
                 .h(px(32.0))
+                .tooltip(move |window, cx| Tooltip::text(tip.clone(), window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.focus_pane(visual_second, cx);
                     this.show(note, cx);
-                }));
+                }))
+                .on_secondary_press(cx.listener(
+                    move |this, position: &Point<gpui::Pixels>, window, cx| {
+                        let items = this.tab_menu_items(menu_key);
+                        this.tab_menu.open(
+                            menu_key,
+                            Place::At(*position),
+                            items,
+                            move |this, path, _window, cx| {
+                                this.handle_tab_menu(menu_key, path, cx);
+                            },
+                            window,
+                            cx,
+                        );
+                    },
+                ));
+            if let Some(group) = &group {
+                tab = tab
+                    .border_b_2()
+                    .border_color(Self::group_color(group.color));
+            }
+            let tab = tab.children(self.tab_menu.render_for(
+                &menu_key,
+                SharedString::from(format!("tab-menu-{pane}-{id}")),
+                |this: &mut NotesApp| &mut this.tab_menu,
+                window,
+                cx,
+            ));
             items.push((id, tab));
         }
 
         // Reorder state is per visual pane; the strip it mutates is
         // whichever of tabs/other currently paints on that side.
+        // The bar's strip is the painted items (chips + visible
+        // tabs); moves translate back to tab order through
+        // `PaneTabState::reorder_items`, so collapsed members and
+        // group blocks move correctly.
+        let painted: Vec<NoteId> = items.iter().map(|(id, _)| *id).collect();
+        let mut bar_strip = Strip::from_iter(painted);
+        if let Some(active) = strip.active().copied() {
+            bar_strip.activate(&active);
+        }
         let reorder = if visual_second {
             &self.reorder_other
         } else {
@@ -729,7 +857,7 @@ impl NotesApp {
         let mut bar = reorder
             .bar(
                 SharedString::from(format!("bezel-note-tabs-{pane}")),
-                strip,
+                &bar_strip,
                 items,
             )
             .on_reorder(cx.listener(move |this, step: &tabs::Move, _, cx| {
@@ -737,12 +865,35 @@ impl NotesApp {
                     .split
                     .as_ref()
                     .is_some_and(|split| split.focused_second != visual_second);
-                if is_other {
-                    if let Some(split) = &mut this.split {
-                        split.other.reorder(step.from, step.to);
+                let (order, active, state) = if is_other {
+                    match &this.split {
+                        Some(split) => (
+                            split.other.tabs().to_vec(),
+                            split.other.active().copied(),
+                            split.other_state.clone(),
+                        ),
+                        None => return,
                     }
                 } else {
-                    this.tabs.reorder(step.from, step.to);
+                    (
+                        this.tabs.tabs().to_vec(),
+                        this.tabs.active().copied(),
+                        this.tab_state.clone(),
+                    )
+                };
+                let Some(next) = state.reorder_items(&order, active, step.from, step.to) else {
+                    return;
+                };
+                let mut rebuilt = Strip::from_iter(next);
+                if let Some(active) = active {
+                    rebuilt.activate(&active);
+                }
+                if is_other {
+                    if let Some(split) = &mut this.split {
+                        split.other = rebuilt;
+                    }
+                } else {
+                    this.tabs = rebuilt;
                 }
                 this.persist_state(cx);
                 cx.notify();
@@ -788,10 +939,29 @@ impl NotesApp {
             this.add_note(cx);
         }));
 
+        let stacked = shell::icon(
+            theme,
+            self.painter,
+            SharedString::from(format!("tab-stacked-{pane}")),
+            glyph::Layers,
+            pane_state.stacked,
+        )
+        .id(SharedString::from(format!("tab-stacked-{pane}")))
+        .tooltip(shell::command_tip(
+            "Stacked tabs",
+            "toggle-stacked-tabs",
+            &self.hotkey_overrides,
+        ))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.focus_pane(visual_second, cx);
+            this.toggle_stacked_tabs(cx);
+        }));
+
         // Content-sized but shrinkable: with few tabs the + sits right
         // after the last one (Obsidian-style); with many, the strip
-        // shrinks, tabs narrow to their floor, then the bar scrolls —
-        // the + itself never shrinks or leaves the row.
+        // shrinks, tabs narrow to their 80px floor, then the bar
+        // scrolls with the active tab kept visible — the + and the
+        // stacked toggle never shrink or leave the row.
         stack::row()
             .flex_shrink_1()
             .min_w_0()
@@ -800,6 +970,7 @@ impl NotesApp {
             .gap(px(2.0))
             .child(bar)
             .child(plus.flex_none())
+            .child(stacked.flex_none())
             .into_any_element()
     }
 
@@ -2230,11 +2401,16 @@ impl NotesApp {
             let banner = self
                 .active_note()
                 .and_then(|note| self.conflict_banner(theme, note, cx));
+            let body = if self.tab_state.stacked {
+                self.stacked_area(theme, cx, &self.tabs.clone(), true, false)
+            } else {
+                self.document(theme, self.active_note(), false, cx)
+            };
             return shell::page(theme)
                 .child(self.editor_nav(theme, window, cx))
                 .when_some(banner, |page, banner| page.child(banner))
                 .when_some(find_bar, |page, bar| page.child(bar))
-                .child(self.document(theme, self.active_note(), false, cx))
+                .child(body)
                 .into_any_element();
         };
         // Bezel's Split: draggable divider, host owns + persists the
@@ -2315,7 +2491,7 @@ impl NotesApp {
             .gap(px(2.0))
             .px(px(6.0))
             .bg(theme.sidebar_bg())
-            .child(self.tab_strip(theme, cx, strip, focused, visual_second))
+            .child(self.tab_strip(theme, window, cx, strip, focused, visual_second))
             .child(shell::spacer())
             .child(
                 shell::icon(
@@ -2350,7 +2526,11 @@ impl NotesApp {
                 body.child(self.editor_nav(theme, window, cx))
             })
             .when_some(banner, |body, banner| body.child(banner))
-            .child(self.document(theme, note, !focused, cx));
+            .child(if self.tab_state_for(visual_second).stacked {
+                self.stacked_area(theme, cx, strip, focused, visual_second)
+            } else {
+                self.document(theme, note, !focused, cx)
+            });
         gpui::div()
             .size_full()
             .min_w_0()
@@ -2370,6 +2550,30 @@ impl NotesApp {
         theme: &Theme,
         note: Option<usize>,
         alt_editor: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.document_keyed(
+            theme,
+            note,
+            alt_editor,
+            SharedString::from(if alt_editor {
+                "bezel-note-body-alt"
+            } else {
+                "bezel-note-body-main"
+            }),
+            cx,
+        )
+    }
+
+    /// [`Self::document`] with a caller-chosen scroll-pane id, so
+    /// stacked columns (many documents at once) each keep their
+    /// own scroll state.
+    pub(super) fn document_keyed(
+        &self,
+        theme: &Theme,
+        note: Option<usize>,
+        alt_editor: bool,
+        scroll_id: SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(note) = note else {
@@ -2407,17 +2611,11 @@ impl NotesApp {
         } else {
             content.px(px(24.0))
         };
-        let pane = scroll::pane(
-            SharedString::from(format!(
-                "bezel-note-body-{}",
-                if alt_editor { "alt" } else { "main" }
-            )),
-            Axes::Vertical,
-        )
-        .flex_1()
-        .min_h_0()
-        .track_scroll(&open.scroll)
-        .child(content);
+        let pane = scroll::pane(scroll_id, Axes::Vertical)
+            .flex_1()
+            .min_h_0()
+            .track_scroll(&open.scroll)
+            .child(content);
         // Large-note mode banner (Wave 6.5): above the scroll pane so
         // it stays put, in both single and split panes via this one
         // hook. `None` for ordinary notes.
@@ -2438,6 +2636,380 @@ impl NotesApp {
     /// The workspace switcher overlay: save the live layout under a
     /// name, load or delete a saved one. Same scrim pattern as the
     /// command palette / template picker.
+    /// Stacked tabs (Obsidian's sliding panes): every visible tab
+    /// is a column — spine, header, document — in a horizontally
+    /// scrolling row. Clicking a spine/header activates that tab;
+    /// the active column is revealed on activation. Collapsed
+    /// group members stay hidden (their chip expands them), the
+    /// active tab always shows.
+    pub(super) fn stacked_area(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+        strip: &Strip<NoteId>,
+        focused_pane: bool,
+        visual_second: bool,
+    ) -> AnyElement {
+        const COLUMN_WIDTH: f32 = 440.0;
+        let pane = usize::from(visual_second);
+        let pane_state = self.tab_state_for(visual_second).clone();
+        let visible = pane_state.visible_tabs(strip.tabs(), strip.active().copied());
+        // Reveal the active column when asked (activation, cycle,
+        // turning stacked on): scroll just enough that it is
+        // fully in view, using last frame's viewport width.
+        if self.stacked_reveal.get() {
+            let handle = &self.stacked_scroll[pane];
+            let viewport = f32::from(handle.bounds().size.width);
+            if viewport > 0.0 {
+                if let Some(at) = strip
+                    .active()
+                    .and_then(|active| visible.iter().position(|id| id == active))
+                {
+                    let left = at as f32 * COLUMN_WIDTH;
+                    let view_left = -f32::from(handle.offset().x);
+                    if left < view_left || left + COLUMN_WIDTH > view_left + viewport {
+                        let content = COLUMN_WIDTH * visible.len() as f32;
+                        let target = left.min((content - viewport).max(0.0));
+                        handle.set_offset(gpui::point(px(-target), px(0.0)));
+                    }
+                }
+                self.stacked_reveal.set(false);
+            }
+        }
+        let mut columns = stack::row()
+            .gap(px(0.0))
+            .flex_none()
+            .w(px(COLUMN_WIDTH * visible.len().max(1) as f32))
+            .h_full()
+            .items_stretch();
+        for id in &visible {
+            let id = *id;
+            let Some(note) = self.note_index(id) else {
+                continue;
+            };
+            let active = strip.active() == Some(&id);
+            let pinned = pane_state.is_pinned(id);
+            let group = pane_state.group_of(id).cloned();
+            let accent = group
+                .as_ref()
+                .map(|group| Self::group_color(group.color))
+                .unwrap_or(theme.border_faint);
+            // Spine: group colour / pin, click to activate. (GPUI
+            // has no rotated text, so the title lives in the
+            // column header; the spine carries identity marks.)
+            let spine_tip = format!(
+                "{}{}",
+                self.notes[note].title,
+                if pinned { " — pinned" } else { "" }
+            );
+            let mut spine = gpui::div()
+                .id(SharedString::from(format!("stacked-spine-{pane}-{id}")))
+                .flex_none()
+                .w(px(30.0))
+                .h_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .pt(px(10.0))
+                .gap(px(8.0))
+                .bg(if active {
+                    theme.element_hover
+                } else {
+                    theme.sidebar_bg()
+                })
+                .border_r_1()
+                .border_color(accent)
+                .cursor_pointer()
+                .tooltip(move |window, cx| Tooltip::text(spine_tip.clone(), window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.focus_pane(visual_second, cx);
+                    this.show(note, cx);
+                }));
+            if let Some(group) = &group {
+                spine = spine.child(
+                    gpui::div()
+                        .size(px(10.0))
+                        .rounded(px(5.0))
+                        .bg(Self::group_color(group.color))
+                        .flex_none(),
+                );
+            }
+            if pinned {
+                spine = spine.child(
+                    ui::icons::icon(glyph::Pin)
+                        .size(px(13.0))
+                        .text_color(theme.text),
+                );
+            }
+            if self.dirty.contains(&note) {
+                spine = spine.child(
+                    ui::icons::icon(Icon::glyph(glyph::Circle).solid())
+                        .size(px(7.0))
+                        .text_color(theme.text_muted),
+                );
+            }
+            // Header: title (+ group name), pin toggle, close
+            // (absent when pinned, as in the strip).
+            let mut header = stack::row()
+                .flex_none()
+                .w_full()
+                .h(px(36.0))
+                .items_center()
+                .gap(px(4.0))
+                .px(px(10.0))
+                .bg(if active {
+                    theme.element_hover
+                } else {
+                    theme.sidebar_bg()
+                })
+                .border_b_1()
+                .border_color(accent)
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(13.0))
+                        .font_weight(if active {
+                            gpui::FontWeight::SEMIBOLD
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .text_color(if active { theme.text } else { theme.text_muted })
+                        .child(match &group {
+                            Some(group) => {
+                                format!("{} · {}", self.notes[note].title, group.name)
+                            }
+                            None => self.notes[note].title.clone(),
+                        }),
+                )
+                .child(
+                    shell::icon(
+                        theme,
+                        self.painter,
+                        SharedString::from(format!("stacked-pin-{pane}-{id}")),
+                        if pinned { glyph::PinOff } else { glyph::Pin },
+                        pinned,
+                    )
+                    .id(SharedString::from(format!("stacked-pin-{pane}-{id}")))
+                    .tooltip(shell::command_tip(
+                        if pinned { "Unpin tab" } else { "Pin tab" },
+                        "toggle-pin-tab",
+                        &self.hotkey_overrides,
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.focus_pane(visual_second, cx);
+                        this.toggle_pin_tab(note, cx);
+                    })),
+                );
+            if !pinned {
+                header = header.child(
+                    shell::icon(
+                        theme,
+                        self.painter,
+                        SharedString::from(format!("stacked-close-{pane}-{id}")),
+                        glyph::X,
+                        false,
+                    )
+                    .id(SharedString::from(format!("stacked-close-{pane}-{id}")))
+                    .tooltip(shell::command_tip(
+                        "Close tab",
+                        "close-tab",
+                        &self.hotkey_overrides,
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.focus_pane(visual_second, cx);
+                        this.close(note, cx);
+                    })),
+                );
+            }
+            let column = stack::row()
+                .flex_none()
+                .w(px(COLUMN_WIDTH))
+                .h_full()
+                .min_h_0()
+                .border_r_1()
+                .border_color(theme.border_faint)
+                .child(spine)
+                .child(
+                    stack::column()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .h_full()
+                        .child(header)
+                        .child(self.document_keyed(
+                            theme,
+                            Some(note),
+                            !focused_pane && active,
+                            SharedString::from(format!("stacked-{pane}-{id}")),
+                            cx,
+                        )),
+                );
+            columns = columns.child(column);
+        }
+        if visible.is_empty() {
+            columns = columns.child(self.empty_state(theme, cx));
+        }
+        scroll::pane(
+            SharedString::from(format!("stacked-scroll-{pane}")),
+            Axes::Horizontal,
+        )
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .track_scroll(&self.stacked_scroll[pane])
+        .child(columns)
+        .into_any_element()
+    }
+
+    /// Tab-group editor overlay: rename, recolour (write-through
+    /// on swatch click), delete. Same scrim pattern as the
+    /// workspace switcher.
+    pub(super) fn render_tab_group_editor(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(group) = self
+            .tab_group_editing
+            .as_deref()
+            .and_then(|id| self.tab_state.group(id))
+            .cloned()
+        else {
+            return gpui::div().into_any_element();
+        };
+        let members = self.tab_state.members(self.tabs.tabs(), &group.id).len();
+        let mut swatches = stack::row().gap(px(8.0)).items_center();
+        for color in crate::tab_state::GroupColor::ALL {
+            let selected = group.color == color;
+            swatches = swatches.child(
+                gpui::div()
+                    .id(SharedString::from(format!(
+                        "tab-group-color-{}",
+                        color.label()
+                    )))
+                    .size(px(26.0))
+                    .rounded(px(13.0))
+                    .bg(Self::group_color(color))
+                    .border_2()
+                    .border_color(if selected {
+                        theme.text
+                    } else {
+                        theme.border_faint
+                    })
+                    .cursor_pointer()
+                    .tooltip(move |window, cx| {
+                        Tooltip::text(format!("{} group colour", color.label()), window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_editing_group_color(color, cx);
+                    })),
+            );
+        }
+        gpui::div()
+            .id("tab-group-editor-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(96.0))
+            .bg(theme.scrim())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_tab_group_editor(cx)),
+            )
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(
+                stack::column()
+                    .w(px(420.0))
+                    .max_w(px(480.0))
+                    .gap(px(12.0))
+                    .p(px(16.0))
+                    .rounded(px(12.0))
+                    .bg(theme.surface_raised)
+                    .border_1()
+                    .border_color(theme.border_faint)
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        stack::row()
+                            .w_full()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                gpui::div()
+                                    .flex_1()
+                                    .text_size(px(15.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme.text)
+                                    .child("Tab group"),
+                            )
+                            .child(
+                                shell::icon(
+                                    theme,
+                                    self.painter,
+                                    "tab-group-editor-close",
+                                    glyph::X,
+                                    false,
+                                )
+                                .id("tab-group-editor-close")
+                                .tooltip(|window, cx| {
+                                    Tooltip::text("Close group editor", window, cx)
+                                })
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.close_tab_group_editor(cx)),
+                                ),
+                            ),
+                    )
+                    .child(
+                        gpui::div()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(format!(
+                                "{members} tab{} in this group. Colour applies immediately.",
+                                if members == 1 { "" } else { "s" }
+                            )),
+                    )
+                    .child(self.tab_group_name_field.clone())
+                    .child(swatches)
+                    .child(
+                        stack::row()
+                            .w_full()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                theme
+                                    .button("Delete group", ButtonStyle::Secondary, None)
+                                    .id("tab-group-delete")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.delete_editing_group(cx)),
+                                    ),
+                            )
+                            .child(shell::spacer())
+                            .child(
+                                theme
+                                    .button("Cancel", ButtonStyle::Secondary, None)
+                                    .id("tab-group-cancel")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_tab_group_editor(cx)
+                                    })),
+                            )
+                            .child(
+                                theme
+                                    .button("Save", ButtonStyle::Prominent, None)
+                                    .id("tab-group-save")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.save_tab_group_editor(cx)
+                                        }),
+                                    ),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     pub(super) fn render_workspace_switcher(
         &self,
         theme: &Theme,

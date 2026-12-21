@@ -90,9 +90,56 @@ impl NotesApp {
                     self.close(note, cx);
                 }
             }
-            "close-all-tabs" => {
-                for note in self.all_tab_notes() {
-                    self.close(note, cx);
+            "close-all-tabs" => self.close_all_tabs(cx),
+            "toggle-pin-tab" => self.toggle_pin_active_tab(cx),
+            "toggle-stacked-tabs" => self.toggle_stacked_tabs(cx),
+            "close-other-tabs" => {
+                if let Some(note) = self.active_note() {
+                    self.close_other_tabs(note, cx);
+                } else {
+                    self.show_notice("Open a note first", cx);
+                }
+            }
+            "close-tabs-to-right" => {
+                if let Some(note) = self.active_note() {
+                    self.close_tabs_to_right(note, cx);
+                } else {
+                    self.show_notice("Open a note first", cx);
+                }
+            }
+            "add-tab-to-new-group" => {
+                if let Some(note) = self.active_note() {
+                    self.new_group_for_tab(note, cx);
+                } else {
+                    self.show_notice("Open a note first", cx);
+                }
+            }
+            "remove-tab-from-group" => {
+                if let Some(note) = self.active_note() {
+                    self.assign_tab_to_group(note, None, cx);
+                } else {
+                    self.show_notice("Open a note first", cx);
+                }
+            }
+            "edit-tab-group" => {
+                let group = self
+                    .active_note_id()
+                    .and_then(|id| self.tab_state.group_of(id))
+                    .map(|group| group.id.clone());
+                match group {
+                    Some(group_id) => self.open_tab_group_editor(&group_id, cx),
+                    None => self
+                        .show_notice("The active tab is not in a group — add it to one first", cx),
+                }
+            }
+            "toggle-tab-group-collapsed" => {
+                let group = self
+                    .active_note_id()
+                    .and_then(|id| self.tab_state.group_of(id))
+                    .map(|group| group.id.clone());
+                match group {
+                    Some(group_id) => self.toggle_group_collapsed(&group_id, cx),
+                    None => self.show_notice("The active tab is not in a group", cx),
                 }
             }
             "next-tab" => self.cycle_tab(1, cx),
@@ -507,6 +554,9 @@ impl NotesApp {
         }
         if self.tabs.cycle(step) {
             if let Some(id) = self.tabs.active().copied() {
+                if self.tab_state.stacked {
+                    self.stacked_reveal.set(true);
+                }
                 self.graph = None;
                 self.kanban_sync(cx);
                 self.base_pane = None;

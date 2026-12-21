@@ -480,9 +480,9 @@ gains items later, assign them here before starting that wave.
 - [ ] W9: Inline tag parsing + autocomplete _(roadmap L112)_
 - [ ] W9: Note composer _(roadmap L121)_
 - [ ] W9: Random note _(roadmap L122)_
-- [ ] W9: Stacked tabs _(roadmap L130)_
-- [ ] W9: Pinned tabs _(roadmap L132)_
-- [ ] W9: Tab groups / colour _(roadmap L133)_
+- [x] W9: Stacked tabs _(roadmap L130)_
+- [x] W9: Pinned tabs _(roadmap L132)_
+- [x] W9: Tab groups / colour _(roadmap L133)_
 - [ ] W9: Quick switcher upgrades _(roadmap L135)_
 - [ ] W9: Search & replace across vault _(roadmap L137)_
 - [ ] W9: Bookmarks++ _(roadmap L138)_

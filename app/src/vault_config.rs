@@ -380,6 +380,11 @@ impl VaultState {
             for pane in std::iter::once(&mut layout.first).chain(layout.second.iter_mut()) {
                 pane.tabs = pane.tabs.iter().map(|p| relativize(p)).collect();
                 pane.active = pane.active.as_deref().map(relativize);
+                pane.pinned = pane.pinned.iter().map(|p| relativize(p)).collect();
+                pane.group_assignments = std::mem::take(&mut pane.group_assignments)
+                    .into_iter()
+                    .map(|(tab, group)| (relativize(&tab), group))
+                    .collect();
             }
         };
         if let Some(layout) = &mut self.layout {
@@ -777,9 +782,17 @@ pub(crate) fn load_vault_state(
     state.expanded.truncate(20_000);
     state.workspaces.truncate(256);
     let cap_layout = |layout: &mut crate::layout::Layout| {
-        layout.first.tabs.truncate(1000);
+        let cap_pane = |pane: &mut crate::layout::PaneLayout| {
+            pane.tabs.truncate(1000);
+            pane.pinned.truncate(1000);
+            pane.groups.truncate(crate::tab_state::MAX_GROUPS);
+            while pane.group_assignments.len() > 1000 {
+                pane.group_assignments.pop_first();
+            }
+        };
+        cap_pane(&mut layout.first);
         if let Some(second) = &mut layout.second {
-            second.tabs.truncate(1000);
+            cap_pane(second);
         }
     };
     if let Some(layout) = &mut state.layout {

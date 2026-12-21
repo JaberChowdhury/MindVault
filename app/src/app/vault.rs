@@ -388,7 +388,14 @@ impl NotesApp {
         self.ensure_open(note, cx);
         self.pending_focus = self.note_id(note);
         if let Some(id) = self.pending_focus {
+            // Opening a note never replaces the tab in front
+            // (pinned or not): it joins the strip, so a pinned
+            // tab's note is never swapped out from under it.
             self.tabs.open(id);
+        }
+        if self.tab_state.stacked {
+            self.ensure_stacked_open(cx);
+            self.stacked_reveal.set(true);
         }
         self.ensure_split_editor(cx);
         self.kanban_sync(cx);
@@ -417,7 +424,14 @@ impl NotesApp {
         self.ensure_open(note, cx);
         self.pending_focus = self.note_id(note);
         if let Some(id) = self.pending_focus {
+            // Opening a note never replaces the tab in front
+            // (pinned or not): it joins the strip, so a pinned
+            // tab's note is never swapped out from under it.
             self.tabs.open(id);
+        }
+        if self.tab_state.stacked {
+            self.ensure_stacked_open(cx);
+            self.stacked_reveal.set(true);
         }
         self.ensure_split_editor(cx);
         self.kanban_sync(cx);
@@ -442,6 +456,20 @@ impl NotesApp {
         // focusing that pane first, so the guard below sees it.
         if !id.is_some_and(|id| self.tabs.contains(&id)) && self.note_in_other_pane(note) {
             self.focus_other_pane(cx);
+        }
+        // Pinned tabs refuse close outright (Obsidian): unpin
+        // first. This is the guard close-all/close-others rely
+        // on too — they skip pinned, and even a direct close
+        // command on a pinned tab lands here.
+        if id.is_some_and(|id| self.tabs.contains(&id) && self.tab_state.is_pinned(id)) {
+            self.show_notice(
+                format!(
+                    "“{}” is pinned — unpin the tab to close it",
+                    self.note_title(note)
+                ),
+                cx,
+            );
+            return;
         }
         if self.dirty.contains(&note) && self.close_guard_armed != id {
             if self.autosave.enabled() {
@@ -480,6 +508,7 @@ impl NotesApp {
         }
         if let Some(id) = id {
             self.tabs.close(&id);
+            self.tab_state.forget(id);
         }
         // Still tabbed in the other pane: its buffer stays open.
         if !self.note_in_other_pane(note) {
@@ -495,6 +524,7 @@ impl NotesApp {
             && let Some(split) = self.split.take()
         {
             self.tabs = split.other;
+            self.tab_state = split.other_state;
             self.split_editor = None;
         }
         if self.close_guard_armed == id && id.is_some() {
@@ -2208,6 +2238,8 @@ impl NotesApp {
         self.expanded = (0..self.folders.len()).collect();
         self.clear_open(cx);
         self.tabs = Strip::new();
+        self.tab_state = crate::tab_state::PaneTabState::default();
+        self.tab_group_editing = None;
         self.split = None;
         self.split_editor = None;
         self.pane_close_guard_armed = false;
