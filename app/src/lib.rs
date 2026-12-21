@@ -3,6 +3,7 @@
 
 pub mod app;
 mod frontmatter;
+mod autosave;
 mod git;
 mod shell;
 mod settings;
