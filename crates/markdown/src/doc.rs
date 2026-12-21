@@ -815,18 +815,26 @@ impl Text {
     /// among words stays a link among words. Answers the link and the
     /// display text written for it (an image's width, an alias).
     pub fn sole_embed(&self) -> Option<(Wikilink, &str)> {
+        // Fast reject first: this is asked of every paragraph-like
+        // block on every frame (height guesses, embed painting), and
+        // almost none of them are a lone embed. Trimming first made
+        // that a scan of the whole note's text per frame.
+        let [span] = self.marks.as_slice() else {
+            return None;
+        };
+        let Mark::Wikilink(link) = &span.mark else {
+            return None;
+        };
+        if !link.embed {
+            return None;
+        }
         let trimmed = self.text.trim();
         let start = self.text.len() - self.text.trim_start().len();
         let range = start..start + trimmed.len();
-        let mut marks = self.marks.iter();
-        let span = marks.next()?;
-        if marks.next().is_some() || span.range != range {
+        if span.range != range {
             return None;
         }
-        match &span.mark {
-            Mark::Wikilink(link) if link.embed => Some((link.clone(), &self.text[range])),
-            _ => None,
-        }
+        Some((link.clone(), &self.text[range]))
     }
 }
 
