@@ -163,10 +163,13 @@ pub fn render(app: &NotesApp, theme: &Theme, window: &mut Window, cx: &mut Conte
                 .child(content_body(app, theme, active, window, cx)),
         );
 
+    // Cap the card to the window: a fixed 980x700 card clipped its
+    // close affordances and content in small windows (scenario audit).
+    let viewport = window.viewport_size();
     let card = stack::row()
-        .w(px(980.0))
+        .w(px(980.0_f32.min((f32::from(viewport.width) - 32.0).max(320.0))))
         .max_w(px(980.0))
-        .h(px(700.0))
+        .h(px(700.0_f32.min((f32::from(viewport.height) - 32.0).max(320.0))))
         .max_h(px(700.0))
         .rounded(px(12.0))
         .border_1()

@@ -146,6 +146,7 @@ fn highlighted_text(
                 .with_highlights(ranges.iter().map(|&(a, b)| (a..b, highlight))),
         )
         .into_any_element()
+}
 
 struct Folder {
     name: String,
@@ -1365,6 +1366,24 @@ impl NotesApp {
             if let Ok(command) = std::env::var("SHOT_TERMINAL_CMD") {
                 this.terminal_type(&format!("{command}\r"));
             }
+        }
+        // Scenario-audit hooks (Wave 6): SHOT_HISTORY=1 opens version
+        // history for the active (else first) note; SHOT_TAGS=1
+        // opens the tags panel; SHOT_SETTINGS=1 opens Settings.
+        // (SHOT_SEARCH is handled with the earlier hooks above.)
+        if std::env::var_os("SHOT_HISTORY").is_some()
+            && let Some(note) = this.active_note().or(if this.notes.is_empty() { None } else { Some(0) })
+        {
+            this.open_version_history_for_note(note, cx);
+        }
+        if std::env::var_os("SHOT_TAGS").is_some() {
+            // Direct assignment, like the other SHOT_* hooks:
+            // show_in_left would persist the seeded view.
+            this.left_open = true;
+            this.left_view = LeftView::Tags;
+        }
+        if std::env::var_os("SHOT_SETTINGS").is_some() {
+            this.settings.open = true;
         }
         this
     }
@@ -4259,6 +4278,21 @@ impl NotesApp {
             list = list.child(row);
         }
 
+        if let Some(total) = state.total_commits
+            && total > state.commits.len()
+        {
+            list = list.child(
+                gpui::div()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .text_size(px(11.0))
+                    .text_color(theme.text_faint)
+                    .child(format!(
+                        "Showing newest {} of {total} commits — older history is not loaded yet.",
+                        state.commits.len()
+                    )),
+            );
+        }
         scroll::pane("vh-commits", Axes::Vertical)
             .flex_1()
             .min_h_0()
@@ -9224,6 +9258,12 @@ impl NotesApp {
         let Some(state) = self.version_history.as_mut() else {
             return;
         };
+        // While loading, rows are empty and display holds the progress
+        // notice; rebuilding from empty rows used to erase it, leaving
+        // a blank pane until the diff arrived (scenario audit).
+        if state.loading && state.rows.is_empty() {
+            return;
+        }
         state.display = diff_view::display_rows(&state.rows, state.mode);
     }
 
@@ -13053,6 +13093,7 @@ impl NotesApp {
                 glyph::Merge,
                 self.left_open && self.left_view == LeftView::Git,
                 "Git panel",
+                Some("show-git-panel"),
             ).on_click(
                 cx.listener(|this, _, _, cx| this.toggle_git_panel(cx)),
             ))
@@ -13583,7 +13624,16 @@ impl NotesApp {
                             this.open_search_target(target.clone(), cx)
                         }))
                     }),
-                );
+                )
+                // The engine caps at 200 hits (the scenario audit's
+                // painted-row cap); say so instead of implying these
+                // are all the matches there are.
+                .when(count >= 200, |col| {
+                    col.child(shell::hint(
+                        theme,
+                        "Showing the top 200 matches — refine the search if yours is missing.",
+                    ))
+                });
                 (
                     format!("{count} result{}", if count == 1 { "" } else { "s" }),
                     rows.into_any_element(),
@@ -14310,16 +14360,20 @@ impl NotesApp {
     }
 
     fn empty_state(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        // An open-but-empty vault is not "no vault open" (scenario audit).
+        let (title, body) = if self.vault_path.is_none() {
+            ("No vault open", "Open a folder to load your Markdown vault.")
+        } else if self.notes.is_empty() {
+            ("This vault is empty", "Create your first note to get started.")
+        } else {
+            ("No note open", "Pick a note from the explorer, or create a new one.")
+        };
         stack::column()
             .flex_1()
             .items_center()
             .justify_center()
             .px(px(24.0))
-            .child(theme.empty_state(
-                glyph::FolderOpen,
-                "No vault open",
-                "Open a folder to load your Markdown vault.",
-            ))
+            .child(theme.empty_state(glyph::FolderOpen, title, body))
             .child(
                 stack::row()
                     .gap(px(8.0))
@@ -15203,12 +15257,13 @@ impl NotesApp {
                     theme.text_faint,
                     format!("{}", notes.len()),
                 ));
+            let total_tag_notes = notes.len();
             let body: AnyElement = if notes.is_empty() {
                 shell::hint(theme, "No notes carry this tag anymore.").into_any_element()
             } else {
                 stack::column()
                     .gap(px(1.0))
-                    .children(notes.into_iter().map(|note| {
+                    .children(notes.into_iter().take(500).map(|note| {
                         let active = self.tabs.active() == Some(&note);
                         shell::item(theme, ("tag-note", note))
                             .h(px(shell::TREE_ROW))
@@ -15227,6 +15282,12 @@ impl NotesApp {
                             .child(shell::line(self.notes[note].title.clone()))
                             .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)))
                     }))
+                    .when(total_tag_notes > 500, |col| {
+                        col.child(shell::hint(
+                            theme,
+                            format!("Showing 500 of {total_tag_notes} notes."),
+                        ))
+                    })
                     .into_any_element()
             };
             return stack::column()
@@ -15258,6 +15319,7 @@ impl NotesApp {
                 .into_any_element();
         }
         let rows = crate::tags::flatten(&tree, &self.collapsed_tags);
+        let total_tag_rows = rows.len();
         stack::column()
             .flex_1()
             .min_h_0()
@@ -15267,7 +15329,7 @@ impl NotesApp {
                     .min_h_0()
                     .p(px(6.0))
                     .child(stack::column().gap(px(1.0)).children(
-                        rows.into_iter().enumerate().map(|(row, tag)| {
+                        rows.into_iter().take(500).enumerate().map(|(row, tag)| {
                             let path = tag.path.clone();
                             let toggle_path = tag.path.to_lowercase();
                             let chevron: AnyElement = if tag.has_children {
@@ -15319,7 +15381,12 @@ impl NotesApp {
                                         })),
                                 )
                         }),
-                    )),
+                    ).when(total_tag_rows > 500, |col| {
+                        col.child(shell::hint(
+                            theme,
+                            format!("Showing 500 of {total_tag_rows} tags."),
+                        ))
+                    })),
             )
             .into_any_element()
     }
