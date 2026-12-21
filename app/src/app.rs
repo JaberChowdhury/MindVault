@@ -249,6 +249,14 @@ struct PendingDelete {
 /// newest first. Title/path are snapshotted when the dialog opens so a
 /// restore can verify the note index still points at the same file
 /// (hotkeys and the watcher still fire behind the modal).
+/// What one canvas context menu stands for: where the press landed on
+/// the board, and what was under it.
+#[derive(Clone, Debug, PartialEq)]
+struct CanvasMenuKey {
+    at: (i64, i64),
+    item: Option<canvas::Item>,
+}
+
 struct SnapshotBrowser {
     note: usize,
     title: String,
@@ -452,6 +460,17 @@ pub struct NotesApp {
     /// The graph pane, when open (see `graph_view.rs`). It replaces
     /// the editor area; navigating to a note closes it.
     graph: Option<crate::graph_view::GraphState>,
+    /// The canvas pane, when a `.canvas` file is open (see
+    /// `canvas_pane.rs`). Replaces the editor area, like the graph.
+    canvas_pane: Option<crate::canvas_pane::CanvasPane>,
+    /// The armed debounced canvas save; replacing it cancels the old.
+    canvas_autosave_task: Option<gpui::Task<()>>,
+    /// Focus the board on the next frame (opening needs a window).
+    focus_canvas_next: bool,
+    /// Board context menu, opened on the render after the event.
+    canvas_menu: ContextMenu<Self, CanvasMenuKey>,
+    canvas_menu_key: Option<CanvasMenuKey>,
+    pending_canvas_menu: Option<(Point<gpui::Pixels>, Point<f32>, Option<canvas::Item>)>,
     /// The graph header's filter field. Lives here because entities
     /// are created in `new`; the text mirrors `GraphState::query`.
     graph_filter: Entity<TextField>,
@@ -835,6 +854,12 @@ impl NotesApp {
             prop_add: None,
             focus_prop_next: false,
             graph: None,
+            canvas_pane: None,
+            canvas_autosave_task: None,
+            focus_canvas_next: false,
+            canvas_menu: ContextMenu::default(),
+            canvas_menu_key: None,
+            pending_canvas_menu: None,
             graph_filter,
             palette_open: false,
             palette,
@@ -1012,6 +1037,12 @@ impl NotesApp {
         if std::env::var_os("SHOT_WORKSPACES").is_some() {
             this.open_workspace_switcher(cx);
         }
+        // Headless screenshot hook, like the above:
+        // MINDVAULT_OPEN_CANVAS=/path/to/board.canvas opens that canvas
+        // at startup so the shot example can photograph the pane.
+        if let Some(path) = std::env::var_os("MINDVAULT_OPEN_CANVAS") {
+            this.open_canvas_path(PathBuf::from(path), cx);
+        }
         this
     }
 
@@ -1022,6 +1053,10 @@ impl NotesApp {
     /// is a valid chord there.
     pub fn init(cx: &mut App) {
         tree::init(cx);
+        // Canvas key bindings; after `editor::init` (the host's job,
+        // done before this in both main and the shot example), as the
+        // canvas binds escape over the editor's own.
+        canvas::init(cx);
         // Command chords come from the registry plus the persisted
         // overrides, so a rebind survives restart without a second list.
         let global = crate::vault_config::load_global();
@@ -1183,12 +1218,6 @@ impl NotesApp {
     pub(crate) fn show_notice(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.notice = Some(message.into());
         cx.notify();
-    }
-
-    /// A ribbon/menu entry whose feature does not exist yet says so,
-    /// instead of pretending to work by opening some unrelated note.
-    fn not_yet_implemented(&mut self, feature: &str, cx: &mut Context<Self>) {
-        self.show_notice(format!("{feature} is not yet implemented"), cx);
     }
 
     fn open_help(&mut self, cx: &mut Context<Self>) {
@@ -1385,6 +1414,8 @@ impl NotesApp {
             "show-properties" => self.show_in_right(RightTab::Properties, cx),
             "graph-global" => self.open_graph(crate::graph_view::GraphMode::Global, cx),
             "graph-local" => self.open_graph(crate::graph_view::GraphMode::Local, cx),
+            "new-canvas" => self.create_canvas(cx),
+            "open-canvas" => self.open_canvas_command(cx),
             "toggle-left-sidebar" => {
                 self.left_open = !self.left_open;
                 self.persist_state(cx);
@@ -1482,6 +1513,9 @@ impl NotesApp {
     }
 
     fn cycle_tab(&mut self, step: isize, cx: &mut Context<Self>) {
+        if self.canvas_pane.is_some() && !self.leave_canvas(cx) {
+            return;
+        }
         if self.tabs.cycle(step) {
             if let Some(note) = self.tabs.active().copied() {
                 self.graph = None;
@@ -1962,6 +1996,10 @@ impl NotesApp {
     }
 
     fn save_active(&mut self, cx: &mut Context<Self>) {
+        if self.canvas_pane.is_some() {
+            self.canvas_save_now(cx);
+            return;
+        }
         if let Some(note) = self.tabs.active().copied() {
             match self.save_note(note, cx) {
                 Ok(()) => {
@@ -2148,6 +2186,9 @@ impl NotesApp {
         }
         if self.vault_path.is_none() {
             self.show_notice("Open a vault to see its graph", cx);
+            return;
+        }
+        if !self.leave_canvas(cx) {
             return;
         }
         let center = match mode {
@@ -2442,6 +2483,664 @@ impl NotesApp {
             state.zoom_at(position, factor);
             cx.notify();
         }
+    }
+
+    // ---- canvas -----------------------------------------------------------
+    //
+    // A `.canvas` file open in the editor area (see `canvas_pane.rs` for
+    // the pane and the JSON Canvas helpers; the board itself is
+    // `bezel-canvas`). Like the graph and the attachment preview it
+    // replaces the editor rather than taking a tab — tabs are note
+    // indices — but unlike them it holds unsaved work, so every way out
+    // of it (a note, the graph, another canvas, a vault switch, the
+    // window) goes through the same dirty guard a note tab does.
+
+    pub(crate) fn canvas_pane(&self) -> Option<&crate::canvas_pane::CanvasPane> {
+        self.canvas_pane.as_ref()
+    }
+
+    fn canvas_dirty(&self) -> bool {
+        self.canvas_pane.as_ref().is_some_and(|pane| pane.dirty)
+    }
+
+    /// The canvas context menu, rendered over the board. The key is the
+    /// press that opened it, so a second right-click replaces the menu.
+    pub(crate) fn canvas_menu_element(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let key = self.canvas_menu_key.clone()?;
+        self.canvas_menu.render_for(
+            &key,
+            "canvas-context-menu",
+            |this: &mut NotesApp| &mut this.canvas_menu,
+            window,
+            cx,
+        )
+    }
+
+    /// Ribbon / palette "New canvas": an `Untitled.canvas` in the vault
+    /// root, opened for editing (Obsidian's ribbon behaviour).
+    pub(crate) fn create_canvas(&mut self, cx: &mut Context<Self>) {
+        self.create_canvas_in(None, cx);
+    }
+
+    /// Palette "Open canvas": the first canvas in the vault (the
+    /// explorer opens any specific one), creating one when the vault
+    /// has none yet.
+    pub(crate) fn open_canvas_command(&mut self, cx: &mut Context<Self>) {
+        if self.canvas_pane.is_some() {
+            cx.notify();
+            return;
+        }
+        let mut canvases: Vec<PathBuf> = self
+            .attachments
+            .iter()
+            .filter(|a| a.kind == crate::attachments::Kind::Canvas)
+            .map(|a| a.path.clone())
+            .collect();
+        canvases.sort();
+        match canvases.into_iter().next() {
+            Some(path) => self.open_canvas_path(path, cx),
+            None => self.create_canvas(cx),
+        }
+    }
+
+    fn create_canvas_in(&mut self, folder: Option<usize>, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault to create a canvas", cx);
+            return;
+        };
+        if !self.leave_canvas(cx) {
+            return;
+        }
+        let dir = folder
+            .and_then(|folder| self.folders.get(folder))
+            .and_then(|folder| folder.path.clone())
+            .unwrap_or_else(|| vault.clone());
+        let taken: Vec<String> = std::fs::read_dir(&dir)
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .filter_map(|entry| entry.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let name = crate::canvas_pane::new_canvas_name(taken.iter().map(String::as_str));
+        let path = dir.join(&name);
+        let text = crate::canvas_pane::serialize_canvas(&canvas::Canvas::default());
+        let hash = crate::watcher::content_hash(text.as_bytes());
+        self.own_writes.record_write(&path, hash);
+        if let Err(error) = crate::save::atomic_write(&path, &text) {
+            self.show_notice(format!("Could not create {name}: {error}"), cx);
+            return;
+        }
+        if !self.attachments.iter().any(|a| a.path == path) {
+            let folder = self.ensure_folder_for_path(&path);
+            self.attachments.push(AttachmentFile {
+                name,
+                path: path.clone(),
+                folder,
+                kind: crate::attachments::Kind::Canvas,
+            });
+        }
+        self.refresh_git_status();
+        self.open_canvas_path(path, cx);
+    }
+
+    /// Open `path` as the canvas pane. A file that cannot be read or
+    /// parsed is refused with the reason, never opened blank over the
+    /// top of its contents.
+    pub(crate) fn open_canvas_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self
+            .canvas_pane
+            .as_ref()
+            .is_some_and(|pane| pane.path == path)
+        {
+            self.graph = None;
+            self.attachment_preview = None;
+            self.focus_canvas_next = true;
+            cx.notify();
+            return;
+        }
+        if !self.leave_canvas(cx) {
+            return;
+        }
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("Canvas")
+            .to_string();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                self.show_notice(format!("Could not open {name}: {error}"), cx);
+                return;
+            }
+        };
+        let board = match crate::canvas_pane::parse_canvas(&text) {
+            Ok(board) => board,
+            Err(error) => {
+                self.show_notice(
+                    format!("{name} is {error} — it was not opened, so nothing overwrites it"),
+                    cx,
+                );
+                return;
+            }
+        };
+        let saved_text = crate::canvas_pane::serialize_canvas(&board);
+        let root = self
+            .vault_path
+            .clone()
+            .or_else(|| path.parent().map(Path::to_path_buf))
+            .unwrap_or_default();
+        let view = cx.new(|cx| {
+            canvas::CanvasView::new(board, canvas::layout::FREE, cx)
+                .with_kinds(crate::canvas_pane::kinds(&root))
+                .with_options(canvas::Options {
+                    external_drops: true,
+                    ..canvas::Options::default()
+                })
+        });
+        view.update(cx, |view, cx| {
+            view.update_editor(cx, |editor| editor.open_with(canvas::Opening::Fit));
+        });
+        cx.subscribe(&view, |this, _view, event: &canvas::CanvasEvent, cx| {
+            this.on_canvas_event(event, cx);
+        })
+        .detach();
+        self.canvas_pane = Some(crate::canvas_pane::CanvasPane {
+            disk_hash: crate::watcher::disk_hash(&path),
+            path,
+            name,
+            view,
+            dirty: false,
+            saved_text,
+            close_guard_armed: false,
+            generation: 0,
+        });
+        self.graph = None;
+        self.attachment_preview = None;
+        self.history_tab_active = false;
+        self.focus_canvas_next = true;
+        cx.notify();
+    }
+
+    /// What the board reports. `Changed` is the dirty/autosave signal;
+    /// `OpenRequested` is a file card's double-click; the context menu
+    /// is deferred to the next render, which has the window it needs.
+    fn on_canvas_event(&mut self, event: &canvas::CanvasEvent, cx: &mut Context<Self>) {
+        use canvas::CanvasEvent;
+        match event {
+            CanvasEvent::Changed(_) => self.on_canvas_edited(cx),
+            CanvasEvent::OpenRequested { id } => self.open_canvas_file_card(id, cx),
+            CanvasEvent::ContextMenu {
+                position,
+                at,
+                item,
+            } => {
+                self.pending_canvas_menu = Some((*position, *at, item.clone()));
+                cx.notify();
+            }
+            CanvasEvent::FilesDropped { at, paths } => {
+                self.canvas_drop_files(*at, paths, cx);
+            }
+            // Selection, edit requests (no external-control kinds here)
+            // and connection requests (the default tool connects in
+            // place) need nothing from the host.
+            CanvasEvent::Selected(_)
+            | CanvasEvent::EdgeSelected(_)
+            | CanvasEvent::EditRequested { .. }
+            | CanvasEvent::ConnectionRequested { .. } => {}
+        }
+    }
+
+    /// The board changed: dirty is "no longer serializes to what was
+    /// saved", so undoing back to the saved board is clean again and
+    /// the view's measured-height write-backs do not dirty a file that
+    /// was only opened.
+    fn on_canvas_edited(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.canvas_pane else {
+            return;
+        };
+        pane.generation = pane.generation.wrapping_add(1);
+        pane.close_guard_armed = false;
+        self.window_close_guard_armed = false;
+        self.discard_on_quit = false;
+        let dirty =
+            crate::canvas_pane::boards_differ(&pane.current_text(cx), &pane.saved_text);
+        if let Some(pane) = &mut self.canvas_pane {
+            pane.dirty = dirty;
+        }
+        if dirty {
+            self.schedule_canvas_autosave(cx);
+        }
+        cx.notify();
+    }
+
+    /// Arm the debounced canvas save (the notes' quiet period), when
+    /// autosave is on. Replacing the task cancels the previous timer;
+    /// the generation check covers one already running.
+    fn schedule_canvas_autosave(&mut self, cx: &mut Context<Self>) {
+        if !self.autosave.enabled() {
+            return;
+        }
+        let Some(generation) = self.canvas_pane.as_ref().map(|pane| pane.generation) else {
+            return;
+        };
+        self.canvas_autosave_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(crate::autosave::DEFAULT_DELAY)
+                .await;
+            this.update(cx, |this, cx| {
+                let current = this
+                    .canvas_pane
+                    .as_ref()
+                    .is_some_and(|pane| pane.generation == generation && pane.dirty);
+                if current {
+                    this.canvas_save_now(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Write the open canvas to its file, atomically, refusing to
+    /// silently overwrite an external edit made since it was opened
+    /// (the note save's rule). Returns whether it landed.
+    pub(crate) fn canvas_save_now(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.save_canvas(cx) {
+            Ok(()) => {
+                self.save_status = None;
+                self.refresh_git_status();
+                cx.notify();
+                true
+            }
+            Err(error) => {
+                self.save_status = Some(error);
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    fn save_canvas(&mut self, cx: &App) -> Result<(), String> {
+        let Some(pane) = &self.canvas_pane else {
+            return Ok(());
+        };
+        if !pane.dirty {
+            return Ok(());
+        }
+        let (path, name, text, baseline) = (
+            pane.path.clone(),
+            pane.name.clone(),
+            pane.current_text(cx),
+            pane.disk_hash,
+        );
+        let current = crate::watcher::disk_hash(&path);
+        if crate::watcher::save_decision(baseline, current, false)
+            == crate::watcher::SaveDecision::RefuseChangedOnDisk
+        {
+            return Err(format!(
+                "'{name}' changed on disk \u{2014} save refused so neither version is lost"
+            ));
+        }
+        let hash = crate::watcher::content_hash(text.as_bytes());
+        self.own_writes.record_write(&path, hash);
+        crate::save::atomic_write(&path, &text)
+            .map_err(|error| format!("Could not save '{name}': {error}"))?;
+        if let Some(pane) = &mut self.canvas_pane
+            && pane.path == path
+        {
+            pane.saved_text = text;
+            pane.disk_hash = Some(hash);
+            pane.dirty = false;
+            pane.close_guard_armed = false;
+        }
+        Ok(())
+    }
+
+    /// May the canvas pane go away? The note-tab guard, for one board:
+    /// clean closes at once; dirty with autosave on saves first and a
+    /// failure blocks; dirty with autosave off blocks once. Either
+    /// block arms the discard, so leaving again throws the edits away
+    /// deliberately rather than losing them silently.
+    fn leave_canvas(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(pane) = &self.canvas_pane else {
+            return true;
+        };
+        if !pane.dirty || pane.close_guard_armed {
+            self.canvas_pane = None;
+            self.canvas_autosave_task = None;
+            self.canvas_menu_key = None;
+            return true;
+        }
+        let name = pane.name.clone();
+        if self.autosave.enabled() {
+            match self.save_canvas(cx) {
+                Ok(()) => {
+                    self.refresh_git_status();
+                    self.canvas_pane = None;
+                    self.canvas_autosave_task = None;
+                    self.canvas_menu_key = None;
+                    true
+                }
+                Err(error) => {
+                    if let Some(pane) = &mut self.canvas_pane {
+                        pane.close_guard_armed = true;
+                    }
+                    self.save_status = Some(format!(
+                        "{error}. Leave the canvas again to discard the unsaved changes."
+                    ));
+                    cx.notify();
+                    false
+                }
+            }
+        } else {
+            if let Some(pane) = &mut self.canvas_pane {
+                pane.close_guard_armed = true;
+            }
+            self.save_status = Some(format!(
+                "'{name}' has unsaved changes (autosave is off). Save first, or leave the canvas again to discard them."
+            ));
+            cx.notify();
+            false
+        }
+    }
+
+    /// The pane's close button: the guarded leave, reported.
+    pub(crate) fn canvas_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let left = self.leave_canvas(cx);
+        if left {
+            cx.notify();
+        }
+        left
+    }
+
+    /// Add a card of `kind` at the middle of the view. A note card
+    /// points at the active note (the explorer's notes are the picker
+    /// Obsidian shows; here the active note plus drag-and-drop cover
+    /// it without a modal). Text and link cards open for typing.
+    pub(crate) fn canvas_add_card(
+        &mut self,
+        kind: crate::canvas_pane::CardKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::canvas_pane::CardKind;
+        let file = match kind {
+            CardKind::File => {
+                let Some(vault) = self.vault_path.clone() else {
+                    self.show_notice("Open a vault to add a note card", cx);
+                    return;
+                };
+                let Some(path) = self.active_note_path() else {
+                    self.show_notice(
+                        "Open a note first — the note card points at the active note",
+                        cx,
+                    );
+                    return;
+                };
+                Some(crate::canvas_pane::file_card_value(&vault, &path))
+            }
+            CardKind::Text | CardKind::Link | CardKind::Group => None,
+        };
+        let Some(pane) = &self.canvas_pane else {
+            return;
+        };
+        let view = pane.view.clone();
+        let added = view.update(cx, |view, cx| {
+            view.update_editor(cx, |editor| {
+                let node = crate::canvas_pane::make_card(
+                    kind,
+                    editor.canvas().mint(),
+                    editor.center(),
+                    file,
+                );
+                let id = node.id.clone();
+                editor.submit([canvas::Change::AddNode {
+                    node,
+                    index: None,
+                }]);
+                editor.select(Some(id.clone()));
+                id
+            })
+        });
+        if matches!(kind, CardKind::Text | CardKind::Link) {
+            view.update(cx, |view, cx| view.edit_added(Some(added), window, cx));
+        } else {
+            self.focus_canvas_next = true;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn canvas_delete_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = &self.canvas_pane {
+            let view = pane.view.clone();
+            view.update(cx, |view, cx| {
+                view.update_editor(cx, canvas::CanvasEditor::remove_selected);
+            });
+            self.focus_canvas_next = true;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn canvas_fit(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = &self.canvas_pane {
+            let view = pane.view.clone();
+            view.update(cx, |view, cx| {
+                view.update_editor(cx, canvas::CanvasEditor::fit);
+            });
+            cx.notify();
+        }
+    }
+
+    /// Files dropped on the board become file cards where they landed
+    /// (vault-relative when they live in the vault).
+    fn canvas_drop_files(
+        &mut self,
+        at: gpui::Point<f32>,
+        paths: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = &self.canvas_pane else {
+            return;
+        };
+        let vault = self.vault_path.clone().unwrap_or_default();
+        let view = pane.view.clone();
+        let at = (at.x.round() as i64, at.y.round() as i64);
+        view.update(cx, |view, cx| {
+            view.update_editor(cx, |editor| {
+                let ids = editor.canvas().mint_n(paths.len());
+                let mut changes = Vec::new();
+                for (offset, (path, id)) in paths.iter().zip(ids).enumerate() {
+                    let step = i64::try_from(offset).unwrap_or(0) * 24;
+                    changes.push(canvas::Change::AddNode {
+                        node: crate::canvas_pane::make_card(
+                            crate::canvas_pane::CardKind::File,
+                            id,
+                            (at.0 + step, at.1 + step),
+                            Some(crate::canvas_pane::file_card_value(&vault, path)),
+                        ),
+                        index: None,
+                    });
+                }
+                editor.submit(changes);
+            });
+        });
+        cx.notify();
+    }
+
+    /// A file card was double-clicked: open what it points at — a note
+    /// in its tab, another canvas in the pane, an image as a preview,
+    /// anything else in the default app.
+    fn open_canvas_file_card(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(pane) = &self.canvas_pane else {
+            return;
+        };
+        let file = pane
+            .view
+            .read(cx)
+            .editor()
+            .canvas()
+            .node(id)
+            .and_then(|node| node.file.clone());
+        let Some(file) = file else {
+            return;
+        };
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        let Some(target) = crate::canvas_pane::file_card_target(&vault, &file) else {
+            self.show_notice(format!("'{file}' points outside the vault"), cx);
+            return;
+        };
+        if crate::canvas_pane::is_canvas_path(&target) {
+            self.open_canvas_path(target, cx);
+        } else if let Some(note) = self.note_index_for_path(&target) {
+            self.show(note, cx);
+        } else if crate::attachments::classify(&target) == crate::attachments::Kind::Image
+            && target.is_file()
+        {
+            if self.leave_canvas(cx) {
+                self.attachment_preview = Some(target);
+                cx.notify();
+            }
+        } else if target.is_file() {
+            self.open_path_in_default_app(&target, cx);
+        } else {
+            self.show_notice(format!("'{file}' was not found in this vault"), cx);
+        }
+    }
+
+    /// Open the board's context menu (deferred from the event, which
+    /// carries no window). Called from `render`.
+    fn open_pending_canvas_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((position, at, item)) = self.pending_canvas_menu.take() else {
+            return;
+        };
+        if self.canvas_pane.is_none() {
+            return;
+        }
+        use canvas::Item;
+        let items = match &item {
+            None => vec![
+                menu::Item::action("Add text card").with_icon(glyph::SquarePen),
+                menu::Item::action("Add link card").with_icon(glyph::Link2),
+                menu::Item::action("Add group").with_icon(glyph::SquareDashed),
+                menu::Item::Separator,
+                menu::Item::action("Fit view").with_icon(glyph::Square),
+            ],
+            Some(Item::Node(_)) => vec![
+                menu::Item::action("Open").with_icon(glyph::ExternalLink),
+                menu::Item::action("Edit").with_icon(glyph::Pencil),
+                menu::Item::Separator,
+                menu::Item::action("Duplicate").with_icon(glyph::CopyPlus),
+                menu::Item::action("Delete").with_icon(glyph::Trash).danger(),
+                menu::Item::Separator,
+                menu::Item::action("Fit view").with_icon(glyph::Square),
+            ],
+            Some(Item::Edge(_)) => vec![
+                menu::Item::action("Delete edge").with_icon(glyph::Trash).danger(),
+                menu::Item::Separator,
+                menu::Item::action("Fit view").with_icon(glyph::Square),
+            ],
+        };
+        let key = CanvasMenuKey {
+            at: (at.x.round() as i64, at.y.round() as i64),
+            item: item.clone(),
+        };
+        self.canvas_menu_key = Some(key.clone());
+        let at = key.at;
+        self.canvas_menu.open(
+            key,
+            Place::At(position),
+            items,
+            move |this, path, window, cx| {
+                this.handle_canvas_menu(item.as_ref(), at, path, window, cx);
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn handle_canvas_menu(
+        &mut self,
+        item: Option<&canvas::Item>,
+        at: (i64, i64),
+        path: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::canvas_pane::CardKind;
+        use canvas::Item;
+        let Some(&index) = path.first() else {
+            return;
+        };
+        match (item, index) {
+            (None, 0) => self.canvas_add_card_at(CardKind::Text, at, window, cx),
+            (None, 1) => self.canvas_add_card_at(CardKind::Link, at, window, cx),
+            (None, 2) => self.canvas_add_card_at(CardKind::Group, at, window, cx),
+            (None, 4) => self.canvas_fit(cx),
+            (Some(Item::Node(id)), 0) => {
+                let id = id.clone();
+                if let Some(pane) = &self.canvas_pane {
+                    let view = pane.view.clone();
+                    view.update(cx, |view, cx| {
+                        view.open_node(&id, window, cx);
+                    });
+                }
+            }
+            (Some(Item::Node(_)), 1) => {
+                if let Some(pane) = &self.canvas_pane {
+                    let view = pane.view.clone();
+                    view.update(cx, |view, cx| view.edit_selected(window, cx));
+                }
+            }
+            (Some(Item::Node(_)), 3) => {
+                if let Some(pane) = &self.canvas_pane {
+                    let view = pane.view.clone();
+                    view.update(cx, |view, cx| {
+                        view.update_editor(cx, canvas::CanvasEditor::duplicate);
+                    });
+                }
+            }
+            (Some(Item::Node(_)), 4) | (Some(Item::Edge(_)), 0) => {
+                self.canvas_delete_selected(cx);
+            }
+            (Some(Item::Node(_)), 6) | (Some(Item::Edge(_)), 2) => self.canvas_fit(cx),
+            _ => {}
+        }
+    }
+
+    /// A card added from the context menu, where the press landed.
+    fn canvas_add_card_at(
+        &mut self,
+        kind: crate::canvas_pane::CardKind,
+        at: (i64, i64),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = &self.canvas_pane else {
+            return;
+        };
+        let view = pane.view.clone();
+        let added = view.update(cx, |view, cx| {
+            view.update_editor(cx, |editor| {
+                let node =
+                    crate::canvas_pane::make_card(kind, editor.canvas().mint(), at, None);
+                let id = node.id.clone();
+                editor.submit([canvas::Change::AddNode {
+                    node,
+                    index: None,
+                }]);
+                editor.select(Some(id.clone()));
+                id
+            })
+        });
+        view.update(cx, |view, cx| view.edit_added(Some(added), window, cx));
+        cx.notify();
     }
 
     fn render_commit_list(&self, theme: &Theme, state: &VersionHistoryState, cx: &mut Context<Self>) -> AnyElement {
@@ -3183,7 +3882,12 @@ impl NotesApp {
             return;
         };
         let path = attachment.path.clone();
-        if attachment.kind == crate::attachments::Kind::Image {
+        if attachment.kind == crate::attachments::Kind::Canvas {
+            self.open_canvas_path(path, cx);
+        } else if attachment.kind == crate::attachments::Kind::Image {
+            if !self.leave_canvas(cx) {
+                return;
+            }
             self.history_tab_active = false;
             self.attachment_preview = Some(path);
             cx.notify();
@@ -3223,6 +3927,9 @@ impl NotesApp {
     }
 
     fn show(&mut self, note: usize, cx: &mut Context<Self>) {
+        if !self.leave_canvas(cx) {
+            return;
+        }
         self.history_tab_active = false;
         self.attachment_preview = None;
         self.drain_created_attachments(cx);
@@ -3238,6 +3945,9 @@ impl NotesApp {
     }
 
     fn activate(&mut self, note: usize, cx: &mut Context<Self>) {
+        if !self.leave_canvas(cx) {
+            return;
+        }
         self.history_tab_active = false;
         self.attachment_preview = None;
         self.graph = None;
@@ -3462,6 +4172,13 @@ impl NotesApp {
     /// (autosave on) and vault switch. Returns one message per note that
     /// could not be saved; those notes stay dirty.
     fn save_all_dirty(&mut self, cx: &App) -> Vec<String> {
+        // The canvas flushes with the notes: quit, window close and
+        // vault switch are all "no later chance to save".
+        let canvas_failure = if self.canvas_dirty() {
+            self.save_canvas(cx).err()
+        } else {
+            None
+        };
         self.autosave.cancel_all();
         self.autosave_task = None;
         let mut dirty: Vec<usize> = self.dirty.iter().copied().collect();
@@ -3473,6 +4190,9 @@ impl NotesApp {
                 Ok(()) => saved_any = true,
                 Err(error) => failures.push(error),
             }
+        }
+        if let Some(failure) = canvas_failure {
+            failures.push(failure);
         }
         if saved_any {
             self.refresh_git_status();
@@ -4115,7 +4835,7 @@ impl NotesApp {
     /// is blocked so the user can save manually. Either way, closing again
     /// discards. Returning `false` keeps the window open.
     fn guard_window_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.dirty.is_empty() {
+        if self.dirty.is_empty() && !self.canvas_dirty() {
             // Clean close: clear any recovery entries left by edits that
             // have since been saved, so the next launch does not offer
             // to "recover" work that was never lost.
@@ -4142,8 +4862,9 @@ impl NotesApp {
         } else {
             self.window_close_guard_armed = true;
             self.save_status = Some(format!(
-                "{} note(s) have unsaved changes (autosave is off). Save first, or close the window again to discard them.",
-                self.dirty.len()
+                "{} note(s){} have unsaved changes (autosave is off). Save first, or close the window again to discard them.",
+                self.dirty.len(),
+                if self.canvas_dirty() { " and the canvas" } else { "" }
             ));
         }
         cx.notify();
@@ -4177,8 +4898,12 @@ impl NotesApp {
                 let wait = self.autosave.time_until_next(now).unwrap_or(wakeup.wait);
                 self.arm_autosave_timer(Wakeup { wait, ..wakeup }, cx);
             }
+            if self.canvas_dirty() {
+                self.schedule_canvas_autosave(cx);
+            }
         } else {
             self.autosave_task = None;
+            self.canvas_autosave_task = None;
         }
         // Turning autosave off makes crash recovery the only protection
         // for the dirty backlog; make sure it is current either way.
@@ -4614,7 +5339,7 @@ impl NotesApp {
         // flushed first (like quit, regardless of the autosave setting).
         // If any cannot be saved the switch is aborted rather than
         // silently dropping the edits; the status bar says why.
-        if !self.dirty.is_empty() {
+        if !self.dirty.is_empty() || self.canvas_dirty() {
             let failures = self.save_all_dirty(cx);
             if !failures.is_empty() {
                 self.save_status = Some(format!(
@@ -4671,6 +5396,9 @@ impl NotesApp {
         self.filter.clear();
         self.search.update(cx, |field, cx| field.set_content("", cx));
         self.graph = None;
+        self.canvas_pane = None;
+        self.canvas_autosave_task = None;
+        self.canvas_menu_key = None;
         self.graph_filter
             .update(cx, |field, cx| field.set_content("", cx));
         self.tree_cursor = 0;
@@ -5651,9 +6379,18 @@ impl NotesApp {
                     .attachments
                     .get(index)
                     .is_some_and(|a| a.kind == crate::attachments::Kind::Image);
+                let is_canvas = self
+                    .attachments
+                    .get(index)
+                    .is_some_and(|a| a.kind == crate::attachments::Kind::Canvas);
                 let mut items = Vec::new();
                 if is_image {
                     items.push(menu::Item::action("Preview").with_icon(glyph::Image));
+                }
+                if is_canvas {
+                    items.push(
+                        menu::Item::action("Open canvas").with_icon(glyph::SquareDashed),
+                    );
                 }
                 items.push(
                     menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
@@ -5680,6 +6417,9 @@ impl NotesApp {
                 }
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("New note").with_icon(glyph::FilePlus));
+                items.push(
+                    menu::Item::action("New canvas").with_icon(glyph::SquareDashed),
+                );
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Open vault...").with_icon(glyph::Folder));
                 items.push(menu::Item::Separator);
@@ -5736,9 +6476,10 @@ impl NotesApp {
                 };
                 let path = attachment.path.clone();
                 let is_image = attachment.kind == crate::attachments::Kind::Image;
-                let shift = usize::from(is_image);
+                let is_canvas = attachment.kind == crate::attachments::Kind::Canvas;
+                let shift = usize::from(is_image || is_canvas);
                 match index {
-                    0 if is_image => self.open_attachment(attachment_index, cx),
+                    0 if is_image || is_canvas => self.open_attachment(attachment_index, cx),
                     i if i == shift => self.open_path_in_default_app(&path, cx),
                     i if i == shift + 2 => {
                         // Link relative to the active note (or vault root),
@@ -5774,8 +6515,8 @@ impl NotesApp {
             }
             ExplorerMenu::Folder(folder) => {
                 let has_path = self.folders.get(folder).and_then(|f| f.path.as_ref()).is_some();
-                // no path:  [Expand/Collapse, sep, New note, sep, Open vault..., sep, Delete]
-                // has path: [Expand/Collapse, sep, Reveal, Copy path, sep, New note, sep, Open vault..., sep, Delete]
+                // no path:  [Expand/Collapse, sep, New note, New canvas, sep, Open vault..., sep, Delete]
+                // has path: [Expand/Collapse, sep, Reveal, Copy path, sep, New note, New canvas, sep, Open vault..., sep, Delete]
                 match (index, has_path) {
                     (0, _) => self.toggle_folder(folder, cx),
                     (2, true) => {
@@ -5789,8 +6530,9 @@ impl NotesApp {
                         }
                     }
                     (2, false) | (5, true) => self.add_note(cx),
-                    (4, false) | (7, true) => self.open_vault_picker(window, cx),
-                    (6, false) | (9, true) => self.request_delete_folder(folder, cx),
+                    (3, false) | (6, true) => self.create_canvas_in(Some(folder), cx),
+                    (5, false) | (8, true) => self.open_vault_picker(window, cx),
+                    (7, false) | (10, true) => self.request_delete_folder(folder, cx),
                     _ => {}
                 }
             }
@@ -9865,10 +10607,13 @@ impl NotesApp {
                     })),
             )
             .child(
-                item("ribbon-canvas", glyph::SquareDashed, false, "Canvas (not yet implemented)")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.not_yet_implemented("Canvas", cx)
-                    })),
+                item(
+                    "ribbon-canvas",
+                    glyph::SquareDashed,
+                    self.canvas_pane.is_some(),
+                    "New canvas",
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
             )
             .child(item("ribbon-daily", glyph::CalendarDays, false, "Daily note").on_click(
                 cx.listener(|this, _, _, cx| this.open_daily_note(cx)),
@@ -10082,6 +10827,12 @@ impl NotesApp {
                     .on_click(cx.listener(|this, _, _, cx| this.add_note(cx))),
             )
             .child(
+                shell::icon(theme, painter, "sidebar-new-canvas", glyph::SquareDashed, false)
+                    .id("sidebar-new-canvas")
+                    .tooltip(|window, cx| Tooltip::text("New canvas", window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
+            )
+            .child(
                 shell::icon(theme, painter, "sidebar-new-folder", glyph::FolderPlus, false)
                     .id("sidebar-new-folder")
                     .tooltip(|window, cx| Tooltip::text("New folder", window, cx))
@@ -10187,12 +10938,24 @@ impl NotesApp {
                                         .get(index)
                                         .is_some_and(|a| {
                                             this.attachment_preview.as_ref() == Some(&a.path)
+                                                || this
+                                                    .canvas_pane
+                                                    .as_ref()
+                                                    .is_some_and(|pane| pane.path == a.path)
                                         }),
                                     TreeKind::Folder(_) => false,
                                 };
                                 let dirty = match entry.kind {
                                     TreeKind::Note(note) => this.dirty.contains(&note),
-                                    TreeKind::Folder(_) | TreeKind::Attachment(_) => false,
+                                    TreeKind::Attachment(index) => this
+                                        .attachments
+                                        .get(index)
+                                        .is_some_and(|a| {
+                                            this.canvas_pane.as_ref().is_some_and(|pane| {
+                                                pane.path == a.path && pane.dirty
+                                            })
+                                        }),
+                                    TreeKind::Folder(_) => false,
                                 };
                                 let flagged = match entry.kind {
                                     TreeKind::Note(note) => {
@@ -10218,6 +10981,7 @@ impl NotesApp {
                                     TreeKind::Attachment(index) => {
                                         use crate::attachments::Kind;
                                         match this.attachments.get(index).map(|a| a.kind) {
+                                            Some(Kind::Canvas) => glyph::SquareDashed,
                                             Some(Kind::Image) => glyph::FileImage,
                                             Some(Kind::Pdf) => glyph::FileType,
                                             Some(Kind::Audio) => glyph::FileMusic,
@@ -10642,6 +11406,9 @@ impl NotesApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.canvas_pane.is_some() {
+            return crate::canvas_pane::render(self, theme, window, cx);
+        }
         if self.graph.is_some() {
             return crate::graph_view::render(self, theme, window, cx);
         }
@@ -12716,6 +13483,13 @@ impl Render for NotesApp {
             let handle = open.editor.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if std::mem::take(&mut self.focus_canvas_next)
+            && let Some(pane) = &self.canvas_pane
+        {
+            let handle = pane.view.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        self.open_pending_canvas_menu(window, cx);
         if std::mem::take(&mut self.focus_prop_next) {
             if let Some(add) = &self.prop_add {
                 let handle = add.key_field.read(cx).focus_handle(cx);

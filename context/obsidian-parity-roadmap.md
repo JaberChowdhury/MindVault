@@ -140,7 +140,7 @@
 
 ### Canvas & visual
 
-- [ ] **Canvas** — infinite board, `.canvas` JSON Canvas format (open standard): text cards, note embeds, images, web pages, groups, edges with labels/colours. Ribbon button exists but is fake. _(L)_
+- [x] **Canvas** — infinite board, `.canvas` JSON Canvas format (open standard): text cards, note embeds, images, web pages, groups, edges with labels/colours. Ribbon button exists but is fake. _(L)_ — Wave 4: bezel-canvas pane, explorer create/open, atomic JSON Canvas save + autosave/dirty guard, ribbon + palette commands, minimap. Gaps: pane not a tab, note cards show a text snippet (not live-rendered markdown), no web-page embed rendering, external `.canvas` edits not watched (save-time conflict refusal only).
 - [ ] **Slides** — present note split by `---` as slides, speaker view. _(M)_
 - [ ] **Drawings** — "New drawing" menu items exist (dead): Excalidraw-style sketching saved as `.excalidraw.md`/SVG. _(L)_
 
@@ -369,8 +369,9 @@ see context/bezel-sync-notes.md).
 - [ ] Wikilink hover preview via ui::hover_card; autocomplete via editor
       MentionSource; slash items via editor set_slash_items
 - [ ] Dataview/Tasks/Kanban fences via markdown set_block_renderer
-- [ ] Canvas: adopt upstream bezel-canvas (JSON Canvas import/export,
-      tools, snap, minimap, mindmap) for Obsidian .canvas parity
+- [x] Canvas: adopt upstream bezel-canvas (JSON Canvas import/export,
+      tools, snap, minimap, mindmap) for Obsidian .canvas parity — Wave 4
+      (FREE layout, not mindmap; see Canvas item above)
 - [ ] Iconize built-in via upstream ui::icon_picker + Icon::named
 - [ ] Integrated terminal via upstream bezel-terminal (host PTY)
 - [ ] Perf phase instrumentation: ui::stats meter (fps/GPU/memory) +
