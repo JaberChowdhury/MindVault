@@ -231,8 +231,11 @@ impl NotesApp {
         self.register_editor_target(note, editor.entity_id(), cx);
         self.wire_editor_vim(&editor, cx);
         let fold_settings = self.fold_settings();
+        let (focus_mode, line_numbers) = (self.settings.focus_mode, self.settings.line_numbers);
         let persisted = self.persisted_folds(note);
         editor.update(cx, |editor, cx| {
+            editor.set_focus_mode(focus_mode, cx);
+            editor.set_line_numbers(line_numbers, cx);
             editor.set_fold_settings(fold_settings, cx);
             let roots = crate::folding::restore(&editor.doc().blocks, &persisted);
             editor.set_folded_blocks(roots, cx);

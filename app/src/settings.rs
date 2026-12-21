@@ -129,6 +129,12 @@ pub struct SettingsState {
     pub spellcheck_enabled: bool,
     /// Bundled dictionary spellcheck uses (global, write-through).
     pub spellcheck_dictionary: crate::spellcheck::DictionaryKind,
+    /// Typewriter/focus mode (global, write-through; off by
+    /// default). Applied to every open editor on toggle.
+    pub focus_mode: bool,
+    /// Line numbers in source mode (global, write-through; on by
+    /// default, as the source view has always painted them).
+    pub line_numbers: bool,
 }
 
 impl Default for SettingsState {
@@ -156,6 +162,8 @@ impl Default for SettingsState {
             vim_enabled: false,
             spellcheck_enabled: true,
             spellcheck_dictionary: crate::spellcheck::DictionaryKind::default(),
+            focus_mode: false,
+            line_numbers: true,
         }
     }
 }
@@ -1503,6 +1511,28 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 app.readable_line_length(),
                 "readable-line-length-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_readable_line_length(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Typewriter / focus mode",
+            "Keep the caret line centred while you write and dim the paragraphs around it.",
+            toggle_switch(
+                theme,
+                app.focus_mode(),
+                "focus-mode-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_focus_mode(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Show line numbers",
+            "Number the lines in source mode.",
+            toggle_switch(
+                theme,
+                app.line_numbers(),
+                "line-numbers-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_line_numbers(cx)),
             ),
         ))
         .child(setting_row(
