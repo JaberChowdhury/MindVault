@@ -6,6 +6,7 @@ mod attachments;
 mod frontmatter;
 mod autosave;
 mod git;
+mod link_rewrite;
 mod shell;
 mod settings;
 mod pdf_export;
