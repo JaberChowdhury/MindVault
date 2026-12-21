@@ -51,7 +51,7 @@ pub(crate) fn disk_hash(path: &Path) -> Option<u64> {
 
 /// Directory names the vault scan skips (`should_skip_dir` in `app.rs`);
 /// the watcher must not report files the explorer would never show.
-fn is_skipped_dir(name: &str) -> bool {
+pub(crate) fn is_skipped_dir(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
         "node_modules"
