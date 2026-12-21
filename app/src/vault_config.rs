@@ -875,6 +875,8 @@ mod tests {
             saved_themes: Vec::new(),
             active_custom_theme: None,
             show_stats: true,
+            search_show_context: false,
+            search_sort_title: true,
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
@@ -895,6 +897,8 @@ mod tests {
         );
         assert_eq!(loaded.pinned_commands, vec!["open-daily-note".to_string()]);
         assert_eq!(loaded.recent_vaults, vec!["/vaults/notes".to_string()]);
+        assert!(!loaded.search_show_context);
+        assert!(loaded.search_sort_title);
 
         // The next change overwrites immediately; nothing stale stays.
         state.autosave_enabled = true;
