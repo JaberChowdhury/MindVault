@@ -31,6 +31,7 @@ mod tags;
 mod tasks;
 mod dataview;
 mod templates;
+mod templater;
 mod save;
 mod themes;
 mod trash;

@@ -110,6 +110,7 @@ actions!(
         CmdQuickCapture,
         CmdNewUniqueNote,
         CmdInsertTemplate,
+        CmdCreateNoteFromTemplate,
         CmdShowCalendar,
         CmdWeeklyNote,
         CmdMonthlyNote,
@@ -807,6 +808,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         Some("alt-t"),
         glyph::FileText,
         CmdInsertTemplate
+    ),
+    command!(
+        "create-note-from-template",
+        "Create new note from template",
+        "Templates",
+        "Create a note from a template, answering its prompts",
+        "new dynamic templater tp prompt",
+        None,
+        glyph::FilePlus,
+        CmdCreateNoteFromTemplate
     ),
     command!(
         "show-calendar",
@@ -1531,6 +1542,7 @@ where
     let root = on!(root, CmdQuickCapture, "quick-capture");
     let root = on!(root, CmdNewUniqueNote, "new-unique-note");
     let root = on!(root, CmdInsertTemplate, "insert-template");
+    let root = on!(root, CmdCreateNoteFromTemplate, "create-note-from-template");
     let root = on!(root, CmdShowCalendar, "show-calendar");
     let root = on!(root, CmdWeeklyNote, "weekly-note");
     let root = on!(root, CmdMonthlyNote, "monthly-note");
