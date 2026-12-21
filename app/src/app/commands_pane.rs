@@ -172,6 +172,16 @@ impl NotesApp {
             }
             "toggle-source-mode" => self.toggle_source(cx),
             "toggle-readable-line-length" => self.toggle_readable_line_length(cx),
+            "toggle-focus-mode" => {
+                self.toggle_focus_mode(cx);
+                let state = if self.settings.focus_mode {
+                    "Typewriter / focus mode on"
+                } else {
+                    "Typewriter / focus mode off"
+                };
+                self.show_notice(state, cx);
+            }
+            "toggle-line-numbers" => self.toggle_line_numbers(cx),
             "toggle-vim-mode" => self.toggle_vim_mode(cx),
             "toggle-spellcheck" => {
                 self.toggle_spellcheck(cx);

@@ -508,6 +508,8 @@ impl NotesApp {
                 .map(|p| p.to_string_lossy().to_string())
                 .collect(),
             readable_line_length: self.readable_line_length,
+            focus_mode: self.settings.focus_mode,
+            line_numbers: self.settings.line_numbers,
             vim_enabled: self.settings.vim_enabled,
             render_math: self.settings.render_math,
             fold_heading: self.settings.fold_heading,
@@ -657,6 +659,12 @@ impl NotesApp {
             menu::Item::action("Readable line length")
                 .with_icon(glyph::TextWrap)
                 .checked(self.readable_line_length),
+            menu::Item::action("Typewriter / focus mode")
+                .with_icon(glyph::Focus)
+                .checked(self.settings.focus_mode),
+            menu::Item::action("Line numbers")
+                .with_icon(glyph::ListOrdered)
+                .checked(self.settings.line_numbers),
             menu::Item::Separator,
             menu::Item::action("Backlinks in document").with_icon(glyph::Link2),
             menu::Item::action("Add file property").with_icon(glyph::Plus),
@@ -715,97 +723,96 @@ impl NotesApp {
             return;
         };
         match index {
-            0 => {
-                self.readable_line_length = !self.readable_line_length;
-                self.persist_state(cx);
-                cx.notify();
-            }
-            2 => {
+            // One toggle path for menu, command and Settings alike.
+            0 => self.toggle_readable_line_length(cx),
+            1 => self.toggle_focus_mode(cx),
+            2 => self.toggle_line_numbers(cx),
+            4 => {
                 self.show_in_right(RightTab::Backlinks, cx);
             }
-            3 => {
+            5 => {
                 self.start_add_property(cx);
             }
-            4 => {
+            6 => {
                 self.set_editor_mode(Mode::Blocks, cx);
             }
-            5 => {
+            7 => {
                 self.set_editor_mode(Mode::Source, cx);
             }
-            7 => {
+            9 => {
                 if let Some(note) = self.active_note() {
                     self.open_note_in_new_window(note, window, cx);
                 }
             }
-            8 => {
+            10 => {
                 self.split_pane(crate::layout::SplitAxis::Right, cx);
             }
-            9 => {
+            11 => {
                 self.split_pane(crate::layout::SplitAxis::Down, cx);
             }
-            10 => {
+            12 => {
                 self.focus_other_pane(cx);
             }
-            11 => {
+            13 => {
                 self.close_pane(cx);
             }
-            14 => {
+            16 => {
                 if let Some(note) = self.active_note() {
                     self.prompt_rename_note(note, window, cx);
                 }
             }
-            15 => {
+            17 => {
                 if let Some(note) = self.active_note() {
                     self.move_note_to_folder_picker(note, window, cx);
                 }
             }
-            16 => {
+            18 => {
                 if let Some(note) = self.active_note() {
                     self.toggle_bookmark(note, cx);
                 }
             }
-            17 => {
+            19 => {
                 if let Some(note) = self.active_note() {
                     self.merge_note_with_picker(note, window, cx);
                 }
             }
-            18 => {
+            20 => {
                 if let Some(note) = self.active_note() {
                     self.copy_markdown_to_clipboard(note, cx);
                 }
             }
-            19 => {
+            21 => {
                 self.open_pdf_export(cx);
             }
-            21 => {
+            23 => {
                 self.focus_search(window, cx);
             }
-            23 => {
+            25 => {
                 if let Some(note) = self.active_note() {
                     self.copy_note_path(note, cx);
                 }
             }
-            24 => {
+            26 => {
                 if let Some(note) = self.active_note() {
                     self.open_version_history_for_note(note, cx);
                 }
             }
-            25 => {
+            27 => {
                 if let Some(note) = self.active_note() {
                     self.open_snapshot_browser(note, cx);
                 }
             }
-            26 => {
+            28 => {
                 if let Some(note) = self.active_note() {
                     self.open_note_in_default_app(note, cx);
                 }
             }
-            27 => {
+            29 => {
                 if let Some(note) = self.active_note() {
                     self.reveal_note_in_system_explorer(note, cx);
                 }
             }
-            28 => {
+            30 => {
                 self.left_open = true;
                 self.left_view = LeftView::Files;
                 if let Some(note) = self.active_note() {
@@ -814,22 +821,22 @@ impl NotesApp {
                 self.persist_state(cx);
                 cx.notify();
             }
-            30 => {
+            32 => {
                 if let Some(note) = self.active_note() {
                     self.request_delete_note(note, cx);
                 }
             }
             // The picker offers both Insert and New note per template.
-            32 | 33 => {
+            34 | 35 => {
                 self.open_template_picker(cx);
             }
-            34 => {
+            36 => {
                 self.open_daily_note(cx);
             }
-            35 => {
+            37 => {
                 self.period_nav(-1, cx);
             }
-            36 => {
+            38 => {
                 self.period_nav(1, cx);
             }
             _ => {}
@@ -872,6 +879,9 @@ impl NotesApp {
         self.restoring_state = true;
         // App-level preferences come from the global state file.
         self.readable_line_length = global.readable_line_length;
+        self.settings.focus_mode = global.focus_mode;
+        self.settings.line_numbers = global.line_numbers;
+        self.apply_editor_view_settings(cx);
         self.settings.vim_enabled = global.vim_enabled;
         self.apply_vim_to_editors(cx);
         self.settings.render_math = global.render_math;

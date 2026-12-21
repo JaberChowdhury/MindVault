@@ -6,10 +6,7 @@ use gpui::{Context, EntityInputHandler, UTF16Selection, Window};
 use markdown::{Affinity, Cursor, Selection};
 use ui::input::{composition_selection, offset_to_utf16, range_from_utf16, range_to_utf16};
 
-use crate::{
-    document::Change,
-    editor::{Editor, Reveal},
-};
+use crate::{document::Change, editor::Editor};
 
 /// Typed text and IME arrive here. Offsets are within the caret's block, which
 /// is the unit the platform is told about — a block is a paragraph's worth of
@@ -154,7 +151,7 @@ impl EntityInputHandler for Editor {
                 ..at
             },
         );
-        self.reveal = Some(Reveal::Nearest);
+        self.reveal = Some(self.caret_reveal());
         self.caret_moved();
         self.publish(Change::Composing, cx);
         cx.notify();

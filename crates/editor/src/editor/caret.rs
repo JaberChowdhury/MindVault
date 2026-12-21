@@ -49,23 +49,15 @@ impl Editor {
 
         let view = scroll.bounds();
         let offset = scroll.offset();
-        let mut y = offset.y;
-        match reveal {
-            // Within half a pixel is there: painted rows snap to device
-            // pixels, and an exact target can be missed every frame.
-            Reveal::Top if (at.y - view.top()).abs() >= gpui::px(0.5) => {
-                y += view.top() - at.y;
-            }
-            Reveal::Top => {}
-            Reveal::Nearest if at.y < view.top() => y += view.top() - at.y,
-            Reveal::Nearest if at.y + line > view.bottom() => {
-                y -= at.y + line - view.bottom();
-            }
-            Reveal::Nearest => {}
-        }
-        // `set_offset` clamps nothing, and past the ends the document would
-        // scroll away from the caret it was asked to show.
-        let y = y.clamp(-scroll.max_offset().y, gpui::px(0.0));
+        let y = reveal_offset_y(
+            reveal,
+            at.y,
+            line,
+            view.top(),
+            view.bottom(),
+            offset.y,
+            scroll.max_offset().y,
+        );
         // Land in one step, not animated towards it: a reveal is owed to a
         // caret that is off screen now — typing at the bottom edge, a host
         // jumping to a heading pages away — and easing over a fraction of
@@ -88,6 +80,13 @@ impl Editor {
     pub(super) fn caret_moved(&mut self) {
         self.blink.restart();
         self.goal = None;
+        // A press puts the caret somewhere without asking for a
+        // reveal; under typewriter/focus mode that somewhere is
+        // centred, like every other caret move. An explicit reveal
+        // already owed (a heading jump's Top) stands.
+        if self.focus_mode && self.reveal.is_none() {
+            self.reveal = Some(Reveal::Center);
+        }
     }
 
     /// Where typing would land — the moving end of the selection.
@@ -225,7 +224,7 @@ impl Editor {
         self.run.interrupt();
         self.stored.clear();
         self.pasted = None;
-        self.reveal = Some(Reveal::Nearest);
+        self.reveal = Some(self.caret_reveal());
         self.caret_moved();
     }
 
@@ -288,7 +287,7 @@ impl Editor {
         );
         // Typing moves the caret as surely as an arrow key does, and a split
         // moves it onto a block that does not exist until this frame paints.
-        self.reveal = Some(Reveal::Nearest);
+        self.reveal = Some(self.caret_reveal());
         self.caret_moved();
         cx.emit(EditorEvent::Changed);
         if folds_changed {
@@ -424,5 +423,97 @@ impl Editor {
     pub(super) fn caret_text(&self) -> Option<&Text> {
         let at = self.cursor();
         self.doc.blocks.get(at.block)?.text_at(at.part)
+    }
+}
+
+/// The scroll offset's y after a reveal: where the caret row at
+/// `at_y` (height `line`, window coordinates) asks the box spanning
+/// `view_top..view_bottom` to sit, given the current `offset_y` and
+/// the furthest it may scroll (`max_offset_y`, a positive extent).
+/// Pure so the centring arithmetic is testable without a window.
+pub(super) fn reveal_offset_y(
+    reveal: Reveal,
+    at_y: gpui::Pixels,
+    line: gpui::Pixels,
+    view_top: gpui::Pixels,
+    view_bottom: gpui::Pixels,
+    offset_y: gpui::Pixels,
+    max_offset_y: gpui::Pixels,
+) -> gpui::Pixels {
+    let mut y = offset_y;
+    match reveal {
+        // Within half a pixel is there: painted rows snap to device
+        // pixels, and an exact target can be missed every frame.
+        Reveal::Top if (at_y - view_top).abs() >= gpui::px(0.5) => {
+            y += view_top - at_y;
+        }
+        Reveal::Top => {}
+        Reveal::Center => {
+            let target = (view_top + view_bottom) / 2.0;
+            if (at_y + line / 2.0 - target).abs() >= gpui::px(0.5) {
+                y += target - (at_y + line / 2.0);
+            }
+        }
+        Reveal::Nearest if at_y < view_top => y += view_top - at_y,
+        Reveal::Nearest if at_y + line > view_bottom => {
+            y -= at_y + line - view_bottom;
+        }
+        Reveal::Nearest => {}
+    }
+    // `set_offset` clamps nothing, and past the ends the document would
+    // scroll away from the caret it was asked to show. Near the ends
+    // a centred caret is therefore only as centred as the scroll
+    // range allows.
+    y.clamp(-max_offset_y, gpui::px(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Reveal, reveal_offset_y};
+    use gpui::px;
+
+    // A 600px box at y=100..700, a 20px caret row, room to scroll.
+    fn reveal(kind: Reveal, at_y: f32, offset_y: f32) -> f32 {
+        reveal_offset_y(
+            kind,
+            px(at_y),
+            px(20.0),
+            px(100.0),
+            px(700.0),
+            px(offset_y),
+            px(2000.0),
+        )
+        .as_f32()
+    }
+
+    #[test]
+    fn center_puts_the_caret_row_mid_box() {
+        // Row centre 410, box centre 400: scroll 10 further.
+        assert_eq!(reveal(Reveal::Center, 400.0, -500.0), -510.0);
+        // Row above centre scrolls back up.
+        assert_eq!(reveal(Reveal::Center, 200.0, -500.0), -310.0);
+        // Already centred: no move.
+        assert_eq!(reveal(Reveal::Center, 390.0, -500.0), -500.0);
+    }
+
+    #[test]
+    fn center_clamps_at_the_document_ends() {
+        // First row cannot centre: the offset stops at zero.
+        assert_eq!(reveal(Reveal::Center, 110.0, 0.0), 0.0);
+        // Last row cannot centre either: stops at the max offset.
+        assert_eq!(reveal(Reveal::Center, 680.0, -2000.0), -2000.0);
+    }
+
+    #[test]
+    fn nearest_only_scrolls_when_off_screen() {
+        assert_eq!(reveal(Reveal::Nearest, 300.0, -500.0), -500.0);
+        assert_eq!(reveal(Reveal::Nearest, 90.0, -500.0), -490.0);
+        assert_eq!(reveal(Reveal::Nearest, 690.0, -500.0), -510.0);
+    }
+
+    #[test]
+    fn top_puts_the_row_at_the_box_top() {
+        assert_eq!(reveal(Reveal::Top, 300.0, -500.0), -700.0);
+        assert_eq!(reveal(Reveal::Top, 100.0, -500.0), -500.0);
     }
 }
