@@ -85,6 +85,8 @@ actions!(
         CmdGraphLocal,
         CmdNewCanvas,
         CmdOpenCanvas,
+        CmdNewBase,
+        CmdOpenBase,
         CmdToggleLeftSidebar,
         CmdToggleRightSidebar,
         CmdToggleSource,
@@ -515,6 +517,26 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::SquareDashed,
         CmdOpenCanvas
+    ),
+    command!(
+        "new-base",
+        "New base",
+        "File",
+        "Create a new base (database view) in the vault",
+        "database table create",
+        None,
+        glyph::Table,
+        CmdNewBase
+    ),
+    command!(
+        "open-base",
+        "Open base",
+        "View",
+        "Open a base (database view) from the vault",
+        "database table",
+        None,
+        glyph::Table,
+        CmdOpenBase
     ),
     command!(
         "toggle-left-sidebar",
@@ -1373,6 +1395,8 @@ where
     let root = on!(root, CmdGraphLocal, "graph-local");
     let root = on!(root, CmdNewCanvas, "new-canvas");
     let root = on!(root, CmdOpenCanvas, "open-canvas");
+    let root = on!(root, CmdNewBase, "new-base");
+    let root = on!(root, CmdOpenBase, "open-base");
     let root = on!(root, CmdToggleLeftSidebar, "toggle-left-sidebar");
     let root = on!(root, CmdToggleRightSidebar, "toggle-right-sidebar");
     let root = on!(root, CmdToggleSource, "toggle-source-mode");
