@@ -2,6 +2,7 @@
 //! offscreen (see `examples/shot.rs`) without opening a real window.
 
 pub mod app;
+mod frontmatter;
 mod git;
 mod shell;
 mod settings;

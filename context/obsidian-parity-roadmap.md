@@ -47,7 +47,7 @@
 
 ### Data loss risks found in audit
 
-- [ ] **Stop destroying frontmatter on save** — `strip_frontmatter` (app.rs:920) removes YAML on load and the stripped text becomes the note source, so the next save deletes the user's properties forever. Preserve frontmatter separately and write it back. _(M)_
+- [x] **Stop destroying frontmatter on save** — `strip_frontmatter` (app.rs:920) removes YAML on load and the stripped text becomes the note source, so the next save deletes the user's properties forever. Preserve frontmatter separately and write it back. _(M)_
 - [ ] **Autosave** — saving is manual Ctrl+S only; closing a tab or quitting loses edits. Debounced autosave on edit + save-all on quit/window close. _(M)_
 - [ ] **Unsaved-changes guard** — closing a dirty tab/app silently drops the dirty flag. Prompt or autosave; never silent. _(S, if autosave lands this is mostly covered)_
 - [ ] **Surface save errors** — writes use `let _ = fs::write(...)` everywhere; a failed save looks like success. Toast/banner with retry. _(S)_
