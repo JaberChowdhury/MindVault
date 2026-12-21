@@ -84,6 +84,8 @@ actions!(
         CmdShowProperties,
         CmdGraphGlobal,
         CmdGraphLocal,
+        CmdNewCanvas,
+        CmdOpenCanvas,
         CmdToggleLeftSidebar,
         CmdToggleRightSidebar,
         CmdToggleSource,
@@ -464,6 +466,26 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::GitGraph,
         CmdGraphLocal
+    ),
+    command!(
+        "new-canvas",
+        "New canvas",
+        "File",
+        "Create a new canvas board in the vault",
+        "board whiteboard create",
+        None,
+        glyph::SquareDashed,
+        CmdNewCanvas
+    ),
+    command!(
+        "open-canvas",
+        "Open canvas",
+        "View",
+        "Open a canvas board from the vault",
+        "board whiteboard",
+        None,
+        glyph::SquareDashed,
+        CmdOpenCanvas
     ),
     command!(
         "toggle-left-sidebar",
@@ -1045,6 +1067,8 @@ where
     let root = on!(root, CmdShowProperties, "show-properties");
     let root = on!(root, CmdGraphGlobal, "graph-global");
     let root = on!(root, CmdGraphLocal, "graph-local");
+    let root = on!(root, CmdNewCanvas, "new-canvas");
+    let root = on!(root, CmdOpenCanvas, "open-canvas");
     let root = on!(root, CmdToggleLeftSidebar, "toggle-left-sidebar");
     let root = on!(root, CmdToggleRightSidebar, "toggle-right-sidebar");
     let root = on!(root, CmdToggleSource, "toggle-source-mode");
