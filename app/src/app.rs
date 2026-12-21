@@ -3626,6 +3626,9 @@ impl NotesApp {
             undo: Vec::new(),
             redo: Vec::new(),
             counter: 0,
+            locked: false,
+            menu_open: false,
+            space_pan: false,
         });
         self.graph = None;
         self.base_pane = None;
@@ -3927,19 +3930,29 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) {
         use crate::excalidraw::{Drag, Tool};
-        let Some(pane) = &mut self.drawing_pane else {
-            return;
+        let (tool, point) = {
+            let Some(pane) = &mut self.drawing_pane else {
+                return;
+            };
+            window.focus(&pane.focus.clone(), cx);
+            cx.stop_propagation();
+            (pane.tool, pane.to_scene(event.position))
         };
-        window.focus(&pane.focus.clone(), cx);
-        cx.stop_propagation();
-        let point = pane.to_scene(event.position);
-        if event.button == gpui::MouseButton::Middle {
-            pane.drag = Some(Drag::Pan {
-                last: (f32::from(event.position.x), f32::from(event.position.y)),
-            });
+        if event.button == gpui::MouseButton::Middle
+            || tool == Tool::Hand
+            || self
+                .drawing_pane
+                .as_ref()
+                .is_some_and(|pane| pane.space_pan)
+        {
+            if let Some(pane) = &mut self.drawing_pane {
+                pane.drag = Some(Drag::Pan {
+                    last: (f32::from(event.position.x), f32::from(event.position.y)),
+                });
+            }
             return;
         }
-        match pane.tool {
+        match tool {
             Tool::Select => {
                 if event.click_count >= 2 {
                     // Double-click: text edits, anything else selects.
@@ -4049,13 +4062,22 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) {
         use crate::excalidraw::Drag;
+        let (drag, point) = {
+            let Some(pane) = &mut self.drawing_pane else {
+                return;
+            };
+            let Some(drag) = pane.drag.clone() else {
+                return;
+            };
+            (drag, pane.to_scene(event.position))
+        };
+        if matches!(drag, Drag::Erase) {
+            self.drawing_erase_at(point, cx);
+            return;
+        }
         let Some(pane) = &mut self.drawing_pane else {
             return;
         };
-        let Some(drag) = pane.drag.clone() else {
-            return;
-        };
-        let point = pane.to_scene(event.position);
         match drag {
             Drag::Pan { last } => {
                 let now = (f32::from(event.position.x), f32::from(event.position.y));
@@ -4096,7 +4118,7 @@ impl NotesApp {
                 });
                 cx.notify();
             }
-            Drag::Erase => self.drawing_erase_at(point, cx),
+            Drag::Erase => {}
         }
     }
 
@@ -4136,6 +4158,9 @@ impl NotesApp {
                 ) {
                     pane.drawing.elements_mut().push(element);
                     pane.selected = Some(id);
+                }
+                if !pane.locked {
+                    pane.tool = Tool::Select;
                 }
                 self.on_drawing_edited(cx);
                 return;
@@ -4181,6 +4206,13 @@ impl NotesApp {
         }
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
+        if key == "space" {
+            if let Some(pane) = &mut self.drawing_pane {
+                pane.space_pan = true;
+            }
+            cx.stop_propagation();
+            return;
+        }
         if modifiers.control || modifiers.platform {
             match key {
                 "z" if modifiers.shift => self.drawing_redo(cx),
@@ -4270,6 +4302,55 @@ impl NotesApp {
             }
         }
         self.on_drawing_edited(cx);
+    }
+
+    pub(crate) fn drawing_toggle_lock(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = &mut self.drawing_pane {
+            pane.locked = !pane.locked;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn drawing_toggle_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = &mut self.drawing_pane {
+            pane.menu_open = !pane.menu_open;
+            cx.notify();
+        }
+    }
+
+    /// Image insert: an image element needs a file in the scene's
+    /// `files` map; until the picker lands, say so rather than
+    /// dropping a broken placeholder into the drawing.
+    pub(crate) fn drawing_insert_image(&mut self, cx: &mut Context<Self>) {
+        self.show_notice("Insert image is not wired yet — embed the drawing or paste into a note", cx);
+    }
+
+    /// Fullscreen canvas: both sidebars away (or back).
+    pub(crate) fn drawing_toggle_fullscreen(&mut self, cx: &mut Context<Self>) {
+        let show = !(self.left_open || self.right_open);
+        self.left_open = show;
+        self.right_open = show;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn drawing_toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.right_open = !self.right_open;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn drawing_key_up(
+        &mut self,
+        event: &gpui::KeyUpEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "space"
+            && let Some(pane) = &mut self.drawing_pane
+        {
+            pane.space_pan = false;
+            cx.notify();
+        }
     }
 
     pub(crate) fn drawing_finish_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -13057,7 +13138,13 @@ impl NotesApp {
                                     TreeKind::Folder(folder) => {
                                         if this.expanded.contains(&folder) { glyph::FolderOpen } else { glyph::FolderClosed }
                                     }
-                                    TreeKind::Note(_) => glyph::FileText,
+                                    TreeKind::Note(note) => {
+                                        if this.notes.get(note).and_then(|n| n.path.as_deref()).is_some_and(crate::excalidraw::is_drawing_path) {
+                                            glyph::Pencil
+                                        } else {
+                                            glyph::FileText
+                                        }
+                                    }
                                     TreeKind::Attachment(index) => {
                                         use crate::attachments::Kind;
                                         match this.attachments.get(index).map(|a| a.kind) {

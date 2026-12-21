@@ -34,11 +34,9 @@ use serde_json::{Map, Value, json};
 use theme::Theme;
 use ui::icons::glyph;
 use ui::input::TextField;
-use ui::stack;
 use ui::tooltip::Tooltip;
 
 use crate::app::NotesApp;
-use crate::shell;
 
 /// Folder new drawings are created in when the setting is untouched —
 /// the Obsidian Excalidraw plugin's default.
@@ -433,33 +431,42 @@ pub(crate) fn parse_color(text: &str) -> Option<gpui::Rgba> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tool {
+    Hand,
     Select,
     Rectangle,
-    Ellipse,
     Diamond,
-    Line,
+    Ellipse,
     Arrow,
-    Text,
+    Line,
     Freedraw,
+    Text,
+    Frame,
     Eraser,
 }
 
 impl Tool {
-    pub(crate) const ALL: [(Self, &'static str, &'static str); 9] = [
-        (Self::Select, "Select", "1"),
-        (Self::Rectangle, "Rectangle", "2"),
-        (Self::Ellipse, "Ellipse", "4"),
-        (Self::Diamond, "Diamond", "3"),
-        (Self::Line, "Line", "6"),
-        (Self::Arrow, "Arrow", "5"),
-        (Self::Text, "Text", "8"),
-        (Self::Freedraw, "Draw", "7"),
-        (Self::Eraser, "Eraser", "0"),
+    /// Reference order (Excalidraw's toolbar): hand, select,
+    /// rectangle, diamond, ellipse, arrow, line, free-draw, text,
+    /// frame, eraser — image insert sits between text and frame in
+    /// the pill and is an action, not a tool.
+    pub(crate) const ALL: [(Self, &'static str, &'static str); 11] = [
+        (Self::Hand, "Hand (pan)", "H"),
+        (Self::Select, "Select", "V"),
+        (Self::Rectangle, "Rectangle", "R"),
+        (Self::Diamond, "Diamond", "D"),
+        (Self::Ellipse, "Ellipse", "O"),
+        (Self::Arrow, "Arrow", "A"),
+        (Self::Line, "Line", "L"),
+        (Self::Freedraw, "Free-draw", "P"),
+        (Self::Text, "Text", "T"),
+        (Self::Frame, "Frame", "N"),
+        (Self::Eraser, "Eraser", "E"),
     ];
 
     /// Excalidraw's number-key tool bindings (and V for select).
     pub(crate) fn from_key(key: &str) -> Option<Self> {
         Some(match key {
+            "h" => Self::Hand,
             "1" | "v" => Self::Select,
             "2" | "r" => Self::Rectangle,
             "3" | "d" => Self::Diamond,
@@ -468,6 +475,7 @@ impl Tool {
             "6" | "l" => Self::Line,
             "7" | "p" => Self::Freedraw,
             "8" | "t" => Self::Text,
+            "9" | "n" => Self::Frame,
             "0" | "e" => Self::Eraser,
             _ => return None,
         })
@@ -482,7 +490,8 @@ impl Tool {
             Self::Arrow => "arrow",
             Self::Text => "text",
             Self::Freedraw => "freedraw",
-            Self::Select | Self::Eraser => return None,
+            Self::Frame => "frame",
+            Self::Hand | Self::Select | Self::Eraser => return None,
         })
     }
 }
@@ -552,7 +561,10 @@ pub(crate) fn make_element(
     });
     let object = element.as_object_mut()?;
     match kind {
-        "rectangle" | "ellipse" | "diamond" => {
+        "rectangle" | "ellipse" | "diamond" | "frame" => {
+            if kind == "frame" {
+                object.insert("name".into(), Value::Null);
+            }
             object.insert("x".into(), json!(start.0.min(end.0)));
             object.insert("y".into(), json!(start.1.min(end.1)));
         }
@@ -783,6 +795,13 @@ pub(crate) struct DrawingPane {
     pub(crate) undo: Vec<String>,
     pub(crate) redo: Vec<String>,
     pub(crate) counter: u64,
+    /// Tool lock: keep the drawing tool active after each element
+    /// (Excalidraw's padlock); unlocked reverts to Select.
+    pub(crate) locked: bool,
+    /// The overflow (⋮ / hamburger) action panel is showing.
+    pub(crate) menu_open: bool,
+    /// Space held: drag pans whatever the tool (reference hint).
+    pub(crate) space_pan: bool,
 }
 
 impl DrawingPane {
@@ -862,8 +881,14 @@ impl DrawingPane {
     }
 }
 
-/// Paint the pane: header (name, tools, actions), the board, footer
-/// hints. Pointer/key handling lives on `NotesApp` (it owns saving).
+/// Paint the pane the way the reference does (Obsidian Excalidraw
+/// tab): the canvas fills the pane in the scene's own background —
+/// independent of the app theme, light canvas in a dark shell — with
+/// floating pills over it: tools top-centre (lock, hand, select V,
+/// rectangle R, diamond D, ellipse O, arrow A, line L, free-draw P,
+/// text T, image, frame N, eraser E, overflow), a vertical pill on
+/// the right edge, and undo/redo + zoom bottom-left. No header or
+/// footer bars; the tab strip already names the file.
 pub(crate) fn render(
     app: &NotesApp,
     theme: &Theme,
@@ -873,105 +898,357 @@ pub(crate) fn render(
     let Some(pane) = app.drawing_pane() else {
         return div().into_any_element();
     };
-    let painter = app.painter();
-    let title = if pane.dirty {
-        format!("{} •", pane.name)
-    } else {
-        pane.name.clone()
-    };
-    let chip = |id: &'static str, label: &'static str, active: bool| {
-        let bg = if active { theme.accent } else { theme.surface_raised };
-        let fg = if active { theme.on_accent } else { theme.text_muted };
-        let hover_bg = theme.element_hover;
+    let _ = window;
+    // Pills are light plates over the canvas in the reference,
+    // whatever the shell theme; keep them that way.
+    let plate = gpui::rgb(0xf8f8f8);
+    let ink = gpui::rgb(0x1e1e1e);
+    let muted = gpui::rgb(0x757575);
+    let active_plate = gpui::rgb(0xb9c8c0);
+    let border = gpui::rgb(0xe2e2e2);
+
+    let tool_button = |id: &'static str,
+                       icon: &'static [u8],
+                       letter: &'static str,
+                       active: bool,
+                       tip: String| {
         div()
             .id(id)
-            .px(px(9.0))
-            .py(px(5.0))
-            .rounded(px(6.0))
-            .text_size(px(11.0))
+            .relative()
+            .w(px(40.0))
+            .h(px(40.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(9.0))
             .cursor_pointer()
-            .bg(bg)
-            .text_color(fg)
-            .hover(move |s| s.bg(hover_bg))
-            .child(label)
+            .text_color(ink)
+            .when(active, |el| el.bg(active_plate))
+            .hover(move |s| s.bg(gpui::rgb(0xececec)))
+            .tooltip(move |window: &mut Window, cx| Tooltip::text(tip.clone(), window, cx))
+            .child(ui::icons::icon(icon).size(px(19.0)).text_color(ink))
+            .when(!letter.is_empty(), |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .right(px(4.0))
+                        .bottom(px(2.0))
+                        .text_size(px(8.0))
+                        .text_color(muted)
+                        .child(letter),
+                )
+            })
     };
-    let mut header = stack::row()
-        .flex_none()
+    let divider = || div().w(px(1.0)).h(px(26.0)).mx(px(4.0)).bg(border);
+
+    let mut pill = div()
+        .flex()
+        .flex_row()
         .items_center()
-        .gap(px(6.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .border_b_1()
-        .border_color(theme.border_faint)
+        .gap(px(2.0))
+        .p(px(6.0))
+        .rounded(px(13.0))
+        .border_1()
+        .border_color(border)
+        .bg(plate)
+        .shadow_md()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
-            div()
-                .text_size(px(13.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme.text)
-                .child(title),
-        );
-    for (tool, label, key) in Tool::ALL {
-        let active = pane.tool == tool;
-        let id: &'static str = match tool {
-            Tool::Select => "drawing-tool-select",
-            Tool::Rectangle => "drawing-tool-rectangle",
-            Tool::Ellipse => "drawing-tool-ellipse",
-            Tool::Diamond => "drawing-tool-diamond",
-            Tool::Line => "drawing-tool-line",
-            Tool::Arrow => "drawing-tool-arrow",
-            Tool::Text => "drawing-tool-text",
-            Tool::Freedraw => "drawing-tool-freedraw",
-            Tool::Eraser => "drawing-tool-eraser",
+            tool_button(
+                "drawing-lock",
+                glyph::Lock,
+                "",
+                pane.locked,
+                "Lock tool (keep drawing with it)".into(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.drawing_toggle_lock(cx))),
+        )
+        .child(divider());
+    for (tool, label, letter) in Tool::ALL {
+        let (id, icon): (&'static str, &'static [u8]) = match tool {
+            Tool::Hand => ("drawing-tool-hand", glyph::Hand),
+            Tool::Select => ("drawing-tool-select", glyph::MousePointer2),
+            Tool::Rectangle => ("drawing-tool-rectangle", glyph::Square),
+            Tool::Diamond => ("drawing-tool-diamond", glyph::Diamond),
+            Tool::Ellipse => ("drawing-tool-ellipse", glyph::Circle),
+            Tool::Arrow => ("drawing-tool-arrow", glyph::ArrowRight),
+            Tool::Line => ("drawing-tool-line", glyph::Minus),
+            Tool::Freedraw => ("drawing-tool-freedraw", glyph::Pencil),
+            Tool::Text => ("drawing-tool-text", glyph::Type),
+            Tool::Frame => ("drawing-tool-frame", glyph::Frame),
+            Tool::Eraser => ("drawing-tool-eraser", glyph::Eraser),
         };
-        header = header.child(
-            chip(id, label, active)
-                .tooltip(move |window: &mut Window, cx| {
-                    Tooltip::text(format!("{label} ({key})"), window, cx)
-                })
+        // Image insert sits between text and frame in the reference.
+        if tool == Tool::Frame {
+            pill = pill.child(
+                tool_button(
+                    "drawing-insert-image",
+                    glyph::Image,
+                    "",
+                    false,
+                    "Insert image".into(),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.drawing_insert_image(cx))),
+            );
+        }
+        pill = pill.child(
+            tool_button(id, icon, letter, pane.tool == tool, format!("{label} ({letter})"))
                 .on_click(cx.listener(move |this, _, _, cx| this.drawing_set_tool(tool, cx))),
         );
     }
-    let header = header
-        .child(shell::spacer())
-        .child(chip("drawing-undo", "Undo", false).on_click(
-            cx.listener(|this, _, _, cx| this.drawing_undo(cx)),
-        ))
-        .child(chip("drawing-redo", "Redo", false).on_click(
-            cx.listener(|this, _, _, cx| this.drawing_redo(cx)),
-        ))
-        .child(chip("drawing-delete", "Delete", false).on_click(
-            cx.listener(|this, _, _, cx| this.drawing_delete_selected(cx)),
-        ))
-        .child(chip("drawing-fit", "Fit", false).on_click(
-            cx.listener(|this, _, _, cx| this.drawing_fit(cx)),
-        ))
-        .child(chip("drawing-export-svg", "SVG", false).on_click(
-            cx.listener(|this, _, _, cx| this.drawing_export(false, cx)),
-        ))
-        .child(chip("drawing-export-png", "PNG", false).on_click(
-            cx.listener(|this, _, _, cx| this.drawing_export(true, cx)),
-        ))
-        .child(chip("drawing-markdown", "Markdown", false).on_click(
-            cx.listener(|this, _, _, cx| this.drawing_open_markdown(cx)),
-        ))
+    let pill = pill.child(divider()).child(
+        tool_button(
+            "drawing-overflow",
+            glyph::EllipsisVertical,
+            "",
+            pane.menu_open,
+            "More actions".into(),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.drawing_toggle_menu(cx))),
+    );
+
+    // Right-edge vertical pill: menu, new drawing, fullscreen, sidebar.
+    let right_pill = div()
+        .absolute()
+        .right(px(10.0))
+        .top(px(180.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(2.0))
+        .p(px(5.0))
+        .rounded(px(13.0))
+        .border_1()
+        .border_color(border)
+        .bg(plate)
+        .shadow_md()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
-            chip("drawing-save", "Save", false)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.drawing_save_now(cx);
-                })),
+            tool_button("drawing-menu", glyph::Gem, "", pane.menu_open, "Drawing menu".into())
+                .on_click(cx.listener(|this, _, _, cx| this.drawing_toggle_menu(cx))),
         )
         .child(
-            shell::icon(theme, painter, "drawing-close", glyph::X, false)
-                .id("drawing-close")
-                .tooltip(|window: &mut Window, cx| Tooltip::text("Close drawing", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.drawing_close(cx);
-                })),
+            tool_button(
+                "drawing-new",
+                glyph::FilePlus,
+                "",
+                false,
+                "New drawing".into(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.create_drawing(cx))),
+        )
+        .child(
+            tool_button(
+                "drawing-fullscreen",
+                glyph::Maximize,
+                "",
+                false,
+                "Toggle sidebars (fullscreen canvas)".into(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.drawing_toggle_fullscreen(cx))),
+        )
+        .child(
+            tool_button(
+                "drawing-sidebar",
+                glyph::PanelRight,
+                "",
+                false,
+                "Toggle right sidebar".into(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.drawing_toggle_sidebar(cx))),
         );
 
-    // The board: scene elements painted as GPUI paths. Shapes are
-    // clean-edged here (the hand-drawn rough.js look is the
-    // exporter's job); geometry, colours and text are the scene's.
+    // Bottom-left: hamburger + undo/redo, then zoom% + fit.
+    let zoom_label = format!("{}%", (pane.zoom * 100.0).round() as i32);
+    let bottom_left = div()
+        .absolute()
+        .left(px(12.0))
+        .bottom(px(12.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(2.0))
+                .p(px(5.0))
+                .rounded(px(13.0))
+                .border_1()
+                .border_color(border)
+                .bg(plate)
+                .shadow_md()
+                .child(
+                    tool_button(
+                        "drawing-hamburger",
+                        glyph::Menu,
+                        "",
+                        pane.menu_open,
+                        "Drawing menu".into(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.drawing_toggle_menu(cx))),
+                )
+                .child(
+                    tool_button("drawing-undo", glyph::Undo2, "", false, "Undo (Ctrl+Z)".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.drawing_undo(cx))),
+                )
+                .child(
+                    tool_button(
+                        "drawing-redo",
+                        glyph::Redo2,
+                        "",
+                        false,
+                        "Redo (Ctrl+Shift+Z)".into(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.drawing_redo(cx))),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(2.0))
+                .p(px(5.0))
+                .rounded(px(13.0))
+                .border_1()
+                .border_color(border)
+                .bg(plate)
+                .shadow_md()
+                .child(
+                    div()
+                        .id("drawing-zoom")
+                        .px(px(12.0))
+                        .h(px(40.0))
+                        .flex()
+                        .items_center()
+                        .rounded(px(9.0))
+                        .cursor_pointer()
+                        .text_size(px(15.0))
+                        .text_color(ink)
+                        .hover(move |s| s.bg(gpui::rgb(0xececec)))
+                        .tooltip(|window: &mut Window, cx| {
+                            Tooltip::text("Zoom — click to fit", window, cx)
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.drawing_fit(cx)))
+                        .child(zoom_label),
+                )
+                .child(
+                    tool_button("drawing-fit", glyph::Map, "", false, "Fit to view".into())
+                        .on_click(cx.listener(|this, _, _, cx| this.drawing_fit(cx))),
+                ),
+        );
+
+    // Overflow action panel (save/export/markdown/delete/close),
+    // under the top pill.
+    let menu = pane.menu_open.then(|| {
+        let item = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .px(px(14.0))
+                .py(px(8.0))
+                .rounded(px(8.0))
+                .cursor_pointer()
+                .text_size(px(13.0))
+                .text_color(ink)
+                .hover(move |s| s.bg(gpui::rgb(0xececec)))
+                .child(label)
+        };
+        div()
+            .absolute()
+            .top(px(76.0))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w(px(240.0))
+                    .p(px(6.0))
+                    .rounded(px(13.0))
+                    .border_1()
+                    .border_color(border)
+                    .bg(plate)
+                    .shadow_md()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .px(px(14.0))
+                            .py(px(6.0))
+                            .text_size(px(12.0))
+                            .text_color(muted)
+                            .child(if pane.dirty {
+                                format!("{} • unsaved", pane.name)
+                            } else {
+                                pane.name.clone()
+                            }),
+                    )
+                    .child(item("drawing-menu-save", "Save").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.drawing_save_now(cx);
+                            this.drawing_toggle_menu(cx);
+                        }),
+                    ))
+                    .child(item("drawing-menu-svg", "Export as SVG").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.drawing_export(false, cx);
+                            this.drawing_toggle_menu(cx);
+                        }),
+                    ))
+                    .child(item("drawing-menu-png", "Export as PNG").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.drawing_export(true, cx);
+                            this.drawing_toggle_menu(cx);
+                        }),
+                    ))
+                    .child(item("drawing-menu-markdown", "Open as markdown").on_click(
+                        cx.listener(|this, _, _, cx| this.drawing_open_markdown(cx)),
+                    ))
+                    .child(item("drawing-menu-delete", "Delete selected").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.drawing_delete_selected(cx);
+                            this.drawing_toggle_menu(cx);
+                        }),
+                    ))
+                    .child(item("drawing-menu-close", "Close drawing").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.drawing_close(cx);
+                        }),
+                    )),
+            )
+            .into_any_element()
+    });
+
+    // Pan hint, as the reference shows on a fresh canvas.
+    let hint = pane
+        .drawing
+        .elements()
+        .iter()
+        .all(el_deleted)
+        .then(|| {
+            div()
+                .absolute()
+                .top(px(92.0))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .text_size(px(15.0))
+                        .text_color(gpui::rgb(0x333333))
+                        .child(
+                            "To move canvas, hold Scroll wheel or Space while dragging, or use the hand tool",
+                        ),
+                )
+                .into_any_element()
+        });
+
     let board = paint_board(pane, theme);
     let editing = pane.editing_text.clone();
     let text_field = pane.text_field.clone();
@@ -982,10 +1259,10 @@ pub(crate) fn render(
         .flex_1()
         .min_h_0()
         .overflow_hidden()
-        .bg(theme.content_bg())
         .track_focus(&focus)
         .cursor(match pane.tool {
             Tool::Select => gpui::CursorStyle::Arrow,
+            Tool::Hand => gpui::CursorStyle::OpenHand,
             Tool::Eraser => gpui::CursorStyle::PointingHand,
             _ => gpui::CursorStyle::Crosshair,
         })
@@ -1028,47 +1305,63 @@ pub(crate) fn render(
         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
             this.drawing_key_down(event, window, cx);
         }))
-        .child(board);
+        .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+            this.drawing_key_up(event, cx);
+        }))
+        .child(board)
+        .child(
+            div()
+                .absolute()
+                .top(px(12.0))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(pill),
+        )
+        .children(hint)
+        .child(right_pill)
+        .child(bottom_left)
+        .children(menu);
     if editing.is_some() {
         body = body.child(
             div()
                 .absolute()
                 .left(px(12.0))
-                .top(px(12.0))
-                .w(px(320.0))
+                .top(px(76.0))
+                .w(px(340.0))
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap(px(6.0))
                 .p(px(8.0))
-                .rounded(px(8.0))
+                .rounded(px(13.0))
                 .border_1()
-                .border_color(theme.border)
-                .bg(theme.surface_overlay)
+                .border_color(border)
+                .bg(plate)
+                .shadow_md()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(div().flex_1().child(text_field))
-                .child(chip("drawing-text-done", "Done", true).on_click(
-                    cx.listener(|this, _, window, cx| this.drawing_finish_text(window, cx)),
-                )),
+                .child(
+                    div()
+                        .id("drawing-text-done")
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .bg(active_plate)
+                        .text_color(ink)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.drawing_finish_text(window, cx)
+                            }),
+                        )
+                        .child("Done"),
+                ),
         );
     }
-    let footer = div()
-        .flex_none()
-        .px(px(12.0))
-        .py(px(6.0))
-        .border_t_1()
-        .border_color(theme.border_faint)
-        .child(shell::text(
-            theme::TextStyle::Callout,
-            theme.text_muted,
-            "Drag to draw · scroll to zoom · drag empty space or middle-drag to pan · double-click text to edit · Delete removes selection · Ctrl+Z undo",
-        ));
-    let _ = window;
-    shell::page(theme)
-        .child(header)
-        .child(body)
-        .child(footer)
-        .into_any_element()
+    body.into_any_element()
 }
 
 /// One element prepared for painting (owned, so the paint closure
