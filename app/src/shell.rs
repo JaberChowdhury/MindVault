@@ -121,3 +121,22 @@ pub fn hint(theme: &Theme, copy: impl Into<SharedString>) -> Div {
 pub fn spacer() -> Div {
     stack::row().flex_1()
 }
+
+/// A tooltip closure naming a control and, where its command is bound,
+/// the effective chord — rebinding in Settings → Hotkeys moves the
+/// hint with it. Unbound commands get the plain label. This is the
+/// one way icon-only buttons should be labelled (see
+/// `context/no-unwrap.md`, tooltip section).
+pub fn command_tip(
+    label: &'static str,
+    command_id: &'static str,
+    overrides: &crate::commands::Overrides,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    let chord = crate::commands::command(command_id)
+        .and_then(|command| crate::commands::effective_chord(command, overrides))
+        .map(|chord| chord.display());
+    move |window, cx| match &chord {
+        Some(chord) => ui::tooltip::Tooltip::with_keystroke(label, chord.clone(), window, cx),
+        None => ui::tooltip::Tooltip::text(label, window, cx),
+    }
+}

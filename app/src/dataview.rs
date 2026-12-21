@@ -1081,7 +1081,9 @@ fn compare(op: Op, left: &Value, right: &Value) -> bool {
                 Op::Lt => order == std::cmp::Ordering::Less,
                 Op::GtEq => order != std::cmp::Ordering::Less,
                 Op::LtEq => order != std::cmp::Ordering::Greater,
-                Op::Eq | Op::NotEq => unreachable!(),
+                // Handled by the outer match; false, never a panic, if
+                // this arm is ever reached by a future refactor.
+                Op::Eq | Op::NotEq => false,
             }
         }
     }

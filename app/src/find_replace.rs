@@ -633,6 +633,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
 
     let toggle = |id: &'static str,
                   label: &'static str,
+                  tip: &'static str,
                   active: bool,
                   option: &'static str,
                   cx: &mut Context<NotesApp>| {
@@ -657,12 +658,15 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
             .text_color(if active { theme.text } else { theme.text_muted })
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
+            .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tip, window, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_find_option(option, cx)))
             .child(label)
     };
 
     let icon_button = |id: &'static str,
                        icon: &'static [u8],
+                       tip: &'static str,
+                       keystroke: Option<&'static str>,
                        cx: &mut Context<NotesApp>,
                        on_click: fn(&mut NotesApp, &mut Context<NotesApp>)| {
         gpui::div()
@@ -672,6 +676,10 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
             .rounded(px(6.0))
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
+            .tooltip(move |window, cx| match keystroke {
+                Some(key) => ui::tooltip::Tooltip::with_keystroke(tip, key, window, cx),
+                None => ui::tooltip::Tooltip::text(tip, window, cx),
+            })
             .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
             .child(
                 ui::icons::icon(icon)
@@ -713,6 +721,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
                 .child(toggle(
                     "find-toggle-case",
                     "Aa",
+                    "Match case",
                     state.options.case_sensitive,
                     "case",
                     cx,
@@ -720,6 +729,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
                 .child(toggle(
                     "find-toggle-regex",
                     ".*",
+                    "Regular expression",
                     state.options.regex,
                     "regex",
                     cx,
@@ -727,6 +737,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
                 .child(toggle(
                     "find-toggle-word",
                     "Word",
+                    "Whole word",
                     state.options.whole_word,
                     "word",
                     cx,
@@ -734,22 +745,28 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
                 .child(icon_button(
                     "find-previous",
                     glyph::ChevronUp,
+                    "Previous match",
+                    Some("Shift+F3"),
                     cx,
                     |this, cx| this.find_step(-1, cx),
                 ))
                 .child(icon_button(
                     "find-next",
                     glyph::ChevronDown,
+                    "Next match",
+                    Some("F3"),
                     cx,
                     |this, cx| this.find_step(1, cx),
                 ))
                 .child(icon_button(
                     "find-toggle-replace",
                     glyph::Replace,
+                    "Toggle replace",
+                    None,
                     cx,
                     |this, cx| this.toggle_find_replace_row(cx),
                 ))
-                .child(icon_button("find-close", glyph::X, cx, |this, cx| {
+                .child(icon_button("find-close", glyph::X, "Close find", Some("Esc"), cx, |this, cx| {
                     this.close_find(cx)
                 })),
         );

@@ -509,6 +509,9 @@ pub(crate) fn render_picker(
                 .child(
                     shell::icon(theme, painter, "templates-close", glyph::X, false)
                         .id("templates-close")
+                        .tooltip(|window, cx| {
+                            ui::tooltip::Tooltip::text("Close templates", window, cx)
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.close_template_picker(cx))),
                 ),
         )
