@@ -841,7 +841,14 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
             if literal[ix] {
                 write_literal_delimiter(&mut out, &span.mark, italic, marks);
             } else {
-                open_mark(&mut out, &span.mark, italic, marks, in_table, html_spelled[ix]);
+                open_mark(
+                    &mut out,
+                    &span.mark,
+                    italic,
+                    marks,
+                    in_table,
+                    html_spelled[ix],
+                );
             }
             // A mark over nothing — an image with no alt text — closes here.
             // Leaving it on the stack would stretch it to the next boundary.
@@ -849,7 +856,15 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
                 if literal[ix] {
                     write_literal_delimiter(&mut out, &span.mark, italic, marks);
                 } else {
-                    close_mark(&mut out, &span.mark, "", italic, marks, in_table, html_spelled[ix]);
+                    close_mark(
+                        &mut out,
+                        &span.mark,
+                        "",
+                        italic,
+                        marks,
+                        in_table,
+                        html_spelled[ix],
+                    );
                 }
             } else {
                 open.push(ix);
@@ -937,7 +952,14 @@ fn write_wikilink(out: &mut String, link: &Wikilink, display: &str, marks: &Mark
     out.push_str("]]");
 }
 
-fn open_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, in_table: bool, html: bool) {
+fn open_mark(
+    out: &mut String,
+    mark: &Mark,
+    italic: char,
+    marks: &Marks,
+    in_table: bool,
+    html: bool,
+) {
     match mark {
         Mark::Bold if html => out.push_str("<b>"),
         Mark::Bold => out.push_str("**"),
