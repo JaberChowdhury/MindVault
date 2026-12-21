@@ -278,7 +278,7 @@ impl NotesApp {
                     Err(error) => this.git_panel.set_message(error, true),
                 }
                 if this.git_panel.generation == generation {
-                    this.refresh_git_status();
+                    this.refresh_git_status(cx);
                     this.refresh_git_panel(cx);
                 }
                 cx.notify();
@@ -400,7 +400,7 @@ impl NotesApp {
                     ),
                     Err(error) => this.git_panel.set_message(error, true),
                 }
-                this.refresh_git_status();
+                this.refresh_git_status(cx);
                 this.refresh_git_panel(cx);
                 cx.notify();
             })
@@ -488,7 +488,7 @@ impl NotesApp {
                         ),
                         false,
                     );
-                    self.refresh_git_status();
+                    self.refresh_git_status(cx);
                     self.refresh_git_panel(cx);
                 }
                 Err(error) => self.git_panel.set_message(error, true),
@@ -775,7 +775,7 @@ impl NotesApp {
                     Ok(Some(_)) => {
                         this.git_panel
                             .set_message("Auto-committed vault changes.".to_string(), false);
-                        this.refresh_git_status();
+                        this.refresh_git_status(cx);
                         this.refresh_git_panel(cx);
                     }
                     Ok(None) => {}
@@ -1081,7 +1081,7 @@ impl NotesApp {
                         .id("git-refresh")
                         .tooltip(|window, cx| Tooltip::text("Refresh git status", window, cx))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.refresh_git_status();
+                            this.refresh_git_status(cx);
                             this.refresh_git_panel(cx);
                         })),
                     ),

@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffViewMode {
@@ -27,7 +28,10 @@ pub enum DiffRow {
         old: Option<u32>,
         new: Option<u32>,
         kind: DiffLineKind,
-        text: String,
+        /// Shared with the display rows built from it: mode toggles
+        /// clone the `Arc`, not the line (was a full text copy per
+        /// toggle, on top of the raw diff + parsed rows).
+        text: Arc<str>,
     },
 }
 
@@ -44,7 +48,7 @@ pub enum DiffDisplayRow {
         old: Option<u32>,
         new: Option<u32>,
         kind: DiffLineKind,
-        text: String,
+        text: Arc<str>,
     },
     Split {
         left: Option<DiffSide>,
@@ -67,7 +71,7 @@ pub enum DiffNoticeTone {
 pub struct DiffSide {
     pub no: Option<u32>,
     pub kind: DiffLineKind,
-    pub text: String,
+    pub text: Arc<str>,
     pub highlights: Vec<Range<usize>>,
 }
 
@@ -152,7 +156,7 @@ pub fn parse_unified_diff(diff: &str) -> (Vec<DiffRow>, usize, usize) {
                 old: None,
                 new: Some(new_line),
                 kind: DiffLineKind::Add,
-                text: text.to_string(),
+                text: Arc::from(text),
             };
             new_line = new_line.saturating_add(1);
             Some(row)
@@ -162,7 +166,7 @@ pub fn parse_unified_diff(diff: &str) -> (Vec<DiffRow>, usize, usize) {
                 old: Some(old_line),
                 new: None,
                 kind: DiffLineKind::Del,
-                text: text.to_string(),
+                text: Arc::from(text),
             };
             old_line = old_line.saturating_add(1);
             Some(row)
@@ -171,7 +175,7 @@ pub fn parse_unified_diff(diff: &str) -> (Vec<DiffRow>, usize, usize) {
                 old: Some(old_line),
                 new: Some(new_line),
                 kind: DiffLineKind::Context,
-                text: text.to_string(),
+                text: Arc::from(text),
             };
             old_line = old_line.saturating_add(1);
             new_line = new_line.saturating_add(1);
@@ -181,7 +185,7 @@ pub fn parse_unified_diff(diff: &str) -> (Vec<DiffRow>, usize, usize) {
                 old: Some(old_line),
                 new: Some(new_line),
                 kind: DiffLineKind::Context,
-                text: String::new(),
+                text: Arc::from(""),
             };
             old_line = old_line.saturating_add(1);
             new_line = new_line.saturating_add(1);
@@ -319,8 +323,8 @@ fn split_rows(rows: &[DiffRow]) -> Vec<DiffDisplayRow> {
                 i += 1;
             }
             DiffRow::Line { .. } => {
-                let mut dels: Vec<(Option<u32>, String)> = Vec::new();
-                let mut adds: Vec<(Option<u32>, String)> = Vec::new();
+                let mut dels: Vec<(Option<u32>, Arc<str>)> = Vec::new();
+                let mut adds: Vec<(Option<u32>, Arc<str>)> = Vec::new();
                 while i < rows.len() {
                     match &rows[i] {
                         DiffRow::Line {
@@ -559,6 +563,49 @@ mod tests {
         for row in &display {
             if let DiffDisplayRow::SplitBlock { left, right } = row {
                 assert!(left.len() <= MAX_SPLIT_BLOCK_ROWS && right.len() <= MAX_SPLIT_BLOCK_ROWS);
+            }
+        }
+    }
+
+    #[test]
+    fn display_rows_share_line_text_not_clone_it() {
+        let (rows, _, _) = parse_unified_diff("@@ -1,2 +1,2 @@\n ctx\n-old\n+new\n");
+        let parsed: Vec<Arc<str>> = rows
+            .iter()
+            .filter_map(|r| match r {
+                DiffRow::Line { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        for mode in [DiffViewMode::Unified, DiffViewMode::Split] {
+            let display = display_rows(&rows, mode);
+            let mut shown: Vec<Arc<str>> = Vec::new();
+            for row in &display {
+                match row {
+                    DiffDisplayRow::Unified { text, .. } => shown.push(text.clone()),
+                    DiffDisplayRow::Split { left, right } => {
+                        // Context: both sides are the *same* allocation.
+                        let (l, r) = (
+                            left.as_ref().map(|s| &s.text),
+                            right.as_ref().map(|s| &s.text),
+                        );
+                        if let (Some(l), Some(r)) = (l, r) {
+                            assert!(Arc::ptr_eq(l, r));
+                            shown.push(l.clone());
+                        }
+                    }
+                    DiffDisplayRow::SplitBlock { left, right } => {
+                        shown.extend(left.iter().chain(right).map(|s| s.text.clone()));
+                    }
+                    _ => {}
+                }
+            }
+            assert!(!shown.is_empty());
+            for text in &shown {
+                assert!(
+                    parsed.iter().any(|p| Arc::ptr_eq(p, text)),
+                    "display text must alias parsed text in {mode:?}"
+                );
             }
         }
     }
