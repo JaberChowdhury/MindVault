@@ -10,9 +10,11 @@ use gpui::{App, Global};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
     /// How far the document's text sits inside the editor's own box, leaving
-    /// the drag handle somewhere to be. Anything laid out above or below the
-    /// editor takes the same measure to line up with its text; under the
-    /// handle's own 18px the handle sits over the text instead of beside it.
+    /// the drag handle and a foldable block's chevron somewhere to be (18px
+    /// each, side by side). Anything laid out above or below the editor
+    /// takes the same measure to line up with its text; under 36px the
+    /// handle sits over the text — or off the editor's edge — instead of
+    /// beside it.
     pub text_inset: f32,
 }
 
@@ -27,7 +29,7 @@ impl Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { text_inset: 22.0 }
+        Self { text_inset: 40.0 }
     }
 }
 

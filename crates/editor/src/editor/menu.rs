@@ -91,12 +91,11 @@ impl Editor {
             Some((row, line)) => row + (line - px(HANDLE_SIZE)) / 2.0,
             None => bounds.origin.y,
         };
-        // A foldable block wears its chevron immediately left of the
-        // text; the handle steps one chevron further left so the two
-        // never overlap.
-        let chevron = if self.foldable(ix) { 18.0 } else { 0.0 };
+        // The handle sits at the editor's edge; a foldable block's
+        // chevron takes the space between it and the text, which is
+        // what the default text inset leaves room for.
         Some(gpui::point(
-            bounds.origin.x - self.origin.x - px(cx.editor_layout().text_inset + chevron),
+            bounds.origin.x - self.origin.x - px(cx.editor_layout().text_inset),
             top - self.origin.y,
         ))
     }
