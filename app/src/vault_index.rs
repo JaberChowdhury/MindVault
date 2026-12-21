@@ -45,9 +45,14 @@ pub(crate) struct Link {
     pub(crate) alias: Option<String>,
     /// Heading (`#…`) or block (`^…`) fragment, without the marker.
     pub(crate) fragment: Option<String>,
+    /// The fragment names a block (`[[Note^id]]` or `[[Note#^id]]`),
+    /// so a destination rebuilt from this link keeps the block form.
+    pub(crate) block_fragment: bool,
     /// True for `[[wikilinks]]` (including `![[embeds]]`), false for
     /// `[text](destination)` markdown links.
     pub(crate) wikilink: bool,
+    /// True for an embed, `![[target]]` — a transclusion, not just a link.
+    pub(crate) embed: bool,
 }
 
 /// Everything the index keeps for one note.
@@ -67,6 +72,8 @@ pub(crate) struct IndexedNote {
     pub(crate) tags: Vec<String>,
     /// ATX headings as `(level, text)`.
     pub(crate) headings: Vec<(u8, String)>,
+    /// `^block-id` anchors the note carries, in document order.
+    pub(crate) block_ids: Vec<String>,
     pub(crate) links: Vec<Link>,
     /// Body hit [`MAX_INDEXED_BODY_BYTES`] and was cut short.
     #[allow(dead_code)] // surfaced by tests; a future index-status UI reads it
@@ -103,6 +110,7 @@ impl IndexedNote {
             path,
             title,
             headings: extract_headings(&prose),
+            block_ids: extract_block_ids(&prose),
             links: extract_links(&prose),
             body,
             frontmatter,
@@ -123,6 +131,7 @@ impl IndexedNote {
             .aliases
             .iter()
             .chain(self.tags.iter())
+            .chain(self.block_ids.iter())
             .any(|value| contains_lower(value, needle_lower))
             || self
                 .headings
@@ -152,12 +161,22 @@ impl IndexedNote {
 pub(crate) struct VaultIndex {
     root: Option<PathBuf>,
     entries: HashMap<PathBuf, IndexedNote>,
+    /// Bumped on every mutation, so a pane caching index-derived
+    /// rows (the Links pane's mentions) can tell when they went stale
+    /// without hashing the vault.
+    revision: u64,
 }
 
 impl VaultIndex {
     #[allow(dead_code)] // foundation API: tests + future index-status UI
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    /// Mutation counter; see the field. Only ever compared for
+    /// equality within one index's lifetime.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
 
     #[allow(dead_code)] // foundation API: tests + future tags/outline panes
@@ -185,6 +204,7 @@ impl VaultIndex {
         let mut index = Self {
             root: Some(root.to_path_buf()),
             entries: HashMap::new(),
+            revision: 0,
         };
         let mut stack = vec![root.to_path_buf()];
         while let Some(dir) = stack.pop() {
@@ -231,6 +251,7 @@ impl VaultIndex {
     /// Returns false (and drops any stale entry) when the file cannot be
     /// read, so a vanished note never lingers in search results.
     pub(crate) fn index_file(&mut self, path: &Path) -> bool {
+        self.revision += 1;
         match std::fs::read(path) {
             Ok(bytes) => {
                 let contents = String::from_utf8_lossy(&bytes);
@@ -261,6 +282,7 @@ impl VaultIndex {
             frontmatter.map(str::to_string),
             body,
         );
+        self.revision += 1;
         self.entries.insert(path.to_path_buf(), entry);
     }
 
@@ -271,11 +293,13 @@ impl VaultIndex {
     }
 
     pub(crate) fn remove(&mut self, path: &Path) {
+        self.revision += 1;
         self.entries.remove(path);
     }
 
     /// Drop every entry under `dir` (a deleted folder).
     pub(crate) fn remove_prefix(&mut self, dir: &Path) {
+        self.revision += 1;
         self.entries.retain(|path, _| !path.starts_with(dir));
     }
 
@@ -283,6 +307,7 @@ impl VaultIndex {
     /// (the file's bytes did not change). Falls back to reading the new
     /// path when there was no entry to move.
     pub(crate) fn rename(&mut self, from: &Path, to: &Path) {
+        self.revision += 1;
         match self.entries.remove(from) {
             Some(mut entry) => {
                 entry.path = to.to_path_buf();
@@ -550,6 +575,27 @@ pub(crate) fn extract_headings(lines: &[String]) -> Vec<(u8, String)> {
     headings
 }
 
+/// `^block-id` anchors from prose lines: a trailing ` ^id` on a
+/// paragraph, heading or list item, or a lone `^id` line anchoring the
+/// block before it. The same spelling [`markdown::Text::trailing_block_id`]
+/// recognises in a parsed document.
+pub(crate) fn extract_block_ids(lines: &[String]) -> Vec<String> {
+    let mut ids = Vec::new();
+    for line in lines {
+        let line = line.trim_end();
+        let Some((before, id)) = line.rsplit_once('^') else {
+            continue;
+        };
+        if !before.is_empty() && !before.ends_with(char::is_whitespace) {
+            continue;
+        }
+        if markdown::is_block_id(id) && !ids.iter().any(|seen| seen == id) {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
 /// `#tags` from prose lines: a `#` at the start of a line or after
 /// whitespace/`(`/`[`, followed by tag characters and containing at
 /// least one letter or underscore (so `# Heading`, `##x`, URL fragments
@@ -604,6 +650,13 @@ pub(crate) fn extract_links(lines: &[String]) -> Vec<Link> {
     links
 }
 
+/// Links in a note body, with the index's prose rules (fenced and
+/// inline code excluded) — the Links pane's outgoing list over the
+/// live buffer, which the index has not seen yet.
+pub(crate) fn links_in_body(body: &str) -> Vec<Link> {
+    extract_links(&prose_lines(body))
+}
+
 fn extract_wikilinks(line: &str, links: &mut Vec<(usize, Link)>) {
     let mut offset = 0;
     let mut rest = line;
@@ -619,15 +672,18 @@ fn extract_wikilinks(line: &str, links: &mut Vec<(usize, Link)>) {
                 Some((target, alias)) => (target, Some(alias.trim().to_string())),
                 None => (inner, None),
             };
-            let (target, fragment) = split_fragment(target_part.trim());
+            let (target, fragment, block_fragment) = split_fragment(target_part.trim());
             if !target.is_empty() || fragment.is_some() {
+                let embed = rest[..open].ends_with('!') && !rest[..open].ends_with("\\!");
                 links.push((
                     offset + open,
                     Link {
                         target,
                         alias: alias.filter(|a| !a.is_empty()),
                         fragment,
+                        block_fragment,
                         wikilink: true,
+                        embed,
                     },
                 ));
             }
@@ -637,18 +693,21 @@ fn extract_wikilinks(line: &str, links: &mut Vec<(usize, Link)>) {
     }
 }
 
-/// Split `Target#Heading` / `Target^block` into target and fragment.
-fn split_fragment(target: &str) -> (String, Option<String>) {
+/// Split `Target#Heading` / `Target^block` into target, fragment,
+/// and whether the fragment names a block.
+fn split_fragment(target: &str) -> (String, Option<String>, bool) {
     for marker in ['#', '^'] {
         if let Some((before, after)) = target.split_once(marker) {
             let fragment = after.trim();
+            let block_fragment = marker == '^' || fragment.starts_with('^');
             return (
                 before.trim().to_string(),
                 (!fragment.is_empty()).then(|| fragment.to_string()),
+                block_fragment,
             );
         }
     }
-    (target.to_string(), None)
+    (target.to_string(), None, false)
 }
 
 fn extract_markdown_links(line: &str, links: &mut Vec<(usize, Link)>) {
@@ -666,14 +725,16 @@ fn extract_markdown_links(line: &str, links: &mut Vec<(usize, Link)>) {
         if before.contains('[') && !before.ends_with('[') {
             let target = parse_link_destination(destination);
             if !target.is_empty() {
-                let (target, fragment) = split_fragment(&target);
+                let (target, fragment, block_fragment) = split_fragment(&target);
                 links.push((
                     offset + open,
                     Link {
                         target,
                         alias: None,
                         fragment,
+                        block_fragment,
                         wikilink: false,
+                        embed: false,
                     },
                 ));
             }
@@ -905,6 +966,27 @@ mod tests {
         assert_eq!(links[2].fragment.as_deref(), Some("Section"));
         assert_eq!(links[3].fragment.as_deref(), Some("block1"));
         assert!(links.iter().all(|l| l.wikilink));
+        // Only the `![[Image Note]]` is an embed.
+        let embeds: Vec<bool> = links.iter().map(|l| l.embed).collect();
+        assert_eq!(embeds, [false, false, false, false, true, false]);
+    }
+
+    #[test]
+    fn block_ids_extract_trailing_and_standalone_anchors() {
+        let lines = prose(
+            "A paragraph ^para-1\n\n- a list item ^item_2\n\n| a | b |\n^table1\n\n\
+             not 2^10, nor ^id with trailing words, nor [[Note#^linked]]\n\n```\n^fenced\n```\n",
+        );
+        assert_eq!(extract_block_ids(&lines), ["para-1", "item_2", "table1"]);
+
+        // And an indexed note is findable by the anchors it carries.
+        let entry = IndexedNote::parse(
+            PathBuf::from("/v/Note.md"),
+            "Note".into(),
+            "A paragraph ^para-1\n",
+        );
+        assert_eq!(entry.block_ids, ["para-1"]);
+        assert_eq!(entry.search_rank("para-1"), Some(1));
     }
 
     #[test]

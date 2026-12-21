@@ -41,6 +41,8 @@ const CHIP_PAD_Y: f32 = 3.0;
 pub const SLASH_MENU: &str = "slash-menu";
 /// The `[[` menu's, for the same reason.
 pub const WIKILINK_MENU: &str = "wikilink-menu";
+/// The `#` menu's, for the same reason.
+pub const TAG_MENU: &str = "tag-menu";
 /// The gutter handle's, for the same reason.
 pub const BLOCK_HANDLE: &str = "block-handle";
 /// The menu that handle opens, so a test can ask whether a second press on it
@@ -532,6 +534,56 @@ impl Editor {
                 ));
             }
         }
+        if let Some(row) = row
+            && row > 0
+        {
+            items.push(action(
+                "Duplicate row",
+                Box::new(move |this, cx| this.duplicate_row(ix, row, cx)),
+            ));
+        }
+        if let Some(column) = column {
+            items.push(action(
+                "Duplicate column",
+                Box::new(move |this, cx| this.duplicate_column(ix, column, cx)),
+            ));
+            items.push(action(
+                "Sort ascending",
+                Box::new(move |this, cx| {
+                    this.sort_table_column(ix, column, markdown::SortDirection::Ascending, cx)
+                }),
+            ));
+            items.push(action(
+                "Sort descending",
+                Box::new(move |this, cx| {
+                    this.sort_table_column(ix, column, markdown::SortDirection::Descending, cx)
+                }),
+            ));
+            for (label, align) in [
+                ("Align left", markdown::Align::Left),
+                ("Align center", markdown::Align::Center),
+                ("Align right", markdown::Align::Right),
+            ] {
+                items.push(action(
+                    label,
+                    Box::new(move |this, cx| this.set_table_alignment(ix, column, align, cx)),
+                ));
+            }
+        }
+        if markdown::tables::has_formula(header, rows) {
+            items.push(action(
+                "Evaluate formulas",
+                Box::new(move |this, cx| this.evaluate_table_formulas(ix, cx)),
+            ));
+        }
+        items.push(action(
+            "Copy as CSV",
+            Box::new(move |this, cx| this.copy_table_as_csv(ix, cx)),
+        ));
+        items.push(action(
+            "Replace with clipboard CSV",
+            Box::new(move |this, cx| this.replace_table_with_clipboard(ix, cx)),
+        ));
         items
     }
 
@@ -1101,6 +1153,58 @@ impl Editor {
         .max_h(px(280.0));
         Some(ui::popover::menu_at(
             "wikilink-menu",
+            gpui::point(point.x, point.y + line_height),
+            card.into_any_element(),
+            None,
+        ))
+    }
+}
+
+impl Editor {
+    /// The `#` menu, under the hash the way [`Self::wikilink_menu`]
+    /// hangs under its trigger. Nothing while the source has no rows
+    /// for the query.
+    pub(super) fn tag_menu(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let tag = self.tag.as_ref()?;
+        let items = tag.menu();
+        if items.is_empty() {
+            return None;
+        }
+        let (point, line_height) = self.layouts.position(tag.at, Affinity::Downstream)?;
+        let card = ui::menu::card(
+            theme,
+            "tag",
+            &items,
+            &tag.cursor,
+            None,
+            window,
+            cx,
+            |this: &mut Self, hit, _, cx| match hit {
+                Hit::Point(path) => {
+                    if let Some(tag) = this.tag.as_mut()
+                        && tag.cursor.point_at(&tag.menu(), &path)
+                    {
+                        cx.notify();
+                    }
+                }
+                Hit::Choose(path) => {
+                    this.confirm_tag(path.first().copied(), cx);
+                }
+                Hit::Dismiss => {
+                    this.tag = None;
+                    cx.notify();
+                }
+            },
+        )
+        .debug_selector(|| TAG_MENU.to_string())
+        .max_h(px(280.0));
+        Some(ui::popover::menu_at(
+            "tag-menu",
             gpui::point(point.x, point.y + line_height),
             card.into_any_element(),
             None,

@@ -49,6 +49,9 @@ actions!(bezel_notes, [
     CloseSettings,
     CommitProperty,
     CancelProperty,
+    QuickCapture,
+    NewUniqueNote,
+    SubmitCapture,
 ]);
 
 /// The text field's key context, so `enter` can mean "open the first match"
@@ -69,18 +72,18 @@ const RIBBON_WIDTH: f32 = 46.0;
 
 /// One markdown file. `folder` indexes [`NotesApp::folders`]; `None` is a note
 /// at the vault root.
-struct Note {
-    title: String,
+pub(crate) struct Note {
+    pub(crate) title: String,
     /// The markdown body only. YAML frontmatter lives in `frontmatter`,
     /// so the editor never sees it and editing can never rewrite it.
-    source: String,
+    pub(crate) source: String,
     /// The verbatim frontmatter block, fences included, exactly as read
     /// from disk; `None` when the note has none. Rejoined with the body
     /// on every write (see [`Note::full_source`]) so saving a note can
     /// never delete its properties.
     frontmatter: Option<String>,
     folder: Option<usize>,
-    path: Option<PathBuf>,
+    pub(crate) path: Option<PathBuf>,
 }
 
 impl Note {
@@ -101,9 +104,9 @@ struct Folder {
 /// One non-markdown file in the vault (image, PDF, audio, …). Attachments
 /// are listed in the explorer but are not notes: they never enter search,
 /// the vault index, or tabs. `folder` indexes [`NotesApp::folders`].
-struct AttachmentFile {
+pub(crate) struct AttachmentFile {
     name: String,
-    path: PathBuf,
+    pub(crate) path: PathBuf,
     folder: Option<usize>,
     kind: crate::attachments::Kind,
 }
@@ -111,7 +114,7 @@ struct AttachmentFile {
 /// One open tab's editing state. The document is shared with the editor and
 /// keeps its own undo history, so switching tabs does not lose a stroke.
 #[derive(Clone)]
-struct OpenNote {
+pub(crate) struct OpenNote {
     document: Entity<Document>,
     editor: Entity<Editor>,
     scroll: ScrollHandle,
@@ -121,7 +124,45 @@ struct OpenNote {
 enum RightTab {
     Outline,
     Backlinks,
+    Links,
     Properties,
+}
+
+/// What the Links pane paints, cached between frames: scanning every
+/// note body for unlinked mentions is vault-sized work, and the pane
+/// repaints on every keystroke in the current note. The key names
+/// everything the rows depend on — the note and its names, its live
+/// body, the index revision, and the live buffers that override the
+/// index — so a hit is exact, not approximate.
+#[derive(Clone, PartialEq)]
+struct LinksCacheKey {
+    note: usize,
+    title: String,
+    aliases: Vec<String>,
+    source_hash: u64,
+    index_revision: u64,
+    index_building: bool,
+    notes: Vec<(String, Option<PathBuf>)>,
+    live: Vec<(usize, u64)>,
+}
+
+#[derive(Clone)]
+struct MentionRow {
+    source: usize,
+    mention: crate::links_pane::Mention,
+}
+
+#[derive(Clone, Default)]
+struct LinksData {
+    outgoing: Vec<crate::links_pane::OutgoingGroup>,
+    mentions: Vec<MentionRow>,
+    /// Mentions before the display cap.
+    mentions_total: usize,
+}
+
+struct LinksCache {
+    key: LinksCacheKey,
+    data: LinksData,
 }
 
 /// Which view the left sidebar is showing. Obsidian's titlebar carries the
@@ -132,6 +173,7 @@ enum LeftView {
     Search,
     Bookmarks,
     Tags,
+    Calendar,
 }
 
 /// What a sidebar divider is being dragged by. Two markers, because the two
@@ -217,15 +259,15 @@ struct PropAdd {
 }
 
 pub struct NotesApp {
-    notes: Vec<Note>,
+    pub(crate) notes: Vec<Note>,
     folders: Vec<Folder>,
     /// Non-markdown vault files, for the explorer (see `attachments.rs`).
-    attachments: Vec<AttachmentFile>,
+    pub(crate) attachments: Vec<AttachmentFile>,
     /// The image attachment being previewed in the editor area, if any.
     attachment_preview: Option<PathBuf>,
     /// Settings text field for the attachments folder.
     attachments_field: Entity<TextField>,
-    vault_path: Option<PathBuf>,
+    pub(crate) vault_path: Option<PathBuf>,
     vault_name: String,
     /// Recently opened vaults, most recent first (global state; see
     /// `vault_config`). Drives the vault switcher.
@@ -234,7 +276,7 @@ pub struct NotesApp {
     /// `None` means the default `attachments/` (per-vault state).
     attachments_folder: Option<String>,
     expanded: HashSet<usize>,
-    open: HashMap<usize, OpenNote>,
+    pub(crate) open: HashMap<usize, OpenNote>,
     tabs: Strip<usize>,
     dirty: HashSet<usize>,
     /// Why the last save failed, shown in the status bar until a save
@@ -325,7 +367,7 @@ pub struct NotesApp {
     /// Vault-wide index over every `.md` file (see `vault_index.rs`), so
     /// search and backlinks cover notes that were never opened. Built on
     /// a background thread per vault, then updated incrementally.
-    index: crate::vault_index::VaultIndex,
+    pub(crate) index: crate::vault_index::VaultIndex,
     /// Bumped on every vault switch so a stale background build is dropped.
     index_generation: u64,
     /// True while the background build for the current vault is running.
@@ -359,6 +401,50 @@ pub struct NotesApp {
     /// The graph header's filter field. Lives here because entities
     /// are created in `new`; the text mirrors `GraphState::query`.
     graph_filter: Entity<TextField>,
+    /// Command palette overlay: Bezel's `CommandPalette`, recreated on
+    /// each open so its labels carry current chords (see `commands.rs`).
+    palette_open: bool,
+    palette: Entity<ui::palette::CommandPalette>,
+    /// Command chosen in the palette, run on the next render (palette
+    /// events carry no window; some commands need one).
+    pending_command: Option<&'static str>,
+    /// Persisted hotkey overrides + ribbon pins (global state).
+    hotkey_overrides: crate::commands::Overrides,
+    pinned_commands: Vec<String>,
+    /// Command whose chord is being captured in Settings → Hotkeys.
+    capturing_command: Option<&'static str>,
+    /// Feedback line in Settings → Hotkeys (conflicts, confirmations).
+    hotkey_message: Option<String>,
+    /// Templates folder setting, vault-relative (see `templates.rs`),
+    /// and its settings text field. Persisted per vault.
+    templates_folder: String,
+    templates_field: Entity<TextField>,
+    /// Periodic-note configuration (per vault; see `periodic.rs`),
+    /// its settings text fields (folder/format per period), and the
+    /// per-period template comboboxes.
+    periodic: crate::periodic::PeriodicConfig,
+    periodic_fields: Vec<(
+        crate::periodic::Period,
+        crate::periodic::PeriodField,
+        Entity<TextField>,
+    )>,
+    periodic_template_boxes: Vec<(
+        crate::periodic::Period,
+        Entity<ui::combobox::Combobox>,
+    )>,
+    /// Which month the calendar pane shows, and whether the template
+    /// picker overlay is up.
+    calendar: crate::calendar_view::CalendarState,
+    template_picker_open: bool,
+    /// Last periodic note opened (period + a date in it), for
+    /// previous/next navigation when the active note's name does not
+    /// parse as a default-format period note.
+    last_period: Option<(crate::periodic::Period, chrono::NaiveDate)>,
+    /// Quick capture dialog + per-vault choices (see `quick_capture.rs`).
+    capture: crate::quick_capture::CaptureState,
+    /// The Links pane's rows as last computed (see [`LinksCacheKey`]).
+    /// Interior mutability because painting takes `&self`.
+    links_cache: std::cell::RefCell<Option<LinksCache>>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -405,6 +491,17 @@ impl NotesApp {
             }
         })
         .detach();
+        let palette = Self::make_palette(&crate::commands::Overrides::new(), cx);
+        let capture = crate::quick_capture::CaptureState::new(cx);
+        // Unique-note settings fields write through on every change.
+        for field in [&capture.unique_format, &capture.unique_folder] {
+            cx.subscribe(field, |this, _, event, cx| {
+                if let FieldEvent::Changed(_) = event {
+                    this.unique_fields_changed(cx);
+                }
+            })
+            .detach();
+        }
         // Quit cannot be cancelled in GPUI, so this is a flush, not a guard:
         // every path-backed dirty note is written synchronously before the
         // app exits. Notes with no file yet (or whose write fails) cannot be
@@ -445,6 +542,67 @@ impl NotesApp {
             }
         })
         .detach();
+
+        // Templates folder + periodic-note settings fields. Editing any
+        // of them writes through to the per-vault config immediately
+        // (persist_state); restore sets the config before the field
+        // contents, so the change echo compares equal and is a no-op.
+        let templates_field = cx.new(|cx| {
+            TextField::new(cx).with_placeholder(crate::templates::DEFAULT_FOLDER)
+        });
+        templates_field.update(cx, |field, cx| {
+            field.set_content(crate::templates::DEFAULT_FOLDER, cx)
+        });
+        cx.subscribe(&templates_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.templates_folder {
+                    this.templates_folder = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let mut periodic_fields = Vec::new();
+        for period in crate::periodic::Period::ALL {
+            for kind in [
+                crate::periodic::PeriodField::Folder,
+                crate::periodic::PeriodField::Format,
+            ] {
+                let placeholder = match kind {
+                    crate::periodic::PeriodField::Folder => "(vault root)",
+                    crate::periodic::PeriodField::Format => period.default_format(),
+                };
+                let field =
+                    cx.new(|cx| TextField::new(cx).with_placeholder(placeholder));
+                cx.subscribe(&field, move |this, field, event, cx| {
+                    if let FieldEvent::Changed(_) = event {
+                        let value = field.read(cx).content().to_string();
+                        if value != this.periodic.get(period).field(kind) {
+                            this.periodic.get_mut(period).set_field(kind, value);
+                            this.persist_state(cx);
+                            cx.notify();
+                        }
+                    }
+                })
+                .detach();
+                periodic_fields.push((period, kind, field));
+            }
+        }
+        // Placeholder comboboxes; rebuilt with the real template list
+        // on vault restore and when the Templates settings tab shows.
+        let periodic_template_boxes = crate::periodic::Period::ALL
+            .into_iter()
+            .map(|period| {
+                (
+                    period,
+                    cx.new(|cx| {
+                        ui::combobox::Combobox::new(vec!["(none)".into()], "Template", cx)
+                    }),
+                )
+            })
+            .collect();
 
         let mut this = Self {
             notes: Vec::new(),
@@ -538,6 +696,23 @@ impl NotesApp {
             focus_prop_next: false,
             graph: None,
             graph_filter,
+            palette_open: false,
+            palette,
+            pending_command: None,
+            hotkey_overrides: crate::commands::Overrides::new(),
+            pinned_commands: Vec::new(),
+            capturing_command: None,
+            hotkey_message: None,
+            templates_folder: crate::templates::DEFAULT_FOLDER.to_string(),
+            templates_field,
+            periodic: crate::periodic::PeriodicConfig::default(),
+            periodic_fields,
+            periodic_template_boxes,
+            calendar: crate::calendar_view::CalendarState::default(),
+            template_picker_open: false,
+            last_period: None,
+            capture,
+            links_cache: std::cell::RefCell::new(None),
         };
         let handle = cx.entity().downgrade();
         let wikilink_handle = handle.clone();
@@ -554,6 +729,20 @@ impl NotesApp {
         });
         // Wikilink clicks and the `[[` popup reach this app through here.
         crate::wikilinks::install(wikilink_handle, cx);
+        // While Settings → Hotkeys is capturing a chord, keystrokes are
+        // intercepted before any binding can fire them (rebinding Ctrl+S
+        // must not save). Inert the rest of the time.
+        let capture_handle = cx.entity().downgrade();
+        cx.intercept_keystrokes(move |event, _window, cx| {
+            if let Some(app) = capture_handle.upgrade() {
+                let consumed =
+                    app.update(cx, |this, cx| this.capture_keystroke(&event.keystroke, cx));
+                if consumed {
+                    cx.stop_propagation();
+                }
+            }
+        })
+        .detach();
         // Only install a theme if we didn't just set one from SHOT_APPEARANCE.
         // If SHOT_APPEARANCE was set, the host (shot example) already handled
         // appearance mode via ui::init, and we should not override it.
@@ -584,6 +773,23 @@ impl NotesApp {
             // session left in the crash-recovery file.
             this.apply_recovery(cx);
         }
+        // Screenshot hooks for the headless shot example (cf. SHOT_APPEARANCE):
+        // SHOT_PALETTE=1 opens the command palette, SHOT_HOTKEYS=1 opens
+        // Settings on the Hotkeys tab.
+        if std::env::var_os("SHOT_PALETTE").is_some() {
+            this.palette_open = true;
+        }
+        if std::env::var_os("SHOT_HOTKEYS").is_some() {
+            this.settings.open = true;
+            this.settings.tab = crate::settings::SettingsTab::Hotkeys;
+        }
+        // Headless screenshot hook, like SHOT_APPEARANCE: with
+        // MINDVAULT_OPEN_QUICK_CAPTURE=1 the capture dialog opens at
+        // startup, so `cargo run -p markdown-editor --example shot`
+        // can photograph it without a compositor.
+        if std::env::var_os("MINDVAULT_OPEN_QUICK_CAPTURE").is_some() {
+            this.open_quick_capture(cx);
+        }
         this
     }
 
@@ -594,43 +800,38 @@ impl NotesApp {
     /// is a valid chord there.
     pub fn init(cx: &mut App) {
         tree::init(cx);
+        // Command chords come from the registry plus the persisted
+        // overrides, so a rebind survives restart without a second list.
+        let global = crate::vault_config::load_global();
+        crate::commands::bind_all(
+            cx,
+            &crate::commands::clean_overrides(&global.hotkey_overrides),
+        );
         cx.bind_keys([
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-n", NewNote, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-shift-n", NewNote, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-w", CloseNote, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-w", CloseNote, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-o", QuickSwitch, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-o", QuickSwitch, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-s", SaveNote, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-s", SaveNote, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-e", ToggleSource, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-shift-e", ToggleSource, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-b", ToggleLeftSidebar, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-shift-b", ToggleLeftSidebar, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-r", ToggleRightSidebar, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-shift-r", ToggleRightSidebar, None),
             KeyBinding::new("enter", OpenSearchResult, Some(SEARCH_CONTEXT)),
             KeyBinding::new("enter", CommitProperty, Some(PROPERTY_CONTEXT)),
             KeyBinding::new("escape", CancelProperty, Some(PROPERTY_CONTEXT)),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-,", OpenSettings, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-,", OpenSettings, None),
             KeyBinding::new("escape", CloseSettings, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-shift-q", QuickCapture, None),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-shift-q", QuickCapture, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-shift-u", NewUniqueNote, None),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-shift-u", NewUniqueNote, None),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new(
+                "cmd-enter",
+                SubmitCapture,
+                Some(crate::quick_capture::CAPTURE_CONTEXT),
+            ),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new(
+                "ctrl-enter",
+                SubmitCapture,
+                Some(crate::quick_capture::CAPTURE_CONTEXT),
+            ),
         ]);
     }
 
@@ -786,6 +987,382 @@ impl NotesApp {
         }
     }
 
+
+
+    // ---- commands: palette, hotkeys, ribbon pins -------------------------
+
+    pub(crate) fn hotkey_overrides(&self) -> &crate::commands::Overrides {
+        &self.hotkey_overrides
+    }
+
+    pub(crate) fn pinned_commands(&self) -> &[String] {
+        &self.pinned_commands
+    }
+
+    pub(crate) fn capturing_command(&self) -> Option<&'static str> {
+        self.capturing_command
+    }
+
+    pub(crate) fn hotkey_message(&self) -> Option<&str> {
+        self.hotkey_message.as_deref()
+    }
+
+    pub(crate) fn palette(&self) -> Entity<ui::palette::CommandPalette> {
+        self.palette.clone()
+    }
+
+    /// A fresh Bezel palette with current labels, wired to run the chosen
+    /// command. Recreated per open: items are fixed at construction, and
+    /// chords may have been rebound since last time.
+    fn make_palette(
+        overrides: &crate::commands::Overrides,
+        cx: &mut Context<Self>,
+    ) -> Entity<ui::palette::CommandPalette> {
+        let labels = crate::commands::palette_labels(overrides, cx);
+        let palette = cx.new(|cx| ui::palette::CommandPalette::new(labels, cx));
+        cx.subscribe(&palette, |this, _palette, event, cx| match event {
+            ui::palette::PaletteEvent::Selected(index) => {
+                if let Some(command) = crate::commands::palette_commands().get(*index) {
+                    this.pending_command = Some(command.id);
+                    this.palette_open = false;
+                    cx.notify();
+                }
+            }
+            ui::palette::PaletteEvent::Dismissed => this.close_palette(cx),
+        })
+        .detach();
+        palette
+    }
+
+    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let overrides = self.hotkey_overrides.clone();
+        self.palette = Self::make_palette(&overrides, cx);
+        self.palette_open = true;
+        let palette = self.palette.clone();
+        palette.update(cx, |palette, cx| palette.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn close_palette(&mut self, cx: &mut Context<Self>) {
+        if self.palette_open {
+            self.palette_open = false;
+            cx.notify();
+        }
+    }
+
+    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette_open {
+            self.close_palette(cx);
+        } else {
+            self.open_palette(window, cx);
+        }
+    }
+
+    /// Run a registered command by id. Every id in `commands::COMMANDS`
+    /// has an arm here dispatching to the existing app method; an unknown
+    /// id says so instead of failing silently.
+    pub(crate) fn run_command(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match id {
+            "open-command-palette" => self.toggle_palette(window, cx),
+            "new-note" => self.add_note(cx),
+            "new-folder" => self.add_folder(cx),
+            "daily-note" => self.open_daily_note(cx),
+            "save-note" => self.save_active(cx),
+            "save-all-notes" => {
+                let errors = self.save_all_dirty(cx);
+                if errors.is_empty() {
+                    self.save_status = None;
+                    self.refresh_git_status();
+                    self.show_notice("All notes saved", cx);
+                } else {
+                    self.save_status = Some(errors.join("; "));
+                    cx.notify();
+                }
+                self.schedule_recovery_sync(cx);
+            }
+            "close-tab" => {
+                if let Some(note) = self.tabs.active().copied() {
+                    self.close(note, cx);
+                }
+            }
+            "close-all-tabs" => {
+                let tabs: Vec<usize> = self.tabs.tabs().to_vec();
+                for note in tabs {
+                    self.close(note, cx);
+                }
+            }
+            "next-tab" => self.cycle_tab(1, cx),
+            "previous-tab" => self.cycle_tab(-1, cx),
+            "duplicate-note" => self.with_active_note(cx, |this, note, cx| {
+                this.duplicate_note(note, cx)
+            }),
+            "rename-note" => {
+                if let Some(note) = self.active_note() {
+                    self.prompt_rename_note(note, window, cx);
+                } else {
+                    self.show_notice("Open a note first", cx);
+                }
+            }
+            "delete-note" => self.with_active_note(cx, |this, note, cx| {
+                this.request_delete_note(note, cx)
+            }),
+            "toggle-bookmark" => self.with_active_note(cx, |this, note, cx| {
+                this.toggle_bookmark(note, cx)
+            }),
+            "copy-note-path" => self.with_active_note(cx, |this, note, cx| {
+                this.copy_note_path(note, cx)
+            }),
+            "reveal-note" => self.with_active_note(cx, |this, note, cx| {
+                this.reveal_note_in_system_explorer(note, cx)
+            }),
+            "open-note-default-app" => self.with_active_note(cx, |this, note, cx| {
+                this.open_note_in_default_app(note, cx)
+            }),
+            "merge-note" => {
+                if let Some(note) = self.active_note() {
+                    self.merge_note_with_picker(note, window, cx);
+                } else {
+                    self.show_notice("Open a note first", cx);
+                }
+            }
+            "export-pdf" => self.open_pdf_export(cx),
+            "version-history" => self.with_active_note(cx, |this, note, cx| {
+                this.open_version_history_for_note(note, cx)
+            }),
+            "file-recovery" => self.with_active_note(cx, |this, note, cx| {
+                this.open_snapshot_browser(note, cx)
+            }),
+            "open-vault" => self.open_vault_picker(window, cx),
+            "switch-vault" => self.open_vault_switcher(cx),
+            "quick-switcher" | "show-search" => self.focus_search(window, cx),
+            "show-files" => self.show_in_left(LeftView::Files, cx),
+            "show-bookmarks" => self.show_in_left(LeftView::Bookmarks, cx),
+            "show-tags" => self.show_in_left(LeftView::Tags, cx),
+            "show-outline" => self.show_in_right(RightTab::Outline, cx),
+            "show-backlinks" => self.show_in_right(RightTab::Backlinks, cx),
+            "show-properties" => self.show_in_right(RightTab::Properties, cx),
+            "graph-global" => self.open_graph(crate::graph_view::GraphMode::Global, cx),
+            "graph-local" => self.open_graph(crate::graph_view::GraphMode::Local, cx),
+            "toggle-left-sidebar" => {
+                self.left_open = !self.left_open;
+                cx.notify();
+            }
+            "toggle-right-sidebar" => {
+                self.right_open = !self.right_open;
+                cx.notify();
+            }
+            "toggle-source-mode" => self.toggle_source(cx),
+            "toggle-readable-line-length" => self.toggle_readable_line_length(cx),
+            "go-back" => self.back(cx),
+            "go-forward" => self.forward(cx),
+            "open-settings" => self.open_settings(cx),
+            "open-hotkeys" => {
+                self.settings.open = true;
+                self.settings.tab = crate::settings::SettingsTab::Hotkeys;
+                cx.notify();
+            }
+            "open-help" => self.open_help(cx),
+            "toggle-autosave" => {
+                self.toggle_autosave(cx);
+                let state = if self.settings.autosave_enabled {
+                    "Autosave on"
+                } else {
+                    "Autosave off"
+                };
+                self.show_notice(state, cx);
+            }
+            "toggle-git-integration" => {
+                self.toggle_git_integration(cx);
+                let state = if self.settings.git_integration_enabled {
+                    "Git integration on"
+                } else {
+                    "Git integration off"
+                };
+                self.show_notice(state, cx);
+            }
+            other => self.show_notice(format!("Unknown command: {other}"), cx),
+        }
+    }
+
+    fn with_active_note(
+        &mut self,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut Self, usize, &mut Context<Self>),
+    ) {
+        match self.active_note() {
+            Some(note) => action(self, note, cx),
+            None => self.show_notice("Open a note first", cx),
+        }
+    }
+
+    fn cycle_tab(&mut self, step: isize, cx: &mut Context<Self>) {
+        if self.tabs.cycle(step) {
+            if let Some(note) = self.tabs.active().copied() {
+                self.graph = None;
+                self.pending_focus = Some(note);
+                self.persist_state(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn save_active(&mut self, cx: &mut Context<Self>) {
+        if let Some(note) = self.tabs.active().copied() {
+            match self.save_note(note, cx) {
+                Ok(()) => {
+                    self.save_status = None;
+                    self.save_error = None;
+                    self.refresh_git_status();
+                }
+                Err(error) => self.save_status = Some(error),
+            }
+            self.schedule_recovery_sync(cx);
+            cx.notify();
+        }
+    }
+
+    // ---- hotkey capture / rebind ------------------------------------------
+
+    pub(crate) fn begin_capture(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.capturing_command = Some(id);
+        self.hotkey_message = None;
+        cx.notify();
+    }
+
+    /// Feed a keystroke to an in-progress capture. Returns true when the
+    /// keystroke was consumed (the interceptor then stops it reaching any
+    /// binding or the editor).
+    fn capture_keystroke(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(id) = self.capturing_command else {
+            return false;
+        };
+        if keystroke.key == "escape" && !keystroke.modifiers.modified() {
+            self.capturing_command = None;
+            self.hotkey_message = Some("Rebinding cancelled.".to_string());
+            cx.notify();
+            return true;
+        }
+        let Some(chord) = crate::commands::Chord::from_keystroke(keystroke) else {
+            return true; // modifiers only: keep waiting
+        };
+        if !chord.is_bindable() {
+            self.hotkey_message = Some(
+                "Add Ctrl/Cmd or Alt, or use a function key — a bare key would block typing."
+                    .to_string(),
+            );
+            cx.notify();
+            return true;
+        }
+        if self.apply_rebind(id, Some(chord), cx) {
+            self.capturing_command = None;
+            cx.notify();
+        }
+        true
+    }
+
+    /// Set `id`'s chord (`None` = unbound), checking conflicts first.
+    /// Returns false (with a message) when another command holds the chord.
+    fn apply_rebind(
+        &mut self,
+        id: &'static str,
+        new: Option<crate::commands::Chord>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(command) = crate::commands::command(id) else {
+            return false;
+        };
+        if let Some(chord) = &new
+            && let Some(other) =
+                crate::commands::conflict(&self.hotkey_overrides, id, chord)
+        {
+            self.hotkey_message = Some(format!(
+                "{} is already bound to “{}”. Unbind or rebind that command first.",
+                chord.display(),
+                other.title
+            ));
+            cx.notify();
+            return false;
+        }
+        let old = crate::commands::effective_chord(command, &self.hotkey_overrides);
+        if new == crate::commands::default_chord(command) {
+            self.hotkey_overrides.remove(id);
+        } else {
+            self.hotkey_overrides.insert(
+                id.to_string(),
+                new.as_ref().map(|chord| chord.canonical()).unwrap_or_default(),
+            );
+        }
+        crate::commands::rebind(cx, command, old.as_ref(), new.as_ref());
+        self.hotkey_message = Some(match &new {
+            Some(chord) => format!("{} → {}", command.title, chord.display()),
+            None => format!("{} unbound", command.title),
+        });
+        self.persist_state(cx);
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn reset_hotkey(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if let Some(command) = crate::commands::command(id) {
+            let default = crate::commands::default_chord(command);
+            self.apply_rebind(id, default, cx);
+        }
+    }
+
+    pub(crate) fn clear_hotkey(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.apply_rebind(id, None, cx);
+    }
+
+    pub(crate) fn reset_all_hotkeys(&mut self, cx: &mut Context<Self>) {
+        let olds: Vec<(&'static crate::commands::Command, Option<crate::commands::Chord>)> =
+            crate::commands::COMMANDS
+                .iter()
+                .filter(|command| self.hotkey_overrides.contains_key(command.id))
+                .map(|command| {
+                    (
+                        command,
+                        crate::commands::effective_chord(command, &self.hotkey_overrides),
+                    )
+                })
+                .collect();
+        self.hotkey_overrides.clear();
+        self.capturing_command = None;
+        for (command, old) in olds {
+            let default = crate::commands::default_chord(command);
+            crate::commands::rebind(cx, command, old.as_ref(), default.as_ref());
+        }
+        self.hotkey_message = Some("All hotkeys reset to defaults.".to_string());
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_pinned(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if let Some(at) = self.pinned_commands.iter().position(|pinned| pinned == id) {
+            self.pinned_commands.remove(at);
+            self.hotkey_message = None;
+        } else if self.pinned_commands.len() >= crate::commands::MAX_PINNED {
+            self.hotkey_message = Some(format!(
+                "The ribbon holds at most {} pinned commands. Unpin one first.",
+                crate::commands::MAX_PINNED
+            ));
+            cx.notify();
+            return;
+        } else {
+            self.pinned_commands.push(id.to_string());
+            self.hotkey_message = None;
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
 
     // ---- graph -----------------------------------------------------------
 
@@ -1608,6 +2185,10 @@ impl NotesApp {
 
     pub(crate) fn set_settings_tab(&mut self, tab: crate::settings::SettingsTab, cx: &mut Context<Self>) {
         self.settings.tab = tab;
+        if tab == crate::settings::SettingsTab::Templates {
+            // Refresh the template comboboxes from the folder as it is now.
+            self.rebuild_period_template_comboboxes(cx);
+        }
         cx.notify();
     }
 
@@ -1616,8 +2197,19 @@ impl NotesApp {
     }
 
     fn on_close_settings(&mut self, _: &CloseSettings, _: &mut Window, cx: &mut Context<Self>) {
-        // Escape dismisses the topmost dialog: a pending delete first,
-        // then the file-recovery dialog.
+        // Escape dismisses the topmost dialog first.
+        if self.palette_open {
+            self.close_palette(cx);
+            return;
+        }
+        if self.capture.open {
+            self.close_quick_capture(cx);
+            return;
+        }
+        if self.template_picker_open {
+            self.close_template_picker(cx);
+            return;
+        }
         if self.pending_delete.is_some() {
             self.cancel_delete(cx);
             return;
@@ -1711,7 +2303,7 @@ impl NotesApp {
 
     /// The folder relative links in `note` resolve against: the note's
     /// own folder, or the vault root for a note with no file yet.
-    fn note_dir(&self, note: usize) -> Option<PathBuf> {
+    pub(crate) fn note_dir(&self, note: usize) -> Option<PathBuf> {
         self.notes
             .get(note)
             .and_then(|note| note.path.as_ref())
@@ -3308,6 +3900,7 @@ impl NotesApp {
             .collect();
         crate::vault_config::record_recent(&mut recents, &path);
         self.recent_vaults = recents.iter().map(PathBuf::from).collect();
+        self.load_quick_capture_config(&path, cx);
         self.start_watcher(path.clone(), cx);
         self.start_index_build(path, cx);
         self.refresh_git_status();
@@ -3778,6 +4371,8 @@ impl NotesApp {
             diff_view_mode: self.settings.diff_view_mode.clone(),
             diff_show_commits: self.settings.diff_show_commits,
             pdf,
+            hotkey_overrides: self.hotkey_overrides.clone(),
+            pinned_commands: self.pinned_commands.clone(),
         });
         // Vault-scoped: workspace + panel state into `<vault>/.mindvault/`.
         if let Some(vault) = self.vault_path.as_deref() {
@@ -3796,16 +4391,20 @@ impl NotesApp {
                         LeftView::Search => "search".into(),
                         LeftView::Bookmarks => "bookmarks".into(),
                         LeftView::Tags => "tags".into(),
+                        LeftView::Calendar => "calendar".into(),
                     }),
                     right_open: self.right_open,
                     right_width: self.right_width,
                     right_tab: Some(match self.right_tab {
                         RightTab::Outline => "outline".into(),
                         RightTab::Backlinks => "backlinks".into(),
+                        RightTab::Links => "links".into(),
                         RightTab::Properties => "properties".into(),
                     }),
                     sort_alpha: self.sort_alpha,
                     attachments_folder: Some(self.settings.attachments_folder.clone()),
+                    templates_folder: Some(self.templates_folder.clone()),
+                    periodic: self.periodic.clone(),
                 },
             );
         }
@@ -3881,6 +4480,12 @@ impl NotesApp {
             menu::Item::action("Reveal file in navigation").with_icon(glyph::FolderSearch),
             menu::Item::Separator,
             menu::Item::action("Delete file").with_icon(glyph::Trash),
+            menu::Item::Separator,
+            menu::Item::action("Insert template...").with_icon(glyph::CopyPlus),
+            menu::Item::action("New note from template...").with_icon(glyph::FilePlus),
+            menu::Item::action("Open daily note").with_icon(glyph::CalendarDays),
+            menu::Item::action("Previous period note").with_icon(glyph::ChevronLeft),
+            menu::Item::action("Next period note").with_icon(glyph::ChevronRight),
         ]
     }
 
@@ -3918,6 +4523,11 @@ impl NotesApp {
                 cx.notify();
             }
             25 => { if let Some(note) = self.active_note() { self.request_delete_note(note, cx); } }
+            // The picker offers both Insert and New note per template.
+            27 | 28 => { self.open_template_picker(cx); }
+            29 => { self.open_daily_note(cx); }
+            30 => { self.period_nav(-1, cx); }
+            31 => { self.period_nav(1, cx); }
             _ => {}
         }
     }
@@ -3955,6 +4565,9 @@ impl NotesApp {
         self.settings.git_integration_enabled = global.git_integration_enabled;
         self.settings.diff_view_mode = global.diff_view_mode.clone();
         self.settings.diff_show_commits = global.diff_show_commits;
+        self.hotkey_overrides =
+            crate::commands::clean_overrides(&global.hotkey_overrides);
+        self.pinned_commands = crate::commands::clean_pinned(&global.pinned_commands);
         if let Some(name) = global.theme_name.as_deref() {
             self.install_theme(name, cx);
         }
@@ -4020,14 +4633,28 @@ impl NotesApp {
         self.settings.attachments_folder = attachments_folder.clone();
         self.attachments_field
             .update(cx, |field, cx| field.set_content(attachments_folder, cx));
+        // Templates folder + periodic config, same echo-safe pattern:
+        // config first, then the fields that mirror it.
+        self.templates_folder = state
+            .templates_folder
+            .clone()
+            .unwrap_or_else(|| crate::templates::DEFAULT_FOLDER.to_string());
+        let templates_folder = self.templates_folder.clone();
+        self.templates_field
+            .update(cx, |field, cx| field.set_content(templates_folder, cx));
+        self.periodic = state.periodic.clone();
+        self.sync_periodic_fields(cx);
+        self.rebuild_period_template_comboboxes(cx);
         self.left_view = match state.left_view.as_deref() {
             Some("search") => LeftView::Search,
             Some("bookmarks") => LeftView::Bookmarks,
             Some("tags") => LeftView::Tags,
+            Some("calendar") => LeftView::Calendar,
             _ => LeftView::Files,
         };
         self.right_tab = match state.right_tab.as_deref() {
             Some("backlinks") => RightTab::Backlinks,
+            Some("links") => RightTab::Links,
             Some("properties") => RightTab::Properties,
             _ => RightTab::Outline,
         };
@@ -5806,7 +6433,7 @@ impl NotesApp {
     ) {
         let note = target.note();
         if crate::wikilinks::is_attachment(note) {
-            self.open_wikilink_attachment(note, target.embed, cx);
+            self.open_wikilink_attachment(note, cx);
             return;
         }
         if note.is_empty() {
@@ -5826,29 +6453,23 @@ impl NotesApp {
         }
     }
 
-    /// An attachment wikilink (`[[pic.png]]`, `![[report.pdf]]`): embeds do
-    /// not render inline yet, so a click opens the file in its own app when
-    /// the vault holds it where the link says, and says so when it does not.
-    fn open_wikilink_attachment(&mut self, note: &str, embed: bool, cx: &mut Context<Self>) {
-        let mut places = Vec::new();
-        if let Some(vault) = &self.vault_path {
-            places.push(vault.join(note));
-        }
-        if let Some(active) = self.tabs.active().copied()
-            && let Some(dir) = self.note_path(active).and_then(|path| path.parent().map(Path::to_path_buf))
-        {
-            places.push(dir.join(note));
-        }
-        match places.into_iter().find(|path| path.is_file()) {
-            Some(path) => {
-                let _ = cx.open_with_system(&path);
-                if embed {
-                    self.show_notice(
-                        format!("Embeds do not render inline yet; opened {note}"),
-                        cx,
-                    );
-                }
+    /// An attachment wikilink or embed header (`[[pic.png]]`,
+    /// `![[report.pdf]]`): an image opens in the in-app preview, anything
+    /// else in its own app, and a name no vault file answers to is a
+    /// notice, not silence.
+    fn open_wikilink_attachment(&mut self, note: &str, cx: &mut Context<Self>) {
+        let base = self
+            .tabs
+            .active()
+            .copied()
+            .and_then(|active| self.note_dir(active));
+        match crate::embeds::find_attachment(self, note, base.as_deref()) {
+            Some(path) if crate::attachments::classify(&path) == crate::attachments::Kind::Image => {
+                self.history_tab_active = false;
+                self.attachment_preview = Some(path);
+                cx.notify();
             }
+            Some(path) => self.open_path_in_default_app(&path, cx),
             None => self.show_notice(format!("No file in the vault matches [[{note}]]"), cx),
         }
     }
@@ -5949,30 +6570,10 @@ impl NotesApp {
                 ),
             }
         } else if let Some(id) = target.block_id() {
-            let marker = format!("^{id}");
-            let found = self.open.get(&note).and_then(|open| {
-                open.document
-                    .read(cx)
-                    .doc()
-                    .blocks
-                    .iter()
-                    .position(|block| {
-                        block.parts().into_iter().any(|part| {
-                            block.text_at(part).is_some_and(|text| {
-                                text.text.match_indices(&marker).any(|(at, _)| {
-                                    let before_ok = at == 0
-                                        || text.text[..at].ends_with(char::is_whitespace);
-                                    let after = &text.text[at + marker.len()..];
-                                    let after_ok = after
-                                        .chars()
-                                        .next()
-                                        .is_none_or(|c| !c.is_alphanumeric() && c != '-' && c != '_');
-                                    before_ok && after_ok
-                                })
-                            })
-                        })
-                    })
-            });
+            let found = self
+                .open
+                .get(&note)
+                .and_then(|open| open.document.read(cx).doc().block_index_for_id(id));
             match found {
                 Some(block) => self.jump_to(block, window, cx),
                 None => self.show_notice(
@@ -5983,43 +6584,1364 @@ impl NotesApp {
         }
     }
 
+    /// Open today's daily note, creating it first if it does not
+    /// exist (template-aware; see `open_period_note_inner`). With no
+    /// folder configured this keeps the classic rule: the vault's
+    /// `Daily/` folder when it has one, otherwise the vault root.
     fn find_note(&self, title: &str) -> Option<usize> {
         self.notes.iter().position(|note| note.title == title)
     }
 
-    /// Open today's daily note (`YYYY-MM-DD.md`), creating it first if it
-    /// does not exist. It lives in the vault's `Daily/` folder when the
-    /// vault has one, otherwise at the vault root.
     fn open_daily_note(&mut self, cx: &mut Context<Self>) {
-        let title = daily_note_title(chrono::Local::now().date_naive());
-        if let Some(note) = self.find_note(&title) {
-            self.show(note, cx);
+        self.open_daily_for_date(chrono::Local::now().date_naive(), cx);
+    }
+
+    // ---- templates, periodic notes, calendar -----------------------------
+    //
+    // Configuration lives on the app and persists per vault through
+    // `persist_state` (templates folder + periodic config in
+    // `.mindvault/state.json`); every settings edit writes through
+    // immediately. The pure halves are `templates.rs` / `periodic.rs`
+    // / `calendar_view.rs`.
+
+    pub(crate) fn templates_field(&self) -> Entity<TextField> {
+        self.templates_field.clone()
+    }
+
+    /// The templates folder as the picker/settings name it.
+    pub(crate) fn templates_folder_display(&self) -> String {
+        let folder = self.templates_folder.trim();
+        if folder.is_empty() {
+            crate::templates::DEFAULT_FOLDER.to_string()
+        } else {
+            folder.to_string()
+        }
+    }
+
+    pub(crate) fn template_list(&self) -> Vec<crate::templates::Template> {
+        match &self.vault_path {
+            Some(vault) => crate::templates::list_templates(vault, &self.templates_folder),
+            None => Vec::new(),
+        }
+    }
+
+    pub(crate) fn periodic_config(&self) -> &crate::periodic::PeriodicConfig {
+        &self.periodic
+    }
+
+    pub(crate) fn periodic_field(
+        &self,
+        period: crate::periodic::Period,
+        kind: crate::periodic::PeriodField,
+    ) -> Entity<TextField> {
+        self.periodic_fields
+            .iter()
+            .find(|(p, k, _)| *p == period && *k == kind)
+            .map(|(_, _, field)| field.clone())
+            .unwrap_or_else(|| self.templates_field.clone())
+    }
+
+    pub(crate) fn toggle_period_enabled(
+        &mut self,
+        period: crate::periodic::Period,
+        cx: &mut Context<Self>,
+    ) {
+        let config = self.periodic.get_mut(period);
+        config.enabled = !config.enabled;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Push the periodic config into its settings text fields (vault
+    /// restore). The config is set first, so the field-change echo
+    /// compares equal and does not persist mid-restore.
+    fn sync_periodic_fields(&self, cx: &mut Context<Self>) {
+        let fields: Vec<(Entity<TextField>, String)> = self
+            .periodic_fields
+            .iter()
+            .map(|(period, kind, field)| {
+                (
+                    field.clone(),
+                    self.periodic.get(*period).field(*kind).to_string(),
+                )
+            })
+            .collect();
+        for (field, value) in fields {
+            field.update(cx, |field, cx| field.set_content(value, cx));
+        }
+    }
+
+    pub(crate) fn open_template_picker(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.show_notice("Open a vault before using templates", cx);
+            return;
+        }
+        self.template_picker_open = true;
+        cx.notify();
+    }
+
+    pub(crate) fn close_template_picker(&mut self, cx: &mut Context<Self>) {
+        if self.template_picker_open {
+            self.template_picker_open = false;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn open_templates_settings(&mut self, cx: &mut Context<Self>) {
+        self.template_picker_open = false;
+        self.settings.open = true;
+        self.settings.tab = crate::settings::SettingsTab::Templates;
+        self.rebuild_period_template_comboboxes(cx);
+        cx.notify();
+    }
+
+    /// Insert a template into the active note at the caret (replacing
+    /// the selection), expanding its variables. The splice happens on
+    /// the markdown source — the caret's source offset comes from the
+    /// serializer, so it is exact through marks — and the document is
+    /// reloaded with the result, which resets that tab's undo history
+    /// (the same trade external-change reloads make). The note is
+    /// marked dirty, so autosave / the unsaved guard treat it as the
+    /// edit it is. `{{cursor}}` decides where the caret lands.
+    pub(crate) fn insert_template(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.template_picker_open = false;
+        let Some(note) = self.tabs.active().copied() else {
+            self.show_notice("Open a note before inserting a template", cx);
+            return;
+        };
+        let contents = match std::fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(error) => {
+                self.show_notice(format!("Could not read template: {error}"), cx);
+                return;
+            }
+        };
+        let title = self.note_title(note);
+        let expanded = crate::templates::expand(
+            &contents,
+            &title,
+            chrono::Local::now().naive_local(),
+        );
+        let Some(open) = self.open.get(&note) else {
+            self.show_notice("Open a note before inserting a template", cx);
+            return;
+        };
+        let document = open.document.clone();
+        let editor = open.editor.clone();
+        let mode = editor.read(cx).mode();
+        let selection = editor.read(cx).selection();
+        let (source, start, end) = match mode {
+            Mode::Source => (
+                document.read(cx).source(),
+                selection.anchor.offset,
+                selection.head.offset,
+            ),
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                let (source, offsets) = markdown::serialize_at_many(
+                    document.read(cx).doc(),
+                    &[selection.anchor, selection.head],
+                    &marks,
+                );
+                let end_of_source = source.len();
+                (
+                    source,
+                    offsets.first().copied().flatten().unwrap_or(end_of_source),
+                    offsets.get(1).copied().flatten().unwrap_or(end_of_source),
+                )
+            }
+        };
+        let (new_source, caret) = crate::templates::splice(&source, start, end, &expanded);
+        if let Some(current) = self.notes.get_mut(note) {
+            current.source = new_source.clone();
+        }
+        self.reload_open_document(note, &new_source, cx);
+        self.place_caret(note, &new_source, caret, cx);
+        self.on_note_edited(note, cx);
+        self.pending_focus = Some(note);
+        let name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("template");
+        self.show_notice(format!("Inserted template {name}"), cx);
+    }
+
+    /// Create a new note from a template and open it. The note is
+    /// named after the template (uniquified); `{{title}}` expands to
+    /// that name. With a vault the file is written immediately, like
+    /// wikilink/daily-note creation; without one it is an in-memory
+    /// note, like `add_note`.
+    pub(crate) fn create_note_from_template(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.template_picker_open = false;
+        let contents = match std::fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(error) => {
+                self.show_notice(format!("Could not read template: {error}"), cx);
+                return;
+            }
+        };
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or("Untitled")
+            .to_string();
+        let now = chrono::Local::now().naive_local();
+        match self.vault_path.clone() {
+            Some(vault) => {
+                let note_path = self.unique_note_path(&vault, &stem);
+                let title = note_path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or(&stem)
+                    .to_string();
+                let expanded = crate::templates::expand(&contents, &title, now);
+                self.open_or_create_note_at(&note_path, &title, Some(expanded), cx);
+            }
+            None => {
+                let mut title = stem.clone();
+                let mut n = 2;
+                while self.notes.iter().any(|note| note.title == title) {
+                    title = format!("{stem} {n}");
+                    n += 1;
+                }
+                let expanded = crate::templates::expand(&contents, &title, now);
+                let (frontmatter, body) = frontmatter::split(&expanded.text);
+                let caret = expanded
+                    .cursor
+                    .and_then(|offset| body_cursor_offset(&expanded.text, &body, offset));
+                let id = self.notes.len();
+                self.notes.push(Note {
+                    title,
+                    source: body.clone(),
+                    frontmatter,
+                    folder: None,
+                    path: None,
+                });
+                self.show(id, cx);
+                if let Some(caret) = caret {
+                    self.place_caret(id, &body, caret, cx);
+                }
+            }
+        }
+    }
+
+    /// Open (creating if needed) the `period` note for the period
+    /// containing `date`. A disabled period says so instead of
+    /// silently doing nothing — except through the daily-note paths
+    /// (ribbon, calendar grid), which are core and always work.
+    pub(crate) fn open_period_note(
+        &mut self,
+        period: crate::periodic::Period,
+        date: chrono::NaiveDate,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_period_note_inner(period, date, false, cx);
+    }
+
+    pub(crate) fn open_period_note_current(
+        &mut self,
+        period: crate::periodic::Period,
+        cx: &mut Context<Self>,
+    ) {
+        let today = chrono::Local::now().date_naive();
+        self.open_period_note_inner(period, today, false, cx);
+    }
+
+    /// The calendar grid / ribbon daily-note path: always allowed.
+    pub(crate) fn open_daily_for_date(
+        &mut self,
+        date: chrono::NaiveDate,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_period_note_inner(crate::periodic::Period::Daily, date, true, cx);
+    }
+
+    fn open_period_note_inner(
+        &mut self,
+        period: crate::periodic::Period,
+        date: chrono::NaiveDate,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::periodic::Period;
+        let config = self.periodic.get(period).clone();
+        if !config.enabled && !force {
+            self.show_notice(
+                format!(
+                    "{} notes are disabled in Settings → Templates",
+                    period.label()
+                ),
+                cx,
+            );
             return;
         }
         let Some(vault) = self.vault_path.clone() else {
-            self.show_notice("Open a vault before creating a daily note", cx);
+            self.show_notice(
+                format!("Open a vault before creating a {} note", period.noun()),
+                cx,
+            );
             return;
         };
-        let path = daily_note_path(&vault, vault.join("Daily").is_dir(), &title);
-        let source = format!("# {title}\n\n");
-        let exists = path.exists();
-        if !exists && let Err(error) = crate::save::atomic_write(&path, &source) {
-            self.show_notice(format!("Could not create daily note: {error}"), cx);
+        let candidates = self.period_note_candidates(&vault, period, &config, date);
+        let Some(path) = candidates
+            .iter()
+            .find(|candidate| candidate.is_file())
+            .cloned()
+            .or_else(|| candidates.first().cloned())
+        else {
+            self.show_notice(
+                format!(
+                    "The {} note format/folder would leave the vault; check Settings → Templates",
+                    period.noun()
+                ),
+                cx,
+            );
+            return;
+        };
+        let title = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_string();
+        // Template content only matters when the note is created;
+        // `open_or_create_note_at` ignores it for an existing file.
+        let expanded = if path.is_file() {
+            None
+        } else {
+            Some(self.period_template_content(period, &config, &title, date, cx))
+        };
+        self.last_period = Some((period, crate::periodic::period_start(period, date)));
+        if period == Period::Daily {
+            self.calendar.year = chrono::Datelike::year(&date);
+            self.calendar.month = chrono::Datelike::month(&date);
+        }
+        self.open_or_create_note_at(&path, &title, expanded, cx);
+    }
+
+    /// Where a period note may live, most-preferred first. The
+    /// configured path wins; for daily notes the legacy locations
+    /// (`Daily/<date>.md`, `<date>.md` at the root) are also checked
+    /// so notes created before periodic config existed — or by
+    /// Obsidian — are opened rather than duplicated.
+    fn period_note_candidates(
+        &self,
+        vault: &Path,
+        period: crate::periodic::Period,
+        config: &crate::periodic::PeriodConfig,
+        date: chrono::NaiveDate,
+    ) -> Vec<PathBuf> {
+        use crate::periodic::Period;
+        let mut candidates = Vec::new();
+        if period == Period::Daily && config.folder.trim().is_empty() {
+            // Legacy rule, unchanged from before periodic notes: the
+            // Daily folder when the vault has one, else the root —
+            // still honouring a custom filename format.
+            let name = crate::periodic::note_name(period, config, date);
+            if let Some(name) = name {
+                let base = if vault.join("Daily").is_dir() {
+                    vault.join("Daily")
+                } else {
+                    vault.to_path_buf()
+                };
+                let mut path = base;
+                for part in name.split('/') {
+                    path.push(part);
+                }
+                path.set_extension("md");
+                candidates.push(path);
+            }
+        } else if let Some(path) = crate::periodic::note_path(vault, period, config, date) {
+            candidates.push(path);
+        }
+        if period == Period::Daily {
+            let title = daily_note_title(date);
+            for legacy in [
+                daily_note_path(vault, true, &title),
+                daily_note_path(vault, false, &title),
+            ] {
+                if !candidates.contains(&legacy) {
+                    candidates.push(legacy);
+                }
+            }
+        }
+        candidates
+    }
+
+    /// The expanded template for a new period note, or a plain
+    /// heading when no template is configured. A configured template
+    /// that cannot be found/read is a notice plus the plain heading,
+    /// never a silent empty note. `{{date}}` is the period's date;
+    /// `{{time}}` is now.
+    fn period_template_content(
+        &mut self,
+        period: crate::periodic::Period,
+        config: &crate::periodic::PeriodConfig,
+        title: &str,
+        date: chrono::NaiveDate,
+        cx: &mut Context<Self>,
+    ) -> crate::templates::Expanded {
+        let plain = crate::templates::Expanded {
+            text: format!("# {title}\n\n"),
+            cursor: None,
+        };
+        let template_name = config.template.trim();
+        if template_name.is_empty() {
+            return plain;
+        }
+        let Some(vault) = self.vault_path.clone() else {
+            return plain;
+        };
+        let Some(template) =
+            crate::templates::find_template(&vault, &self.templates_folder, template_name)
+        else {
+            self.show_notice(
+                format!(
+                    "{} template “{template_name}” not found in {}; created a plain note",
+                    period.label(),
+                    self.templates_folder_display()
+                ),
+                cx,
+            );
+            return plain;
+        };
+        match std::fs::read_to_string(&template.path) {
+            Ok(contents) => {
+                let when = date.and_time(chrono::Local::now().time());
+                crate::templates::expand(&contents, title, when)
+            }
+            Err(error) => {
+                self.show_notice(
+                    format!("Could not read {} template: {error}", period.noun()),
+                    cx,
+                );
+                plain
+            }
+        }
+    }
+
+    /// Open the note at `path`, creating it first (with `expanded`
+    /// content, or a plain heading) when it does not exist. Shared by
+    /// template creation and periodic notes; mirrors the wikilink /
+    /// daily-note creation pattern (own-write recording, index,
+    /// git status, lazy load for an existing file the scan missed).
+    fn open_or_create_note_at(
+        &mut self,
+        path: &Path,
+        title: &str,
+        expanded: Option<crate::templates::Expanded>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(existing) = self.note_index_for_path(path) {
+            self.show(existing, cx);
             return;
         }
-        let folder = self.folder_for_path(&path);
+        let exists = path.is_file();
+        let mut caret = None;
+        let (frontmatter, body) = if exists {
+            (None, String::new())
+        } else {
+            let expanded = expanded.unwrap_or_else(|| crate::templates::Expanded {
+                text: format!("# {title}\n\n"),
+                cursor: None,
+            });
+            if let Some(parent) = path.parent()
+                && let Err(error) = std::fs::create_dir_all(parent)
+            {
+                self.show_notice(format!("Could not create {title}: {error}"), cx);
+                return;
+            }
+            let hash = crate::watcher::content_hash(expanded.text.as_bytes());
+            self.own_writes.record_write(path, hash);
+            if let Err(error) = crate::save::atomic_write(path, &expanded.text) {
+                self.show_notice(format!("Could not create {title}: {error}"), cx);
+                return;
+            }
+            self.disk_hashes.insert(path.to_path_buf(), hash);
+            let (frontmatter, body) = frontmatter::split(&expanded.text);
+            caret = expanded
+                .cursor
+                .and_then(|offset| body_cursor_offset(&expanded.text, &body, offset));
+            (frontmatter, body)
+        };
+        let folder = self.ensure_folder_for_path(path);
         let id = self.notes.len();
-        self.index_path_from_disk(&path);
+        self.index_path_from_disk(path);
         self.notes.push(Note {
-            title,
-            // An existing file is read lazily by `ensure_open`.
-            source: if exists { String::new() } else { source },
+            title: title.to_string(),
+            source: body.clone(),
+            frontmatter,
             folder,
-            path: Some(path),
-            frontmatter: None,
+            path: Some(path.to_path_buf()),
         });
         self.refresh_git_status();
         self.show(id, cx);
+        if let Some(caret) = caret {
+            self.place_caret(id, &body, caret, cx);
+            self.pending_focus = Some(id);
+        }
+    }
+
+    /// Put `note`'s caret at byte `offset` into its body `source`.
+    fn place_caret(
+        &mut self,
+        note: usize,
+        source: &str,
+        offset: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.get(&note) else {
+            return;
+        };
+        let editor = open.editor.clone();
+        let cursor = match editor.read(cx).mode() {
+            Mode::Source => Cursor::new(0, Part::Code, offset.min(source.len())),
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                markdown::parse_at(source, offset.min(source.len()), &marks).1
+            }
+        };
+        editor.update(cx, |editor, cx| editor.select(Selection::at(cursor), cx));
+    }
+
+    pub(crate) fn calendar_state(&self) -> &crate::calendar_view::CalendarState {
+        &self.calendar
+    }
+
+    pub(crate) fn calendar_shift_month(&mut self, delta: i64, cx: &mut Context<Self>) {
+        self.calendar.shift_months(delta);
+        cx.notify();
+    }
+
+    pub(crate) fn calendar_go_today(&mut self, cx: &mut Context<Self>) {
+        self.calendar = crate::calendar_view::CalendarState::today();
+        cx.notify();
+    }
+
+    /// Whether a daily note exists for `date` (the calendar dot):
+    /// any candidate location, in the explorer or on disk.
+    pub(crate) fn daily_note_exists(&self, date: chrono::NaiveDate) -> bool {
+        let Some(vault) = &self.vault_path else {
+            return false;
+        };
+        let config = self.periodic.get(crate::periodic::Period::Daily);
+        self.period_note_candidates(vault, crate::periodic::Period::Daily, config, date)
+            .iter()
+            .any(|path| path.is_file() || self.note_index_for_path(path).is_some())
+    }
+
+    /// Previous/next period note relative to the current one: the
+    /// active note when its name parses as a default-format period
+    /// note, else the last period note opened this session.
+    pub(crate) fn period_nav(&mut self, delta: i64, cx: &mut Context<Self>) {
+        let Some((period, date)) = self.current_period() else {
+            self.show_notice(
+                "Open a daily/weekly/monthly/quarterly/yearly note first, then step",
+                cx,
+            );
+            return;
+        };
+        let Some(target) = crate::periodic::shift(period, date, delta) else {
+            self.show_notice("That period is out of range", cx);
+            return;
+        };
+        self.open_period_note_inner(period, target, true, cx);
+    }
+
+    fn current_period(&self) -> Option<(crate::periodic::Period, chrono::NaiveDate)> {
+        if let Some(note) = self.tabs.active().copied()
+            && let Some(found) = crate::periodic::detect_period(&self.note_title(note))
+        {
+            return Some(found);
+        }
+        self.last_period
+    }
+
+    /// Label for the calendar pane's previous/next row.
+    pub(crate) fn current_period_label(&self) -> String {
+        match self.current_period() {
+            Some((period, date)) => {
+                let config = self.periodic.get(period);
+                let name = crate::periodic::note_name(period, config, date)
+                    .unwrap_or_else(|| date.to_string());
+                format!("{} · {name}", period.label())
+            }
+            None => "No period note open".to_string(),
+        }
+    }
+
+    pub(crate) fn periodic_template_combobox(
+        &self,
+        period: crate::periodic::Period,
+    ) -> Entity<ui::combobox::Combobox> {
+        self.periodic_template_boxes
+            .iter()
+            .find(|(p, _)| *p == period)
+            .map(|(_, combo)| combo.clone())
+            .unwrap_or_else(|| self.periodic_template_boxes[0].1.clone())
+    }
+
+    /// (Re)build the per-period template comboboxes (Bezel
+    /// `ui::combobox::Combobox`) from the templates currently in the
+    /// folder. The combobox's item list is fixed at construction, so
+    /// this runs on vault restore and whenever the Templates settings
+    /// tab is shown. Choosing an item writes the period's template
+    /// through to the vault config immediately. A configured template
+    /// that is not in the folder shows as "(none)" but is left in the
+    /// config untouched until the user picks something.
+    fn rebuild_period_template_comboboxes(&mut self, cx: &mut Context<Self>) {
+        let templates = self.template_list();
+        let mut boxes = Vec::new();
+        for period in crate::periodic::Period::ALL {
+            let mut names = vec![String::new()];
+            names.extend(templates.iter().map(|template| template.relative.clone()));
+            let items: Vec<SharedString> = std::iter::once(SharedString::from("(none)"))
+                .chain(
+                    templates
+                        .iter()
+                        .map(|template| SharedString::from(template.relative.clone())),
+                )
+                .collect();
+            let current = self
+                .periodic
+                .get(period)
+                .template
+                .trim()
+                .trim_end_matches(".md")
+                .to_string();
+            let selected = if current.is_empty() {
+                0
+            } else {
+                templates
+                    .iter()
+                    .position(|template| {
+                        template.relative.eq_ignore_ascii_case(&current)
+                            || template.name.eq_ignore_ascii_case(&current)
+                    })
+                    .map(|index| index + 1)
+                    .unwrap_or(0)
+            };
+            let combo = cx.new(|cx| {
+                ui::combobox::Combobox::new(items, "Template", cx).with_selection(selected)
+            });
+            cx.subscribe(&combo, move |this, _, event, cx| {
+                if let ui::combobox::ComboboxEvent::Selected(index) = event
+                    && let Some(name) = names.get(*index)
+                {
+                    this.periodic.get_mut(period).template = name.clone();
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+            boxes.push((period, combo));
+        }
+        self.periodic_template_boxes = boxes;
+    }
+
+    // ---- quick capture / unique notes -----------------------------------
+    //
+    // The pure parts (config, format expansion, insertion, naming) live
+    // in `quick_capture.rs`; what lives here is everything that must
+    // respect note buffers. Capture into a target follows the same
+    // rule as link rewriting: a dirty target is captured into its
+    // buffer only (the next save/autosave carries it, unsaved edits
+    // are never silently saved or clobbered), a clean open target is
+    // written through atomically after the external-change check, and
+    // a closed target is read fresh from disk, inserted into, and
+    // written back atomically with the watcher told it was us.
+
+    pub(crate) fn capture_state(&self) -> &crate::quick_capture::CaptureState {
+        &self.capture
+    }
+
+    /// Every path-backed note as (path, title, vault-relative path),
+    /// title-sorted — the note picker's items.
+    fn capture_note_list(&self) -> Vec<(PathBuf, String, String)> {
+        let mut notes: Vec<(PathBuf, String, String)> = self
+            .notes
+            .iter()
+            .filter_map(|note| {
+                let path = note.path.clone()?;
+                let relative = match self.vault_path.as_deref() {
+                    Some(vault) => crate::vault_config::relativize(vault, &path),
+                    None => path.to_string_lossy().to_string(),
+                };
+                Some((path, note.title.clone(), relative))
+            })
+            .collect();
+        notes.sort_by_key(|a| a.1.to_lowercase());
+        notes
+    }
+
+    /// Load this vault's capture config (vault open/switch). Choices
+    /// are per-vault, so switching vaults swaps the whole config.
+    fn load_quick_capture_config(&mut self, vault: &Path, cx: &mut Context<Self>) {
+        self.capture.config = crate::quick_capture::load_config(vault);
+        self.capture.selected = 0;
+        self.capture.picked_note = None;
+        self.capture.error = None;
+        self.capture.open = false;
+        self.capture.settings_message = None;
+        self.capture.sync_unique_fields(cx);
+    }
+
+    /// Write the capture config through immediately — every settings
+    /// change calls this, never a deferred persist.
+    fn persist_capture_config(&self) -> Result<(), String> {
+        let Some(vault) = self.vault_path.as_deref() else {
+            return Err("Open a vault before configuring quick capture".to_string());
+        };
+        crate::quick_capture::save_config(vault, &self.capture.config)
+            .map_err(|error| format!("Could not save quick-capture config: {error}"))
+    }
+
+    pub(crate) fn open_quick_capture(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.show_notice("Open a vault before capturing", cx);
+            return;
+        }
+        // Default the picker to the active note: capturing into the
+        // note you are looking at is the common case.
+        if self.capture.picked_note.is_none()
+            && let Some(path) = self.active_note().and_then(|note| self.note_path(note))
+        {
+            self.capture.picked_note = Some(path);
+        }
+        self.rebuild_note_picker(cx);
+        self.capture.open = true;
+        self.capture.error = None;
+        self.capture.focus_next = true;
+        cx.notify();
+    }
+
+    /// Rebuild the Bezel combobox with the vault's current notes. Its
+    /// items are fixed at construction, so each dialog open builds a
+    /// fresh one (preselecting the picked note) and subscribes anew;
+    /// the old entity and its subscription are dropped with it.
+    fn rebuild_note_picker(&mut self, cx: &mut Context<Self>) {
+        let notes = self.capture_note_list();
+        let items: Vec<SharedString> = notes
+            .iter()
+            .map(|(_, title, relative)| {
+                if relative == &format!("{title}.md") {
+                    SharedString::from(title.clone())
+                } else {
+                    SharedString::from(format!("{title} \u{2014} {relative}"))
+                }
+            })
+            .collect();
+        let selected = self.capture.picked_note.as_ref().and_then(|picked| {
+            notes.iter().position(|(path, _, _)| path == picked)
+        });
+        self.capture.picker_paths = notes.into_iter().map(|(path, _, _)| path).collect();
+        let picker = cx.new(|cx| {
+            let combobox = ui::combobox::Combobox::new(items, "Pick a note\u{2026}", cx);
+            match selected {
+                Some(index) => combobox.with_selection(index),
+                None => combobox,
+            }
+        });
+        cx.subscribe(&picker, |this, _, event: &ui::combobox::ComboboxEvent, cx| {
+            let ui::combobox::ComboboxEvent::Selected(index) = event;
+            this.capture.picked_note = this.capture.picker_paths.get(*index).cloned();
+            this.capture.error = None;
+            cx.notify();
+        })
+        .detach();
+        self.capture.note_picker = picker;
+    }
+
+    pub(crate) fn close_quick_capture(&mut self, cx: &mut Context<Self>) {
+        if self.capture.open {
+            self.capture.open = false;
+            self.capture.error = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn select_capture_choice(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.capture.config.choices.len() {
+            self.capture.selected = index;
+            self.capture.error = None;
+            cx.notify();
+        }
+    }
+
+    fn on_quick_capture(&mut self, _: &QuickCapture, _: &mut Window, cx: &mut Context<Self>) {
+        if self.capture.open {
+            self.close_quick_capture(cx);
+        } else {
+            self.open_quick_capture(cx);
+        }
+    }
+
+    fn on_new_unique_note(&mut self, _: &NewUniqueNote, _: &mut Window, cx: &mut Context<Self>) {
+        match self.create_unique_note(None, cx) {
+            Ok(note) => {
+                let title = self.note_title(note);
+                self.show(note, cx);
+                self.show_notice(format!("Created unique note {title}"), cx);
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    fn on_submit_capture(&mut self, _: &SubmitCapture, _: &mut Window, cx: &mut Context<Self>) {
+        if self.capture.open {
+            self.submit_quick_capture(cx);
+        }
+    }
+
+    /// Run the dialog's selected choice over its text. Failure keeps
+    /// the dialog open with the text intact and the reason shown.
+    pub(crate) fn submit_quick_capture(&mut self, cx: &mut Context<Self>) {
+        use crate::quick_capture::{CaptureTarget, expand_format, resolve_note_path};
+        let Some(choice) = self.capture.selected_choice().cloned() else {
+            self.capture.error = Some("No capture choices configured".to_string());
+            cx.notify();
+            return;
+        };
+        let raw = self.capture.text.read(cx).content().to_string();
+        let text = raw.trim();
+        if text.is_empty() {
+            self.capture.error = Some("Type something to capture first".to_string());
+            cx.notify();
+            return;
+        }
+        let Some(vault) = self.vault_path.clone() else {
+            self.capture.error = Some("Open a vault before capturing".to_string());
+            cx.notify();
+            return;
+        };
+        let now = chrono::Local::now().naive_local();
+        let entry = expand_format(&choice.format, text, now);
+        let result = match choice.target {
+            CaptureTarget::DailyNote => {
+                let title = daily_note_title(now.date());
+                // An existing daily note wins wherever it lives (the
+                // same lookup open_daily_note does); otherwise the
+                // Daily/-or-root rule decides where it is created.
+                let path = self
+                    .find_note(&title)
+                    .and_then(|note| self.note_path(note))
+                    .unwrap_or_else(|| {
+                        daily_note_path(&vault, vault.join("Daily").is_dir(), &title)
+                    });
+                self.capture_into_path(&path, &title, &choice, &entry, cx)
+            }
+            CaptureTarget::InboxNote => {
+                let relative = choice.target_path.as_deref().unwrap_or("Inbox.md");
+                match resolve_note_path(&vault, relative) {
+                    Some(path) => {
+                        let title = path
+                            .file_stem()
+                            .and_then(|stem| stem.to_str())
+                            .unwrap_or("Inbox")
+                            .to_string();
+                        self.capture_into_path(&path, &title, &choice, &entry, cx)
+                    }
+                    None => Err(format!(
+                        "Inbox path \u{201c}{relative}\u{201d} is not a note inside the vault"
+                    )),
+                }
+            }
+            CaptureTarget::ExistingNote => {
+                let path = match choice.target_path.as_deref() {
+                    Some(relative) => resolve_note_path(&vault, relative),
+                    None => self.capture.picked_note.clone(),
+                };
+                match path {
+                    Some(path) => {
+                        let title = self
+                            .note_index_for_path(&path)
+                            .map(|note| self.note_title(note))
+                            .unwrap_or_else(|| {
+                                path.file_stem()
+                                    .and_then(|stem| stem.to_str())
+                                    .unwrap_or("Note")
+                                    .to_string()
+                            });
+                        self.capture_into_path(&path, &title, &choice, &entry, cx)
+                    }
+                    None => Err("Pick a note to capture into".to_string()),
+                }
+            }
+            CaptureTarget::NewNote => self
+                .create_note_from_capture(&choice, text, &entry, now, cx)
+                .map(|note| {
+                    let title = self.note_title(note);
+                    self.show(note, cx);
+                    format!("Captured to new note {title}")
+                }),
+        };
+        match result {
+            Ok(message) => {
+                self.capture.open = false;
+                self.capture.error = None;
+                self.capture
+                    .text
+                    .update(cx, |field, cx| field.set_content("", cx));
+                self.show_notice(message, cx);
+            }
+            Err(error) => {
+                self.capture.error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Insert `entry` into the note at `path`, creating it (and its
+    /// folders, and the configured heading) when missing. See the
+    /// section comment for the open/dirty/closed rules.
+    fn capture_into_path(
+        &mut self,
+        path: &Path,
+        title: &str,
+        choice: &crate::quick_capture::CaptureChoice,
+        entry: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        use crate::quick_capture::insert_capture;
+        let heading = choice.heading.as_deref();
+        if let Some(note) = self.note_index_for_path(path) {
+            let title = self.note_title(note);
+            self.commit(note, cx);
+            if self.dirty.contains(&note) {
+                // Buffer only: the capture rides the next save with
+                // the user's unsaved edits; nothing is written or
+                // clobbered now. Reloading the document resets that
+                // tab's undo history, as link rewriting does.
+                let new_body =
+                    insert_capture(&self.notes[note].source, entry, heading, choice.position);
+                self.notes[note].source = new_body.clone();
+                if self.open.contains_key(&note) {
+                    self.reload_open_document(note, &new_body, cx);
+                }
+                self.on_note_edited(note, cx);
+                return Ok(format!("Captured to {title}"));
+            }
+            if self.open.contains_key(&note) {
+                // Clean and open: write through, but never over an
+                // external edit made since the note was loaded.
+                let baseline = self.disk_hashes.get(path).copied();
+                let current = crate::watcher::disk_hash(path);
+                if crate::watcher::save_decision(baseline, current, false)
+                    == crate::watcher::SaveDecision::RefuseChangedOnDisk
+                {
+                    self.conflicts.insert(note);
+                    return Err(format!(
+                        "\u{201c}{title}\u{201d} changed on disk \u{2014} reload it before capturing"
+                    ));
+                }
+                let new_body =
+                    insert_capture(&self.notes[note].source, entry, heading, choice.position);
+                let full = frontmatter::join(self.notes[note].frontmatter.as_deref(), &new_body);
+                let previous = std::fs::read_to_string(path).ok();
+                self.write_capture_file(path, &full, previous.as_deref())?;
+                self.notes[note].source = new_body.clone();
+                self.reload_open_document(note, &new_body, cx);
+                self.conflicts.remove(&note);
+                self.missing.remove(&note);
+                self.index_note_content(note);
+                self.refresh_git_status();
+                return Ok(format!("Captured to {title}"));
+            }
+        }
+        // Closed (known or unknown to the explorer): read the file as
+        // it is now so an external edit is appended to, never lost.
+        let (frontmatter_block, body, previous) = match std::fs::read_to_string(path) {
+            Ok(raw) => {
+                let (block, body) = frontmatter::split(&raw);
+                (block, body, Some(raw))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                (None, format!("# {title}\n\n"), None)
+            }
+            Err(error) => {
+                return Err(format!("Could not read {}: {error}", path.display()));
+            }
+        };
+        let new_body = insert_capture(&body, entry, heading, choice.position);
+        let full = frontmatter::join(frontmatter_block.as_deref(), &new_body);
+        if let Some(parent) = path.parent()
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            return Err(format!("Could not create {}: {error}", parent.display()));
+        }
+        self.write_capture_file(path, &full, previous.as_deref())?;
+        match self.note_index_for_path(path) {
+            Some(note) => {
+                self.notes[note].frontmatter = frontmatter_block;
+                self.notes[note].source = new_body;
+                self.missing.remove(&note);
+                self.index_note_content(note);
+            }
+            None => {
+                self.register_note_at_path(path, title, new_body, frontmatter_block);
+                self.index_path_from_disk(path);
+            }
+        }
+        self.refresh_git_status();
+        Ok(format!("Captured to {title}"))
+    }
+
+    /// Atomically write a capture, recording the write so the watcher
+    /// does not report it back as an external change, snapshotting
+    /// the version it replaces, and updating the disk baseline.
+    fn write_capture_file(
+        &mut self,
+        path: &Path,
+        full_source: &str,
+        previous: Option<&str>,
+    ) -> Result<(), String> {
+        let hash = crate::watcher::content_hash(full_source.as_bytes());
+        self.own_writes.record_write(path, hash);
+        crate::save::atomic_write(path, full_source)
+            .map_err(|error| format!("Could not write {}: {error}", path.display()))?;
+        if let Some(previous) = previous.filter(|old| *old != full_source) {
+            self.snapshot_previous_version(path, previous);
+        }
+        self.disk_hashes.insert(path.to_path_buf(), hash);
+        Ok(())
+    }
+
+    /// Add a note the explorer has not seen yet (just created by a
+    /// capture), returning its index.
+    fn register_note_at_path(
+        &mut self,
+        path: &Path,
+        title: &str,
+        body: String,
+        frontmatter_block: Option<String>,
+    ) -> usize {
+        if let Some(note) = self.note_index_for_path(path) {
+            return note;
+        }
+        let folder = self.ensure_folder_for_path(path);
+        let id = self.notes.len();
+        self.notes.push(Note {
+            title: title.to_string(),
+            source: body,
+            frontmatter: frontmatter_block,
+            folder,
+            path: Some(path.to_path_buf()),
+        });
+        id
+    }
+
+    /// Create a note file that must not overwrite anything, trying
+    /// collision candidates until `create_new` succeeds. `candidate`
+    /// maps an attempt number to (stem, full contents).
+    fn create_note_file(
+        &mut self,
+        dir: &Path,
+        mut candidate: impl FnMut(usize) -> (String, String),
+    ) -> Result<(usize, String), String> {
+        if let Err(error) = std::fs::create_dir_all(dir) {
+            return Err(format!("Could not create {}: {error}", dir.display()));
+        }
+        for attempt in 0..1000 {
+            let (stem, contents) = candidate(attempt);
+            let path = dir.join(format!("{stem}.md"));
+            if self.note_index_for_path(&path).is_some() || path.exists() {
+                continue;
+            }
+            let hash = crate::watcher::content_hash(contents.as_bytes());
+            self.own_writes.record_write(&path, hash);
+            match crate::quick_capture::create_new_file(&path, &contents) {
+                Ok(()) => {
+                    self.disk_hashes.insert(path.clone(), hash);
+                    let note = self.register_note_at_path(&path, &stem, contents, None);
+                    self.index_path_from_disk(&path);
+                    self.refresh_git_status();
+                    return Ok((note, stem));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(format!("Could not create {}: {error}", path.display()));
+                }
+            }
+        }
+        Err("Could not find a free note name".to_string())
+    }
+
+    /// The dialog's Unique note button: create a timestamp-ID note,
+    /// carrying the capture text when there is any, and open it.
+    pub(crate) fn capture_unique_note(&mut self, cx: &mut Context<Self>) {
+        let raw = self.capture.text.read(cx).content().to_string();
+        let text = raw.trim();
+        let text = (!text.is_empty()).then(|| text.to_string());
+        match self.create_unique_note(text, cx) {
+            Ok(note) => {
+                let title = self.note_title(note);
+                self.capture.open = false;
+                self.capture.error = None;
+                self.capture
+                    .text
+                    .update(cx, |field, cx| field.set_content("", cx));
+                self.show(note, cx);
+                self.show_notice(format!("Created unique note {title}"), cx);
+            }
+            Err(error) => {
+                self.capture.error = Some(error);
+                cx.notify();
+            }
+        }
+    }
+
+    fn create_unique_note(
+        &mut self,
+        text: Option<String>,
+        _cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        use crate::quick_capture::{resolve_in_vault, unique_candidate, unique_stem};
+        let Some(vault) = self.vault_path.clone() else {
+            return Err("Open a vault before creating a unique note".to_string());
+        };
+        let dir = resolve_in_vault(&vault, &self.capture.config.unique.folder).ok_or_else(|| {
+            format!(
+                "Unique-note folder \u{201c}{}\u{201d} is outside the vault",
+                self.capture.config.unique.folder
+            )
+        })?;
+        let base = unique_stem(
+            &self.capture.config.unique.format,
+            chrono::Local::now().naive_local(),
+        );
+        let (note, _) = self.create_note_file(&dir, |attempt| {
+            let stem = unique_candidate(&base, attempt);
+            let contents = match &text {
+                Some(text) => format!("# {stem}\n\n{text}\n"),
+                None => format!("# {stem}\n\n"),
+            };
+            (stem, contents)
+        })?;
+        Ok(note)
+    }
+
+    /// A new note from capture text: first line is the title, the
+    /// rest (or the formatted entry, for a non-default format) the
+    /// body. Collision-safe like the unique creator.
+    fn create_note_from_capture(
+        &mut self,
+        choice: &crate::quick_capture::CaptureChoice,
+        text: &str,
+        entry: &str,
+        now: chrono::NaiveDateTime,
+        _cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        use crate::quick_capture::{resolve_in_vault, title_candidate, title_from_capture};
+        let Some(vault) = self.vault_path.clone() else {
+            return Err("Open a vault before capturing".to_string());
+        };
+        let folder = choice.target_path.as_deref().unwrap_or("");
+        let dir = resolve_in_vault(&vault, folder).ok_or_else(|| {
+            format!("New-note folder \u{201c}{folder}\u{201d} is outside the vault")
+        })?;
+        let base = title_from_capture(text)
+            .unwrap_or_else(|| format!("Capture {}", now.format("%Y-%m-%d")));
+        // With the plain `{{VALUE}}` format the title line is not
+        // repeated in the body; any other format's entry is the body
+        // under the title heading.
+        let rest: String = if choice.format.trim() == "{{VALUE}}" {
+            let mut lines = text.lines();
+            for line in lines.by_ref() {
+                if !line.trim().is_empty() {
+                    break;
+                }
+            }
+            lines.collect::<Vec<_>>().join("\n").trim().to_string()
+        } else {
+            entry.trim().to_string()
+        };
+        let (note, _) = self.create_note_file(&dir, |attempt| {
+            let stem = title_candidate(&base, attempt);
+            let contents = if rest.is_empty() {
+                format!("# {stem}\n\n")
+            } else {
+                format!("# {stem}\n\n{rest}\n")
+            };
+            (stem, contents)
+        })?;
+        Ok(note)
+    }
+
+    // ---- quick-capture settings -----------------------------------------
+    // Every change writes the config through immediately.
+
+    pub(crate) fn cycle_capture_add_kind(&mut self, cx: &mut Context<Self>) {
+        self.capture.add_kind = self.capture.add_kind.next();
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_capture_add_position(&mut self, cx: &mut Context<Self>) {
+        self.capture.add_position = self.capture.add_position.toggled();
+        cx.notify();
+    }
+
+    pub(crate) fn add_capture_choice(&mut self, cx: &mut Context<Self>) {
+        use crate::quick_capture::{CaptureChoice, CaptureTarget};
+        if self.vault_path.is_none() {
+            self.capture.settings_message =
+                Some("Open a vault before configuring quick capture.".to_string());
+            cx.notify();
+            return;
+        }
+        let name = self.capture.add_name.read(cx).content().trim().to_string();
+        if name.is_empty() {
+            self.capture.settings_message = Some("Give the choice a name first.".to_string());
+            cx.notify();
+            return;
+        }
+        let field = |entity: &Entity<TextField>| {
+            let value = entity.read(cx).content().trim().to_string();
+            (!value.is_empty()).then_some(value)
+        };
+        let target_path = field(&self.capture.add_target);
+        let heading = field(&self.capture.add_heading);
+        let format = field(&self.capture.add_format).unwrap_or_else(|| "{{VALUE}}".to_string());
+        let kind = self.capture.add_kind;
+        // Validate the target now, not at capture time.
+        if let (Some(vault), Some(target)) = (self.vault_path.as_deref(), target_path.as_deref()) {
+            let valid = match kind {
+                CaptureTarget::InboxNote | CaptureTarget::ExistingNote => {
+                    crate::quick_capture::resolve_note_path(vault, target).is_some()
+                }
+                CaptureTarget::NewNote => {
+                    crate::quick_capture::resolve_in_vault(vault, target).is_some()
+                }
+                CaptureTarget::DailyNote => true,
+            };
+            if !valid {
+                self.capture.settings_message = Some(format!(
+                    "Target \u{201c}{target}\u{201d} is not inside the vault."
+                ));
+                cx.notify();
+                return;
+            }
+        }
+        self.capture.config.choices.push(CaptureChoice {
+            name: name.clone(),
+            target: kind,
+            target_path,
+            heading,
+            format,
+            position: self.capture.add_position,
+        });
+        self.capture.settings_message = Some(match self.persist_capture_config() {
+            Ok(()) => format!("Added \u{201c}{name}\u{201d}."),
+            Err(error) => error,
+        });
+        for entity in [
+            &self.capture.add_name,
+            &self.capture.add_target,
+            &self.capture.add_heading,
+            &self.capture.add_format,
+        ] {
+            entity.update(cx, |field, cx| field.set_content("", cx));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn delete_capture_choice(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.capture.settings_message =
+                Some("Open a vault before configuring quick capture.".to_string());
+            cx.notify();
+            return;
+        }
+        if self.capture.config.choices.len() <= 1 {
+            self.capture.settings_message =
+                Some("Keep at least one capture choice.".to_string());
+            cx.notify();
+            return;
+        }
+        if index >= self.capture.config.choices.len() {
+            return;
+        }
+        let removed = self.capture.config.choices.remove(index);
+        if self.capture.selected >= self.capture.config.choices.len() {
+            self.capture.selected = self.capture.config.choices.len() - 1;
+        }
+        self.capture.settings_message = Some(match self.persist_capture_config() {
+            Ok(()) => format!("Deleted \u{201c}{}\u{201d}.", removed.name),
+            Err(error) => error,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn reset_capture_choices(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.capture.settings_message =
+                Some("Open a vault before configuring quick capture.".to_string());
+            cx.notify();
+            return;
+        }
+        self.capture.config.choices = crate::quick_capture::default_choices();
+        self.capture.selected = 0;
+        self.capture.settings_message = Some(match self.persist_capture_config() {
+            Ok(()) => "Capture choices reset to defaults.".to_string(),
+            Err(error) => error,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn save_unique_settings(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.capture.settings_message =
+                Some("Open a vault before configuring quick capture.".to_string());
+            cx.notify();
+            return;
+        }
+        let format = self.capture.unique_format.read(cx).content().trim().to_string();
+        let folder = self.capture.unique_folder.read(cx).content().trim().to_string();
+        if format.is_empty() {
+            self.capture.settings_message =
+                Some("The unique-note format cannot be empty.".to_string());
+            cx.notify();
+            return;
+        }
+        if let Some(vault) = self.vault_path.as_deref()
+            && crate::quick_capture::resolve_in_vault(vault, &folder).is_none()
+        {
+            self.capture.settings_message =
+                Some(format!("Folder \u{201c}{folder}\u{201d} is outside the vault."));
+            cx.notify();
+            return;
+        }
+        self.capture.config.unique.format = format;
+        self.capture.config.unique.folder = folder;
+        self.capture.settings_message = Some(match self.persist_capture_config() {
+            Ok(()) => "Unique-note settings saved.".to_string(),
+            Err(error) => error,
+        });
+        cx.notify();
+    }
+
+    /// Unique-note fields write through on every keystroke, like the
+    /// attachments-folder field; the Save button only validates and
+    /// confirms. The sync flag keeps a vault-switch field sync from
+    /// being read back as an edit.
+    fn unique_fields_changed(&mut self, cx: &mut Context<Self>) {
+        if self.capture.syncing_unique {
+            return;
+        }
+        let format = self.capture.unique_format.read(cx).content().to_string();
+        let folder = self.capture.unique_folder.read(cx).content().to_string();
+        if format == self.capture.config.unique.format
+            && folder == self.capture.config.unique.folder
+        {
+            return;
+        }
+        self.capture.config.unique.format = format;
+        self.capture.config.unique.folder = folder;
+        if self.vault_path.is_some()
+            && let Err(error) = self.persist_capture_config()
+        {
+            self.capture.settings_message = Some(error);
+            cx.notify();
+        }
     }
 
     fn toggle_source(&mut self, cx: &mut Context<Self>) {
@@ -6075,20 +7997,9 @@ impl NotesApp {
     }
 
     fn save(&mut self, _: &SaveNote, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(note) = self.tabs.active().copied() {
-            match self.save_note(note, cx) {
-                Ok(()) => {
-                    self.save_status = None;
-                    self.save_error = None;
-                    self.refresh_git_status();
-                }
-                // Keep the dirty dot and say why: a failed manual save
-                // used to look exactly like a successful one.
-                Err(error) => self.save_status = Some(error),
-            }
-            self.schedule_recovery_sync(cx);
-            cx.notify();
-        }
+        // Keep the dirty dot and say why on failure: a failed manual save
+        // used to look exactly like a successful one (see `save_active`).
+        self.save_active(cx);
     }
 
     fn open_search_result(
@@ -6555,8 +8466,10 @@ impl NotesApp {
         let search = self.left_open && self.left_view == LeftView::Search;
         let bookmarks = self.left_open && self.left_view == LeftView::Bookmarks;
         let tags = self.left_open && self.left_view == LeftView::Tags;
+        let calendar = self.left_open && self.left_view == LeftView::Calendar;
         let outline = self.right_open && self.right_tab == RightTab::Outline;
         let backlinks = self.right_open && self.right_tab == RightTab::Backlinks;
+        let links = self.right_open && self.right_tab == RightTab::Links;
         let painter = self.painter;
 
         let item = |id: &'static str, icon: &'static [u8], active: bool, tip: &'static str| {
@@ -6567,7 +8480,7 @@ impl NotesApp {
                 .tooltip(move |window, cx| Tooltip::text(tip, window, cx))
         };
 
-        shell::rail()
+        let mut rail = shell::rail()
             .w(px(RIBBON_WIDTH))
             .h_full()
             .gap(px(3.0))
@@ -6609,12 +8522,63 @@ impl NotesApp {
                 cx.listener(|this, _, _, cx| this.open_daily_note(cx)),
             ))
             .child(
-                item("ribbon-command", glyph::Command, false, "Command palette (not yet implemented)")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.not_yet_implemented("Command palette", cx)
-                    })),
+                item(
+                    "ribbon-quick-capture",
+                    glyph::Zap,
+                    self.capture.open,
+                    if cfg!(target_os = "macos") {
+                        "Quick capture (Cmd+Shift+Q)"
+                    } else {
+                        "Quick capture (Ctrl+Shift+Q)"
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_quick_capture(cx))),
             )
-            .child(item("ribbon-outline", glyph::ListTree, outline, "Outline").on_click(
+            .child(
+                item("ribbon-command", glyph::Command, self.palette_open, "Command palette")
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
+            );
+
+        // Commander-lite: commands pinned in Settings → Hotkeys.
+        for pinned in &self.pinned_commands {
+            if let Some(command) = crate::commands::command(pinned) {
+                let id = command.id;
+                rail = rail.child(
+                    shell::icon(
+                        theme,
+                        painter,
+                        SharedString::from(format!("ribbon-pinned-{id}")),
+                        command.icon,
+                        false,
+                    )
+                    .id(SharedString::from(format!("ribbon-pinned-{id}")))
+                    .w(px(34.0))
+                    .h(px(32.0))
+                    .tooltip(move |window, cx| Tooltip::text(command.title, window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.run_command(id, window, cx)
+                    })),
+                );
+            }
+        }
+        rail = rail.child(item("ribbon-calendar", glyph::CalendarDays, calendar, "Calendar").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        if this.left_open && this.left_view == LeftView::Calendar {
+                            this.left_open = false;
+                        } else {
+                            this.show_in_left(LeftView::Calendar, cx);
+                        }
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                item("ribbon-templates", glyph::CopyPlus, false, "Insert template").on_click(
+                    cx.listener(|this, _, _, cx| this.open_template_picker(cx)),
+                ),
+            );
+
+        rail.child(item("ribbon-outline", glyph::ListTree, outline, "Outline").on_click(
                 cx.listener(|this, _, _, cx| {
                     if this.right_open && this.right_tab == RightTab::Outline {
                         this.right_open = false;
@@ -6630,6 +8594,21 @@ impl NotesApp {
                         this.right_open = false;
                     } else {
                         this.show_in_right(RightTab::Backlinks, cx);
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(item(
+                "ribbon-links",
+                glyph::ArrowRight,
+                links,
+                "Links: outgoing & unlinked mentions",
+            ).on_click(
+                cx.listener(|this, _, _, cx| {
+                    if this.right_open && this.right_tab == RightTab::Links {
+                        this.right_open = false;
+                    } else {
+                        this.show_in_right(RightTab::Links, cx);
                     }
                     cx.notify();
                 }),
@@ -6785,6 +8764,7 @@ impl NotesApp {
             LeftView::Search => self.search_panel(theme, cx),
             LeftView::Bookmarks => self.bookmarks_panel(theme, cx),
             LeftView::Tags => self.tags_panel(theme, cx),
+            LeftView::Calendar => crate::calendar_view::render(self, theme, cx),
         };
 
         shell::side_pane(theme)
@@ -7398,6 +9378,15 @@ impl NotesApp {
                     )
                     .child(
                         theme
+                            .tab("Links", self.right_tab == RightTab::Links)
+                            .id("inspector-links")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.right_tab = RightTab::Links;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        theme
                             .tab("Properties", self.right_tab == RightTab::Properties)
                             .id("inspector-properties")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -7421,6 +9410,7 @@ impl NotesApp {
             Some(note) => match self.right_tab {
                 RightTab::Outline => self.outline_panel(note, theme, cx),
                 RightTab::Backlinks => self.backlinks_panel(note, theme, cx),
+                RightTab::Links => self.links_panel(note, theme, cx),
                 RightTab::Properties => self.properties_panel(note, theme, cx),
             },
         };
@@ -7514,6 +9504,564 @@ impl NotesApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.show(link, cx)))
             }))
             .into_any_element()
+    }
+
+    // ---- links pane -------------------------------------------------------
+    //
+    // Outgoing links of the current note (grouped, unresolved ones
+    // offering creation) and unlinked mentions of it elsewhere, each
+    // with a one-click linkify. The pure half is `crate::links_pane`;
+    // this is the data assembly, the painting (the inspector's
+    // existing scroll pane and shell rows, as the backlinks/tags
+    // panes use), and the writes.
+
+    /// `#tag` rows for the editor's tag menu: the vault's tags from
+    /// the same per-note lists the Tags pane paints, ranked by
+    /// `crate::links_pane::tag_suggestions`.
+    pub(crate) fn tag_suggestions(&self, query: &str) -> Vec<editor::TagSuggestion> {
+        let mut per_note = self.note_tags();
+        // The tag being typed is already in the active note's live
+        // text, so its own list holds the partial (`#proj` while
+        // typing toward `#project`): drop that one entry, or the
+        // menu would offer the partial itself as the top row.
+        let partial = query.trim().trim_start_matches('#');
+        if !partial.is_empty()
+            && let Some(active) = self.active_note()
+            && let Some(tags) = per_note.get_mut(active)
+        {
+            tags.retain(|tag| !tag.eq_ignore_ascii_case(partial));
+        }
+        crate::links_pane::tag_suggestions(query, &per_note, 50)
+            .into_iter()
+            .map(|row| editor::TagSuggestion {
+                label: format!("#{}", row.tag).into(),
+                description: Some(
+                    if row.count == 1 {
+                        "1 note".to_string()
+                    } else {
+                        format!("{} notes", row.count)
+                    }
+                    .into(),
+                ),
+                tag: row.tag,
+            })
+            .collect()
+    }
+
+    /// A note's frontmatter aliases: the index's parse, plus the
+    /// live frontmatter's, so an unsaved alias counts too.
+    fn note_aliases(&self, note: usize) -> Vec<String> {
+        let mut aliases: Vec<String> = Vec::new();
+        if let Some(current) = self.notes.get(note) {
+            if let Some(path) = &current.path
+                && let Some(entry) = self.index.get(path)
+            {
+                aliases.extend(entry.aliases.iter().cloned());
+            }
+            if let Some(raw) = &current.frontmatter {
+                aliases.extend(crate::vault_index::parse_frontmatter_fields(raw).1);
+            }
+        }
+        aliases
+    }
+
+    /// The Links pane's rows for `note`, from the cache when nothing
+    /// they depend on has moved (see [`LinksCacheKey`]).
+    fn links_data(&self, note: usize) -> LinksData {
+        let Some(current) = self.notes.get(note) else {
+            return LinksData::default();
+        };
+        let key = LinksCacheKey {
+            note,
+            title: current.title.clone(),
+            aliases: self.note_aliases(note),
+            source_hash: crate::watcher::content_hash(current.source.as_bytes()),
+            index_revision: self.index.revision(),
+            index_building: self.index_building,
+            notes: self
+                .notes
+                .iter()
+                .map(|note| (note.title.clone(), note.path.clone()))
+                .collect(),
+            live: self
+                .notes
+                .iter()
+                .enumerate()
+                .filter(|(index, note)| {
+                    self.open.contains_key(index)
+                        || self.dirty.contains(index)
+                        || note.path.is_none()
+                })
+                .map(|(index, note)| {
+                    (index, crate::watcher::content_hash(note.source.as_bytes()))
+                })
+                .collect(),
+        };
+        if let Some(cache) = self.links_cache.borrow().as_ref()
+            && cache.key == key
+        {
+            return cache.data.clone();
+        }
+        let data = self.compute_links_data(note, &key.aliases);
+        *self.links_cache.borrow_mut() = Some(LinksCache {
+            key,
+            data: data.clone(),
+        });
+        data
+    }
+
+    fn compute_links_data(&self, note: usize, aliases: &[String]) -> LinksData {
+        use crate::links_pane;
+
+        let Some(current) = self.notes.get(note) else {
+            return LinksData::default();
+        };
+        let candidates = self.wikilink_candidates();
+        let current_dir = candidates
+            .get(note)
+            .and_then(|candidate| candidate.relative.as_deref())
+            .map(|relative| {
+                relative
+                    .rsplit_once('/')
+                    .map_or("", |(dir, _)| dir)
+                    .to_string()
+            });
+        let outgoing =
+            links_pane::outgoing(&current.source, &candidates, current_dir.as_deref());
+
+        // Unlinked mentions: the index's bodies for notes at rest,
+        // live buffers for open/dirty/file-less ones — the same
+        // override rule search and the Tags pane use.
+        let names = links_pane::mention_names(&current.title, aliases);
+        let mut mentions: Vec<MentionRow> = Vec::new();
+        for (index, other) in self.notes.iter().enumerate() {
+            if index == note {
+                continue;
+            }
+            let live = self.open.contains_key(&index)
+                || self.dirty.contains(&index)
+                || other.path.is_none();
+            let body: &str = if live {
+                &other.source
+            } else if let Some(entry) =
+                other.path.as_deref().and_then(|path| self.index.get(path))
+            {
+                &entry.body
+            } else if !other.source.is_empty() {
+                &other.source
+            } else {
+                continue;
+            };
+            mentions.extend(
+                links_pane::find_mentions(body, &names)
+                    .into_iter()
+                    .map(|mention| MentionRow {
+                        source: index,
+                        mention,
+                    }),
+            );
+        }
+        mentions.sort_by(|a, b| {
+            self.notes[a.source]
+                .title
+                .to_lowercase()
+                .cmp(&self.notes[b.source].title.to_lowercase())
+                .then_with(|| a.mention.start.cmp(&b.mention.start))
+        });
+        let mentions_total = mentions.len();
+        // A pane, not a report: cap the rows painted per frame. The
+        // total is shown, and linkifying works through the list.
+        mentions.truncate(200);
+        LinksData {
+            outgoing,
+            mentions,
+            mentions_total,
+        }
+    }
+
+    fn links_panel(&self, note: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use crate::links_pane::OutgoingKind;
+
+        let data = self.links_data(note);
+        let header = |label: &str, count: usize| {
+            stack::row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(6.0))
+                .pt(px(8.0))
+                .pb(px(4.0))
+                .child(shell::text(TextStyle::Callout, theme.text, label.to_string()))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    format!("{count}"),
+                ))
+        };
+        let mut column = stack::column().gap(px(1.0));
+
+        if self.index_building {
+            column = column.child(shell::hint(
+                theme,
+                "Indexing the vault — unlinked mentions may be incomplete.",
+            ));
+        }
+
+        // Outgoing links, grouped by destination.
+        column = column.child(header(
+            "Outgoing links",
+            data.outgoing.iter().map(|group| group.count).sum(),
+        ));
+        if data.outgoing.is_empty() {
+            column = column.child(shell::hint(theme, "This note links nowhere yet."));
+        }
+        for (row, group) in data.outgoing.iter().enumerate() {
+            let group = group.clone();
+            let icon = match group.kind {
+                OutgoingKind::Note(_) => glyph::FileText,
+                OutgoingKind::Unresolved => glyph::FilePlus,
+                OutgoingKind::Attachment => glyph::File,
+                OutgoingKind::External => glyph::ExternalLink,
+                OutgoingKind::SelfLink => glyph::Link2,
+            };
+            let detail = match group.kind {
+                OutgoingKind::Unresolved => Some("Not created yet".to_string()),
+                OutgoingKind::Attachment => Some("Attachment".to_string()),
+                _ if !group.fragments.is_empty() => Some(
+                    group
+                        .fragments
+                        .iter()
+                        .map(|fragment| {
+                            if fragment.starts_with('^') {
+                                fragment.clone()
+                            } else {
+                                format!("#{fragment}")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ),
+                OutgoingKind::Note(_) | OutgoingKind::External | OutgoingKind::SelfLink => None,
+            };
+            let tooltip = group
+                .destination
+                .clone()
+                .unwrap_or_else(|| group.target.clone());
+            let mut item = shell::item(theme, ("outgoing", row))
+                .h(px(shell::TREE_ROW))
+                .gap(px(6.0))
+                .px(px(6.0))
+                .child(
+                    theme
+                        .icon(icon)
+                        .size(px(14.0))
+                        .text_color(if group.kind == OutgoingKind::Unresolved {
+                            theme.text_faint
+                        } else {
+                            theme.text_muted
+                        }),
+                )
+                .child(shell::line(group.label.clone()));
+            if let Some(detail) = detail {
+                item = item.child(shell::text(TextStyle::Caption, theme.text_faint, detail));
+            }
+            if group.count > 1 {
+                item = item.child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    format!("{}", group.count),
+                ));
+            }
+            if group.kind == OutgoingKind::Unresolved {
+                item = item.child(shell::text(TextStyle::Caption, theme.accent, "Create"));
+            }
+            column = column.child(
+                item.tooltip(move |window, cx| Tooltip::text(tooltip.clone(), window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_outgoing(&group, window, cx)
+                    })),
+            );
+        }
+
+        // Unlinked mentions, grouped by the note holding them.
+        column = column.child(header("Unlinked mentions", data.mentions_total));
+        if data.mentions.is_empty() {
+            column = column.child(shell::hint(
+                theme,
+                "No unlinked mentions of this note.",
+            ));
+        }
+        let mut last_source: Option<usize> = None;
+        for (row, mention_row) in data.mentions.iter().enumerate() {
+            let source = mention_row.source;
+            if last_source != Some(source) {
+                last_source = Some(source);
+                let count = data
+                    .mentions
+                    .iter()
+                    .filter(|other| other.source == source)
+                    .count();
+                column = column.child(
+                    shell::item(theme, ("mention-source", source))
+                        .h(px(shell::TREE_ROW))
+                        .gap(px(6.0))
+                        .px(px(6.0))
+                        .child(
+                            theme
+                                .icon(glyph::FileText)
+                                .size(px(14.0))
+                                .text_color(theme.text_muted),
+                        )
+                        .child(shell::line(self.notes[source].title.clone()))
+                        .child(shell::text(
+                            TextStyle::Caption,
+                            theme.text_faint,
+                            format!("{count}"),
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| this.show(source, cx))),
+                );
+            }
+            let mention = mention_row.mention.clone();
+            let matched = mention.matched.clone();
+            let start = mention.start;
+            let source_title = self.notes[source].title.clone();
+            column = column.child(
+                stack::row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .pl(px(20.0))
+                    .pr(px(2.0))
+                    .child(
+                        shell::item(theme, ("mention", row))
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(shell::TREE_ROW))
+                            .px(px(6.0))
+                            .child(shell::line(mention.context.clone()))
+                            .tooltip(move |window, cx| {
+                                Tooltip::text(
+                                    format!("Line {} in {source_title}", mention.line),
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| this.show(source, cx))),
+                    )
+                    .child(
+                        theme
+                            .button("Link", ButtonStyle::Secondary, None)
+                            .id(("mention-link", row))
+                            .tooltip(|window, cx| {
+                                Tooltip::text("Turn this mention into a link", window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.linkify_mention(note, source, start, matched.clone(), cx)
+                            })),
+                    ),
+            );
+        }
+        if data.mentions_total > data.mentions.len() {
+            column = column.child(shell::hint(
+                theme,
+                format!(
+                    "Showing the first {} of {} mentions.",
+                    data.mentions.len(),
+                    data.mentions_total
+                ),
+            ));
+        }
+        column.into_any_element()
+    }
+
+    /// A click on an outgoing row: open the note (landing on its
+    /// fragment), create the unresolved note, open the attachment or
+    /// the web destination — the same paths a clicked wikilink takes.
+    fn open_outgoing(
+        &mut self,
+        group: &crate::links_pane::OutgoingGroup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::links_pane::OutgoingKind;
+        match group.kind {
+            OutgoingKind::Note(index) => match &group.destination {
+                Some(destination) => {
+                    let target = markdown::Wikilink::new(destination.clone());
+                    self.open_wikilink(&target, window, cx);
+                }
+                None => self.show(index, cx),
+            },
+            OutgoingKind::SelfLink => {
+                if let Some(destination) = &group.destination {
+                    let target = markdown::Wikilink::new(destination.clone());
+                    self.open_wikilink(&target, window, cx);
+                }
+            }
+            OutgoingKind::Unresolved => self.create_note_for_wikilink(&group.target, cx),
+            OutgoingKind::Attachment => {
+                self.open_wikilink_attachment(&group.target, cx)
+            }
+            OutgoingKind::External => {
+                cx.open_url(group.destination.as_deref().unwrap_or(&group.target))
+            }
+        }
+    }
+
+    /// Turn one unlinked mention in `source_note` into a wikilink to
+    /// `target_note`. The occurrence is re-found in the note's
+    /// current text first — if it moved or changed since the list
+    /// was built, nothing is edited and the list refreshes.
+    ///
+    /// The write follows the rename-rewrite policy: a dirty buffer
+    /// is edited in place and left dirty (autosave/recovery armed,
+    /// nothing silently saved); a clean note is rewritten atomically
+    /// with its previous version snapshotted, frontmatter verbatim;
+    /// an unopened note is read from disk, rewritten in its body
+    /// only, and written back the same way. A clean buffer whose
+    /// file changed on disk since load is refused, not overwritten.
+    fn linkify_mention(
+        &mut self,
+        target_note: usize,
+        source_note: usize,
+        start: usize,
+        matched: String,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::links_pane;
+
+        if target_note == source_note
+            || self.notes.get(target_note).is_none()
+            || self.notes.get(source_note).is_none()
+        {
+            return;
+        }
+        let names = links_pane::mention_names(
+            &self.notes[target_note].title.clone(),
+            &self.note_aliases(target_note),
+        );
+        let candidates = self.wikilink_candidates();
+        let target = crate::wikilinks::target_for(target_note, &candidates);
+        let source_title = self.notes[source_note].title.clone();
+        // Re-find and rewrite one occurrence in `body`.
+        let rewrite = |body: &str| -> Option<String> {
+            let mention = links_pane::find_mentions(body, &names)
+                .into_iter()
+                .find(|mention| mention.start == start && mention.matched == matched)?;
+            links_pane::linkify(body, &mention, &target)
+        };
+        let stale = |this: &mut Self, cx: &mut Context<Self>| {
+            *this.links_cache.borrow_mut() = None;
+            this.show_notice(
+                format!(
+                    "That mention in {source_title} changed since the list was built; nothing was edited."
+                ),
+                cx,
+            );
+        };
+
+        self.commit(source_note, cx);
+        let dirty = self.dirty.contains(&source_note);
+        let path = self.notes[source_note].path.clone();
+        let loaded = self.open.contains_key(&source_note)
+            || dirty
+            || !self.notes[source_note].source.is_empty()
+            || self.notes[source_note].frontmatter.is_some();
+
+        if loaded {
+            if !dirty
+                && let Some(path) = &path
+                && let Some(baseline) = self.disk_hashes.get(path).copied()
+                && crate::watcher::disk_hash(path) != Some(baseline)
+            {
+                self.show_notice(
+                    format!("{source_title} changed on disk; its mention was left alone."),
+                    cx,
+                );
+                return;
+            }
+            let body = self.notes[source_note].source.clone();
+            let Some(new_body) = rewrite(&body) else {
+                stale(self, cx);
+                return;
+            };
+            if dirty || path.is_none() {
+                self.notes[source_note].source = new_body.clone();
+                self.reload_open_document(source_note, &new_body, cx);
+                // Marks dirty and arms autosave/recovery; a dirty
+                // note stays dirty, a file-less one becomes so.
+                self.on_note_edited(source_note, cx);
+                self.show_notice(
+                    if dirty {
+                        format!("Linked mention in {source_title} (kept with its unsaved changes).")
+                    } else {
+                        format!("Linked mention in {source_title}.")
+                    },
+                    cx,
+                );
+            } else if let Some(path) = path {
+                let full_source = frontmatter::join(
+                    self.notes[source_note].frontmatter.as_deref(),
+                    &new_body,
+                );
+                let previous = std::fs::read_to_string(&path).ok();
+                match self.write_rewritten_file(&path, &full_source) {
+                    Ok(()) => {
+                        if let Some(previous) =
+                            previous.filter(|old| *old != full_source)
+                        {
+                            self.snapshot_previous_version(&path, &previous);
+                        }
+                        self.notes[source_note].source = new_body.clone();
+                        self.index_note_content(source_note);
+                        self.reload_open_document(source_note, &new_body, cx);
+                        self.refresh_git_status();
+                        self.show_notice(format!("Linked mention in {source_title}."), cx);
+                    }
+                    Err(error) => {
+                        self.show_notice(
+                            format!("Could not link the mention in {source_title}: {error}"),
+                            cx,
+                        );
+                    }
+                }
+            }
+        } else if let Some(path) = path {
+            // Unopened: read the file as it stands, rewrite its body
+            // only (frontmatter rejoined verbatim), write atomically.
+            let raw = match std::fs::read_to_string(&path) {
+                Ok(raw) => raw,
+                Err(error) => {
+                    self.show_notice(
+                        format!("Could not read {source_title}: {error}"),
+                        cx,
+                    );
+                    return;
+                }
+            };
+            let (frontmatter, body) = frontmatter::split(&raw);
+            let Some(new_body) = rewrite(&body) else {
+                stale(self, cx);
+                return;
+            };
+            let full_source = frontmatter::join(frontmatter.as_deref(), &new_body);
+            match self.write_rewritten_file(&path, &full_source) {
+                Ok(()) => {
+                    if raw != full_source {
+                        self.snapshot_previous_version(&path, &raw);
+                    }
+                    self.index_path_from_disk(&path);
+                    self.refresh_git_status();
+                    self.show_notice(format!("Linked mention in {source_title}."), cx);
+                }
+                Err(error) => {
+                    self.show_notice(
+                        format!("Could not link the mention in {source_title}: {error}"),
+                        cx,
+                    );
+                }
+            }
+        }
+        *self.links_cache.borrow_mut() = None;
+        cx.notify();
     }
 
     // ---- tags pane --------------------------------------------------------
@@ -8198,7 +10746,7 @@ impl NotesApp {
     fn render_help(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let painter = self.painter;
         let mut rows = stack::column().gap(px(2.0));
-        for (name, description, chord) in crate::settings::shortcuts() {
+        for (name, description, chord) in crate::commands::shortcuts(&self.hotkey_overrides) {
             rows = rows.child(
                 stack::row()
                     .w_full()
@@ -8260,7 +10808,11 @@ impl NotesApp {
                             .on_click(cx.listener(|this, _, _, cx| this.close_help(cx))),
                     ),
             )
-            .child(rows);
+            .child(
+                scroll::pane("help-shortcuts", Axes::Vertical)
+                    .max_h(px(560.0))
+                    .child(rows),
+            );
         gpui::div()
             .id("help-overlay")
             .absolute()
@@ -8454,11 +11006,18 @@ impl Render for NotesApp {
                 edit.field.update(cx, |field, cx| field.select(0..end, cx));
             }
         }
+        if std::mem::take(&mut self.capture.focus_next) {
+            let handle = self.capture.text.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
         if std::mem::take(&mut self.focus_search_next) {
             let handle = self.search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
             let end = self.search.read(cx).content().len();
             self.search.update(cx, |field, cx| field.select(0..end, cx));
+        }
+        if let Some(id) = self.pending_command.take() {
+            self.run_command(id, window, cx);
         }
         let title = self.window_title_text();
         if self.window_title != title {
@@ -8484,6 +11043,9 @@ impl Render for NotesApp {
             .on_action(cx.listener(Self::on_close_settings))
             .on_action(cx.listener(Self::commit_property_action))
             .on_action(cx.listener(Self::cancel_property_action))
+            .on_action(cx.listener(Self::on_quick_capture))
+            .on_action(cx.listener(Self::on_new_unique_note))
+            .on_action(cx.listener(Self::on_submit_capture))
             .child(self.title_bar(&theme, window, cx))
             .child(
                 stack::row()
@@ -8494,6 +11056,7 @@ impl Render for NotesApp {
                     .child(self.workspace(&theme, window, cx)),
             )
             .child(self.status_bar(&theme, cx));
+        let root = crate::commands::register_handlers(root, cx);
 
         let mut frame = gpui::div().relative().size_full().child(ui::window::frame(root, window, cx));
         if self.settings.open {
@@ -8513,6 +11076,15 @@ impl Render for NotesApp {
         }
         if self.snapshot_browser.is_some() {
             frame = frame.child(self.render_snapshot_browser(&theme, cx));
+        }
+        if self.palette_open {
+            frame = frame.child(crate::commands::render_palette(self, &theme, cx));
+        }
+        if self.template_picker_open {
+            frame = frame.child(crate::templates::render_picker(self, &theme, cx));
+        }
+        if self.capture.open {
+            frame = frame.child(crate::quick_capture::render(self, &theme, cx));
         }
         frame
     }
@@ -8696,14 +11268,25 @@ fn snapshot_date_label(taken_at_ms: u64) -> String {
         .unwrap_or_else(|| format!("{taken_at_ms} ms"))
 }
 
+/// Map a `{{cursor}}` byte offset in a template's full expanded text
+/// to an offset in its body (frontmatter is a byte-for-byte prefix,
+/// see `frontmatter::split`). `None` when the marker sat inside the
+/// frontmatter, where the editor cannot place a caret.
+fn body_cursor_offset(full: &str, body: &str, offset: usize) -> Option<usize> {
+    let prefix = full.len().checked_sub(body.len())?;
+    offset
+        .checked_sub(prefix)
+        .filter(|offset| *offset <= body.len())
+}
+
 /// The daily note's title (and file stem) for a date: `YYYY-MM-DD`.
-fn daily_note_title(date: chrono::NaiveDate) -> String {
+pub(crate) fn daily_note_title(date: chrono::NaiveDate) -> String {
     date.format("%Y-%m-%d").to_string()
 }
 
 /// Where a daily note lives: in the vault's `Daily/` folder when the vault
 /// has one, otherwise at the vault root.
-fn daily_note_path(vault: &Path, has_daily_folder: bool, title: &str) -> PathBuf {
+pub(crate) fn daily_note_path(vault: &Path, has_daily_folder: bool, title: &str) -> PathBuf {
     let dir = if has_daily_folder {
         vault.join("Daily")
     } else {

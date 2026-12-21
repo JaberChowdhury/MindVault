@@ -103,6 +103,45 @@ impl Editor {
         if self.in_fence() {
             return self.paste_literal(source, cx);
         }
+        // A spreadsheet copy is tab-separated cells. Tabs are the signal —
+        // commas alone are prose too often to hijack — and a grid pasted
+        // into a cell fills the table from there, growing it as needed,
+        // while a grid pasted anywhere else arrives as a table of its own.
+        // CSV import is the table menu's explicit command instead.
+        if source.contains('\t')
+            && let Some(grid) = markdown::tables::parse_delimited(source)
+        {
+            let at = self.cursor();
+            if self.selection.is_collapsed()
+                && let Part::Cell { row, column } = at.part
+            {
+                self.edit(EditKind::Structure, cx, |this| {
+                    this.doc
+                        .edit()
+                        .paste_table_cells(at.block, row, column, &grid);
+                    this.selection = this.selection.clamp(&this.doc);
+                    vec![]
+                });
+                return;
+            }
+            if let Some(kind) = markdown::tables::block_from_delimited(source) {
+                self.edit(EditKind::Structure, cx, |this| {
+                    let removed = this.selection;
+                    let before = this.doc.blocks.len();
+                    let table = Doc {
+                        blocks: vec![Block::new(kind)],
+                    };
+                    let head = this.doc.edit().splice(removed, table);
+                    this.selection = Selection::at(head.clamp(&this.doc));
+                    vec![Delta::Spliced(Splice {
+                        removed,
+                        caret: head,
+                        blocks: this.doc.blocks.len() as isize - before as isize,
+                    })]
+                });
+                return;
+            }
+        }
         let url = source.trim();
         if markdown::is_link(url) {
             return self.paste_url(url.to_string(), cx);

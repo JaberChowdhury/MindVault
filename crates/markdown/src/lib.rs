@@ -47,6 +47,7 @@ pub mod serialize;
 #[cfg(feature = "gpui")]
 pub mod source;
 pub mod synced;
+pub mod tables;
 
 #[cfg(feature = "gpui")]
 pub use app::{
@@ -59,6 +60,7 @@ pub use app::{
 };
 pub use doc::{
     Align, Block, BlockKind, Doc, Form, Mark, MarkSpan, Part, QuoteKind, Quoted, Text, Wikilink,
+    is_block_id,
 };
 pub use edit::{Shortcut, Splice, shortcut};
 #[cfg(feature = "gpui")]
@@ -91,3 +93,4 @@ pub use serialize::{serialize, serialize_at, serialize_at_many, serialize_with};
 #[cfg(feature = "gpui")]
 pub use source::{spans as source_spans, style::SourceStyle};
 pub use synced::Synced;
+pub use tables::{CellPos, SortDirection};

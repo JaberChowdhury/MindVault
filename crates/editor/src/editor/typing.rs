@@ -13,6 +13,7 @@ impl Editor {
         let items = crate::slash::installed(cx);
         let trigger = crate::mention::Installed::source(cx, text);
         let wikilinks = crate::wikilink::Installed::source(cx);
+        let tags = crate::tag::Installed::source(cx);
         self.edit(EditKind::Insert, cx, |this| {
             let mut typed = Text::plain(text);
             // A stored mark applies to what is typed next and to nothing else,
@@ -31,6 +32,7 @@ impl Editor {
             this.track_slash(text, items);
             this.track_mention(trigger);
             this.track_wikilink(text, wikilinks);
+            this.track_tag(text, tags);
             std::iter::once(Delta::Spliced(splice))
                 .chain(shortcut)
                 .chain(promoted)
@@ -243,6 +245,95 @@ impl Editor {
         };
         self.edit(EditKind::Insert, cx, |this| {
             let splice = this.doc.edit().replace(Selection::new(at, caret), link);
+            this.selection = Selection::at(splice.caret.clamp(&this.doc));
+            vec![Delta::Spliced(splice)]
+        });
+        true
+    }
+
+    /// Open the tag menu when `typed` is a `#` starting a word, and
+    /// keep its query in step afterwards — [`Self::track_wikilink`]'s
+    /// shape, except that a tag is one word: the query is tag
+    /// characters only (`project/alpha` keeps its `/`), so a space —
+    /// a heading's `# Title` — or any other punctuation closes it.
+    /// A `#` inside a word (`[[Note#heading]]`, a URL fragment) or
+    /// inside an open wikilink/mention menu opens nothing.
+    pub(super) fn track_tag(&mut self, typed: &str, source: Option<crate::TagSource>) {
+        if !self.chrome.tag {
+            return;
+        }
+        let at = self.cursor();
+        let text = self
+            .doc
+            .blocks
+            .get(at.block)
+            .and_then(|block| block.text_at(at.part))
+            .map(|text| text.text.clone())
+            .unwrap_or_default();
+        let Some(menu) = &mut self.tag else {
+            let opened = source.and_then(|source| {
+                let start = at.offset.checked_sub(1)?;
+                let completes = typed == "#" || typed.ends_with('#');
+                let hash = text.get(start..at.offset) == Some("#");
+                let starts_word = text[..start]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '"' | '\''));
+                // Only where a tag can be spelled: a fence holds its
+                // hash literally, and a caption belongs to its picture.
+                let spelled = matches!(at.part, Part::Body | Part::Cell { .. });
+                let alone = self.wikilink.is_none() && self.mention.is_none();
+                (completes && hash && starts_word && spelled && alone)
+                    .then_some((start, source))
+            });
+            if let Some((start, source)) = opened {
+                self.tag = Some(crate::tag::TagMenu::open(
+                    Cursor {
+                        offset: start,
+                        ..at
+                    },
+                    source,
+                ));
+            }
+            return;
+        };
+        let start = menu.at.offset + 1;
+        let query = (at.block == menu.at.block && at.part == menu.at.part && at.offset >= start)
+            .then(|| text.get(start..at.offset))
+            .flatten()
+            .filter(|query| {
+                query
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
+            });
+        match query {
+            Some(query) => menu.set_query(query.to_owned()),
+            None => self.tag = None,
+        }
+    }
+
+    /// Replace the `#query` with the row at `ix`'s tag, or the live
+    /// one's, as plain text. `false` when no menu is open or it has
+    /// no row to take, so Enter and Tab keep their ordinary meanings
+    /// over a query nothing matches.
+    pub(super) fn confirm_tag(&mut self, ix: Option<usize>, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = &self.tag else {
+            return false;
+        };
+        let Some(row) = menu.row(ix).cloned() else {
+            return false;
+        };
+        let (at, caret) = (menu.at, self.cursor());
+        // The caret walked away from the hash (a click the menu did
+        // not dismiss): there is no query left to replace.
+        if caret.block != at.block || caret.part != at.part || caret.offset < at.offset + 1 {
+            self.tag = None;
+            return false;
+        }
+        self.tag = None;
+        let tag = Text::plain(format!("#{}", row.tag));
+        self.edit(EditKind::Insert, cx, |this| {
+            let splice = this.doc.edit().replace(Selection::new(at, caret), tag);
             this.selection = Selection::at(splice.caret.clamp(&this.doc));
             vec![Delta::Spliced(splice)]
         });
@@ -543,6 +634,7 @@ impl Editor {
             this.track_slash("", Vec::new());
             this.track_mention(None);
             this.track_wikilink("", None);
+            this.track_tag("", None);
             vec![Delta::Spliced(splice)]
         });
     }
@@ -584,6 +676,9 @@ impl Editor {
         }
         if self.wikilink.as_ref().is_some_and(|menu| menu.has_rows()) {
             return self.confirm_wikilink(None, cx);
+        }
+        if self.tag.as_ref().is_some_and(|menu| menu.has_rows()) {
+            return self.confirm_tag(None, cx);
         }
         if self.mention.is_some() {
             return self.confirm_mention(None, cx);
@@ -714,6 +809,11 @@ impl Editor {
         {
             return;
         }
+        if self.tag.as_ref().is_some_and(|menu| menu.has_rows())
+            && self.confirm_tag(None, cx)
+        {
+            return;
+        }
         // In the source there is one block to indent and indenting it would be
         // invisible, so tab is what it is in any text editor: two spaces.
         if !self.blocks() {
@@ -796,6 +896,7 @@ impl Editor {
             && self.slash.take().is_none()
             && self.mention.take().is_none()
             && self.wikilink.take().is_none()
+            && self.tag.take().is_none()
             && !self.dropdown_dismiss(cx)
         {
             self.selection = Selection::at(self.selection.head);

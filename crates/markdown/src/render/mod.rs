@@ -345,6 +345,12 @@ pub struct Editing<'a> {
     /// [`crate::app::link::heading`]. `None`, or a fragment naming no heading,
     /// makes the click do nothing.
     pub jump: Option<OnJump>,
+    /// Puts the caret in the block a painted embed stands for, on a double
+    /// press over it — an embed holds no text layout for a press to land
+    /// in, and once the caret is in its block the embed paints as its
+    /// link text again, ready to edit. `None` leaves a double press to
+    /// whatever a press ordinarily does.
+    pub activate: Option<OnJump>,
 }
 
 impl Editing<'_> {
@@ -383,6 +389,7 @@ impl Default for Editing<'_> {
             keep: &[],
             scroll: None,
             jump: None,
+            activate: None,
         }
     }
 }
@@ -426,6 +433,7 @@ struct Overlay<'a> {
     find: crate::FindPaint,
     comment: crate::CommentPaint,
     jump: Option<&'a crate::app::link::Jump>,
+    activate: Option<&'a OnJump>,
 }
 
 /// What a resizable painted block carries besides itself: where it landed,
@@ -667,6 +675,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         keep,
         scroll,
         jump,
+        activate,
     } = editing;
     let typography = typography.unwrap_or_else(|| cx.typography());
     let highlight = crate::paint::marks::highlight_paint_of(cx);
@@ -717,6 +726,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 find,
                 comment,
                 jump: jump.as_ref(),
+                activate: activate.as_ref(),
             };
             let quote = Quote {
                 run: runs[ix],
@@ -775,6 +785,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         find,
         comment,
         jump,
+        activate,
         typography,
         theme,
     };
@@ -814,6 +825,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 find: owned.find,
                 comment: owned.comment,
                 jump: owned.jump.as_ref(),
+                activate: owned.activate.as_ref(),
             };
             let quote = Quote {
                 run: owned.runs[ix],
@@ -859,6 +871,7 @@ struct Owned {
     find: crate::FindPaint,
     comment: crate::CommentPaint,
     jump: Option<crate::app::link::Jump>,
+    activate: Option<OnJump>,
     typography: Typography,
     theme: Theme,
 }
@@ -1005,6 +1018,19 @@ fn guess(block: &Block, run: Option<Run>, typography: &Typography) -> Guess {
         indent: px(0.0),
     };
     let guess = match &block.kind {
+        // An embed alone in its block paints its target, not one line of
+        // link text; guess a card's worth until it has been measured.
+        BlockKind::Paragraph(text)
+        | BlockKind::Bullet(text)
+        | BlockKind::Ordered { text, .. }
+        | BlockKind::Task { text, .. }
+            if text.sole_embed().is_some() =>
+        {
+            Guess {
+                extra: px(160.0),
+                ..prose(0, body)
+            }
+        }
         BlockKind::Paragraph(text)
         | BlockKind::Bullet(text)
         | BlockKind::Ordered { text, .. }
@@ -1074,15 +1100,17 @@ fn block_element(
 ) -> AnyElement {
     let body = overlay.at(Part::Body);
     match &block.kind {
-        BlockKind::Paragraph(text) => text_element(
-            text,
-            typography.body.size(),
-            typography.body.line_height(),
-            FontWeight::NORMAL,
-            body,
-            theme,
-            cx,
-        ),
+        BlockKind::Paragraph(text) => embed_element(text, body, theme, window, cx).unwrap_or_else(|| {
+            text_element(
+                text,
+                typography.body.size(),
+                typography.body.line_height(),
+                FontWeight::NORMAL,
+                body,
+                theme,
+                cx,
+            )
+        }),
         BlockKind::Heading { level, text } => {
             let heading = typography.heading(*level);
             text_element(
@@ -1095,9 +1123,15 @@ fn block_element(
                 cx,
             )
         }
-        BlockKind::Bullet(text) => {
-            marker_row(disc(typography, theme), text, body, typography, theme, cx)
-        }
+        BlockKind::Bullet(text) => marker_row(
+            disc(typography, theme),
+            text,
+            body,
+            typography,
+            theme,
+            window,
+            cx,
+        ),
         BlockKind::Ordered { number, text } => marker_row(
             div()
                 .flex_none()
@@ -1111,6 +1145,7 @@ fn block_element(
             body,
             typography,
             theme,
+            window,
             cx,
         ),
         BlockKind::Task { checked, text } => marker_row(
@@ -1119,6 +1154,7 @@ fn block_element(
             body,
             typography,
             theme,
+            window,
             cx,
         ),
         BlockKind::Code {
@@ -1327,14 +1363,11 @@ fn marker_row(
     overlay: Overlay,
     typography: &Typography,
     theme: &Theme,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
-    div()
-        .flex()
-        .flex_row()
-        .gap(px(MARKER_GAP))
-        .child(marker)
-        .child(div().flex_auto().min_w_0().child(text_element(
+    let content = embed_element(text, overlay, theme, window, cx).unwrap_or_else(|| {
+        text_element(
             text,
             typography.body.size(),
             typography.body.line_height(),
@@ -1342,6 +1375,67 @@ fn marker_row(
             overlay,
             theme,
             cx,
-        )))
+        )
+    });
+    div()
+        .flex()
+        .flex_row()
+        .gap(px(MARKER_GAP))
+        .child(marker)
+        .child(div().flex_auto().min_w_0().child(content))
         .into_any_element()
 }
+
+/// What a block that is nothing but an embed paints: the app's element for
+/// it (a transclusion, a picture, a placeholder), kept apart from the
+/// editor's keys like a bookmark card. `None` — the block paints its link
+/// text — when the text is not a sole embed, when the app has nothing for
+/// it, or while the caret is in the block: that is when the embed is
+/// being edited, and its spelling is what there is to edit.
+fn embed_element(
+    text: &Text,
+    overlay: Overlay,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    if overlay.caret().is_some() {
+        return None;
+    }
+    let (link, display) = text.sole_embed()?;
+    let url = link.to_url();
+    let element = crate::app::link::embed(
+        crate::Link::new(&url, overlay.base),
+        display,
+        overlay.block,
+        window,
+        cx,
+    )?;
+    let ix = overlay.block;
+    Some(
+        div()
+            .key_context(PAINTED_CONTEXT)
+            .relative()
+            .when_some(overlay.fence, |el, host| {
+                let (leave, ix) = (host.leave.clone(), overlay.block);
+                el.on_action(move |_: &LeaveBlock, window, cx| leave(ix, window, cx))
+            })
+            .when(overlay.covers_block(), |el| {
+                el.rounded(px(4.0)).bg(theme.selection)
+            })
+            .when_some(overlay.activate.cloned(), |el, activate| {
+                el.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    // A double press edits the embed. A single one is left
+                    // to the element — its header, its links — and to the
+                    // editor around it.
+                    if event.click_count >= 2 {
+                        cx.stop_propagation();
+                        activate(ix, window, cx);
+                    }
+                })
+            })
+            .child(element)
+            .into_any_element(),
+    )
+}
+
