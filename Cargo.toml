@@ -85,6 +85,7 @@ image = { version = "0.25", default-features = false }
 tracing = "0.1"
 # OS trash / recycle bin for note+folder delete (never permanent delete).
 trash = "5"
+notify = "8"
 
 # Our zed fork, published from crabtalk/zed; the keys are what the source imports.
 gpui = { package = "bezel-gpui", version = "0.3.34" }

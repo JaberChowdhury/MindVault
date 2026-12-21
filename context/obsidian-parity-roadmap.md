@@ -52,7 +52,7 @@
 - [x] **Unsaved-changes guard** — closing a dirty tab/app silently drops the dirty flag. Prompt or autosave; never silent. _(S, if autosave lands this is mostly covered)_
 - [x] **Surface save errors** — writes use `let _ = fs::write(...)` everywhere; a failed save looks like success. Toast/banner with retry. _(S)_
 - [x] **Atomic saves** — write to temp file + rename so a crash mid-write can't truncate a note. _(S)_
-- [ ] **External change detection / file watching** — no watcher: edits from other apps, git pull, or sync tools are invisible and can be overwritten. Watch vault (notify crate), reload clean notes, conflict-prompt dirty ones. _(M)_
+- [x] **External change detection / file watching** — no watcher: edits from other apps, git pull, or sync tools are invisible and can be overwritten. Watch vault (notify crate), reload clean notes, conflict-prompt dirty ones. _(M)_
 - [x] **Delete goes to trash, with confirmation** — `delete_note` calls `remove_file` immediately, no confirm, no undo. Use OS trash + confirm dialog. _(S)_
 - [ ] **File recovery / snapshots** — Obsidian keeps local snapshots; MindVault has none if a note is mangled. Periodic snapshot store under vault `.mindvault/` or config dir, with restore UI. _(M)_
 - [ ] **Crash recovery** — persist dirty buffers so a crash doesn't lose work; restore session incl. unsaved text on relaunch. _(M)_
