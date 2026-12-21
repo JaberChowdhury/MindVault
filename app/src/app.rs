@@ -505,6 +505,9 @@ pub struct NotesApp {
     /// The graph pane, when open (see `graph_view.rs`). It replaces
     /// the editor area; navigating to a note closes it.
     graph: Option<crate::graph_view::GraphState>,
+    /// Persisted per-vault graph settings; the open pane mirrors
+    /// these and every control writes through (see `graph.rs`).
+    graph_settings: crate::graph::GraphSettings,
     /// The canvas pane, when a `.canvas` file is open (see
     /// `canvas_pane.rs`). Replaces the editor area, like the graph.
     canvas_pane: Option<crate::canvas_pane::CanvasPane>,
@@ -912,6 +915,7 @@ impl NotesApp {
             prop_add: None,
             focus_prop_next: false,
             graph: None,
+            graph_settings: crate::graph::GraphSettings::default(),
             canvas_pane: None,
             canvas_autosave_task: None,
             focus_canvas_next: false,
@@ -1106,6 +1110,24 @@ impl NotesApp {
         // at startup so the shot example can photograph the pane.
         if let Some(path) = std::env::var_os("MINDVAULT_OPEN_CANVAS") {
             this.open_canvas_path(PathBuf::from(path), cx);
+        }
+        // SHOT_GRAPH=global|local opens the graph pane (controls panel
+        // shown, tag + attachment nodes on, labels forced visible) so
+        // the shot example can photograph labels/groups/legend.
+        // In-memory only: nothing here persists.
+        if let Ok(mode) = std::env::var("SHOT_GRAPH") {
+            this.graph_settings.show_tags = true;
+            this.graph_settings.show_attachments = true;
+            this.graph_settings.label_fade = 0.0;
+            let mode = if mode == "local" {
+                crate::graph_view::GraphMode::Local
+            } else {
+                crate::graph_view::GraphMode::Global
+            };
+            this.open_graph(mode, cx);
+            if let Some(state) = &mut this.graph {
+                state.show_controls = true;
+            }
         }
         this
     }
@@ -1525,6 +1547,9 @@ impl NotesApp {
             "show-properties" => self.show_in_right(RightTab::Properties, cx),
             "graph-global" => self.open_graph(crate::graph_view::GraphMode::Global, cx),
             "graph-local" => self.open_graph(crate::graph_view::GraphMode::Local, cx),
+            "graph-controls" => self.graph_toggle_controls(cx),
+            "graph-animate" => self.graph_animate(cx),
+            "graph-fit" => self.graph_fit(cx),
             "new-canvas" => self.create_canvas(cx),
             "open-canvas" => self.open_canvas_command(cx),
             "toggle-left-sidebar" => {
@@ -2325,14 +2350,14 @@ impl NotesApp {
                 }
             },
         };
-        // Preserve filter/orphan/depth choices when switching views;
-        // a fresh open starts with an empty filter, field included.
-        let mut state = GraphState::new(mode, center);
+        // Preserve the filter text and controls panel when switching
+        // views; settings themselves are the persisted per-vault ones.
+        // A fresh open starts with an empty filter, field included.
+        let mut state = GraphState::new(mode, center, self.graph_settings.clone());
         match &self.graph {
             Some(previous) => {
-                state.depth = previous.depth;
-                state.show_orphans = previous.show_orphans;
                 state.query = previous.query.clone();
+                state.show_controls = previous.show_controls;
             }
             None => {
                 self.graph_filter
@@ -2381,17 +2406,137 @@ impl NotesApp {
     }
 
     pub(crate) fn graph_set_depth(&mut self, depth: usize, cx: &mut Context<Self>) {
+        self.graph_apply_settings(crate::graph_view::GraphChange::Rebuild, cx, |settings| {
+            settings.depth = depth;
+        });
+        // Depth changes reframe like a mode switch.
         if let Some(state) = &mut self.graph {
-            state.depth = depth.clamp(1, 2);
+            state.zoom = 1.0;
+            state.pan = (0.0, 0.0);
         }
-        self.rebuild_graph(true, cx);
+        cx.notify();
     }
 
-    pub(crate) fn graph_toggle_orphans(&mut self, cx: &mut Context<Self>) {
-        if let Some(state) = &mut self.graph {
-            state.show_orphans = !state.show_orphans;
+    pub(crate) fn graph_toggle_controls(&mut self, cx: &mut Context<Self>) {
+        match &mut self.graph {
+            Some(state) => {
+                state.show_controls = !state.show_controls;
+                cx.notify();
+            }
+            None => self.open_graph(crate::graph_view::GraphMode::Global, cx),
         }
-        self.rebuild_graph(false, cx);
+    }
+
+    /// Apply one graph-settings edit: sanitize, mirror into the open
+    /// pane, write through to the vault state file immediately, then
+    /// rebuild / reheat / just repaint as the change requires.
+    pub(crate) fn graph_apply_settings(
+        &mut self,
+        change: crate::graph_view::GraphChange,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut crate::graph::GraphSettings),
+    ) {
+        edit(&mut self.graph_settings);
+        self.graph_settings = self.graph_settings.clone().sanitized();
+        if let Some(state) = &mut self.graph {
+            state.settings = self.graph_settings.clone();
+        }
+        self.persist_state(cx);
+        match change {
+            crate::graph_view::GraphChange::Rebuild => self.rebuild_graph(false, cx),
+            crate::graph_view::GraphChange::Forces => {
+                let generation = match &mut self.graph {
+                    Some(state) => {
+                        state.sim.set_forces(state.settings.forces());
+                        state.generation += 1;
+                        state.generation
+                    }
+                    None => return,
+                };
+                cx.notify();
+                self.spawn_graph_settle(generation, cx);
+            }
+            crate::graph_view::GraphChange::Display => cx.notify(),
+        }
+    }
+
+    /// Timelapse-lite: reveal nodes hub-first over ~1s (the layout
+    /// itself is already settled underneath).
+    pub(crate) fn graph_animate(&mut self, cx: &mut Context<Self>) {
+        let generation = match &mut self.graph {
+            Some(state) if !state.graph.is_empty() => {
+                state.reveal = Some(0.0);
+                state.reveal_generation += 1;
+                state.reveal_generation
+            }
+            _ => {
+                self.show_notice("Open the graph to animate it", cx);
+                return;
+            }
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let done = this
+                    .update(cx, |this, cx| {
+                        let Some(state) = &mut this.graph else {
+                            return true;
+                        };
+                        if state.reveal_generation != generation {
+                            return true;
+                        }
+                        let next = state.reveal.unwrap_or(1.0) + 0.018;
+                        state.reveal = if next >= 1.0 { None } else { Some(next) };
+                        cx.notify();
+                        state.reveal.is_none()
+                    })
+                    .unwrap_or(true);
+                if done {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Open whatever a graph node / relations row points at: a note
+    /// opens, an unresolved target is created (Obsidian-style), a tag
+    /// jumps to the tags pane, an attachment is named in a notice.
+    pub(crate) fn graph_open_node(
+        &mut self,
+        kind: crate::graph::NodeKind,
+        title: String,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::graph::NodeKind;
+        match kind {
+            NodeKind::Note => match self.note_index_for_path(&path) {
+                Some(note) => {
+                    self.graph = None;
+                    self.show(note, cx);
+                }
+                None => {
+                    self.show_notice("That note is no longer in the vault", cx);
+                    self.rebuild_graph(false, cx);
+                }
+            },
+            NodeKind::Unresolved => {
+                self.graph = None;
+                self.create_note_for_wikilink(&title, cx);
+            }
+            NodeKind::Tag => {
+                self.graph = None;
+                self.selected_tag = Some(title.trim_start_matches('#').to_string());
+                self.show_in_left(LeftView::Tags, cx);
+            }
+            NodeKind::Attachment => {
+                self.show_notice(format!("Attachment: {title}"), cx);
+            }
+        }
     }
 
     pub(crate) fn graph_fit(&mut self, cx: &mut Context<Self>) {
@@ -2429,20 +2574,23 @@ impl NotesApp {
         };
         let full = Graph::build(&self.index);
         let scoped = match state.mode {
-            GraphMode::Global => full,
+            GraphMode::Global => full.clone(),
             GraphMode::Local => match state
                 .center
                 .as_deref()
                 .and_then(|path| full.node_index(path))
             {
-                Some(center) => full.local(center, state.depth),
+                Some(center) => full.local(center, state.settings.depth),
                 None => full.cleared(),
             },
         };
         // The orphans toggle only applies globally: in a local graph
         // the centre may legitimately be the only, unlinked node.
-        let show_orphans = state.show_orphans || state.mode == GraphMode::Local;
-        let filtered = scoped.filtered(&state.query, show_orphans);
+        let mut filters = state.settings.filters();
+        if state.mode == GraphMode::Local {
+            filters.show_orphans = true;
+        }
+        let filtered = scoped.filtered_with(&state.query, &filters);
         let center_in_filtered = state
             .center
             .as_deref()
@@ -2452,7 +2600,19 @@ impl NotesApp {
             .center
             .as_deref()
             .and_then(|path| graph.node_index(path));
-        state.sim = Simulation::new(&graph, state.center_index);
+        state.sim = Simulation::with_forces(&graph, state.center_index, state.settings.forces());
+        // Reveal order for the animate/timelapse-lite playback:
+        // hubs first, then by title.
+        let mut reveal_order: Vec<usize> = (0..graph.nodes.len()).collect();
+        reveal_order.sort_by(|&a, &b| {
+            graph.nodes[b]
+                .degree
+                .cmp(&graph.nodes[a].degree)
+                .then_with(|| graph.nodes[a].title.cmp(&graph.nodes[b].title))
+        });
+        state.reveal_order = reveal_order;
+        state.reveal = None;
+        state.full = full;
         state.graph = graph;
         state.hidden_by_cap = hidden;
         state.hovered = None;
@@ -2563,22 +2723,13 @@ impl NotesApp {
             None => None,
         };
         if let Some(index) = clicked {
-            let path = self
+            let node = self
                 .graph
                 .as_ref()
                 .and_then(|state| state.graph.nodes.get(index))
-                .map(|node| node.path.clone());
-            if let Some(path) = path {
-                match self.note_index_for_path(&path) {
-                    Some(note) => {
-                        self.graph = None;
-                        self.show(note, cx);
-                    }
-                    None => {
-                        self.show_notice("That note is no longer in the vault", cx);
-                        self.rebuild_graph(false, cx);
-                    }
-                }
+                .map(|node| (node.kind, node.title.clone(), node.path.clone()));
+            if let Some((kind, title, path)) = node {
+                self.graph_open_node(kind, title, path, cx);
                 return;
             }
         }
@@ -6128,6 +6279,7 @@ impl NotesApp {
                     layout: Some(self.capture_layout(&relativize)),
                     workspaces: self.workspaces.clone(),
                     active_workspace: self.active_workspace.clone(),
+                    graph: self.graph_settings.clone(),
                 },
             );
         }
@@ -6390,6 +6542,7 @@ impl NotesApp {
         // global file on first open, same-vault only). Stored paths
         // are vault-relative; legacy absolute paths still resolve.
         let Some(state) = vault_state else {
+            self.graph_settings = crate::graph::GraphSettings::default();
             self.restoring_state = false;
             self.persist_ready = true;
             self.split = None;
@@ -6433,6 +6586,10 @@ impl NotesApp {
         self.templates_field
             .update(cx, |field, cx| field.set_content(templates_folder, cx));
         self.periodic = state.periodic.clone();
+        self.graph_settings = state.graph.clone().sanitized();
+        if let Some(graph) = &mut self.graph {
+            graph.settings = self.graph_settings.clone();
+        }
         self.sync_periodic_fields(cx);
         self.rebuild_period_template_comboboxes(cx);
         self.left_view = match state.left_view.as_deref() {

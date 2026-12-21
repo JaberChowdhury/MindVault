@@ -183,6 +183,10 @@ pub(crate) struct VaultState {
     /// The workspace last saved or loaded, if any.
     #[serde(default)]
     pub(crate) active_workspace: Option<String>,
+    /// Graph pane settings (filters, groups, forces, display) for
+    /// this vault; written through on every graph control change.
+    #[serde(default)]
+    pub(crate) graph: crate::graph::GraphSettings,
 }
 
 impl Default for VaultState {
@@ -206,6 +210,7 @@ impl Default for VaultState {
             layout: None,
             workspaces: Vec::new(),
             active_workspace: None,
+            graph: crate::graph::GraphSettings::default(),
         }
     }
 }

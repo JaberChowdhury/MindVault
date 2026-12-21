@@ -339,7 +339,7 @@ before building anything from scratch — reuse existing components.
 - [x] **Theme configuration** — Settings → Appearance custom-theme editor: Brand tint/accent hue+strength sliders + base-colour presets, exact accent/background/text via `ui::color::ColorPicker`, corner radius, font size, line width; named save/load/delete, JSON import/export, reset to family default; live preview, write-through persisted in global state (with `theme_name`). Screenshot-verified (`SHOT_THEMES=1`).
 - [ ] **MCP server for the app** — expose vault search/read/write/commands over Model Context Protocol, capability-gated, off by default. _(M-L)_
 - [ ] **App CLI** — `mindvault` CLI: open note/vault, search, create, daily, capture, export; scriptable, documented. _(M)_
-- [ ] **Iconic note graph + relations polish** — Obsidian-style graph: node sizing by links, tag/attachment nodes, filters, forces, hover highlight, local graph depth; relations (backlinks/outgoing/unlinked) polished. _(M)_
+- [x] **Iconic note graph + relations polish** — Obsidian-style graph: node sizing by links, tag/attachment nodes, filters, forces, hover highlight, local graph depth; relations (backlinks/outgoing/unlinked) polished. _(M)_
 - [x] **Runtime memory-leak check + optimisation** — long-session RSS profiling, leak hunt (listeners, caches, images), idle footprint budget. _(M)_
 - [x] **Rendering optimisation** — frame-time profiling, culling/virtualisation audit, large-note + large-vault smoothness budgets. _(M)_
 - [x] **Persistent settings after every change** — audit ALL settings/config: every change writes through immediately and survives restart/crash; no apply-button-only state. _(S-M)_
