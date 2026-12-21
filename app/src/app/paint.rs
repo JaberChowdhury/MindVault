@@ -1448,15 +1448,14 @@ impl NotesApp {
                     painter,
                     "sidebar-sort",
                     glyph::ArrowUpNarrowWide,
-                    self.sort_alpha,
+                    self.explorer_sort != crate::explorer_ops::SortMode::NameAsc,
                 )
                 .id("sidebar-sort")
-                .tooltip(|window, cx| Tooltip::text("Sort alphabetically", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.sort_alpha = !this.sort_alpha;
-                    this.persist_state(cx);
-                    cx.notify();
-                })),
+                .tooltip({
+                    let label = self.explorer_sort.label();
+                    move |window, cx| Tooltip::text(label, window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.cycle_explorer_sort(cx))),
             )
             .child(
                 shell::icon(
@@ -1532,6 +1531,55 @@ impl NotesApp {
             }
             std::rc::Rc::new(shared)
         };
+        // Folders that have a folder note, in one linear pass: asking
+        // per painted row would rescan every note per folder row.
+        let folder_note_folders: std::rc::Rc<HashSet<usize>> = {
+            let mut set = HashSet::new();
+            for note in &self.notes {
+                if let Some(folder) = note.folder
+                    && let Some(entry) = self.folders.get(folder)
+                {
+                    let title = note.title.to_lowercase();
+                    if title == entry.name.to_lowercase() || title == "index" || title == "_index" {
+                        set.insert(folder);
+                    }
+                }
+            }
+            std::rc::Rc::new(set)
+        };
+        // Drag sources for a multi-selection drag, resolved once per
+        // paint instead of stat-ing every selected path per row.
+        let selection_sources: std::rc::Rc<Vec<PathBuf>> =
+            std::rc::Rc::new(if self.explorer_selected.len() > 1 {
+                self.selected_paths()
+            } else {
+                Vec::new()
+            });
+        // Markdown a multi-selection drag inserts into the editor,
+        // built once per paint for the same reason.
+        let selection_markdown: std::rc::Rc<String> = std::rc::Rc::new({
+            let mut parts: Vec<String> = Vec::new();
+            if selection_sources.len() > 1 {
+                for note in &self.notes {
+                    if note
+                        .path
+                        .as_ref()
+                        .is_some_and(|path| selection_sources.contains(path))
+                    {
+                        parts.push(crate::explorer_drag::note_markdown(&note.title, None));
+                    }
+                }
+                for attachment in &self.attachments {
+                    if selection_sources.contains(&attachment.path) {
+                        parts.push(crate::explorer_drag::attachment_markdown(
+                            &attachment.name,
+                            attachment.kind,
+                        ));
+                    }
+                }
+            }
+            parts.join("\n")
+        });
         let view = cx.entity().downgrade();
         let row_height = px(shell::TREE_ROW);
         let list = ui::list::virtual_list(
@@ -1552,25 +1600,35 @@ impl NotesApp {
                         range
                             .filter_map(|index| {
                                 let entry = rows.get(index)?.clone();
-                                let selected = match entry.kind {
-                                    TreeKind::Note(note) => {
-                                        active == Some(note) && this.attachment_preview.is_none()
+                                let entry_key = this.entry_key(entry.kind);
+                                let multi_selected = this.explorer_selected.contains(&entry_key);
+                                let has_folder_note = match entry.kind {
+                                    TreeKind::Folder(folder) => {
+                                        folder_note_folders.contains(&folder)
                                     }
-                                    TreeKind::Attachment(index) => {
-                                        this.attachments.get(index).is_some_and(|a| {
-                                            this.attachment_preview.as_ref() == Some(&a.path)
-                                                || this
-                                                    .canvas_pane
-                                                    .as_ref()
-                                                    .is_some_and(|pane| pane.path == a.path)
-                                                || this
-                                                    .base_pane
-                                                    .as_ref()
-                                                    .is_some_and(|pane| pane.path == a.path)
-                                        })
-                                    }
-                                    TreeKind::Folder(_) => false,
+                                    TreeKind::Note(_) | TreeKind::Attachment(_) => false,
                                 };
+                                let selected = multi_selected
+                                    || match entry.kind {
+                                        TreeKind::Note(note) => {
+                                            active == Some(note)
+                                                && this.attachment_preview.is_none()
+                                        }
+                                        TreeKind::Attachment(index) => {
+                                            this.attachments.get(index).is_some_and(|a| {
+                                                this.attachment_preview.as_ref() == Some(&a.path)
+                                                    || this
+                                                        .canvas_pane
+                                                        .as_ref()
+                                                        .is_some_and(|pane| pane.path == a.path)
+                                                    || this
+                                                        .base_pane
+                                                        .as_ref()
+                                                        .is_some_and(|pane| pane.path == a.path)
+                                            })
+                                        }
+                                        TreeKind::Folder(_) => false,
+                                    };
                                 let dirty = match entry.kind {
                                     TreeKind::Note(note) => this.dirty.contains(&note),
                                     TreeKind::Attachment(index) => {
@@ -1715,48 +1773,74 @@ impl NotesApp {
                                 } else {
                                     theme.text_muted
                                 };
-                                // Dragging a file into the editor writes
-                                // its link or embed (see `explorer_drag`);
-                                // folders have no markdown to write.
-                                let drag_markdown: Option<String> = match entry.kind {
-                                    TreeKind::Folder(_) => None,
-                                    TreeKind::Note(note) => this.notes.get(note).map(|note| {
-                                        let relative = shared_titles
-                                            .contains(&note.title.to_lowercase())
-                                            .then(|| {
-                                                let vault = this.vault_path.as_deref()?;
-                                                let relative = note
-                                                    .path
-                                                    .as_deref()?
-                                                    .strip_prefix(vault)
-                                                    .ok()?
-                                                    .with_extension("");
-                                                Some(
-                                                    relative
-                                                        .components()
-                                                        .filter_map(|component| {
-                                                            component.as_os_str().to_str()
-                                                        })
-                                                        .collect::<Vec<_>>()
-                                                        .join("/"),
+                                // Dragging into the editor writes the
+                                // link/embed (see `explorer_drag`);
+                                // dragging onto a folder moves the
+                                // files there, so the payload also
+                                // carries the source paths. A row in
+                                // the multi-selection drags the whole
+                                // selection; folders have no markdown.
+                                let in_multi = multi_selected && this.explorer_selected.len() > 1;
+                                let drag_sources: Vec<PathBuf> = if in_multi {
+                                    selection_sources.as_ref().clone()
+                                } else {
+                                    entry_path.into_iter().collect()
+                                };
+                                let drag_markdown: String = if in_multi {
+                                    selection_markdown.as_ref().clone()
+                                } else {
+                                    match entry.kind {
+                                        TreeKind::Folder(_) => String::new(),
+                                        TreeKind::Note(note) => this
+                                            .notes
+                                            .get(note)
+                                            .map(|note| {
+                                                let relative = shared_titles
+                                                    .contains(&note.title.to_lowercase())
+                                                    .then(|| {
+                                                        let vault = this.vault_path.as_deref()?;
+                                                        let relative = note
+                                                            .path
+                                                            .as_deref()?
+                                                            .strip_prefix(vault)
+                                                            .ok()?
+                                                            .with_extension("");
+                                                        Some(
+                                                            relative
+                                                                .components()
+                                                                .filter_map(|component| {
+                                                                    component.as_os_str().to_str()
+                                                                })
+                                                                .collect::<Vec<_>>()
+                                                                .join("/"),
+                                                        )
+                                                    })
+                                                    .flatten();
+                                                crate::explorer_drag::note_markdown(
+                                                    &note.title,
+                                                    relative.as_deref(),
                                                 )
                                             })
-                                            .flatten();
-                                        crate::explorer_drag::note_markdown(
-                                            &note.title,
-                                            relative.as_deref(),
-                                        )
-                                    }),
-                                    TreeKind::Attachment(index) => {
-                                        this.attachments.get(index).map(|attachment| {
-                                            crate::explorer_drag::attachment_markdown(
-                                                &attachment.name,
-                                                attachment.kind,
-                                            )
-                                        })
+                                            .unwrap_or_default(),
+                                        TreeKind::Attachment(index) => this
+                                            .attachments
+                                            .get(index)
+                                            .map(|attachment| {
+                                                crate::explorer_drag::attachment_markdown(
+                                                    &attachment.name,
+                                                    attachment.kind,
+                                                )
+                                            })
+                                            .unwrap_or_default(),
                                     }
                                 };
-                                let drag_label = entry.label.clone();
+                                let drag_label = if in_multi {
+                                    format!("{} items", this.explorer_selected.len())
+                                } else {
+                                    entry.label.clone()
+                                };
+                                let entry_kind = entry.kind;
+                                let drop_hover = theme.element_hover;
                                 let row = tree::tree_row(
                                     &theme,
                                     &entry.row,
@@ -1783,17 +1867,26 @@ impl NotesApp {
                                         );
                                     },
                                 ))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.tree_click(index, window, cx)
-                                }))
-                                .when_some(drag_markdown, |row, markdown| {
-                                    row.on_drag(
-                                        editor::FileDrop::new(markdown),
-                                        move |_, _, _, cx| {
-                                            cx.new(|_| ExplorerGhost(drag_label.clone().into()))
-                                        },
-                                    )
+                                .on_click(cx.listener(
+                                    move |this, event: &gpui::ClickEvent, window, cx| {
+                                        this.tree_click(index, event.modifiers(), window, cx)
+                                    },
+                                ))
+                                .on_drag(
+                                    editor::FileDrop::new(drag_markdown).with_sources(drag_sources),
+                                    move |_, _, _, cx| {
+                                        cx.new(|_| ExplorerGhost(drag_label.clone().into()))
+                                    },
+                                )
+                                .drag_over::<editor::FileDrop>(move |style, _, _, _| {
+                                    style.bg(drop_hover)
                                 })
+                                .on_drop(cx.listener(
+                                    move |this, drop: &editor::FileDrop, _, cx| {
+                                        cx.stop_propagation();
+                                        this.explorer_drop(entry_kind, drop.sources.clone(), cx);
+                                    },
+                                ))
                                 .child(theme.icon(icon).size(px(14.0)).text_color(icon_color))
                                 .child(
                                     gpui::div()
@@ -1804,6 +1897,14 @@ impl NotesApp {
                                         .text_color(label_color)
                                         .child(entry.label.clone()),
                                 )
+                                .when(has_folder_note, |row| {
+                                    row.child(
+                                        theme
+                                            .icon(glyph::FileText)
+                                            .size(px(12.0))
+                                            .text_color(theme.text_faint),
+                                    )
+                                })
                                 .when_some(git_status, |row, (status, staged)| {
                                     row.child(
                                         gpui::div()
@@ -1853,31 +1954,87 @@ impl NotesApp {
             },
         );
 
-        stack::column()
-            .flex_1()
-            .min_h_0()
-            .key_context(tree::KEY_CONTEXT)
-            .track_focus(&self.tree_focus)
-            .on_action(cx.listener(|this, _: &tree::SelectPrevious, _, cx| {
-                this.tree_step(Direction::Up, cx)
-            }))
-            .on_action(
-                cx.listener(|this, _: &tree::SelectNext, _, cx| {
+        let selected_count = self.explorer_selected.len();
+        let vault_root = self.vault_path.clone();
+        let mut column =
+            stack::column()
+                .flex_1()
+                .min_h_0()
+                .key_context(tree::KEY_CONTEXT)
+                .track_focus(&self.tree_focus)
+                .on_action(cx.listener(|this, _: &tree::SelectPrevious, _, cx| {
+                    this.tree_step(Direction::Up, cx)
+                }))
+                .on_action(cx.listener(|this, _: &tree::SelectNext, _, cx| {
                     this.tree_step(Direction::Down, cx)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &tree::Collapse, _, cx| this.tree_step(Direction::Left, cx)),
-            )
-            .on_action(
-                cx.listener(|this, _: &tree::Expand, _, cx| this.tree_step(Direction::Right, cx)),
-            )
+                }))
+                .on_action(cx.listener(|this, _: &tree::Collapse, _, cx| {
+                    this.tree_step(Direction::Left, cx)
+                }))
+                .on_action(cx.listener(|this, _: &tree::Expand, _, cx| {
+                    this.tree_step(Direction::Right, cx)
+                }));
+        if selected_count > 1 {
+            column = column.child(
+                stack::row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(format!(
+                                "{selected_count} selected \u{2014} drag to a folder, right-click for actions"
+                            )),
+                    )
+                    .child(
+                        gpui::div()
+                            .id("explorer-clear-selection")
+                            .px(px(8.0))
+                            .py(px(3.0))
+                            .rounded(px(6.0))
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme.element_hover))
+                            .tooltip(|window, cx| {
+                                Tooltip::text("Clear selection", window, cx)
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.explorer_selected.clear();
+                                this.explorer_anchor = None;
+                                cx.notify();
+                            }))
+                            .child("Clear"),
+                    ),
+            );
+        }
+        if rows.is_empty() {
+            column = column.child(shell::hint(
+                theme,
+                "Nothing to show. Files may be hidden by the excluded-files patterns or the unsupported-files setting (Settings \u{2192} General).",
+            ));
+        }
+        column
             .child(
                 gpui::div()
                     .relative()
                     .flex_1()
                     .min_h_0()
                     .p(px(6.0))
+                    // Dropping on empty explorer space moves to the
+                    // vault root; row drops stop propagation first.
+                    .on_drop(cx.listener(move |this, drop: &editor::FileDrop, _, cx| {
+                        if let Some(root) = vault_root.clone() {
+                            this.move_paths_to_dir(drop.sources.clone(), root, cx);
+                        }
+                    }))
                     .child(list),
             )
             .into_any_element()

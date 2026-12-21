@@ -212,7 +212,7 @@ impl NotesApp {
                 true
             }
             ChangeAction::AddToExplorer => {
-                if !change.path.is_file() {
+                if !change.path.is_file() || self.path_excluded(Some(&change.path)) {
                     return false;
                 }
                 let folder = self.ensure_folder_for_path(&change.path);
@@ -557,7 +557,12 @@ impl NotesApp {
                     right_open: self.right_open,
                     right_width: self.right_width,
                     right_tab: Some(self.right_tab_name().into()),
-                    sort_alpha: self.sort_alpha,
+                    sort_alpha: self.explorer_sort != crate::explorer_ops::SortMode::Manual,
+                    explorer_sort: Some(self.explorer_sort.id().to_string()),
+                    explorer_manual_order: self.explorer_manual_order.clone(),
+                    show_unsupported_files: self.show_unsupported_files,
+                    auto_reveal_active_file: self.auto_reveal_active_file,
+                    excluded_files: self.excluded_files.clone(),
                     attachments_folder: Some(self.settings.attachments_folder.clone()),
                     drawings_folder: Some(self.settings.drawings_folder.clone()),
                     templates_folder: Some(self.templates_folder.clone()),
@@ -932,6 +937,8 @@ impl NotesApp {
             .position(|r| matches!(r.kind, TreeKind::Note(n) if n == note))
         {
             self.tree_cursor = index;
+            self.file_list_scroll
+                .scroll_to_item(index, gpui::ScrollStrategy::Nearest);
         }
     }
 
@@ -1119,6 +1126,13 @@ impl NotesApp {
             self.recent_files.clear();
             self.settings.git_auto_commit = crate::git::GitAutoCommitSettings::default();
             self.graph_settings = crate::graph::GraphSettings::default();
+            self.explorer_sort = crate::explorer_ops::SortMode::default();
+            self.explorer_manual_order.clear();
+            self.show_unsupported_files = true;
+            self.auto_reveal_active_file = false;
+            self.excluded_files.clear();
+            self.excluded_field
+                .update(cx, |field, cx| field.set_content("", cx));
             self.restoring_state = false;
             self.persist_ready = true;
             self.split = None;
@@ -1185,7 +1199,14 @@ impl NotesApp {
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.right_open = state.right_open;
         self.right_width = state.right_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
-        self.sort_alpha = state.sort_alpha;
+        self.explorer_sort = crate::explorer_ops::SortMode::from_id(state.explorer_sort.as_deref());
+        self.explorer_manual_order = state.explorer_manual_order.clone();
+        self.show_unsupported_files = state.show_unsupported_files;
+        self.auto_reveal_active_file = state.auto_reveal_active_file;
+        self.excluded_files = state.excluded_files.clone();
+        let excluded_text = self.excluded_files.join(", ");
+        self.excluded_field
+            .update(cx, |field, cx| field.set_content(excluded_text, cx));
         self.attachments_folder = state.attachments_folder.clone();
         // The settings text field mirrors the vault-scoped value;
         // setting the setting first makes the field-change echo a no-op.
@@ -1324,8 +1345,716 @@ impl NotesApp {
         }
     }
 
-    pub(super) fn explorer_menu_items(&self, key: ExplorerMenu) -> Vec<menu::Item> {
+    // ---- explorer upgrades (Wave 9) -----------------------------------
+
+    pub(crate) fn explorer_sort(&self) -> crate::explorer_ops::SortMode {
+        self.explorer_sort
+    }
+
+    pub(crate) fn show_unsupported_files(&self) -> bool {
+        self.show_unsupported_files
+    }
+
+    pub(crate) fn auto_reveal_active_file(&self) -> bool {
+        self.auto_reveal_active_file
+    }
+
+    pub(crate) fn excluded_field(&self) -> Entity<TextField> {
+        self.excluded_field.clone()
+    }
+
+    pub(crate) fn set_explorer_sort(
+        &mut self,
+        mode: crate::explorer_ops::SortMode,
+        cx: &mut Context<Self>,
+    ) {
+        if self.explorer_sort != mode {
+            self.explorer_sort = mode;
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn cycle_explorer_sort(&mut self, cx: &mut Context<Self>) {
+        self.set_explorer_sort(self.explorer_sort.next(), cx);
+    }
+
+    pub(crate) fn toggle_show_unsupported_files(&mut self, cx: &mut Context<Self>) {
+        self.show_unsupported_files = !self.show_unsupported_files;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_auto_reveal_active_file(&mut self, cx: &mut Context<Self>) {
+        self.auto_reveal_active_file = !self.auto_reveal_active_file;
+        if self.auto_reveal_active_file
+            && let Some(note) = self.active_note()
+        {
+            self.reveal_note_in_tree(note);
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Adopt new excluded patterns: write through, purge the index,
+    /// and debounce a rescan+index rebuild so files that stop being
+    /// excluded come back without reopening the vault. Explorer and
+    /// search filter live in the meantime, so exclusion itself is
+    /// immediate.
+    pub(super) fn set_excluded_files(&mut self, patterns: Vec<String>, cx: &mut Context<Self>) {
+        self.excluded_files = patterns;
+        self.index.set_excluded(self.excluded_files.clone());
+        self.persist_state(cx);
+        cx.notify();
+        let Some(vault) = self.vault_path.clone() else {
+            return;
+        };
+        self.excluded_rescan_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(600))
+                .await;
+            this.update(cx, |this, cx| {
+                if this.vault_path.as_deref() == Some(vault.as_path()) {
+                    this.rescan_missing_entries(&vault);
+                    this.start_index_build(vault.clone(), cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Append explorer entries a fresh scan sees that memory does not
+    /// (files un-excluded, or created while excluded). Append-only:
+    /// existing note/folder indices — tabs, editors, selection — are
+    /// never renumbered by a rescan.
+    pub(super) fn rescan_missing_entries(&mut self, vault: &Path) {
+        let Some((_, folders, notes, attachments, _)) = read_vault(vault, &self.excluded_files)
+        else {
+            return;
+        };
+        // Folders first, mapping scanned index -> live index by path.
+        let mut folder_map: HashMap<usize, usize> = HashMap::new();
+        for (scanned, folder) in folders.iter().enumerate() {
+            if let Some(path) = &folder.path
+                && let Some(live) = self
+                    .folders
+                    .iter()
+                    .position(|f| f.path.as_deref() == Some(path.as_path()))
+            {
+                folder_map.insert(scanned, live);
+            }
+        }
+        for (scanned, folder) in folders.into_iter().enumerate() {
+            if folder_map.contains_key(&scanned) {
+                continue;
+            }
+            let parent = folder
+                .parent
+                .and_then(|parent| folder_map.get(&parent).copied());
+            folder_map.insert(scanned, self.folders.len());
+            self.folders.push(Folder {
+                name: folder.name,
+                path: folder.path,
+                parent,
+            });
+        }
+        for mut note in notes {
+            if note
+                .path
+                .as_ref()
+                .is_some_and(|path| self.notes.iter().any(|n| n.path.as_ref() == Some(path)))
+            {
+                continue;
+            }
+            note.folder = note
+                .folder
+                .and_then(|folder| folder_map.get(&folder).copied());
+            self.notes.push(note);
+        }
+        for mut attachment in attachments {
+            if self.attachments.iter().any(|a| a.path == attachment.path) {
+                continue;
+            }
+            attachment.folder = attachment
+                .folder
+                .and_then(|folder| folder_map.get(&folder).copied());
+            self.attachments.push(attachment);
+        }
+    }
+
+    /// The folder note for `folder` (`<Folder>.md`, else `index.md`,
+    /// else `_index.md` inside it), if one exists.
+    pub(super) fn folder_note(&self, folder: usize) -> Option<usize> {
+        let name = &self.folders.get(folder)?.name;
+        let titles: Vec<&str> = self
+            .notes
+            .iter()
+            .filter(|note| note.folder == Some(folder))
+            .map(|note| note.title.as_str())
+            .collect();
+        let title = crate::explorer_ops::folder_note_title(name, &titles)?;
+        self.notes
+            .iter()
+            .position(|note| note.folder == Some(folder) && note.title == title)
+    }
+
+    /// Create (or open) the folder note: `<Folder>/<Folder>.md`.
+    pub(super) fn create_folder_note(&mut self, folder: usize, cx: &mut Context<Self>) {
+        if let Some(note) = self.folder_note(folder) {
+            self.show(note, cx);
+            return;
+        }
+        let Some(entry) = self.folders.get(folder) else {
+            return;
+        };
+        let name = entry.name.clone();
+        let Some(dir) = entry.path.clone() else {
+            self.set_status(
+                format!(
+                    "\u{201c}{name}\u{201d} is not a folder on disk yet, so it cannot hold a folder note"
+                ),
+                true,
+            );
+            cx.notify();
+            return;
+        };
+        let path = dir.join(crate::explorer_ops::folder_note_file_name(&name));
+        if path.exists() {
+            self.set_status(
+                format!("\u{201c}{}\u{201d} already exists", path.display()),
+                true,
+            );
+            cx.notify();
+            return;
+        }
+        let source = format!("# {name}\n\n");
+        let hash = crate::watcher::content_hash(source.as_bytes());
+        self.own_writes.record_write(&path, hash);
+        if !self.apply_save_result(&path, crate::save::atomic_write(&path, &source)) {
+            cx.notify();
+            return;
+        }
+        self.disk_hashes.insert(path.clone(), hash);
+        let note = self.notes.len();
+        self.notes.push(Note {
+            id: NoteId::next(),
+            title: name,
+            source,
+            frontmatter: None,
+            folder: Some(folder),
+            path: Some(path),
+        });
+        self.expanded.insert(folder);
+        self.index_note_content(note);
+        self.refresh_git_status(cx);
+        self.show(note, cx);
+    }
+
+    /// Paths of the current multi-selection, in selection order.
+    /// Pathless entries (unsaved notes, virtual folders) have no path
+    /// to move/trash and are skipped by bulk file operations.
+    pub(super) fn selected_paths(&self) -> Vec<PathBuf> {
+        let Some(vault) = self.vault_path.as_deref() else {
+            return Vec::new();
+        };
+        self.explorer_selected
+            .iter()
+            .filter(|key| !key.contains(':') || vault.join(key).exists())
+            .map(|key| vault.join(key))
+            .filter(|path| path.exists())
+            .collect()
+    }
+
+    /// Bookmark every selected note (add-only; the menu says so).
+    pub(super) fn bookmark_selected(&mut self, cx: &mut Context<Self>) {
+        let paths = self.selected_paths();
+        let mut added = 0usize;
+        for note in &self.notes {
+            if note.path.as_ref().is_some_and(|path| paths.contains(path))
+                && self.bookmarked.insert(note.id)
+            {
+                added += 1;
+            }
+        }
+        self.set_status(
+            format!(
+                "Bookmarked {added} note{}",
+                if added == 1 { "" } else { "s" }
+            ),
+            false,
+        );
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Ask before trashing the whole multi-selection.
+    pub(super) fn request_delete_selected(&mut self, cx: &mut Context<Self>) {
+        let paths = self.selected_paths();
+        if paths.is_empty() {
+            self.set_status("Nothing selected to delete".into(), true);
+            cx.notify();
+            return;
+        }
+        self.pending_delete = Some(PendingDelete {
+            kind: PendingDeleteKind::Bulk,
+            name: format!("{} selected items", paths.len()),
+            path: None,
+            bulk_paths: paths,
+        });
+        cx.notify();
+    }
+
+    /// Move the multi-selection into a folder chosen by picker
+    /// (the drag-and-drop path calls `move_paths_to_dir` directly).
+    pub(super) fn move_selected_to_folder_picker(&mut self, cx: &mut Context<Self>) {
+        let sources = self.selected_paths();
+        if sources.is_empty() {
+            self.set_status("Nothing selected to move".into(), true);
+            cx.notify();
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Move selected to folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(dest_dir) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.move_paths_to_dir(sources, dest_dir, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Move one entry into a folder chosen by picker.
+    pub(super) fn move_entry_to_folder_picker(&mut self, source: PathBuf, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Move to folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(dest_dir) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.move_paths_to_dir(vec![source], dest_dir, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Move files/folders into `dest_dir` (drag-and-drop and bulk
+    /// move). Conflicts are reported and left in place, never
+    /// overwritten; links to moved notes/attachments are rewritten
+    /// via `link_rewrite`, including links inside a moved folder.
+    pub(super) fn move_paths_to_dir(
+        &mut self,
+        sources: Vec<PathBuf>,
+        dest_dir: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        if self.path_excluded(Some(&dest_dir)) {
+            self.set_status(
+                "That folder is excluded in this vault; moving files there would hide them".into(),
+                true,
+            );
+            cx.notify();
+            return;
+        }
+        let (planned, mut problems) =
+            crate::explorer_ops::plan_moves(&sources, &dest_dir, |path| path.exists());
+        if planned.is_empty() {
+            self.set_status(
+                if problems.is_empty() {
+                    "Already in that folder; nothing moved".to_string()
+                } else {
+                    problems.join("; ")
+                },
+                !problems.is_empty(),
+            );
+            cx.notify();
+            return;
+        }
+
+        // Every file that will move (for link rewriting + index),
+        // gathered while the old paths still resolve. Known explorer
+        // entries only: excluded files inside a moved folder keep
+        // their links as-is, like the rest of the excluded world.
+        let mut file_renames: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for plan in &planned {
+            let mut collect = |old: &Path| {
+                if old.starts_with(&plan.source)
+                    && let Ok(rest) = old.strip_prefix(&plan.source)
+                {
+                    file_renames.push((old.to_path_buf(), plan.destination.join(rest)));
+                }
+            };
+            for note in &self.notes {
+                if let Some(path) = &note.path {
+                    collect(path);
+                }
+            }
+            for attachment in &self.attachments {
+                collect(&attachment.path);
+            }
+        }
+        file_renames.sort();
+        file_renames.dedup();
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        for (old, _) in &file_renames {
+            for candidate in self.link_rewrite_candidates(old) {
+                if !candidates.contains(&candidate) {
+                    candidates.push(candidate);
+                }
+            }
+        }
+        // Commit dirty buffers under the sources before they move.
+        let dirty_notes: Vec<usize> = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| {
+                note.path
+                    .as_ref()
+                    .is_some_and(|path| planned.iter().any(|plan| path.starts_with(&plan.source)))
+            })
+            .map(|(index, _)| index)
+            .collect();
+        for note in dirty_notes {
+            self.commit(note, cx);
+        }
+
+        let mut moved_roots: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for plan in &planned {
+            self.own_writes.record_rename(
+                &plan.source,
+                &plan.destination,
+                self.disk_hashes.get(&plan.source).copied(),
+            );
+            let renamed = std::fs::rename(&plan.source, &plan.destination).or_else(|_| {
+                // Cross-device fallback for files; folders on another
+                // device are reported, not half-copied.
+                if plan.source.is_file() {
+                    std::fs::copy(&plan.source, &plan.destination)
+                        .and_then(|_| std::fs::remove_file(&plan.source))
+                } else {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::CrossesDevices,
+                        "folder is on another device",
+                    ))
+                }
+            });
+            match renamed {
+                Ok(()) => moved_roots.push((plan.source.clone(), plan.destination.clone())),
+                Err(error) => problems.push(format!(
+                    "Could not move \u{201c}{}\u{201d}: {error}",
+                    plan.source
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                )),
+            }
+        }
+        if moved_roots.is_empty() {
+            self.set_status(problems.join("; "), true);
+            cx.notify();
+            return;
+        }
+        let moved_files: Vec<(PathBuf, PathBuf)> = file_renames
+            .into_iter()
+            .filter(|(old, _)| moved_roots.iter().any(|(root, _)| old.starts_with(root)))
+            .collect();
+
+        // Remap in-memory paths by prefix; parent links follow the
+        // destination folder for the moved roots.
+        let remap = |path: &Path| -> Option<PathBuf> {
+            moved_roots
+                .iter()
+                .filter(|(old, _)| path.starts_with(old))
+                .max_by_key(|(old, _)| old.components().count())
+                .and_then(|(old, new)| path.strip_prefix(old).ok().map(|rest| new.join(rest)))
+        };
+        let dest_folder = self
+            .folders
+            .iter()
+            .position(|folder| folder.path.as_deref() == Some(dest_dir.as_path()));
+        for folder in &mut self.folders {
+            if let Some(path) = folder.path.clone()
+                && let Some(new_path) = remap(&path)
+            {
+                let is_root = moved_roots.iter().any(|(old, _)| *old == path);
+                folder.path = Some(new_path);
+                if is_root {
+                    folder.parent = dest_folder;
+                }
+            }
+        }
+        let mut moved_notes: Vec<usize> = Vec::new();
+        for (index, note) in self.notes.iter_mut().enumerate() {
+            if let Some(path) = note.path.clone()
+                && let Some(new_path) = remap(&path)
+            {
+                note.path = Some(new_path);
+                moved_notes.push(index);
+            }
+        }
+        for note in &moved_notes {
+            let path = self.notes[*note].path.clone();
+            if let Some(path) = path {
+                self.notes[*note].folder = self.folder_for_path(&path);
+                self.missing.remove(note);
+                self.refresh_editor_base(*note, cx);
+            }
+        }
+        for attachment in &mut self.attachments {
+            if let Some(new_path) = remap(&attachment.path) {
+                let is_root = moved_roots.iter().any(|(old, _)| *old == attachment.path);
+                attachment.path = new_path;
+                if is_root {
+                    attachment.folder = dest_folder;
+                }
+            }
+        }
+        if let Some(preview) = self.attachment_preview.clone()
+            && let Some(new_path) = remap(&preview)
+        {
+            self.attachment_preview = Some(new_path);
+        }
+        self.disk_hashes = std::mem::take(&mut self.disk_hashes)
+            .into_iter()
+            .map(|(path, hash)| (remap(&path).unwrap_or(path), hash))
+            .collect();
+        for (old, new) in &moved_files {
+            self.index_rename_path(old, new);
+            self.move_note_snapshots(old, new);
+        }
+        for (old, new) in &moved_roots {
+            self.folds_renamed(old, new);
+            self.icon_renamed(old, new);
+        }
+        // Manual order + selection keys follow the move.
+        if let Some(vault) = self.vault_path.clone() {
+            let remap_key = |key: &str| -> String {
+                let path = vault.join(key);
+                remap(&path)
+                    .and_then(|new| crate::explorer_ops::rel_key(&vault, &new))
+                    .unwrap_or_else(|| key.to_string())
+            };
+            self.explorer_manual_order = self
+                .explorer_manual_order
+                .iter()
+                .map(|key| remap_key(key))
+                .collect();
+            self.explorer_selected = self
+                .explorer_selected
+                .iter()
+                .map(|key| remap_key(key))
+                .collect();
+            self.explorer_anchor = self.explorer_anchor.as_deref().map(remap_key);
+        }
+        if let Some(folder) = dest_folder {
+            self.expanded.insert(folder);
+        }
+        self.status_message = None;
+        self.rewrite_links_for_moves(candidates, &moved_roots, &moved_files, cx);
+        let summary = format!(
+            "Moved {} item{} to \u{201c}{}\u{201d}",
+            moved_roots.len(),
+            if moved_roots.len() == 1 { "" } else { "s" },
+            dest_dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| dest_dir.display().to_string())
+        );
+        // Link rewriting may have set its own status; only replace it
+        // when there are move problems to report alongside.
+        if !problems.is_empty() {
+            self.set_status(format!("{summary}; {}", problems.join("; ")), true);
+        } else if self.status_message.is_none() {
+            self.set_status(summary, false);
+        }
+        self.schedule_recovery_sync(cx);
+        self.refresh_git_status(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// A drag from the explorer landed on a row: onto a folder moves
+    /// the dragged entries into it; onto a file in manual sort (same
+    /// folder, same group, single entry) reorders before it; onto a
+    /// file otherwise moves into that file's folder.
+    pub(super) fn explorer_drop(
+        &mut self,
+        target: TreeKind,
+        sources: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if sources.is_empty() {
+            return;
+        }
+        match target {
+            TreeKind::Folder(folder) => {
+                let Some(dest) = self.folders.get(folder).and_then(|f| f.path.clone()) else {
+                    self.set_status(
+                        "That folder is not on disk yet, so files cannot be moved into it".into(),
+                        true,
+                    );
+                    cx.notify();
+                    return;
+                };
+                self.move_paths_to_dir(sources, dest, cx);
+            }
+            TreeKind::Note(_) | TreeKind::Attachment(_) => {
+                let target_path = match target {
+                    TreeKind::Note(note) => self.note_path(note),
+                    TreeKind::Attachment(index) => {
+                        self.attachments.get(index).map(|a| a.path.clone())
+                    }
+                    TreeKind::Folder(_) => None,
+                };
+                let Some(target_path) = target_path else {
+                    return;
+                };
+                if self.explorer_sort == crate::explorer_ops::SortMode::Manual
+                    && sources.len() == 1
+                    && sources[0].parent() == target_path.parent()
+                    && sources[0] != target_path
+                {
+                    let source_kind = if let Some(note) = self.note_index_for_path(&sources[0]) {
+                        Some(TreeKind::Note(note))
+                    } else if let Some(index) =
+                        self.attachments.iter().position(|a| a.path == sources[0])
+                    {
+                        Some(TreeKind::Attachment(index))
+                    } else if let Some(folder) = self
+                        .folders
+                        .iter()
+                        .position(|f| f.path.as_deref() == Some(sources[0].as_path()))
+                    {
+                        Some(TreeKind::Folder(folder))
+                    } else {
+                        None
+                    };
+                    if let Some(source_kind) = source_kind
+                        && std::mem::discriminant(&source_kind) == std::mem::discriminant(&target)
+                    {
+                        let before = self.entry_key(target);
+                        self.manual_reorder_entry(source_kind, &before, cx);
+                        return;
+                    }
+                }
+                if let Some(dest) = target_path.parent().map(Path::to_path_buf) {
+                    self.move_paths_to_dir(sources, dest, cx);
+                }
+            }
+        }
+    }
+
+    /// Sibling keys of an entry (same parent, same explorer group),
+    /// in current visible order — the manual-order neighbourhood.
+    pub(super) fn sibling_keys(&self, kind: TreeKind) -> Vec<String> {
+        let parent = match kind {
+            TreeKind::Folder(folder) => self.folders.get(folder).and_then(|f| f.parent),
+            TreeKind::Note(note) => self.notes.get(note).and_then(|n| n.folder),
+            TreeKind::Attachment(index) => self.attachments.get(index).and_then(|a| a.folder),
+        };
+        self.tree_rows()
+            .iter()
+            .filter(|row| {
+                let row_parent = match row.kind {
+                    TreeKind::Folder(folder) => self.folders.get(folder).and_then(|f| f.parent),
+                    TreeKind::Note(note) => self.notes.get(note).and_then(|n| n.folder),
+                    TreeKind::Attachment(index) => {
+                        self.attachments.get(index).and_then(|a| a.folder)
+                    }
+                };
+                row_parent == parent
+                    && std::mem::discriminant(&row.kind) == std::mem::discriminant(&kind)
+            })
+            .map(|row| self.entry_key(row.kind))
+            .collect()
+    }
+
+    /// Manual-order step for one entry (context menu), switching to
+    /// manual sort so the result is what the user sees.
+    pub(super) fn manual_step_entry(&mut self, kind: TreeKind, down: bool, cx: &mut Context<Self>) {
+        let siblings = self.sibling_keys(kind);
+        let key = self.entry_key(kind);
+        self.explorer_manual_order =
+            crate::explorer_ops::manual_step(&self.explorer_manual_order, &siblings, &key, down);
+        self.explorer_sort = crate::explorer_ops::SortMode::Manual;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Manual-order drag: `key` lands immediately before `before_key`
+    /// among its siblings, switching to manual sort.
+    pub(super) fn manual_reorder_entry(
+        &mut self,
+        kind: TreeKind,
+        before_key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let siblings = self.sibling_keys(kind);
+        let key = self.entry_key(kind);
+        self.explorer_manual_order = crate::explorer_ops::manual_reorder(
+            &self.explorer_manual_order,
+            &siblings,
+            &key,
+            Some(before_key),
+        );
+        self.explorer_sort = crate::explorer_ops::SortMode::Manual;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// The Wave 9 rows appended to an explorer menu, in order. The
+    /// handler resolves `index - base_len` through this same list.
+    pub(super) fn explorer_menu_extras(&self, key: ExplorerMenu) -> Vec<ExplorerExtra> {
+        let mut extras = Vec::new();
         match key {
+            ExplorerMenu::Folder(_) => {
+                extras.push(ExplorerExtra::FolderNote);
+                extras.push(ExplorerExtra::MoveEntryTo);
+            }
+            ExplorerMenu::Attachment(_) => {
+                extras.push(ExplorerExtra::MoveEntryTo);
+                extras.push(ExplorerExtra::DeleteEntry);
+            }
+            ExplorerMenu::Note(_) => {}
+        }
+        let entry_key = self.entry_key(match key {
+            ExplorerMenu::Folder(folder) => TreeKind::Folder(folder),
+            ExplorerMenu::Note(note) => TreeKind::Note(note),
+            ExplorerMenu::Attachment(index) => TreeKind::Attachment(index),
+        });
+        if self.explorer_selected.len() > 1 && self.explorer_selected.contains(&entry_key) {
+            extras.push(ExplorerExtra::BookmarkSelected);
+            extras.push(ExplorerExtra::MoveSelectedTo);
+            extras.push(ExplorerExtra::DeleteSelected);
+        }
+        extras.push(ExplorerExtra::ManualUp);
+        extras.push(ExplorerExtra::ManualDown);
+        extras
+    }
+
+    pub(super) fn explorer_menu_items(&self, key: ExplorerMenu) -> Vec<menu::Item> {
+        let mut items = match key {
             ExplorerMenu::Note(_note) => {
                 vec![
                     menu::Item::action("Open in new tab").with_icon(glyph::Plus),
@@ -1475,7 +2204,55 @@ impl NotesApp {
                 );
                 items
             }
+        };
+        let extras = self.explorer_menu_extras(key);
+        if !extras.is_empty() {
+            items.push(menu::Item::Separator);
+            for extra in extras {
+                items.push(match extra {
+                    ExplorerExtra::FolderNote => {
+                        let exists = match key {
+                            ExplorerMenu::Folder(folder) => self.folder_note(folder).is_some(),
+                            ExplorerMenu::Note(_) | ExplorerMenu::Attachment(_) => false,
+                        };
+                        menu::Item::action(if exists {
+                            "Open folder note"
+                        } else {
+                            "Create folder note"
+                        })
+                        .with_icon(glyph::FileText)
+                    }
+                    ExplorerExtra::MoveEntryTo => {
+                        menu::Item::action("Move to folder...").with_icon(glyph::FolderInput)
+                    }
+                    ExplorerExtra::DeleteEntry => menu::Item::action("Delete")
+                        .with_icon(glyph::Trash)
+                        .danger(),
+                    ExplorerExtra::BookmarkSelected => menu::Item::action(format!(
+                        "Bookmark {} selected notes",
+                        self.explorer_selected.len()
+                    ))
+                    .with_icon(glyph::Bookmark),
+                    ExplorerExtra::MoveSelectedTo => menu::Item::action(format!(
+                        "Move {} selected to...",
+                        self.explorer_selected.len()
+                    ))
+                    .with_icon(glyph::FolderInput),
+                    ExplorerExtra::DeleteSelected => menu::Item::action(format!(
+                        "Delete {} selected",
+                        self.explorer_selected.len()
+                    ))
+                    .with_icon(glyph::Trash)
+                    .danger(),
+                    ExplorerExtra::ManualUp => {
+                        menu::Item::action("Move up in manual order").with_icon(glyph::ChevronUp)
+                    }
+                    ExplorerExtra::ManualDown => menu::Item::action("Move down in manual order")
+                        .with_icon(glyph::ChevronDown),
+                });
+            }
         }
+        items
     }
 
     pub(super) fn handle_explorer_menu(
@@ -1488,6 +2265,65 @@ impl NotesApp {
         let Some(&index) = path.first() else {
             return;
         };
+        // Wave 9 rows live after a separator past the classic rows.
+        let extras = self.explorer_menu_extras(key);
+        let base_len = self
+            .explorer_menu_items(key)
+            .len()
+            .saturating_sub(extras.len() + 1);
+        if index > base_len
+            && let Some(extra) = extras.get(index - base_len - 1).copied()
+        {
+            let kind = match key {
+                ExplorerMenu::Folder(folder) => TreeKind::Folder(folder),
+                ExplorerMenu::Note(note) => TreeKind::Note(note),
+                ExplorerMenu::Attachment(index) => TreeKind::Attachment(index),
+            };
+            match extra {
+                ExplorerExtra::FolderNote => {
+                    if let ExplorerMenu::Folder(folder) = key {
+                        self.create_folder_note(folder, cx);
+                    }
+                }
+                ExplorerExtra::MoveEntryTo => {
+                    let entry_path = match kind {
+                        TreeKind::Folder(folder) => {
+                            self.folders.get(folder).and_then(|f| f.path.clone())
+                        }
+                        TreeKind::Note(note) => self.note_path(note),
+                        TreeKind::Attachment(index) => {
+                            self.attachments.get(index).map(|a| a.path.clone())
+                        }
+                    };
+                    if let Some(entry_path) = entry_path {
+                        self.move_entry_to_folder_picker(entry_path, cx);
+                    } else {
+                        self.set_status("That entry has no file to move yet".into(), true);
+                        cx.notify();
+                    }
+                }
+                ExplorerExtra::DeleteEntry => {
+                    if let ExplorerMenu::Attachment(index) = key
+                        && let Some(attachment) = self.attachments.get(index)
+                    {
+                        let path = attachment.path.clone();
+                        self.pending_delete = Some(PendingDelete {
+                            kind: PendingDeleteKind::Bulk,
+                            name: attachment.name.clone(),
+                            path: None,
+                            bulk_paths: vec![path],
+                        });
+                        cx.notify();
+                    }
+                }
+                ExplorerExtra::BookmarkSelected => self.bookmark_selected(cx),
+                ExplorerExtra::MoveSelectedTo => self.move_selected_to_folder_picker(cx),
+                ExplorerExtra::DeleteSelected => self.request_delete_selected(cx),
+                ExplorerExtra::ManualUp => self.manual_step_entry(kind, false, cx),
+                ExplorerExtra::ManualDown => self.manual_step_entry(kind, true, cx),
+            }
+            return;
+        }
         match key {
             ExplorerMenu::Note(note) => {
                 // Menu order (see explorer_menu_items):
@@ -1857,6 +2693,18 @@ impl NotesApp {
         if new_path == old_path {
             return;
         }
+        if new_path.exists() {
+            // Never overwrite: the destination file is someone's note.
+            self.set_status(
+                format!(
+                    "\u{201c}{}\u{201d} already exists in that folder; nothing was moved",
+                    file_name.to_string_lossy()
+                ),
+                true,
+            );
+            cx.notify();
+            return;
+        }
         // Gather link-rewrite candidates while the index still knows the
         // note by its old name/path.
         let link_candidates = self.link_rewrite_candidates(&old_path);
@@ -2046,6 +2894,20 @@ impl NotesApp {
         if new_path == old_path {
             return;
         }
+        if new_path.exists() {
+            self.set_status(
+                format!(
+                    "\u{201c}{}\u{201d} already exists; nothing was renamed",
+                    new_path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                ),
+                true,
+            );
+            cx.notify();
+            return;
+        }
         let link_candidates = self.link_rewrite_candidates(&old_path);
         self.commit(note, cx);
         self.ensure_loaded(note);
@@ -2104,6 +2966,7 @@ impl NotesApp {
             kind: PendingDeleteKind::Note(note),
             name: entry.title.clone(),
             path: entry.path.clone(),
+            bulk_paths: Vec::new(),
         });
         cx.notify();
     }
@@ -2121,6 +2984,7 @@ impl NotesApp {
             kind: PendingDeleteKind::Folder(folder),
             name: entry.name.clone(),
             path: entry.path.clone(),
+            bulk_paths: Vec::new(),
         });
         cx.notify();
     }
@@ -2146,6 +3010,9 @@ impl NotesApp {
                 .folders
                 .get(folder)
                 .is_some_and(|f| f.path == pending.path && f.name == pending.name),
+            // Bulk paths are re-resolved by path below; a vanished
+            // path is skipped, never redirected.
+            PendingDeleteKind::Bulk => true,
         };
         if !still_same {
             self.set_status(
@@ -2165,7 +3032,88 @@ impl NotesApp {
                 self.snapshot_browser = None;
                 self.schedule_recovery_sync(cx);
             }
+            PendingDeleteKind::Bulk => self.delete_bulk(pending.bulk_paths, cx),
         }
+    }
+
+    /// Trash every path in a confirmed multi-selection delete.
+    /// Deepest paths first, each re-resolved by path because indices
+    /// shift as entries are removed; anything inside a selected
+    /// folder goes with the folder.
+    pub(super) fn delete_bulk(&mut self, mut paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        paths.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+        let mut deleted = 0usize;
+        let mut problems: Vec<String> = Vec::new();
+        for path in paths {
+            if !path.exists() {
+                continue;
+            }
+            if let Some(note) = self.note_index_for_path(&path) {
+                self.delete_note(note, cx);
+                deleted += 1;
+            } else if let Some(folder) = self
+                .folders
+                .iter()
+                .position(|folder| folder.path.as_deref() == Some(path.as_path()))
+            {
+                self.delete_folder(folder, cx);
+                deleted += 1;
+            } else if let Some(index) = self
+                .attachments
+                .iter()
+                .position(|attachment| attachment.path == path)
+            {
+                self.own_writes.record_removal(&path);
+                match crate::trash::move_to_trash(&path) {
+                    Ok(()) => {
+                        self.attachments.remove(index);
+                        if self.attachment_preview.as_ref() == Some(&path) {
+                            self.attachment_preview = None;
+                        }
+                        deleted += 1;
+                    }
+                    Err(error) => problems.push(format!(
+                        "Could not move \u{201c}{}\u{201d} to the trash: {error}",
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    )),
+                }
+            } else {
+                // On disk but unknown to the explorer (excluded or
+                // unsupported-hidden): still trash exactly what was
+                // selected, nothing else.
+                self.own_writes.record_removal(&path);
+                match crate::trash::move_to_trash(&path) {
+                    Ok(()) => deleted += 1,
+                    Err(error) => problems.push(format!("{}: {error}", path.display())),
+                }
+            }
+        }
+        self.explorer_selected.clear();
+        self.explorer_anchor = None;
+        self.snapshot_browser = None;
+        self.schedule_recovery_sync(cx);
+        if problems.is_empty() {
+            self.set_status(
+                format!(
+                    "Moved {deleted} item{} to the trash",
+                    if deleted == 1 { "" } else { "s" }
+                ),
+                false,
+            );
+        } else {
+            self.set_status(
+                format!(
+                    "Moved {deleted} item(s) to the trash; {}",
+                    problems.join("; ")
+                ),
+                true,
+            );
+        }
+        self.refresh_git_status(cx);
+        self.persist_state(cx);
+        cx.notify();
     }
 
     /// The folder indices under `folder` (itself included) and the notes in
@@ -2606,6 +3554,14 @@ impl NotesApp {
                     )
                 }
             }
+            PendingDeleteKind::Bulk => (
+                "Delete selected items?",
+                format!(
+                    "{} will be moved to the trash, folders with everything in them. You can restore them from there until the trash is emptied.",
+                    pending.name
+                ),
+                "Delete",
+            ),
         };
         let hover = theme.element_hover;
         let danger = theme.danger;
