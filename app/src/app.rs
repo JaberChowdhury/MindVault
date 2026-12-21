@@ -1214,6 +1214,26 @@ impl NotesApp {
                 this.terminal_type(&format!("{command}\r"));
             }
         }
+        // Scenario-audit hooks (Wave 6): SHOT_HISTORY=1 opens version
+        // history for the active (else first) note; SHOT_SEARCH=<q>
+        // opens the search panel seeded with the query; SHOT_TAGS=1
+        // opens the tags panel; SHOT_SETTINGS=1 opens Settings.
+        if std::env::var_os("SHOT_HISTORY").is_some()
+            && let Some(note) = this.active_note().or(if this.notes.is_empty() { None } else { Some(0) })
+        {
+            this.open_version_history_for_note(note, cx);
+        }
+        if let Ok(query) = std::env::var("SHOT_SEARCH") {
+            this.filter = query.clone();
+            this.search.update(cx, |field, cx| field.set_content(query, cx));
+            this.show_in_left(LeftView::Search, cx);
+        }
+        if std::env::var_os("SHOT_TAGS").is_some() {
+            this.show_in_left(LeftView::Tags, cx);
+        }
+        if std::env::var_os("SHOT_SETTINGS").is_some() {
+            this.settings.open = true;
+        }
         this
     }
 
@@ -4065,6 +4085,21 @@ impl NotesApp {
             list = list.child(row);
         }
 
+        if let Some(total) = state.total_commits
+            && total > state.commits.len()
+        {
+            list = list.child(
+                gpui::div()
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .text_size(px(11.0))
+                    .text_color(theme.text_faint)
+                    .child(format!(
+                        "Showing newest {} of {total} commits — older history is not loaded yet.",
+                        state.commits.len()
+                    )),
+            );
+        }
         scroll::pane("vh-commits", Axes::Vertical)
             .flex_1()
             .min_h_0()
@@ -8679,6 +8714,12 @@ impl NotesApp {
         let Some(state) = self.version_history.as_mut() else {
             return;
         };
+        // While loading, rows are empty and display holds the progress
+        // notice; rebuilding from empty rows used to erase it, leaving
+        // a blank pane until the diff arrived (scenario audit).
+        if state.loading && state.rows.is_empty() {
+            return;
+        }
         state.display = diff_view::display_rows(&state.rows, state.mode);
     }
 
@@ -10905,10 +10946,13 @@ impl NotesApp {
     /// the first, so the best match is what it lands on.
     fn matching_notes(&self) -> Vec<usize> {
         let needle = self.filter.trim().to_lowercase();
-        let mut ranked: Vec<(u8, usize)> = Vec::new();
-        let mut consider = |index: usize, note: &Note| {
+        // Single pass, grouped by folder via the sort key. The old
+        // folder-x-notes nested loop was O(folders * notes) on every
+        // search keystroke/render (10k-note vault: scenario audit).
+        let mut ranked: Vec<(u8, usize, usize)> = Vec::new();
+        for (index, note) in self.notes.iter().enumerate() {
             if !self.matches(note, &needle) {
-                return;
+                continue;
             }
             let rank = if needle.is_empty()
                 || crate::vault_index::contains_lower(&note.title, &needle)
@@ -10921,23 +10965,11 @@ impl NotesApp {
                     .and_then(|path| self.index.rank_path(path, &needle))
                     .unwrap_or(3)
             };
-            ranked.push((rank, index));
-        };
-        for folder in 0..self.folders.len() {
-            for (index, note) in self.notes.iter().enumerate() {
-                if note.folder == Some(folder) {
-                    consider(index, note);
-                }
-            }
+            ranked.push((rank, note.folder.unwrap_or(usize::MAX), index));
         }
-        for (index, note) in self.notes.iter().enumerate() {
-            if note.folder.is_none() {
-                consider(index, note);
-            }
-        }
-        // Stable sort keeps explorer order within a rank.
-        ranked.sort_by_key(|(rank, _)| *rank);
-        ranked.into_iter().map(|(_, index)| index).collect()
+        // Stable sort keeps explorer order within a rank + folder.
+        ranked.sort_by_key(|(rank, folder, _)| (*rank, *folder));
+        ranked.into_iter().map(|(_, _, index)| index).collect()
     }
 
     /// Notes linking to `note`. The vault index resolves wikilink and
@@ -12292,9 +12324,13 @@ impl NotesApp {
                 .empty_state(glyph::Search, "No matches", "Try a different word.")
                 .into_any_element()
         } else {
+            // Cap painted rows: a common-word search on a 10k-note
+            // vault matched everything and painted 10k result divs.
+            let total_matches = matches.len();
+            let shown: Vec<usize> = matches.into_iter().take(200).collect();
             stack::column()
                 .gap(px(1.0))
-                .children(matches.into_iter().map(|note| {
+                .children(shown.into_iter().map(|note| {
                     let folder = self.notes[note]
                         .folder
                         .map(|index| self.folders[index].name.clone())
@@ -12312,6 +12348,12 @@ impl NotesApp {
                         .child(shell::text(TextStyle::Caption2, theme.text_faint, folder))
                         .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)))
                 }))
+                .when(total_matches > 200, |col| {
+                    col.child(shell::hint(
+                        theme,
+                        format!("Showing 200 of {total_matches} matches — refine the search."),
+                    ))
+                })
                 .into_any_element()
         };
 
@@ -12956,16 +12998,20 @@ impl NotesApp {
     }
 
     fn empty_state(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        // An open-but-empty vault is not "no vault open" (scenario audit).
+        let (title, body) = if self.vault_path.is_none() {
+            ("No vault open", "Open a folder to load your Markdown vault.")
+        } else if self.notes.is_empty() {
+            ("This vault is empty", "Create your first note to get started.")
+        } else {
+            ("No note open", "Pick a note from the explorer, or create a new one.")
+        };
         stack::column()
             .flex_1()
             .items_center()
             .justify_center()
             .px(px(24.0))
-            .child(theme.empty_state(
-                glyph::FolderOpen,
-                "No vault open",
-                "Open a folder to load your Markdown vault.",
-            ))
+            .child(theme.empty_state(glyph::FolderOpen, title, body))
             .child(
                 stack::row()
                     .gap(px(8.0))
@@ -13849,12 +13895,13 @@ impl NotesApp {
                     theme.text_faint,
                     format!("{}", notes.len()),
                 ));
+            let total_tag_notes = notes.len();
             let body: AnyElement = if notes.is_empty() {
                 shell::hint(theme, "No notes carry this tag anymore.").into_any_element()
             } else {
                 stack::column()
                     .gap(px(1.0))
-                    .children(notes.into_iter().map(|note| {
+                    .children(notes.into_iter().take(500).map(|note| {
                         let active = self.tabs.active() == Some(&note);
                         shell::item(theme, ("tag-note", note))
                             .h(px(shell::TREE_ROW))
@@ -13873,6 +13920,12 @@ impl NotesApp {
                             .child(shell::line(self.notes[note].title.clone()))
                             .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)))
                     }))
+                    .when(total_tag_notes > 500, |col| {
+                        col.child(shell::hint(
+                            theme,
+                            format!("Showing 500 of {total_tag_notes} notes."),
+                        ))
+                    })
                     .into_any_element()
             };
             return stack::column()
@@ -13904,6 +13957,7 @@ impl NotesApp {
                 .into_any_element();
         }
         let rows = crate::tags::flatten(&tree, &self.collapsed_tags);
+        let total_tag_rows = rows.len();
         stack::column()
             .flex_1()
             .min_h_0()
@@ -13913,7 +13967,7 @@ impl NotesApp {
                     .min_h_0()
                     .p(px(6.0))
                     .child(stack::column().gap(px(1.0)).children(
-                        rows.into_iter().enumerate().map(|(row, tag)| {
+                        rows.into_iter().take(500).enumerate().map(|(row, tag)| {
                             let path = tag.path.clone();
                             let toggle_path = tag.path.to_lowercase();
                             let chevron: AnyElement = if tag.has_children {
@@ -13965,7 +14019,12 @@ impl NotesApp {
                                         })),
                                 )
                         }),
-                    )),
+                    ).when(total_tag_rows > 500, |col| {
+                        col.child(shell::hint(
+                            theme,
+                            format!("Showing 500 of {total_tag_rows} tags."),
+                        ))
+                    })),
             )
             .into_any_element()
     }

@@ -204,11 +204,28 @@ fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) 
 
 pub fn render_rows(theme: &Theme, rows: &[DiffDisplayRow]) -> AnyElement {
     let mut col = stack::column().min_w_full();
-    let max_rows = 1500usize;
-    let truncated = rows.len() > max_rows;
-    let rows_slice = if truncated { &rows[..max_rows] } else { rows };
+    // Budget painted *lines*, not display rows: one SplitBlock can hold
+    // hundreds of lines, so counting rows alone let a 10k-line rewrite
+    // paint 20k elements (scenario audit, Wave 6).
+    let max_lines = 1500usize;
+    let mut budget = max_lines;
+    let mut truncated = false;
+    let mut visible: Vec<&DiffDisplayRow> = Vec::new();
+    for row in rows {
+        let lines = match row {
+            DiffDisplayRow::SplitBlock { left, right } => left.len().max(right.len()).max(1),
+            _ => 1,
+        };
+        if lines > budget {
+            truncated = true;
+            break;
+        }
+        budget -= lines;
+        visible.push(row);
+    }
 
-    for (ix, row) in rows_slice.iter().enumerate() {
+    for (ix, row) in visible.iter().enumerate() {
+        let row = *row;
         let el = match row {
             DiffDisplayRow::Hunk { header } => hunk_row(theme, ix, header),
             DiffDisplayRow::Notice { text, tone: _ } => div().id(("diff-notice", ix)).w_full().px(px(14.0)).py(px(12.0)).text_size(px(12.0)).text_color(theme.text_muted).child(text.clone()).into_any_element(),
@@ -220,7 +237,7 @@ pub fn render_rows(theme: &Theme, rows: &[DiffDisplayRow]) -> AnyElement {
     }
     if truncated {
         col = col.child(div().px(px(12.0)).py(px(10.0)).text_size(px(11.0)).text_color(theme.text_muted).bg(theme.surface_raised)
-            .child(format!("Diff truncated for performance (showing first {max_rows} rows).")));
+            .child(format!("Diff truncated for performance (showing first {max_lines} lines).")));
     }
     col.into_any_element()
 }

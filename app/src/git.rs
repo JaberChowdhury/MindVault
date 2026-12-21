@@ -35,6 +35,10 @@ pub struct GitStatusMap {
     pub _root: Option<PathBuf>,
     /// Absolute path -> status.
     pub files: HashMap<PathBuf, GitFileStatus>,
+    /// Folder -> most severe descendant status, precomputed at load:
+    /// deriving it per painted folder row rescanned every changed
+    /// file (O(folders x files) per frame on a dirty 5k-file vault).
+    pub folders: HashMap<PathBuf, GitFileStatus>,
 }
 
 impl GitStatusMap {
@@ -44,28 +48,23 @@ impl GitStatusMap {
 
     /// Folder status is derived from descendants (most severe/visible wins).
     pub fn status_for_folder(&self, folder: &Path) -> Option<GitFileStatus> {
-        let mut best: Option<GitFileStatus> = None;
+        self.folders.get(folder).copied()
+    }
+
+    fn rebuild_folders(&mut self) {
+        self.folders.clear();
+        let root = self._root.clone();
         for (path, status) in &self.files {
-            if path.starts_with(folder) {
-                best = Some(match (best, *status) {
-                    (_, GitFileStatus::Conflict) => GitFileStatus::Conflict,
-                    (Some(GitFileStatus::Conflict), _) => GitFileStatus::Conflict,
-                    (_, GitFileStatus::Modified) => GitFileStatus::Modified,
-                    (Some(GitFileStatus::Modified), _) => GitFileStatus::Modified,
-                    (_, GitFileStatus::Added) => GitFileStatus::Added,
-                    (Some(GitFileStatus::Added), _) => GitFileStatus::Added,
-                    (_, GitFileStatus::Deleted) => GitFileStatus::Deleted,
-                    (Some(GitFileStatus::Deleted), _) => GitFileStatus::Deleted,
-                    (_, GitFileStatus::Renamed) => GitFileStatus::Renamed,
-                    (Some(GitFileStatus::Renamed), _) => GitFileStatus::Renamed,
-                    (_, GitFileStatus::Untracked) => GitFileStatus::Untracked,
-                    (Some(GitFileStatus::Untracked), _) => GitFileStatus::Untracked,
-                    (Some(existing), _) => existing,
-                    (None, s) => s,
-                });
+            let mut ancestor = path.parent();
+            while let Some(dir) = ancestor {
+                let entry = self.folders.entry(dir.to_path_buf()).or_insert(*status);
+                *entry = more_severe(*entry, *status);
+                if root.as_deref() == Some(dir) {
+                    break;
+                }
+                ancestor = dir.parent();
             }
         }
-        best
     }
 }
 
@@ -87,38 +86,62 @@ pub fn load_status(vault: &Path) -> GitStatusMap {
         return GitStatusMap::default();
     };
 
+    // -z: NUL-separated, unquoted paths. The plain format C-quotes
+    // paths with spaces/unicode ("\303\251.md"), which never matched
+    // the real file, so those notes silently lost their git badge.
     let out = Command::new("git")
-        .args(["status", "--porcelain=v1", "--untracked-files=all"])
+        .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
         .current_dir(&root)
         .output();
-    let mut map = GitStatusMap { _root: Some(root.clone()), files: HashMap::new() };
+    let mut map = GitStatusMap { _root: Some(root.clone()), files: HashMap::new(), folders: HashMap::new() };
     let Ok(out) = out else { return map; };
     if !out.status.success() {
         return map;
     }
-    let text = String::from_utf8_lossy(&out.stdout);
-    for line in text.lines() {
-        if line.len() < 4 {
+    map.files = parse_status_z(&String::from_utf8_lossy(&out.stdout), &root);
+    map.rebuild_folders();
+    map
+}
+
+/// Parse `git status --porcelain=v1 -z` output. Rename/copy entries are
+/// followed by a second NUL field holding the *source* path.
+pub(crate) fn parse_status_z(text: &str, root: &Path) -> HashMap<PathBuf, GitFileStatus> {
+    let mut files = HashMap::new();
+    let mut fields = text.split('\0');
+    while let Some(entry) = fields.next() {
+        let bytes = entry.as_bytes();
+        if bytes.len() < 4 {
             continue;
         }
-        let bytes = line.as_bytes();
-        let x = bytes[0] as char;
-        let y = bytes[1] as char;
-        let mut path_part = line[3..].trim().to_string();
-        // Rename format: "old -> new"
-        if let Some((_, newp)) = path_part.split_once(" -> ") {
-            path_part = newp.to_string();
+        let (x, y) = (bytes[0] as char, bytes[1] as char);
+        let path_part = &entry[3..];
+        if x == 'R' || x == 'C' || y == 'R' || y == 'C' {
+            let _source = fields.next();
         }
         if path_part.is_empty() {
             continue;
         }
-        let abs = root.join(&path_part);
-        let status = classify_status(x, y);
-        if let Some(status) = status {
-            map.files.insert(abs, status);
+        if let Some(status) = classify_status(x, y) {
+            files.insert(root.join(path_part), status);
         }
     }
-    map
+    files
+}
+
+fn severity(status: GitFileStatus) -> u8 {
+    match status {
+        GitFileStatus::Conflict => 6,
+        GitFileStatus::Modified => 5,
+        GitFileStatus::Added => 4,
+        GitFileStatus::Deleted => 3,
+        GitFileStatus::Renamed => 2,
+        GitFileStatus::Untracked => 1,
+        GitFileStatus::Ignored => 0,
+    }
+}
+
+fn more_severe(a: GitFileStatus, b: GitFileStatus) -> GitFileStatus {
+    if severity(b) > severity(a) { b } else { a }
 }
 
 fn classify_status(x: char, y: char) -> Option<GitFileStatus> {
@@ -157,8 +180,11 @@ pub struct FileCommit {
 
 pub fn file_history_count(path: &Path) -> Option<usize> {
     let dir = path.parent()?;
+    // `git rev-list` has no --follow (it errors), so the count was
+    // always None and the history header never knew the real total.
+    // Count `git log --follow` hashes instead, matching file_history.
     let out = Command::new("git")
-        .args(["rev-list", "--count", "--follow", "HEAD", "--"])
+        .args(["log", "--follow", "--format=%H", "HEAD", "--"])
         .arg(path)
         .current_dir(dir)
         .output()
@@ -166,7 +192,7 @@ pub fn file_history_count(path: &Path) -> Option<usize> {
     if !out.status.success() {
         return None;
     }
-    String::from_utf8_lossy(&out.stdout).trim().parse::<usize>().ok()
+    Some(String::from_utf8_lossy(&out.stdout).lines().count())
 }
 
 pub fn file_history(path: &Path, limit: usize) -> Vec<FileCommit> {
@@ -216,7 +242,22 @@ pub fn show_commit_file(path: &Path, commit: &str) -> Option<String> {
     if !out.status.success() {
         return None;
     }
-    Some(String::from_utf8_lossy(&out.stdout).to_string())
+    Some(cap_diff_text(String::from_utf8_lossy(&out.stdout).to_string()))
+}
+
+/// Bound a diff/snapshot string before it is parsed and painted. The
+/// marker line is recognised by `diff_view::parse_unified_diff`.
+pub(crate) fn cap_diff_text(mut text: String) -> String {
+    const MAX_DIFF_BYTES: usize = 4 * 1024 * 1024;
+    if text.len() > MAX_DIFF_BYTES {
+        let mut end = MAX_DIFF_BYTES;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push_str("\nmindvault: diff truncated\n");
+    }
+    text
 }
 
 pub fn show_commit_diff(path: &Path, commit: &str) -> Option<String> {
@@ -239,7 +280,24 @@ pub fn show_commit_diff(path: &Path, commit: &str) -> Option<String> {
     if !out.status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut text = cap_diff_text(String::from_utf8_lossy(&out.stdout).to_string());
+    // A pathspec defeats git's rename detection: a pure rename shows
+    // as a brand-new file. Ask diff-tree (no pathspec) whether this
+    // commit renamed something onto this path, and say so.
+    if let Some(from) = rename_source(&root, commit, rel) {
+        // Re-run with both pathspecs: rename detection then fires and
+        // a rename+edit shows the real edit, not the whole file added.
+        if let Ok(out) = Command::new("git")
+            .args(["show", "--unified=5", "--format=", "--no-color", "-M", commit, "--"])
+            .arg(&from)
+            .arg(rel)
+            .current_dir(&root)
+            .output()
+            && out.status.success()
+        {
+            text = cap_diff_text(String::from_utf8_lossy(&out.stdout).to_string());
+        }
+    }
     if text.trim().is_empty() {
         // First commit or no textual diff; fall back to file content.
         return show_commit_file(path, commit).map(|c| format!("(no diff output; showing file snapshot)
@@ -247,4 +305,55 @@ pub fn show_commit_diff(path: &Path, commit: &str) -> Option<String> {
 {c}"));
     }
     Some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn status_z_handles_unicode_and_renames() {
+        let root = Path::new("/vault");
+        let text = " M café 🚀.md\0R  new name.md\0old name.md\0?? untracked.md\0UU clash.md\0";
+        let files = parse_status_z(text, root);
+        assert_eq!(files.get(&root.join("café 🚀.md")), Some(&GitFileStatus::Modified));
+        assert_eq!(files.get(&root.join("new name.md")), Some(&GitFileStatus::Renamed));
+        assert!(!files.contains_key(&root.join("old name.md")));
+        assert_eq!(files.get(&root.join("untracked.md")), Some(&GitFileStatus::Untracked));
+        assert_eq!(files.get(&root.join("clash.md")), Some(&GitFileStatus::Conflict));
+    }
+
+    #[test]
+    fn diff_text_is_capped_on_char_boundary() {
+        let capped = cap_diff_text("é".repeat(3 * 1024 * 1024));
+        assert!(capped.len() <= 4 * 1024 * 1024 + 64);
+        assert!(capped.ends_with("mindvault: diff truncated\n"));
+    }
+}
+
+/// If `commit` renamed a file onto `rel`, the source path. Uses
+/// `diff-tree -M` without a pathspec (a pathspec disables rename
+/// detection for the renamed-away side).
+fn rename_source(root: &Path, commit: &str, rel: &Path) -> Option<String> {
+    let out = Command::new("git")
+        .args(["diff-tree", "--no-commit-id", "--name-status", "-M", "-r", commit])
+        .current_dir(root)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let rel = rel.to_string_lossy();
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let mut parts = line.split('\t');
+        let status = parts.next()?;
+        if status.starts_with('R') {
+            let from = parts.next()?;
+            let to = parts.next()?;
+            if to == rel {
+                return Some(from.to_string());
+            }
+        }
+    }
+    None
 }
