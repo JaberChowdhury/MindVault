@@ -1,5 +1,8 @@
 # MindVault
 
+[![CI](https://github.com/JaberChowdhury/MindVault/actions/workflows/ci.yml/badge.svg)](https://github.com/JaberChowdhury/MindVault/actions/workflows/ci.yml)
+[![Dependency audit](https://github.com/JaberChowdhury/MindVault/actions/workflows/audit.yml/badge.svg)](https://github.com/JaberChowdhury/MindVault/actions/workflows/audit.yml)
+
 **MindVault** is a standalone, Obsidian-style markdown vault app written in Rust with a GPU-rendered UI (GPUI/Bezel).
 
 It is an experimental Rust-flavored notes workspace: file explorer, tabs, live markdown editing/preview, outline/backlinks panels, DBDelve-inspired theme support (including glass themes), and an in-app settings UI.
@@ -87,6 +90,16 @@ cargo build -p markdown-editor
 ```toml
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 ```
+
+## CI & dependencies
+
+GitHub Actions (`.github/workflows/ci.yml`) builds and tests the workspace on
+Linux, macOS, and Windows, and gates on `cargo fmt --check` and
+`./script/clippy` (`-D warnings`). `cargo audit` runs in
+`.github/workflows/audit.yml` (weekly and on dependency changes), and
+Dependabot proposes weekly Cargo/Actions updates. The Bezel framework is
+vendored under `crates/`; how it is pinned and synced from upstream is
+documented in [`context/bezel-sync-process.md`](context/bezel-sync-process.md).
 
 ## License
 

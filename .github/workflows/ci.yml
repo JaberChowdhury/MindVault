@@ -1,0 +1,103 @@
+name: CI
+
+# Build + test on Linux/macOS/Windows; fmt and clippy gate once on Linux
+# (they are platform-independent enough, and clippy with --all-features is
+# the expensive job). Dependency vulnerabilities live in audit.yml.
+
+on:
+  push:
+    branches: [main, "muse/**"]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same ref supersedes the run still in flight.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  # CI must never silently re-resolve dependencies: Cargo.lock is committed
+  # and every cargo invocation below passes --locked.
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  fmt:
+    name: fmt
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # rust-toolchain.toml pins channel/components; keep this in step with it.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: cargo fmt --check
+        run: cargo fmt --all -- --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: clippy
+      - name: Install GPUI system dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake \
+            libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libdbus-1-dev
+      # script/clippy is the canonical gate: --workspace --all-targets
+      # --all-features with -D warnings (workspace lints in Cargo.toml).
+      - name: clippy (-D warnings)
+        run: bash script/clippy --locked
+
+  test:
+    name: build + test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      # One OS failing must not hide the state of the other two.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Enable long paths (Windows)
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-${{ matrix.os }}
+      # GPUI platform backends: Wayland + X11 on Linux (app/Cargo.toml enables
+      # both), font-kit/freetype text shaping, Vulkan loader for wgpu/ash,
+      # dbus for accesskit/ashpd. macOS (Xcode CLT) and Windows (MSVC) runners
+      # already ship everything GPUI links against.
+      - name: Install GPUI system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake \
+            libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libdbus-1-dev
+      - name: Build workspace (all targets)
+        run: cargo build --workspace --all-targets --locked
+      - name: Test workspace
+        run: cargo test --workspace --locked
