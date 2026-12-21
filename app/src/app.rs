@@ -132,6 +132,7 @@ enum LeftView {
     Search,
     Bookmarks,
     Tags,
+    Calendar,
 }
 
 /// What a sidebar divider is being dragged by. Two markers, because the two
@@ -373,6 +374,31 @@ pub struct NotesApp {
     capturing_command: Option<&'static str>,
     /// Feedback line in Settings → Hotkeys (conflicts, confirmations).
     hotkey_message: Option<String>,
+    /// Templates folder setting, vault-relative (see `templates.rs`),
+    /// and its settings text field. Persisted per vault.
+    templates_folder: String,
+    templates_field: Entity<TextField>,
+    /// Periodic-note configuration (per vault; see `periodic.rs`),
+    /// its settings text fields (folder/format per period), and the
+    /// per-period template comboboxes.
+    periodic: crate::periodic::PeriodicConfig,
+    periodic_fields: Vec<(
+        crate::periodic::Period,
+        crate::periodic::PeriodField,
+        Entity<TextField>,
+    )>,
+    periodic_template_boxes: Vec<(
+        crate::periodic::Period,
+        Entity<ui::combobox::Combobox>,
+    )>,
+    /// Which month the calendar pane shows, and whether the template
+    /// picker overlay is up.
+    calendar: crate::calendar_view::CalendarState,
+    template_picker_open: bool,
+    /// Last periodic note opened (period + a date in it), for
+    /// previous/next navigation when the active note's name does not
+    /// parse as a default-format period note.
+    last_period: Option<(crate::periodic::Period, chrono::NaiveDate)>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -460,6 +486,67 @@ impl NotesApp {
             }
         })
         .detach();
+
+        // Templates folder + periodic-note settings fields. Editing any
+        // of them writes through to the per-vault config immediately
+        // (persist_state); restore sets the config before the field
+        // contents, so the change echo compares equal and is a no-op.
+        let templates_field = cx.new(|cx| {
+            TextField::new(cx).with_placeholder(crate::templates::DEFAULT_FOLDER)
+        });
+        templates_field.update(cx, |field, cx| {
+            field.set_content(crate::templates::DEFAULT_FOLDER, cx)
+        });
+        cx.subscribe(&templates_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.templates_folder {
+                    this.templates_folder = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let mut periodic_fields = Vec::new();
+        for period in crate::periodic::Period::ALL {
+            for kind in [
+                crate::periodic::PeriodField::Folder,
+                crate::periodic::PeriodField::Format,
+            ] {
+                let placeholder = match kind {
+                    crate::periodic::PeriodField::Folder => "(vault root)",
+                    crate::periodic::PeriodField::Format => period.default_format(),
+                };
+                let field =
+                    cx.new(|cx| TextField::new(cx).with_placeholder(placeholder));
+                cx.subscribe(&field, move |this, field, event, cx| {
+                    if let FieldEvent::Changed(_) = event {
+                        let value = field.read(cx).content().to_string();
+                        if value != this.periodic.get(period).field(kind) {
+                            this.periodic.get_mut(period).set_field(kind, value);
+                            this.persist_state(cx);
+                            cx.notify();
+                        }
+                    }
+                })
+                .detach();
+                periodic_fields.push((period, kind, field));
+            }
+        }
+        // Placeholder comboboxes; rebuilt with the real template list
+        // on vault restore and when the Templates settings tab shows.
+        let periodic_template_boxes = crate::periodic::Period::ALL
+            .into_iter()
+            .map(|period| {
+                (
+                    period,
+                    cx.new(|cx| {
+                        ui::combobox::Combobox::new(vec!["(none)".into()], "Template", cx)
+                    }),
+                )
+            })
+            .collect();
 
         let mut this = Self {
             notes: Vec::new(),
@@ -560,6 +647,14 @@ impl NotesApp {
             pinned_commands: Vec::new(),
             capturing_command: None,
             hotkey_message: None,
+            templates_folder: crate::templates::DEFAULT_FOLDER.to_string(),
+            templates_field,
+            periodic: crate::periodic::PeriodicConfig::default(),
+            periodic_fields,
+            periodic_template_boxes,
+            calendar: crate::calendar_view::CalendarState::default(),
+            template_picker_open: false,
+            last_period: None,
         };
         let handle = cx.entity().downgrade();
         let wikilink_handle = handle.clone();
@@ -2005,6 +2100,10 @@ impl NotesApp {
 
     pub(crate) fn set_settings_tab(&mut self, tab: crate::settings::SettingsTab, cx: &mut Context<Self>) {
         self.settings.tab = tab;
+        if tab == crate::settings::SettingsTab::Templates {
+            // Refresh the template comboboxes from the folder as it is now.
+            self.rebuild_period_template_comboboxes(cx);
+        }
         cx.notify();
     }
 
@@ -2019,6 +2118,10 @@ impl NotesApp {
         }
         // Escape dismisses the topmost dialog: a pending delete first,
         // then the file-recovery dialog.
+                if self.template_picker_open {
+            self.close_template_picker(cx);
+            return;
+        }
         if self.pending_delete.is_some() {
             self.cancel_delete(cx);
             return;
@@ -4199,6 +4302,7 @@ impl NotesApp {
                         LeftView::Search => "search".into(),
                         LeftView::Bookmarks => "bookmarks".into(),
                         LeftView::Tags => "tags".into(),
+                        LeftView::Calendar => "calendar".into(),
                     }),
                     right_open: self.right_open,
                     right_width: self.right_width,
@@ -4209,6 +4313,8 @@ impl NotesApp {
                     }),
                     sort_alpha: self.sort_alpha,
                     attachments_folder: Some(self.settings.attachments_folder.clone()),
+                    templates_folder: Some(self.templates_folder.clone()),
+                    periodic: self.periodic.clone(),
                 },
             );
         }
@@ -4284,6 +4390,12 @@ impl NotesApp {
             menu::Item::action("Reveal file in navigation").with_icon(glyph::FolderSearch),
             menu::Item::Separator,
             menu::Item::action("Delete file").with_icon(glyph::Trash),
+            menu::Item::Separator,
+            menu::Item::action("Insert template...").with_icon(glyph::CopyPlus),
+            menu::Item::action("New note from template...").with_icon(glyph::FilePlus),
+            menu::Item::action("Open daily note").with_icon(glyph::CalendarDays),
+            menu::Item::action("Previous period note").with_icon(glyph::ChevronLeft),
+            menu::Item::action("Next period note").with_icon(glyph::ChevronRight),
         ]
     }
 
@@ -4321,6 +4433,11 @@ impl NotesApp {
                 cx.notify();
             }
             25 => { if let Some(note) = self.active_note() { self.request_delete_note(note, cx); } }
+            // The picker offers both Insert and New note per template.
+            27 | 28 => { self.open_template_picker(cx); }
+            29 => { self.open_daily_note(cx); }
+            30 => { self.period_nav(-1, cx); }
+            31 => { self.period_nav(1, cx); }
             _ => {}
         }
     }
@@ -4426,10 +4543,23 @@ impl NotesApp {
         self.settings.attachments_folder = attachments_folder.clone();
         self.attachments_field
             .update(cx, |field, cx| field.set_content(attachments_folder, cx));
+        // Templates folder + periodic config, same echo-safe pattern:
+        // config first, then the fields that mirror it.
+        self.templates_folder = state
+            .templates_folder
+            .clone()
+            .unwrap_or_else(|| crate::templates::DEFAULT_FOLDER.to_string());
+        let templates_folder = self.templates_folder.clone();
+        self.templates_field
+            .update(cx, |field, cx| field.set_content(templates_folder, cx));
+        self.periodic = state.periodic.clone();
+        self.sync_periodic_fields(cx);
+        self.rebuild_period_template_comboboxes(cx);
         self.left_view = match state.left_view.as_deref() {
             Some("search") => LeftView::Search,
             Some("bookmarks") => LeftView::Bookmarks,
             Some("tags") => LeftView::Tags,
+            Some("calendar") => LeftView::Calendar,
             _ => LeftView::Files,
         };
         self.right_tab = match state.right_tab.as_deref() {
@@ -6389,43 +6519,655 @@ impl NotesApp {
         }
     }
 
-    fn find_note(&self, title: &str) -> Option<usize> {
-        self.notes.iter().position(|note| note.title == title)
+    /// Open today's daily note, creating it first if it does not
+    /// exist (template-aware; see `open_period_note_inner`). With no
+    /// folder configured this keeps the classic rule: the vault's
+    /// `Daily/` folder when it has one, otherwise the vault root.
+    fn open_daily_note(&mut self, cx: &mut Context<Self>) {
+        self.open_daily_for_date(chrono::Local::now().date_naive(), cx);
     }
 
-    /// Open today's daily note (`YYYY-MM-DD.md`), creating it first if it
-    /// does not exist. It lives in the vault's `Daily/` folder when the
-    /// vault has one, otherwise at the vault root.
-    fn open_daily_note(&mut self, cx: &mut Context<Self>) {
-        let title = daily_note_title(chrono::Local::now().date_naive());
-        if let Some(note) = self.find_note(&title) {
-            self.show(note, cx);
+    // ---- templates, periodic notes, calendar -----------------------------
+    //
+    // Configuration lives on the app and persists per vault through
+    // `persist_state` (templates folder + periodic config in
+    // `.mindvault/state.json`); every settings edit writes through
+    // immediately. The pure halves are `templates.rs` / `periodic.rs`
+    // / `calendar_view.rs`.
+
+    pub(crate) fn templates_field(&self) -> Entity<TextField> {
+        self.templates_field.clone()
+    }
+
+    /// The templates folder as the picker/settings name it.
+    pub(crate) fn templates_folder_display(&self) -> String {
+        let folder = self.templates_folder.trim();
+        if folder.is_empty() {
+            crate::templates::DEFAULT_FOLDER.to_string()
+        } else {
+            folder.to_string()
+        }
+    }
+
+    pub(crate) fn template_list(&self) -> Vec<crate::templates::Template> {
+        match &self.vault_path {
+            Some(vault) => crate::templates::list_templates(vault, &self.templates_folder),
+            None => Vec::new(),
+        }
+    }
+
+    pub(crate) fn periodic_config(&self) -> &crate::periodic::PeriodicConfig {
+        &self.periodic
+    }
+
+    pub(crate) fn periodic_field(
+        &self,
+        period: crate::periodic::Period,
+        kind: crate::periodic::PeriodField,
+    ) -> Entity<TextField> {
+        self.periodic_fields
+            .iter()
+            .find(|(p, k, _)| *p == period && *k == kind)
+            .map(|(_, _, field)| field.clone())
+            .unwrap_or_else(|| self.templates_field.clone())
+    }
+
+    pub(crate) fn toggle_period_enabled(
+        &mut self,
+        period: crate::periodic::Period,
+        cx: &mut Context<Self>,
+    ) {
+        let config = self.periodic.get_mut(period);
+        config.enabled = !config.enabled;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Push the periodic config into its settings text fields (vault
+    /// restore). The config is set first, so the field-change echo
+    /// compares equal and does not persist mid-restore.
+    fn sync_periodic_fields(&self, cx: &mut Context<Self>) {
+        let fields: Vec<(Entity<TextField>, String)> = self
+            .periodic_fields
+            .iter()
+            .map(|(period, kind, field)| {
+                (
+                    field.clone(),
+                    self.periodic.get(*period).field(*kind).to_string(),
+                )
+            })
+            .collect();
+        for (field, value) in fields {
+            field.update(cx, |field, cx| field.set_content(value, cx));
+        }
+    }
+
+    pub(crate) fn open_template_picker(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.show_notice("Open a vault before using templates", cx);
+            return;
+        }
+        self.template_picker_open = true;
+        cx.notify();
+    }
+
+    pub(crate) fn close_template_picker(&mut self, cx: &mut Context<Self>) {
+        if self.template_picker_open {
+            self.template_picker_open = false;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn open_templates_settings(&mut self, cx: &mut Context<Self>) {
+        self.template_picker_open = false;
+        self.settings.open = true;
+        self.settings.tab = crate::settings::SettingsTab::Templates;
+        self.rebuild_period_template_comboboxes(cx);
+        cx.notify();
+    }
+
+    /// Insert a template into the active note at the caret (replacing
+    /// the selection), expanding its variables. The splice happens on
+    /// the markdown source — the caret's source offset comes from the
+    /// serializer, so it is exact through marks — and the document is
+    /// reloaded with the result, which resets that tab's undo history
+    /// (the same trade external-change reloads make). The note is
+    /// marked dirty, so autosave / the unsaved guard treat it as the
+    /// edit it is. `{{cursor}}` decides where the caret lands.
+    pub(crate) fn insert_template(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.template_picker_open = false;
+        let Some(note) = self.tabs.active().copied() else {
+            self.show_notice("Open a note before inserting a template", cx);
+            return;
+        };
+        let contents = match std::fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(error) => {
+                self.show_notice(format!("Could not read template: {error}"), cx);
+                return;
+            }
+        };
+        let title = self.note_title(note);
+        let expanded = crate::templates::expand(
+            &contents,
+            &title,
+            chrono::Local::now().naive_local(),
+        );
+        let Some(open) = self.open.get(&note) else {
+            self.show_notice("Open a note before inserting a template", cx);
+            return;
+        };
+        let document = open.document.clone();
+        let editor = open.editor.clone();
+        let mode = editor.read(cx).mode();
+        let selection = editor.read(cx).selection();
+        let (source, start, end) = match mode {
+            Mode::Source => (
+                document.read(cx).source(),
+                selection.anchor.offset,
+                selection.head.offset,
+            ),
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                let (source, offsets) = markdown::serialize_at_many(
+                    document.read(cx).doc(),
+                    &[selection.anchor, selection.head],
+                    &marks,
+                );
+                let end_of_source = source.len();
+                (
+                    source,
+                    offsets.first().copied().flatten().unwrap_or(end_of_source),
+                    offsets.get(1).copied().flatten().unwrap_or(end_of_source),
+                )
+            }
+        };
+        let (new_source, caret) = crate::templates::splice(&source, start, end, &expanded);
+        if let Some(current) = self.notes.get_mut(note) {
+            current.source = new_source.clone();
+        }
+        self.reload_open_document(note, &new_source, cx);
+        self.place_caret(note, &new_source, caret, cx);
+        self.on_note_edited(note, cx);
+        self.pending_focus = Some(note);
+        let name = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("template");
+        self.show_notice(format!("Inserted template {name}"), cx);
+    }
+
+    /// Create a new note from a template and open it. The note is
+    /// named after the template (uniquified); `{{title}}` expands to
+    /// that name. With a vault the file is written immediately, like
+    /// wikilink/daily-note creation; without one it is an in-memory
+    /// note, like `add_note`.
+    pub(crate) fn create_note_from_template(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.template_picker_open = false;
+        let contents = match std::fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(error) => {
+                self.show_notice(format!("Could not read template: {error}"), cx);
+                return;
+            }
+        };
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or("Untitled")
+            .to_string();
+        let now = chrono::Local::now().naive_local();
+        match self.vault_path.clone() {
+            Some(vault) => {
+                let note_path = self.unique_note_path(&vault, &stem);
+                let title = note_path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or(&stem)
+                    .to_string();
+                let expanded = crate::templates::expand(&contents, &title, now);
+                self.open_or_create_note_at(&note_path, &title, Some(expanded), cx);
+            }
+            None => {
+                let mut title = stem.clone();
+                let mut n = 2;
+                while self.notes.iter().any(|note| note.title == title) {
+                    title = format!("{stem} {n}");
+                    n += 1;
+                }
+                let expanded = crate::templates::expand(&contents, &title, now);
+                let (frontmatter, body) = frontmatter::split(&expanded.text);
+                let caret = expanded
+                    .cursor
+                    .and_then(|offset| body_cursor_offset(&expanded.text, &body, offset));
+                let id = self.notes.len();
+                self.notes.push(Note {
+                    title,
+                    source: body.clone(),
+                    frontmatter,
+                    folder: None,
+                    path: None,
+                });
+                self.show(id, cx);
+                if let Some(caret) = caret {
+                    self.place_caret(id, &body, caret, cx);
+                }
+            }
+        }
+    }
+
+    /// Open (creating if needed) the `period` note for the period
+    /// containing `date`. A disabled period says so instead of
+    /// silently doing nothing — except through the daily-note paths
+    /// (ribbon, calendar grid), which are core and always work.
+    pub(crate) fn open_period_note(
+        &mut self,
+        period: crate::periodic::Period,
+        date: chrono::NaiveDate,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_period_note_inner(period, date, false, cx);
+    }
+
+    pub(crate) fn open_period_note_current(
+        &mut self,
+        period: crate::periodic::Period,
+        cx: &mut Context<Self>,
+    ) {
+        let today = chrono::Local::now().date_naive();
+        self.open_period_note_inner(period, today, false, cx);
+    }
+
+    /// The calendar grid / ribbon daily-note path: always allowed.
+    pub(crate) fn open_daily_for_date(
+        &mut self,
+        date: chrono::NaiveDate,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_period_note_inner(crate::periodic::Period::Daily, date, true, cx);
+    }
+
+    fn open_period_note_inner(
+        &mut self,
+        period: crate::periodic::Period,
+        date: chrono::NaiveDate,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::periodic::Period;
+        let config = self.periodic.get(period).clone();
+        if !config.enabled && !force {
+            self.show_notice(
+                format!(
+                    "{} notes are disabled in Settings → Templates",
+                    period.label()
+                ),
+                cx,
+            );
             return;
         }
         let Some(vault) = self.vault_path.clone() else {
-            self.show_notice("Open a vault before creating a daily note", cx);
+            self.show_notice(
+                format!("Open a vault before creating a {} note", period.noun()),
+                cx,
+            );
             return;
         };
-        let path = daily_note_path(&vault, vault.join("Daily").is_dir(), &title);
-        let source = format!("# {title}\n\n");
-        let exists = path.exists();
-        if !exists && let Err(error) = crate::save::atomic_write(&path, &source) {
-            self.show_notice(format!("Could not create daily note: {error}"), cx);
+        let candidates = self.period_note_candidates(&vault, period, &config, date);
+        let Some(path) = candidates
+            .iter()
+            .find(|candidate| candidate.is_file())
+            .cloned()
+            .or_else(|| candidates.first().cloned())
+        else {
+            self.show_notice(
+                format!(
+                    "The {} note format/folder would leave the vault; check Settings → Templates",
+                    period.noun()
+                ),
+                cx,
+            );
+            return;
+        };
+        let title = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default()
+            .to_string();
+        // Template content only matters when the note is created;
+        // `open_or_create_note_at` ignores it for an existing file.
+        let expanded = if path.is_file() {
+            None
+        } else {
+            Some(self.period_template_content(period, &config, &title, date, cx))
+        };
+        self.last_period = Some((period, crate::periodic::period_start(period, date)));
+        if period == Period::Daily {
+            self.calendar.year = chrono::Datelike::year(&date);
+            self.calendar.month = chrono::Datelike::month(&date);
+        }
+        self.open_or_create_note_at(&path, &title, expanded, cx);
+    }
+
+    /// Where a period note may live, most-preferred first. The
+    /// configured path wins; for daily notes the legacy locations
+    /// (`Daily/<date>.md`, `<date>.md` at the root) are also checked
+    /// so notes created before periodic config existed — or by
+    /// Obsidian — are opened rather than duplicated.
+    fn period_note_candidates(
+        &self,
+        vault: &Path,
+        period: crate::periodic::Period,
+        config: &crate::periodic::PeriodConfig,
+        date: chrono::NaiveDate,
+    ) -> Vec<PathBuf> {
+        use crate::periodic::Period;
+        let mut candidates = Vec::new();
+        if period == Period::Daily && config.folder.trim().is_empty() {
+            // Legacy rule, unchanged from before periodic notes: the
+            // Daily folder when the vault has one, else the root —
+            // still honouring a custom filename format.
+            let name = crate::periodic::note_name(period, config, date);
+            if let Some(name) = name {
+                let base = if vault.join("Daily").is_dir() {
+                    vault.join("Daily")
+                } else {
+                    vault.to_path_buf()
+                };
+                let mut path = base;
+                for part in name.split('/') {
+                    path.push(part);
+                }
+                path.set_extension("md");
+                candidates.push(path);
+            }
+        } else if let Some(path) = crate::periodic::note_path(vault, period, config, date) {
+            candidates.push(path);
+        }
+        if period == Period::Daily {
+            let title = daily_note_title(date);
+            for legacy in [
+                daily_note_path(vault, true, &title),
+                daily_note_path(vault, false, &title),
+            ] {
+                if !candidates.contains(&legacy) {
+                    candidates.push(legacy);
+                }
+            }
+        }
+        candidates
+    }
+
+    /// The expanded template for a new period note, or a plain
+    /// heading when no template is configured. A configured template
+    /// that cannot be found/read is a notice plus the plain heading,
+    /// never a silent empty note. `{{date}}` is the period's date;
+    /// `{{time}}` is now.
+    fn period_template_content(
+        &mut self,
+        period: crate::periodic::Period,
+        config: &crate::periodic::PeriodConfig,
+        title: &str,
+        date: chrono::NaiveDate,
+        cx: &mut Context<Self>,
+    ) -> crate::templates::Expanded {
+        let plain = crate::templates::Expanded {
+            text: format!("# {title}\n\n"),
+            cursor: None,
+        };
+        let template_name = config.template.trim();
+        if template_name.is_empty() {
+            return plain;
+        }
+        let Some(vault) = self.vault_path.clone() else {
+            return plain;
+        };
+        let Some(template) =
+            crate::templates::find_template(&vault, &self.templates_folder, template_name)
+        else {
+            self.show_notice(
+                format!(
+                    "{} template “{template_name}” not found in {}; created a plain note",
+                    period.label(),
+                    self.templates_folder_display()
+                ),
+                cx,
+            );
+            return plain;
+        };
+        match std::fs::read_to_string(&template.path) {
+            Ok(contents) => {
+                let when = date.and_time(chrono::Local::now().time());
+                crate::templates::expand(&contents, title, when)
+            }
+            Err(error) => {
+                self.show_notice(
+                    format!("Could not read {} template: {error}", period.noun()),
+                    cx,
+                );
+                plain
+            }
+        }
+    }
+
+    /// Open the note at `path`, creating it first (with `expanded`
+    /// content, or a plain heading) when it does not exist. Shared by
+    /// template creation and periodic notes; mirrors the wikilink /
+    /// daily-note creation pattern (own-write recording, index,
+    /// git status, lazy load for an existing file the scan missed).
+    fn open_or_create_note_at(
+        &mut self,
+        path: &Path,
+        title: &str,
+        expanded: Option<crate::templates::Expanded>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(existing) = self.note_index_for_path(path) {
+            self.show(existing, cx);
             return;
         }
-        let folder = self.folder_for_path(&path);
+        let exists = path.is_file();
+        let mut caret = None;
+        let (frontmatter, body) = if exists {
+            (None, String::new())
+        } else {
+            let expanded = expanded.unwrap_or_else(|| crate::templates::Expanded {
+                text: format!("# {title}\n\n"),
+                cursor: None,
+            });
+            if let Some(parent) = path.parent()
+                && let Err(error) = std::fs::create_dir_all(parent)
+            {
+                self.show_notice(format!("Could not create {title}: {error}"), cx);
+                return;
+            }
+            let hash = crate::watcher::content_hash(expanded.text.as_bytes());
+            self.own_writes.record_write(path, hash);
+            if let Err(error) = crate::save::atomic_write(path, &expanded.text) {
+                self.show_notice(format!("Could not create {title}: {error}"), cx);
+                return;
+            }
+            self.disk_hashes.insert(path.to_path_buf(), hash);
+            let (frontmatter, body) = frontmatter::split(&expanded.text);
+            caret = expanded
+                .cursor
+                .and_then(|offset| body_cursor_offset(&expanded.text, &body, offset));
+            (frontmatter, body)
+        };
+        let folder = self.ensure_folder_for_path(path);
         let id = self.notes.len();
-        self.index_path_from_disk(&path);
+        self.index_path_from_disk(path);
         self.notes.push(Note {
-            title,
-            // An existing file is read lazily by `ensure_open`.
-            source: if exists { String::new() } else { source },
+            title: title.to_string(),
+            source: body.clone(),
+            frontmatter,
             folder,
-            path: Some(path),
-            frontmatter: None,
+            path: Some(path.to_path_buf()),
         });
         self.refresh_git_status();
         self.show(id, cx);
+        if let Some(caret) = caret {
+            self.place_caret(id, &body, caret, cx);
+            self.pending_focus = Some(id);
+        }
+    }
+
+    /// Put `note`'s caret at byte `offset` into its body `source`.
+    fn place_caret(
+        &mut self,
+        note: usize,
+        source: &str,
+        offset: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.get(&note) else {
+            return;
+        };
+        let editor = open.editor.clone();
+        let cursor = match editor.read(cx).mode() {
+            Mode::Source => Cursor::new(0, Part::Code, offset.min(source.len())),
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                markdown::parse_at(source, offset.min(source.len()), &marks).1
+            }
+        };
+        editor.update(cx, |editor, cx| editor.select(Selection::at(cursor), cx));
+    }
+
+    pub(crate) fn calendar_state(&self) -> &crate::calendar_view::CalendarState {
+        &self.calendar
+    }
+
+    pub(crate) fn calendar_shift_month(&mut self, delta: i64, cx: &mut Context<Self>) {
+        self.calendar.shift_months(delta);
+        cx.notify();
+    }
+
+    pub(crate) fn calendar_go_today(&mut self, cx: &mut Context<Self>) {
+        self.calendar = crate::calendar_view::CalendarState::today();
+        cx.notify();
+    }
+
+    /// Whether a daily note exists for `date` (the calendar dot):
+    /// any candidate location, in the explorer or on disk.
+    pub(crate) fn daily_note_exists(&self, date: chrono::NaiveDate) -> bool {
+        let Some(vault) = &self.vault_path else {
+            return false;
+        };
+        let config = self.periodic.get(crate::periodic::Period::Daily);
+        self.period_note_candidates(vault, crate::periodic::Period::Daily, config, date)
+            .iter()
+            .any(|path| path.is_file() || self.note_index_for_path(path).is_some())
+    }
+
+    /// Previous/next period note relative to the current one: the
+    /// active note when its name parses as a default-format period
+    /// note, else the last period note opened this session.
+    pub(crate) fn period_nav(&mut self, delta: i64, cx: &mut Context<Self>) {
+        let Some((period, date)) = self.current_period() else {
+            self.show_notice(
+                "Open a daily/weekly/monthly/quarterly/yearly note first, then step",
+                cx,
+            );
+            return;
+        };
+        let Some(target) = crate::periodic::shift(period, date, delta) else {
+            self.show_notice("That period is out of range", cx);
+            return;
+        };
+        self.open_period_note_inner(period, target, true, cx);
+    }
+
+    fn current_period(&self) -> Option<(crate::periodic::Period, chrono::NaiveDate)> {
+        if let Some(note) = self.tabs.active().copied()
+            && let Some(found) = crate::periodic::detect_period(&self.note_title(note))
+        {
+            return Some(found);
+        }
+        self.last_period
+    }
+
+    /// Label for the calendar pane's previous/next row.
+    pub(crate) fn current_period_label(&self) -> String {
+        match self.current_period() {
+            Some((period, date)) => {
+                let config = self.periodic.get(period);
+                let name = crate::periodic::note_name(period, config, date)
+                    .unwrap_or_else(|| date.to_string());
+                format!("{} · {name}", period.label())
+            }
+            None => "No period note open".to_string(),
+        }
+    }
+
+    pub(crate) fn periodic_template_combobox(
+        &self,
+        period: crate::periodic::Period,
+    ) -> Entity<ui::combobox::Combobox> {
+        self.periodic_template_boxes
+            .iter()
+            .find(|(p, _)| *p == period)
+            .map(|(_, combo)| combo.clone())
+            .unwrap_or_else(|| self.periodic_template_boxes[0].1.clone())
+    }
+
+    /// (Re)build the per-period template comboboxes (Bezel
+    /// `ui::combobox::Combobox`) from the templates currently in the
+    /// folder. The combobox's item list is fixed at construction, so
+    /// this runs on vault restore and whenever the Templates settings
+    /// tab is shown. Choosing an item writes the period's template
+    /// through to the vault config immediately. A configured template
+    /// that is not in the folder shows as "(none)" but is left in the
+    /// config untouched until the user picks something.
+    fn rebuild_period_template_comboboxes(&mut self, cx: &mut Context<Self>) {
+        let templates = self.template_list();
+        let mut boxes = Vec::new();
+        for period in crate::periodic::Period::ALL {
+            let mut names = vec![String::new()];
+            names.extend(templates.iter().map(|template| template.relative.clone()));
+            let items: Vec<SharedString> = std::iter::once(SharedString::from("(none)"))
+                .chain(
+                    templates
+                        .iter()
+                        .map(|template| SharedString::from(template.relative.clone())),
+                )
+                .collect();
+            let current = self
+                .periodic
+                .get(period)
+                .template
+                .trim()
+                .trim_end_matches(".md")
+                .to_string();
+            let selected = if current.is_empty() {
+                0
+            } else {
+                templates
+                    .iter()
+                    .position(|template| {
+                        template.relative.eq_ignore_ascii_case(&current)
+                            || template.name.eq_ignore_ascii_case(&current)
+                    })
+                    .map(|index| index + 1)
+                    .unwrap_or(0)
+            };
+            let combo = cx.new(|cx| {
+                ui::combobox::Combobox::new(items, "Template", cx).with_selection(selected)
+            });
+            cx.subscribe(&combo, move |this, _, event, cx| {
+                if let ui::combobox::ComboboxEvent::Selected(index) = event
+                    && let Some(name) = names.get(*index)
+                {
+                    this.periodic.get_mut(period).template = name.clone();
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            })
+            .detach();
+            boxes.push((period, combo));
+        }
+        self.periodic_template_boxes = boxes;
     }
 
     fn toggle_source(&mut self, cx: &mut Context<Self>) {
@@ -6950,6 +7692,7 @@ impl NotesApp {
         let search = self.left_open && self.left_view == LeftView::Search;
         let bookmarks = self.left_open && self.left_view == LeftView::Bookmarks;
         let tags = self.left_open && self.left_view == LeftView::Tags;
+        let calendar = self.left_open && self.left_view == LeftView::Calendar;
         let outline = self.right_open && self.right_tab == RightTab::Outline;
         let backlinks = self.right_open && self.right_tab == RightTab::Backlinks;
         let painter = self.painter;
@@ -7030,6 +7773,22 @@ impl NotesApp {
                 );
             }
         }
+        rail = rail.child(item("ribbon-calendar", glyph::CalendarDays, calendar, "Calendar").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        if this.left_open && this.left_view == LeftView::Calendar {
+                            this.left_open = false;
+                        } else {
+                            this.show_in_left(LeftView::Calendar, cx);
+                        }
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                item("ribbon-templates", glyph::CopyPlus, false, "Insert template").on_click(
+                    cx.listener(|this, _, _, cx| this.open_template_picker(cx)),
+                ),
+            );
 
         rail.child(item("ribbon-outline", glyph::ListTree, outline, "Outline").on_click(
                 cx.listener(|this, _, _, cx| {
@@ -7202,6 +7961,7 @@ impl NotesApp {
             LeftView::Search => self.search_panel(theme, cx),
             LeftView::Bookmarks => self.bookmarks_panel(theme, cx),
             LeftView::Tags => self.tags_panel(theme, cx),
+            LeftView::Calendar => crate::calendar_view::render(self, theme, cx),
         };
 
         shell::side_pane(theme)
@@ -8942,6 +9702,9 @@ impl Render for NotesApp {
         if self.palette_open {
             frame = frame.child(crate::commands::render_palette(self, &theme, cx));
         }
+        if self.template_picker_open {
+            frame = frame.child(crate::templates::render_picker(self, &theme, cx));
+        }
         frame
     }
 }
@@ -9122,6 +9885,17 @@ fn snapshot_date_label(taken_at_ms: u64) -> String {
                 .to_string()
         })
         .unwrap_or_else(|| format!("{taken_at_ms} ms"))
+}
+
+/// Map a `{{cursor}}` byte offset in a template's full expanded text
+/// to an offset in its body (frontmatter is a byte-for-byte prefix,
+/// see `frontmatter::split`). `None` when the marker sat inside the
+/// frontmatter, where the editor cannot place a caret.
+fn body_cursor_offset(full: &str, body: &str, offset: usize) -> Option<usize> {
+    let prefix = full.len().checked_sub(body.len())?;
+    offset
+        .checked_sub(prefix)
+        .filter(|offset| *offset <= body.len())
 }
 
 /// The daily note's title (and file stem) for a date: `YYYY-MM-DD`.
