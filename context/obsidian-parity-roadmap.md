@@ -315,7 +315,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [ ] **Commander** — pin commands to ribbon/titlebar/statusbar, macros. _(S-M, needs registry)_
 - [ ] **Formatting toolbar** — toggleable editor toolbar (Editing Toolbar parity). _(S)_
 - [x] **Icons** — per-file/folder Lucide icons + colors (Iconize parity). _(S-M)_ Wave 5: ui::icon_picker overlay from explorer context menus (notes/folders/attachments), colour swatches, folder inherit-to-contents, persisted per-vault in .mindvault/state.json, rename follows.
-- [ ] **Linter** — format-on-save rules for YAML/headings/spacing. _(M)_
+- [x] **Linter** — format-on-save rules for YAML/headings/spacing. _(M)_ Wave 6: built-in `linter.rs`, per-vault config in `.mindvault/state.json`, Settings → Linter with a toggle per rule (YAML title/date/tags, heading spacing/capitalization, blank lines around headings/lists/code, trailing spaces, multiple blank lines + max, ordered-list renumber, emphasis style, file name ⇄ first heading); format-on-save opt-in (off by default), Lint current file + Lint whole vault commands; frontmatter byte-exact except intended YAML edits, code/math untouched, idempotent (tested), kanban boards skipped. Screenshot `SHOT_LINTER=1`.
 - [ ] **Mind map view** — heading tree map, click-to-jump, export. _(M)_
 - [ ] **Chart blocks** — ```chart YAML → native charts; query-fed later. _(M)_
 - [ ] **Drawing (Excalidraw-compat)** — render/edit `.excalidraw.md` scenes, SVG/PNG export, embeds. _(L, after Canvas)_
