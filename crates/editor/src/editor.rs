@@ -483,6 +483,15 @@ pub struct Editor {
     /// What the chords move is the shared adjustment on top of this; the base
     /// itself is the app's alone.
     text_size: Option<f32>,
+    /// The family this document's prose is set in, overriding the
+    /// theme's body face for this editor alone — a host whose
+    /// source and reading views take different faces sets it per
+    /// mode. `None` follows the theme.
+    font_family: Option<SharedString>,
+    /// The size code (inline and fenced) is set at, in points, at
+    /// this document's base size; zoom scales it in proportion to
+    /// the prose. `None` takes the typography ladder's code rung.
+    code_text_size: Option<f32>,
     /// Overrides document text-size settings for an embedded editing surface.
     pub typography: Option<Typography>,
     pub text_color: Option<Hsla>,
@@ -601,6 +610,8 @@ impl Editor {
             goal: None,
             handle_at: None,
             text_size: None,
+            font_family: None,
+            code_text_size: None,
             typography: None,
             text_color: None,
             base: None,
@@ -690,11 +701,54 @@ impl Editor {
         self.text_size
     }
 
+    /// Set (or clear, back to the theme's body face) the family
+    /// this document's prose is set in.
+    pub fn set_font_family(&mut self, family: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.font_family != family {
+            self.font_family = family;
+            cx.notify();
+        }
+    }
+
+    /// The prose family override, if the host set one.
+    pub fn font_family(&self) -> Option<&SharedString> {
+        self.font_family.as_ref()
+    }
+
+    /// Set (or clear, back to the ladder's code rung) the size
+    /// code is set at, in points at this document's base size.
+    pub fn set_code_text_size(&mut self, points: Option<f32>, cx: &mut Context<Self>) {
+        if self.code_text_size != points {
+            self.code_text_size = points;
+            cx.notify();
+        }
+    }
+
+    /// The code size override, if the host set one.
+    pub fn code_text_size(&self) -> Option<f32> {
+        self.code_text_size
+    }
+
     pub fn resolved_typography(&self, cx: &App) -> Typography {
-        self.typography.unwrap_or_else(|| {
-            cx.typography()
-                .scaled(text_size::resolve(self.text_size, cx) / theme::base_text_size())
-        })
+        if let Some(typography) = self.typography {
+            return typography;
+        }
+        let base = self.text_size.unwrap_or_else(theme::base_text_size);
+        let resolved = text_size::resolve(self.text_size, cx);
+        let mut typography = cx.typography().scaled(resolved / theme::base_text_size());
+        // Code at the host's size, scaled by the same zoom ratio
+        // the prose took, so `cmd-+` moves both together and
+        // `cmd-0` returns code to exactly the configured size.
+        if let Some(code) = self.code_text_size
+            && base > 0.0
+            && typography.code.size() > 0.0
+        {
+            let target = code * resolved / base;
+            typography.code = typography
+                .code
+                .scaled(typography.code.scale * target / typography.code.size());
+        }
+        typography
     }
 
     /// Resolve relative image paths against `dir` — the document's own folder,

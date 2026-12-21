@@ -503,6 +503,9 @@ impl NotesApp {
             },
             true,
         )
+        // Monospace font size (zoom included); family rides
+        // `Theme::font_mono` like every other code surface.
+        .with_text_size(self.fonts().effective_size(crate::fonts::FontSlot::Mono))
         .with_content_inset(gpui::Edges {
             top: px(4.0),
             right: px(8.0),

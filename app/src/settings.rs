@@ -375,6 +375,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
 
     let mut col = stack::column().gap(px(8.0));
 
+    col = col.child(fonts_section(app, theme, cx));
     col = col.child(theme_editor(app, theme, cx));
 
     col = col
@@ -474,6 +475,353 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
     }
 
     col.child(grid).into_any_element()
+}
+
+// ---- fonts ------------------------------------------------------------------
+//
+// Editor (source mode) / reading (live preview) / monospace
+// family + size, and the document zoom. The picker lists the
+// bundled Geist faces first, then every installed system family,
+// each row previewed in its own face; every control applies live
+// and writes through immediately (see `fonts.rs`).
+
+fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    use crate::fonts::FontSlot;
+
+    let fonts = app.fonts().clone();
+    let mut col = stack::column()
+        .gap(px(4.0))
+        .child(group_title(theme, "Fonts"))
+        .child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(
+                    "Editor is source mode, reading is live preview, monospace is code. \
+                     Every change previews live and is saved immediately.",
+                ),
+        );
+
+    for slot in FontSlot::ALL {
+        col = col.child(font_slot_row(app, theme, slot, &fonts, cx));
+    }
+
+    // Zoom: the same adjustment Ctrl/Cmd +/-/0 moves, as a stepper.
+    let zoom_label = if fonts.zoom.abs() < f32::EPSILON {
+        format!("{}% (configured sizes)", fonts.zoom_percent())
+    } else {
+        format!("{}% ({:+.0}pt)", fonts.zoom_percent(), fonts.zoom)
+    };
+    col = col
+        .child(setting_row(
+            theme,
+            "Zoom",
+            "Document zoom over the sizes above. Ctrl/Cmd + and Ctrl/Cmd - step it, \
+             Ctrl/Cmd+0 resets it; the level is remembered across restarts.",
+            stack::row()
+                .items_center()
+                .gap(px(6.0))
+                .child(small_button(
+                    theme,
+                    SharedString::from("font-zoom-out"),
+                    "\u{2212}",
+                    false,
+                    cx.listener(|this, _, _, cx| this.step_zoom(-1.0, cx)),
+                ))
+                .child(
+                    gpui::div()
+                        .min_w(px(120.0))
+                        .text_size(px(12.0))
+                        .text_color(theme.text)
+                        .child(zoom_label),
+                )
+                .child(small_button(
+                    theme,
+                    SharedString::from("font-zoom-in"),
+                    "+",
+                    false,
+                    cx.listener(|this, _, _, cx| this.step_zoom(1.0, cx)),
+                ))
+                .child(small_button(
+                    theme,
+                    SharedString::from("font-zoom-reset"),
+                    "Reset",
+                    fonts.zoom.abs() < f32::EPSILON,
+                    cx.listener(|this, _, _, cx| this.reset_zoom(cx)),
+                ))
+                .into_any_element(),
+        ))
+        .child(stack::row().py(px(4.0)).child(small_button(
+            theme,
+            SharedString::from("fonts-reset"),
+            "Reset all fonts",
+            false,
+            cx.listener(|this, _, _, cx| {
+                this.update_fonts(cx, |fonts| {
+                    *fonts = crate::fonts::FontSettings::default();
+                });
+            }),
+        )));
+    col.into_any_element()
+}
+
+fn font_slot_row(
+    app: &NotesApp,
+    theme: &Theme,
+    slot: crate::fonts::FontSlot,
+    fonts: &crate::fonts::FontSettings,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let family = fonts.family(slot).map(str::to_string);
+    let size = fonts.size(slot);
+    let (lo, hi) = slot.size_range();
+    let slider_id: &'static str = match slot {
+        crate::fonts::FontSlot::Editor => "font-editor-size",
+        crate::fonts::FontSlot::Reading => "font-reading-size",
+        crate::fonts::FontSlot::Mono => "font-mono-size",
+    };
+    let hover = theme.element_hover;
+    let open = app.font_picker() == Some(slot);
+
+    let mut col = stack::column()
+        .gap(px(2.0))
+        .py(px(8.0))
+        .border_b_1()
+        .border_color(theme.border_faint)
+        .child(
+            stack::row()
+                .items_start()
+                .gap(px(16.0))
+                .child(
+                    stack::column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(3.0))
+                        .child(
+                            gpui::div()
+                                .text_size(px(14.0))
+                                .text_color(theme.text)
+                                .child(slot.label()),
+                        )
+                        .child(
+                            gpui::div()
+                                .text_size(px(12.0))
+                                .text_color(theme.text_muted)
+                                .child(slot.description()),
+                        ),
+                )
+                .child(
+                    gpui::div()
+                        .id(SharedString::from(format!("font-picker-{}", slot.id())))
+                        .min_w(px(200.0))
+                        .px(px(12.0))
+                        .py(px(7.0))
+                        .rounded(px(8.0))
+                        .bg(theme.surface_raised)
+                        .border_1()
+                        .border_color(if open {
+                            theme.accent
+                        } else {
+                            theme.border_faint
+                        })
+                        .text_size(px(13.0))
+                        .text_color(theme.text)
+                        .hover(move |s| s.bg(hover))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_font_picker(slot, cx);
+                        }))
+                        .child(match &family {
+                            Some(name) => format!("{name}  \u{25be}"),
+                            None => "System default  \u{25be}".to_string(),
+                        }),
+                ),
+        )
+        .child(theme_slider(
+            theme,
+            slider_id,
+            "Size",
+            (size - lo) / (hi - lo),
+            format!("{size:.1}pt"),
+            cx,
+            move |this, f, cx| {
+                this.update_fonts(cx, |fonts| {
+                    fonts.set_size(slot, lo + f * (hi - lo));
+                });
+            },
+        ))
+        .child(font_preview(theme, slot, fonts));
+
+    if open {
+        col = col.child(font_picker_list(app, theme, slot, fonts, cx));
+    }
+    col.into_any_element()
+}
+
+/// The slot's sample, set in its family at its effective
+/// (zoomed) size, so the row itself is the live preview.
+fn font_preview(
+    theme: &Theme,
+    slot: crate::fonts::FontSlot,
+    fonts: &crate::fonts::FontSettings,
+) -> AnyElement {
+    let family: SharedString = match fonts.family(slot) {
+        Some(name) => name.to_string().into(),
+        None => match slot {
+            crate::fonts::FontSlot::Editor => theme.font_sans.clone(),
+            crate::fonts::FontSlot::Reading => theme.font_body.clone(),
+            crate::fonts::FontSlot::Mono => theme.font_mono.clone(),
+        },
+    };
+    let size = fonts.effective_size(slot).min(30.0);
+    gpui::div()
+        .px(px(12.0))
+        .py(px(8.0))
+        .rounded(px(8.0))
+        .bg(theme.surface_card)
+        .border_1()
+        .border_color(theme.border_faint)
+        .font_family(family)
+        .text_size(px(size))
+        .line_height(px(size * 1.35))
+        .text_color(theme.text)
+        .child(slot.sample())
+        .into_any_element()
+}
+
+/// The open picker: filter field over the bundled + system
+/// families, each row in its own face, current choice marked.
+fn font_picker_list(
+    app: &NotesApp,
+    theme: &Theme,
+    slot: crate::fonts::FontSlot,
+    fonts: &crate::fonts::FontSettings,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let query = app.font_filter_field().read(cx).content().to_string();
+    let families = crate::fonts::available_families();
+    const SHOWN: usize = 80;
+    let shown = crate::fonts::filter_families(families, &query, SHOWN);
+    let current = fonts.family(slot).map(str::to_string);
+    let hover = theme.element_hover;
+
+    let mut list = stack::column().gap(px(2.0));
+    // System default first: clearing the slot is a choice too.
+    list = list.child(font_picker_row(
+        theme,
+        slot,
+        None,
+        "System default",
+        current.is_none(),
+        hover,
+        cx,
+    ));
+    for name in &shown {
+        let bundled = crate::fonts::is_bundled(name);
+        let label = if bundled {
+            format!("{name}  (bundled)")
+        } else {
+            name.to_string()
+        };
+        list = list.child(font_picker_row(
+            theme,
+            slot,
+            Some(name.to_string()),
+            &label,
+            current.as_deref() == Some(name),
+            hover,
+            cx,
+        ));
+    }
+    if shown.is_empty() {
+        list = list.child(
+            gpui::div()
+                .px(px(8.0))
+                .py(px(6.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child(format!("No font family matches \u{201c}{query}\u{201d}.")),
+        );
+    }
+
+    stack::column()
+        .gap(px(6.0))
+        .p(px(8.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.surface_raised)
+        .child(
+            gpui::div()
+                .text_size(px(11.0))
+                .text_color(theme.text_muted)
+                .child(format!(
+                    "Choose the {} family \u{2014} {} installed, bundled faces first",
+                    slot.id(),
+                    families.len()
+                )),
+        )
+        .child(app.font_filter_field())
+        .child(
+            gpui::div()
+                .id(SharedString::from(format!("font-list-{}", slot.id())))
+                .max_h(px(240.0))
+                .overflow_y_scroll()
+                .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                .child(list),
+        )
+        .when(shown.len() >= SHOWN, |col| {
+            col.child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_faint)
+                    .child(format!(
+                        "Showing the first {SHOWN} \u{2014} filter to narrow."
+                    )),
+            )
+        })
+        .into_any_element()
+}
+
+fn font_picker_row(
+    theme: &Theme,
+    slot: crate::fonts::FontSlot,
+    family: Option<String>,
+    label: &str,
+    active: bool,
+    hover: gpui::Hsla,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let preview_family = family.clone();
+    let mut row = gpui::div()
+        .id(SharedString::from(format!(
+            "font-choice-{}-{}",
+            slot.id(),
+            family.as_deref().unwrap_or("system-default")
+        )))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(6.0))
+        .bg(if active {
+            theme.element_active
+        } else {
+            gpui::transparent_black()
+        })
+        .hover(move |s| s.bg(hover))
+        .text_size(px(13.0))
+        .text_color(if active { theme.accent } else { theme.text })
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.set_font_family(slot, family.clone(), cx);
+        }))
+        .child(label.to_string());
+    if let Some(name) = &preview_family {
+        row = row.font_family(SharedString::from(name.clone()));
+    }
+    row.into_any_element()
 }
 
 // ---- custom theme editor ----------------------------------------------------
@@ -720,7 +1068,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
     .child(theme_slider(
         theme,
         "theme-font-size",
-        "Font size",
+        "Interface font size",
         (custom.font_size - range::FONT_SIZE.0) / (range::FONT_SIZE.1 - range::FONT_SIZE.0),
         format!("{:.1}pt", custom.font_size),
         cx,

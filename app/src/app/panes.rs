@@ -246,6 +246,14 @@ impl NotesApp {
             },
         )
         .detach();
+        // Font slot follows the form, as in `ensure_open`.
+        cx.subscribe(&editor, |this, editor, event: &editor::EditorEvent, cx| {
+            if matches!(event, editor::EditorEvent::ModeChanged(_)) {
+                this.refresh_spellcheck_editor(&editor, cx);
+                this.apply_font_to_editor(&editor, cx);
+            }
+        })
+        .detach();
         self.split_editor = Some((
             id,
             OpenNote {
@@ -254,6 +262,7 @@ impl NotesApp {
                 scroll,
             },
         ));
+        self.apply_font_to_editor(&editor, cx);
         self.refresh_spellcheck_editor(&editor, cx);
     }
 

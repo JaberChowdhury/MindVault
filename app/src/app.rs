@@ -531,6 +531,14 @@ pub struct NotesApp {
     theme_name_field: Entity<TextField>,
     theme_open_slot: Option<crate::themes::ColorSlot>,
     theme_message: Option<String>,
+    /// Editor/reading/monospace fonts + zoom (global state; see
+    /// `fonts.rs`). Every change applies live and persists
+    /// write-through, like the theme editor above.
+    fonts: crate::fonts::FontSettings,
+    /// Which font slot's picker list is open in Settings →
+    /// Appearance, and its filter field.
+    font_picker: Option<crate::fonts::FontSlot>,
+    font_filter: Entity<TextField>,
     settings: crate::settings::SettingsState,
     /// Linter rules for this vault (see `linter.rs`), persisted in
     /// `.mindvault/state.json`; every Settings → Linter control
@@ -882,6 +890,9 @@ impl NotesApp {
         // unsaved changes, and then the recovery sync below clears those
         // buffers too, so a deliberate discard is not resurrected.
         cx.on_app_quit(|this, cx| {
+            // A zoom chord immediately before quit may not have
+            // rendered yet; persist it before the flush.
+            this.sync_zoom_from_editor(cx);
             if !this.discard_on_quit {
                 this.save_all_dirty(cx);
             }
@@ -971,6 +982,13 @@ impl NotesApp {
                 .detach();
                 picker
             });
+        let font_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter fonts…"));
+        cx.subscribe(&font_filter, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
         let theme_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Theme name"));
         if let Some(active) = &initial_global.active_custom_theme {
             let active = active.clone();
@@ -1092,6 +1110,9 @@ impl NotesApp {
             theme_name_field,
             theme_open_slot: None,
             theme_message: None,
+            fonts: Self::fonts_from_global(&initial_global),
+            font_picker: None,
+            font_filter,
             settings: crate::settings::SettingsState::default(),
             pdf_export: crate::pdf_export::PdfExportState::new(cx),
             mermaid_viewer: None,
@@ -1353,6 +1374,12 @@ impl NotesApp {
         // only: nothing here persists.
         if std::env::var_os("SHOT_THEMES").is_some() {
             this.seed_theme_editor_shot(cx);
+        }
+        // SHOT_FONTS=1: Settings → Appearance → Fonts seeded with
+        // large sizes + zoom, for the font-settings screenshot.
+        // In-memory only: nothing here persists.
+        if std::env::var_os("SHOT_FONTS").is_some() {
+            this.seed_fonts_shot(cx);
         }
         // SHOT_STATS=1 shows the performance overlay for its screenshot
         // without flipping the persisted toggle.
@@ -1758,6 +1785,18 @@ impl NotesApp {
             cx,
             &crate::commands::clean_overrides(&global.hotkey_overrides),
         );
+        // Document zoom: one point per Ctrl/Cmd +/- press, over a
+        // range that covers the font-size sliders plus the zoom
+        // adjustment (see `fonts.rs`). The adjustment itself is
+        // restored with the font settings.
+        <App as editor::AppExt>::set_editor_text_size(
+            cx,
+            editor::TextSize {
+                step: 1.0,
+                min: 8.0,
+                max: 48.0,
+            },
+        );
         cx.bind_keys([
             KeyBinding::new("enter", OpenSearchResult, Some(SEARCH_CONTEXT)),
             KeyBinding::new("down", SearchNextResult, Some(SEARCH_CONTEXT)),
@@ -1836,6 +1875,10 @@ mod vault_changes;
 
 impl Render for NotesApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The editor's Ctrl/Cmd +/-/0 chords move the shared zoom
+        // adjustment directly; adopt + persist it here so zoom
+        // survives restart however it was changed.
+        self.sync_zoom_from_editor(cx);
         if !self.window_close_hook_installed {
             self.window_close_hook_installed = true;
             // OS-initiated close (compositor/window-manager close button,

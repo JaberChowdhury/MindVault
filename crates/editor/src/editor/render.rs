@@ -462,6 +462,7 @@ impl Render for Editor {
                                 scroll: self.scroll.as_ref(),
                                 typography: Some(self.resolved_typography(cx)),
                                 text_color: self.text_color,
+                                font_body: self.font_family.clone(),
                                 ..Default::default()
                             },
                             cx,
@@ -487,6 +488,7 @@ impl Render for Editor {
                                 caption: markdown::Caption::Shown,
                                 typography: Some(self.resolved_typography(cx)),
                                 text_color: self.text_color,
+                                font_body: self.font_family.clone(),
                                 // The editor's own press hit-tests
                                 // `checkbox_bounds`, which is what keeps a
                                 // toggle in the undo history.
