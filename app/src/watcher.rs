@@ -392,7 +392,16 @@ impl OwnWrites {
     }
 
     fn record_write_at(&self, path: &Path, hash: u64, now: Instant) {
-        self.lock().writes.insert(path.to_path_buf(), (hash, now));
+        let mut inner = self.lock();
+        // Prune here too, not only in `should_suppress_at`: a session
+        // that saves many distinct files without watcher echoes
+        // would otherwise retain every path it ever wrote.
+        if inner.writes.len() > 1024 {
+            inner
+                .writes
+                .retain(|_, (_, at)| now.duration_since(*at) <= OWN_WRITE_WINDOW);
+        }
+        inner.writes.insert(path.to_path_buf(), (hash, now));
     }
 
     pub(crate) fn record_removal(&self, path: &Path) {

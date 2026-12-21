@@ -2,6 +2,7 @@
 //! offscreen (see `examples/shot.rs`) without opening a real window.
 
 pub mod app;
+pub mod perf;
 mod commands;
 mod find_replace;
 mod layout;

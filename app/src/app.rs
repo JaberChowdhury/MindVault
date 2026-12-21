@@ -188,6 +188,51 @@ struct LinksCache {
     data: LinksData,
 }
 
+/// What the unfiltered explorer rows depend on: sort order, which
+/// folders are expanded, and a fingerprint of every name/structure
+/// the rows are built from. Filtered rows also depend on note bodies
+/// and the index, so they are not cached (search typing is not the
+/// per-frame path; the plain explorer is).
+#[derive(Clone, PartialEq)]
+struct TreeCacheKey {
+    sort_alpha: bool,
+    /// Order-independent expanded-set summary: (len, sum, xor) of
+    /// per-folder hashes, so no sorted Vec is built per frame.
+    expanded: (usize, u64, u64),
+    fingerprint: u64,
+}
+
+/// What the Tags pane data depends on: the index revision (saved
+/// notes), note identity/order, and the exact live buffers (dirty or
+/// file-less notes) the index has not seen.
+#[derive(Clone, PartialEq)]
+struct TagsCacheKey {
+    index_revision: u64,
+    fingerprint: u64,
+    live: Vec<(usize, u64, u64)>,
+}
+
+struct TagsCache {
+    key: TagsCacheKey,
+    per_note: std::rc::Rc<Vec<Vec<String>>>,
+    tree: std::rc::Rc<Vec<crate::tags::TagNode>>,
+}
+
+/// FNV-1a over a byte stream, for cache fingerprints. Not a security
+/// hash; it only has to notice a rename/reorder between frames.
+fn fingerprint_bytes(hash: u64, bytes: &[u8]) -> u64 {
+    let mut hash = hash;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn fingerprint_usize(hash: u64, value: usize) -> u64 {
+    fingerprint_bytes(hash, &(value as u64).to_le_bytes())
+}
+
 /// Which view the left sidebar is showing. Obsidian's titlebar carries the
 /// switcher: the file explorer, search and bookmarks share one panel.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -528,6 +573,19 @@ pub struct NotesApp {
     /// The Links pane's rows as last computed (see [`LinksCacheKey`]).
     /// Interior mutability because painting takes `&self`.
     links_cache: std::cell::RefCell<Option<LinksCache>>,
+    /// Developer performance overlay (see `perf.rs`); mounted only
+    /// while `settings.show_stats` is on.
+    perf: crate::perf::PerfOverlay,
+    /// Explorer rows as last flattened, keyed by everything they
+    /// depend on (see [`TreeCacheKey`]). Painting takes `&self`, and
+    /// the virtual list asks again inside its row closure, so this
+    /// turns two quadratic rebuilds per frame into one fingerprint.
+    tree_cache: std::cell::RefCell<Option<(TreeCacheKey, std::rc::Rc<Vec<TreeEntry>>)>>,
+    /// Tags pane data as last aggregated (see [`TagsCacheKey`]).
+    tags_cache: std::cell::RefCell<Option<TagsCache>>,
+    /// Status-bar word/char counts for `(note, document revision)`,
+    /// so painting never clones the whole document to count it.
+    status_counts: std::cell::RefCell<Option<(usize, u64, usize, usize)>>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -881,6 +939,10 @@ impl NotesApp {
             restoring_state: false,
             task_dialog: None,
             links_cache: std::cell::RefCell::new(None),
+            perf: crate::perf::PerfOverlay::new(cx),
+            tree_cache: std::cell::RefCell::new(None),
+            tags_cache: std::cell::RefCell::new(None),
+            status_counts: std::cell::RefCell::new(None),
         };
         // PDF export numeric fields write through on every change,
         // like every other setting; the restore echo is swallowed by
@@ -954,16 +1016,13 @@ impl NotesApp {
         // Testing default: the repository's `tenp_vault` when it is checked
         // out beside this crate, otherwise the vault last opened.
         let default_vault = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tenp_vault");
-        let vault_path = default_vault
-            .is_dir()
-            .then_some(default_vault)
-            .or_else(|| {
-                global
-                    .vault_path
-                    .as_ref()
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_dir())
-            });
+        let vault_path = default_vault.is_dir().then_some(default_vault).or_else(|| {
+            global
+                .vault_path
+                .as_ref()
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir())
+        });
         if let Some(path) = vault_path {
             this.load_vault_from_path_with_restore(path, true, cx);
             if !this.persist_ready {
@@ -995,6 +1054,11 @@ impl NotesApp {
         // only: nothing here persists.
         if std::env::var_os("SHOT_THEMES").is_some() {
             this.seed_theme_editor_shot(cx);
+        }
+        // SHOT_STATS=1 shows the performance overlay for its screenshot
+        // without flipping the persisted toggle.
+        if std::env::var_os("SHOT_STATS").is_some() {
+            this.settings.show_stats = true;
         }
         // Headless screenshot hook, like SHOT_APPEARANCE: with
         // MINDVAULT_OPEN_QUICK_CAPTURE=1 the capture dialog opens at
@@ -1204,12 +1268,59 @@ impl NotesApp {
         cx.notify();
     }
 
+    // ---- leak-check harness (examples/leak_check.rs) -------------------
+    // Doc-hidden and only used by the harness; they drive the real
+    // show/close paths so the numbers are the real app paths, not a model.
+
+    #[doc(hidden)]
+    pub fn leak_check_open_all(&mut self, cx: &mut Context<Self>) {
+        for note in 0..self.notes.len() {
+            self.show(note, cx);
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn leak_check_close_all(&mut self, cx: &mut Context<Self>) {
+        let tabs: Vec<usize> = self.tabs.tabs().to_vec();
+        for note in tabs {
+            self.close(note, cx);
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn leak_check_counts(&self, cx: &App) -> crate::perf::LeakCheckCounts {
+        crate::perf::LeakCheckCounts {
+            notes: self.notes.len(),
+            open: self.open.len(),
+            tabs: self.tabs.tabs().len(),
+            retained_source_bytes: self
+                .notes
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !self.open.contains_key(index))
+                .map(|(_, note)| {
+                    note.source.len() + note.frontmatter.as_deref().map_or(0, str::len)
+                })
+                .sum(),
+            history: self.history.len(),
+            attachment_targets: crate::attachments::target_count(cx),
+        }
+    }
+
     pub(crate) fn readable_line_length(&self) -> bool {
         self.readable_line_length
     }
 
     pub(crate) fn toggle_readable_line_length(&mut self, cx: &mut Context<Self>) {
         self.readable_line_length = !self.readable_line_length;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Flip the developer performance overlay and write it through
+    /// to the global state immediately, like every other toggle.
+    pub(crate) fn toggle_stats(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_stats = !self.settings.show_stats;
         self.persist_state(cx);
         cx.notify();
     }
@@ -1437,6 +1548,15 @@ impl NotesApp {
                 cx.notify();
             }
             "open-help" => self.open_help(cx),
+            "toggle-performance-overlay" => {
+                self.toggle_stats(cx);
+                let state = if self.settings.show_stats {
+                    "Performance overlay on"
+                } else {
+                    "Performance overlay off"
+                };
+                self.show_notice(state, cx);
+            }
             "toggle-autosave" => {
                 self.toggle_autosave(cx);
                 let state = if self.settings.autosave_enabled {
@@ -3707,6 +3827,45 @@ impl NotesApp {
         }
     }
 
+    /// Drop one open editor/document, unregistering its attachment
+    /// target so the registry tracks open editors, not every editor
+    /// ever created. Every `open.remove` goes through here.
+    fn drop_open(&mut self, note: usize, cx: &App) -> Option<OpenNote> {
+        let open = self.open.remove(&note)?;
+        crate::attachments::unregister(cx, open.editor.entity_id());
+        Some(open)
+    }
+
+    /// Drop every open editor (vault switch, tab restore).
+    fn clear_open(&mut self, cx: &App) {
+        for (_, open) in self.open.drain() {
+            crate::attachments::unregister(cx, open.editor.entity_id());
+        }
+    }
+
+    /// Release a closed note's in-memory body and frontmatter. The
+    /// file on disk is the copy now; `ensure_loaded` reads it back
+    /// on reopen, and search/backlinks/tags cover closed notes via
+    /// the vault index. Keeping every ever-opened body resident made
+    /// RSS grow with the number of distinct notes visited. Untitled
+    /// notes (no file), missing files and conflicted notes keep
+    /// theirs: for them memory may be the only copy.
+    fn evict_closed_source(&mut self, note: usize) {
+        if self.open.contains_key(&note)
+            || self.missing.contains(&note)
+            || self.conflicts.contains(&note)
+        {
+            return;
+        }
+        let Some(current) = self.notes.get_mut(note) else {
+            return;
+        };
+        if current.path.as_deref().is_some_and(Path::is_file) {
+            current.source = String::new();
+            current.frontmatter = None;
+        }
+    }
+
     fn ensure_open(&mut self, note: usize, cx: &mut Context<Self>) {
         if self.open.contains_key(&note) {
             return;
@@ -3923,6 +4082,13 @@ impl NotesApp {
         }
         self.history.truncate(self.history_at + 1);
         self.history.push(note);
+        // Bounded: back/forward only needs recent visits, and an
+        // uncapped Vec grew by one entry per note ever shown.
+        const MAX_HISTORY: usize = 200;
+        if self.history.len() > MAX_HISTORY {
+            let excess = self.history.len() - MAX_HISTORY;
+            self.history.drain(..excess);
+        }
         self.history_at = self.history.len() - 1;
     }
 
@@ -4003,11 +4169,14 @@ impl NotesApp {
         self.tabs.close(&note);
         // Still tabbed in the other pane: its buffer stays open.
         if !self.note_in_other_pane(note) {
-            self.open.remove(&note);
+            self.drop_open(note, cx);
             self.dirty.remove(&note);
+            // Saved, or discarded via the guard: either way the disk
+            // copy wins on reopen, so the body need not stay resident.
+            self.evict_closed_source(note);
             self.autosave.cancel(note);
         }
-        // Closing a pane's last tab closes the pane.
+        // Closing a pane last tab closes the pane.
         if self.tabs.is_empty()
             && let Some(split) = self.split.take()
         {
@@ -4465,7 +4634,7 @@ impl NotesApp {
             self.dirty.insert(note);
             // Replace any open document so the editor shows the
             // recovered text, not what was loaded from disk.
-            self.open.remove(&note);
+            self.drop_open(note, cx);
             self.ensure_open(note, cx);
             self.tabs.open(note);
             recovered.push(note);
@@ -4644,7 +4813,7 @@ impl NotesApp {
         let (frontmatter, body) = frontmatter::split(&content);
         self.notes[note].frontmatter = frontmatter;
         self.notes[note].source = body;
-        self.open.remove(&note);
+        self.drop_open(note, cx);
         self.ensure_open(note, cx);
         self.tabs.open(note);
         self.pending_focus = Some(note);
@@ -5372,7 +5541,7 @@ impl NotesApp {
         self.attachments = attachments;
         self.attachment_preview = None;
         self.expanded = (0..self.folders.len()).collect();
-        self.open.clear();
+        self.clear_open(cx);
         self.tabs = Strip::new();
         self.split = None;
         self.split_editor = None;
@@ -5683,7 +5852,7 @@ impl NotesApp {
         self.dirty.remove(&note);
         self.conflicts.remove(&note);
         self.missing.remove(&note);
-        if self.open.remove(&note).is_some() {
+        if self.drop_open(note, cx).is_some() {
             self.ensure_open(note, cx);
             if self.tabs.active() == Some(&note) {
                 self.pending_focus = Some(note);
@@ -5910,13 +6079,17 @@ impl NotesApp {
         };
         // Global: app-level prefs + last vault + recent vaults.
         crate::vault_config::save_global(&crate::vault_config::GlobalState {
-            vault_path: self.vault_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            vault_path: self
+                .vault_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string()),
             recent_vaults: self
                 .recent_vaults
                 .iter()
                 .map(|p| p.to_string_lossy().to_string())
                 .collect(),
             readable_line_length: self.readable_line_length,
+            show_stats: self.settings.show_stats,
             glass_opacity: self.settings.glass_opacity,
             theme_name: Some(self.theme_name.to_string()),
             autosave_enabled: self.settings.autosave_enabled,
@@ -6057,7 +6230,9 @@ impl NotesApp {
     }
 
     fn handle_editor_menu(&mut self, path: &[usize], window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = path.first().copied() else { return; };
+        let Some(index) = path.first().copied() else {
+            return;
+        };
         match index {
             0 => {
                 self.readable_line_length = !self.readable_line_length;
@@ -6105,9 +6280,14 @@ impl NotesApp {
     }
 
     fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        let Some(note) = self.tabs.active().copied() else { return; };
-        let Some(open) = self.open.get(&note) else { return; };
-        open.editor.update(cx, |editor, cx| editor.set_mode(mode, cx));
+        let Some(note) = self.tabs.active().copied() else {
+            return;
+        };
+        let Some(open) = self.open.get(&note) else {
+            return;
+        };
+        open.editor
+            .update(cx, |editor, cx| editor.set_mode(mode, cx));
         cx.notify();
     }
 
@@ -6118,7 +6298,10 @@ impl NotesApp {
             folder = self.folders.get(f).and_then(|f| f.parent);
         }
         let rows = self.tree_rows();
-        if let Some(index) = rows.iter().position(|r| matches!(r.kind, TreeKind::Note(n) if n == note)) {
+        if let Some(index) = rows
+            .iter()
+            .position(|r| matches!(r.kind, TreeKind::Note(n) if n == note))
+        {
             self.tree_cursor = index;
         }
     }
@@ -6132,14 +6315,14 @@ impl NotesApp {
         self.restoring_state = true;
         // App-level preferences come from the global state file.
         self.readable_line_length = global.readable_line_length;
+        self.settings.show_stats = global.show_stats;
         self.settings.glass_opacity = global.glass_opacity.clamp(0, 100);
         self.settings.autosave_enabled = global.autosave_enabled;
         self.autosave.set_enabled(global.autosave_enabled);
         self.settings.git_integration_enabled = global.git_integration_enabled;
         self.settings.diff_view_mode = global.diff_view_mode.clone();
         self.settings.diff_show_commits = global.diff_show_commits;
-        self.hotkey_overrides =
-            crate::commands::clean_overrides(&global.hotkey_overrides);
+        self.hotkey_overrides = crate::commands::clean_overrides(&global.hotkey_overrides);
         self.pinned_commands = crate::commands::clean_pinned(&global.pinned_commands);
         self.custom_theme = global.custom_theme.clone();
         self.custom_theme.sanitize();
@@ -6287,7 +6470,7 @@ impl NotesApp {
             // Restore open tabs in order.
             if !state.open_tabs.is_empty() {
                 self.tabs = Strip::new();
-                self.open.clear();
+                self.clear_open(cx);
                 self.dirty.clear();
                 self.autosave.cancel_all();
                 self.history.clear();
@@ -6812,14 +6995,18 @@ impl NotesApp {
                         this.index_note_content(i);
                         if this.open.contains_key(&i) {
                             // Recreate the open document/editor to reflect merged content.
-                            this.open.remove(&i);
+                            this.drop_open(i, cx);
                             this.dirty.remove(&i);
                             this.ensure_open(i, cx);
                             this.pending_focus = Some(i);
                         }
                     } else {
                         // Add merged target as note if it's markdown.
-                        let name = target.file_stem().and_then(|s| s.to_str()).unwrap_or("Merged note").to_string();
+                        let name = target
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Merged note")
+                            .to_string();
                         let folder = this.folder_for_path(&target);
                         let id = this.notes.len();
                         let (merged_frontmatter, merged_body) = frontmatter::split(&merged);
@@ -7056,7 +7243,7 @@ impl NotesApp {
         }
         // Remove from tabs/open/history/bookmarks/dirty.
         self.tabs.close(&note);
-        self.open.remove(&note);
+        self.drop_open(note, cx);
         self.dirty.remove(&note);
         self.bookmarked.remove(&note);
         self.history.retain(|n| *n != note);
@@ -7801,12 +7988,64 @@ impl NotesApp {
 
     /// The explorer's visible rows, in the order it paints them. Folders and
     /// notes are rendered recursively so nested vaults are fully visible.
-    fn tree_rows(&self) -> Vec<TreeEntry> {
+    /// The explorer's flattened rows. Unfiltered rows are memoized:
+    /// rebuilding them is quadratic in vault size (every folder
+    /// rescans every note/attachment, sorts allocate a lowercase
+    /// String per comparison) and painting asked twice per frame
+    /// (once for the count, once inside the virtual-list closure).
+    /// The fingerprint is linear in name bytes with no allocation.
+    fn tree_rows(&self) -> std::rc::Rc<Vec<TreeEntry>> {
         let needle = self.filter.to_lowercase();
         let filtered = !needle.is_empty();
+        if filtered {
+            let mut rows = Vec::new();
+            self.push_folder_rows(None, 0, &needle, true, &mut rows);
+            return std::rc::Rc::new(rows);
+        }
+        let key = TreeCacheKey {
+            sort_alpha: self.sort_alpha,
+            expanded: {
+                let (mut sum, mut xor) = (0u64, 0u64);
+                for folder in &self.expanded {
+                    let hashed = fingerprint_usize(0xcbf2_9ce4_8422_2325, *folder);
+                    sum = sum.wrapping_add(hashed);
+                    xor ^= hashed;
+                }
+                (self.expanded.len(), sum, xor)
+            },
+            fingerprint: self.tree_fingerprint(),
+        };
+        if let Some((cached_key, rows)) = self.tree_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return rows.clone();
+        }
         let mut rows = Vec::new();
-        self.push_folder_rows(None, 0, &needle, filtered, &mut rows);
+        self.push_folder_rows(None, 0, &needle, false, &mut rows);
+        let rows = std::rc::Rc::new(rows);
+        *self.tree_cache.borrow_mut() = Some((key, rows.clone()));
         rows
+    }
+
+    /// Names + structure the explorer rows are built from, hashed.
+    fn tree_fingerprint(&self) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        hash = fingerprint_usize(hash, self.notes.len());
+        for note in &self.notes {
+            hash = fingerprint_bytes(hash, note.title.as_bytes());
+            hash = fingerprint_usize(hash, note.folder.unwrap_or(usize::MAX));
+        }
+        hash = fingerprint_usize(hash, self.folders.len());
+        for folder in &self.folders {
+            hash = fingerprint_bytes(hash, folder.name.as_bytes());
+            hash = fingerprint_usize(hash, folder.parent.unwrap_or(usize::MAX));
+        }
+        hash = fingerprint_usize(hash, self.attachments.len());
+        for attachment in &self.attachments {
+            hash = fingerprint_bytes(hash, attachment.name.as_bytes());
+            hash = fingerprint_usize(hash, attachment.folder.unwrap_or(usize::MAX));
+        }
+        hash
     }
 
     fn push_folder_rows(
@@ -9837,6 +10076,7 @@ impl NotesApp {
         ];
         for (index, other) in self.notes.iter().enumerate() {
             if index != note
+                && !other.source.is_empty()
                 && markers.iter().any(|marker| other.source.contains(marker))
             {
                 found.insert(index);
@@ -12556,8 +12796,7 @@ impl NotesApp {
                     .as_deref()
                     .map(|raw| crate::vault_index::parse_frontmatter_fields(raw).0)
                     .unwrap_or_default();
-                let lines: Vec<String> =
-                    note.source.lines().map(str::to_string).collect();
+                let lines: Vec<&str> = note.source.lines().collect();
                 for tag in crate::vault_index::extract_tags(&lines) {
                     if !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
                         tags.push(tag);
@@ -12568,6 +12807,59 @@ impl NotesApp {
             .collect()
     }
 
+    /// Tags pane data from the cache when nothing it depends on has
+    /// moved. Rebuilding cloned every note's tag list out of the
+    /// index and re-aggregated the tree on every frame the pane was
+    /// open (including every keystroke elsewhere in the window).
+    fn tags_data(
+        &self,
+    ) -> (
+        std::rc::Rc<Vec<Vec<String>>>,
+        std::rc::Rc<Vec<crate::tags::TagNode>>,
+    ) {
+        let mut fingerprint = 0xcbf2_9ce4_8422_2325u64;
+        fingerprint = fingerprint_usize(fingerprint, self.notes.len());
+        for note in &self.notes {
+            fingerprint = fingerprint_bytes(fingerprint, note.title.as_bytes());
+            if let Some(path) = &note.path {
+                fingerprint = fingerprint_bytes(fingerprint, path.as_os_str().as_encoded_bytes());
+            }
+        }
+        let live: Vec<(usize, u64, u64)> = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(index, note)| self.dirty.contains(index) || note.path.is_none())
+            .map(|(index, note)| {
+                (
+                    index,
+                    crate::watcher::content_hash(note.source.as_bytes()),
+                    note.frontmatter
+                        .as_deref()
+                        .map_or(0, |raw| crate::watcher::content_hash(raw.as_bytes())),
+                )
+            })
+            .collect();
+        let key = TagsCacheKey {
+            index_revision: self.index.revision(),
+            fingerprint,
+            live,
+        };
+        if let Some(cache) = self.tags_cache.borrow().as_ref()
+            && cache.key == key
+        {
+            return (cache.per_note.clone(), cache.tree.clone());
+        }
+        let per_note = std::rc::Rc::new(self.note_tags());
+        let tree = std::rc::Rc::new(crate::tags::aggregate(per_note.iter().map(Vec::as_slice)));
+        *self.tags_cache.borrow_mut() = Some(TagsCache {
+            key,
+            per_note: per_note.clone(),
+            tree: tree.clone(),
+        });
+        (per_note, tree)
+    }
+
     fn tags_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if self.vault_path.is_none() {
             return stack::column()
@@ -12576,16 +12868,14 @@ impl NotesApp {
                 .child(shell::hint(theme, "Open a vault to see its tags."))
                 .into_any_element();
         }
-        let per_note = self.note_tags();
+        let (per_note, tree) = self.tags_data();
 
         // A selected tag lists its notes (descendants included).
         if let Some(selected) = self.selected_tag.clone() {
             let mut notes: Vec<usize> = per_note
                 .iter()
                 .enumerate()
-                .filter(|(_, tags)| {
-                    tags.iter().any(|tag| crate::tags::matches(tag, &selected))
-                })
+                .filter(|(_, tags)| tags.iter().any(|tag| crate::tags::matches(tag, &selected)))
                 .map(|(index, _)| index)
                 .collect();
             notes.sort_by(|a, b| {
@@ -12660,7 +12950,6 @@ impl NotesApp {
                 .into_any_element();
         }
 
-        let tree = crate::tags::aggregate(per_note.iter().map(Vec::as_slice));
         if tree.is_empty() {
             return stack::column()
                 .flex_1()
@@ -13304,15 +13593,31 @@ impl NotesApp {
 
     fn status_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let open = self.active_open();
-        let source = open.map(|open| open.document.read(cx).source());
-        let words = source
-            .as_deref()
-            .map(|source| source.split_whitespace().count())
-            .unwrap_or(0);
-        let chars = source
-            .as_deref()
-            .map(|source| source.chars().count())
-            .unwrap_or(0);
+        // Word/char counts, cached by document revision: counting
+        // used to clone the whole document source and scan it twice
+        // on every frame. (During an IME composition the revision
+        // does not move, so counts lag the composed text by design.)
+        let (words, chars) = match (self.active_note(), open) {
+            (Some(note), Some(open)) => {
+                let revision = open.document.read(cx).revision();
+                let cached = *self.status_counts.borrow();
+                match cached {
+                    Some((cached_note, cached_revision, words, chars))
+                        if cached_note == note && cached_revision == revision =>
+                    {
+                        (words, chars)
+                    }
+                    _ => {
+                        let source = open.document.read(cx).source();
+                        let counts = (source.split_whitespace().count(), source.chars().count());
+                        *self.status_counts.borrow_mut() =
+                            Some((note, revision, counts.0, counts.1));
+                        counts
+                    }
+                }
+            }
+            _ => (0, 0),
+        };
         let backlinks = self
             .active_note()
             .map(|note| self.backlinks(note).len())
@@ -13599,14 +13904,15 @@ impl Render for NotesApp {
         if self.workspace_switcher_open {
             frame = frame.child(self.render_workspace_switcher(&theme, cx));
         }
+        if self.settings.show_stats {
+            frame = frame.child(self.perf.render(window));
+        }
         frame
     }
 }
 // ---- the vault -----------------------------------------------------------
 
-fn read_vault(
-    root: &Path,
-) -> Option<(String, Vec<Folder>, Vec<Note>, Vec<AttachmentFile>)> {
+fn read_vault(root: &Path) -> Option<(String, Vec<Folder>, Vec<Note>, Vec<AttachmentFile>)> {
     let name = root
         .file_name()
         .and_then(|n| n.to_str())

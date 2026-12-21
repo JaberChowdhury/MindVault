@@ -117,6 +117,7 @@ actions!(
         CmdSaveWorkspace,
         CmdLoadWorkspace,
         CmdManageWorkspaces,
+        CmdToggleStats,
     ]
 );
 
@@ -634,6 +635,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::SquarePen,
         CmdEditTask
+    ),
+    command!(
+        "toggle-performance-overlay",
+        "Toggle performance overlay",
+        "View",
+        "Show or hide the FPS / CPU / GPU / memory meter",
+        "fps cpu gpu memory stats developer perf meter",
+        None,
+        glyph::Zap,
+        CmdToggleStats
     ),
     command!(
         "toggle-git-integration",
@@ -1400,7 +1411,8 @@ where
     let root = on!(root, CmdFocusOtherPane, "focus-other-pane");
     let root = on!(root, CmdSaveWorkspace, "save-workspace-layout");
     let root = on!(root, CmdLoadWorkspace, "load-workspace-layout");
-    on!(root, CmdManageWorkspaces, "manage-workspaces")
+    let root = on!(root, CmdManageWorkspaces, "manage-workspaces");
+    on!(root, CmdToggleStats, "toggle-performance-overlay")
 }
 
 // ---- fuzzy filter -------------------------------------------------------------
