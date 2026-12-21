@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use editor::{Document, DocumentEvent, Editor, Mode};
 use gpui::{
@@ -31,6 +32,7 @@ use ui::widgets::{
     ButtonStyle, Buttons as _, Content as _, Icons as _, Layout as _, SplitStyle, Status as _,
 };
 
+use crate::autosave::{Autosave, Wakeup};
 use crate::shell;
 
 actions!(bezel_notes, [
@@ -130,6 +132,27 @@ pub struct NotesApp {
     open: HashMap<usize, OpenNote>,
     tabs: Strip<usize>,
     dirty: HashSet<usize>,
+    /// Debounced autosave scheduler (see `crate::autosave`). `dirty` stays
+    /// the source of truth for unsaved notes; this only tracks deadlines.
+    autosave: Autosave,
+    /// The armed autosave timer. Replacing it drops (cancels) the old one.
+    autosave_task: Option<gpui::Task<()>>,
+    /// Last save failure / close-guard message, shown in the status bar.
+    /// There is no toast/dialog mechanism in the app, so this is the honest
+    /// surface for "your edit was not saved".
+    save_status: Option<String>,
+    /// Tab whose close was blocked once by the unsaved-changes guard.
+    /// Closing it again discards the unsaved changes (there is no modal
+    /// Save/Discard/Cancel dialog to ask with). Any edit disarms it.
+    close_guard_armed: Option<usize>,
+    /// Same two-step discard, for closing the whole window.
+    window_close_guard_armed: bool,
+    /// Set when the user confirmed discarding via a second window close,
+    /// so the quit flush does not resurrect the discarded edits.
+    discard_on_quit: bool,
+    /// `on_window_should_close` is registered once, on first render
+    /// (`new` has no window).
+    window_close_hook_installed: bool,
     bookmarked: HashSet<usize>,
     /// The notes visited, and where in them back/forward stands.
     history: Vec<usize>,
@@ -210,6 +233,19 @@ impl NotesApp {
             }
         })
         .detach();
+        // Quit cannot be cancelled in GPUI, so this is a flush, not a guard:
+        // every path-backed dirty note is written synchronously before the
+        // app exits. Notes with no file yet (or whose write fails) cannot be
+        // saved here and are lost; the window-close guard is what gives the
+        // user a chance to deal with those before quitting. Skipped only
+        // when the user explicitly confirmed discarding unsaved changes.
+        cx.on_app_quit(|this, cx| {
+            if !this.discard_on_quit {
+                this.save_all_dirty(cx);
+            }
+            async {}
+        })
+        .detach();
 
         let mut this = Self {
             notes: Vec::new(),
@@ -220,6 +256,13 @@ impl NotesApp {
             open: HashMap::new(),
             tabs: Strip::new(),
             dirty: HashSet::new(),
+            autosave: Autosave::default(),
+            autosave_task: None,
+            save_status: None,
+            close_guard_armed: None,
+            window_close_guard_armed: false,
+            discard_on_quit: false,
+            window_close_hook_installed: false,
             bookmarked: HashSet::new(),
             history: Vec::new(),
             history_at: 0,
@@ -973,8 +1016,7 @@ impl NotesApp {
             if let Some(open) = this.open.get(&note) {
                 this.notes[note].source = open.document.read(cx).source();
             }
-            this.dirty.insert(note);
-            cx.notify();
+            this.on_note_edited(note, cx);
         })
         .detach();
         self.open.insert(
@@ -1015,14 +1057,254 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// Close a tab, guarding unsaved changes. Behaviour:
+    /// - Clean note: closes immediately.
+    /// - Dirty note, autosave on: the note is saved first, then closed.
+    ///   If the save fails (including a note with no file yet), the tab
+    ///   stays open, the reason is shown in the status bar, and closing
+    ///   the same tab again discards the unsaved changes.
+    /// - Dirty note, autosave off: the first close is blocked with a
+    ///   status-bar message (save manually, or close again to discard).
+    ///   Autosave being off must not turn tab close into silent data loss,
+    ///   and there is no modal dialog to ask Save/Discard/Cancel with.
+    /// Any edit to the note disarms the discard confirmation.
     fn close(&mut self, note: usize, cx: &mut Context<Self>) {
+        if self.dirty.contains(&note) && self.close_guard_armed != Some(note) {
+            if self.autosave.enabled() {
+                match self.save_note(note, cx) {
+                    Ok(()) => self.refresh_git_status(),
+                    Err(error) => {
+                        self.close_guard_armed = Some(note);
+                        self.save_status = Some(format!(
+                            "{error}. Close the tab again to discard the unsaved changes."
+                        ));
+                        self.show(note, cx);
+                        return;
+                    }
+                }
+            } else {
+                self.close_guard_armed = Some(note);
+                self.save_status = Some(format!(
+                    "'{}' has unsaved changes (autosave is off). Save first, or close the tab again to discard them.",
+                    self.note_title(note)
+                ));
+                self.show(note, cx);
+                return;
+            }
+        }
         self.commit(note, cx);
         self.tabs.close(&note);
         self.open.remove(&note);
         self.dirty.remove(&note);
+        self.autosave.cancel(note);
+        if self.close_guard_armed == Some(note) {
+            self.close_guard_armed = None;
+            self.save_status = None;
+        }
         if let Some(next) = self.tabs.active().copied() {
             self.pending_focus = Some(next);
         }
+        cx.notify();
+    }
+
+    // ---- autosave / saving ------------------------------------------------
+
+    /// An edit landed in `note` (its live source is already updated):
+    /// mark it dirty and (re)arm the debounced autosave timer.
+    fn on_note_edited(&mut self, note: usize, cx: &mut Context<Self>) {
+        self.dirty.insert(note);
+        // Editing after a blocked close means the discard confirmation no
+        // longer refers to the content the user was warned about.
+        if self.close_guard_armed == Some(note) {
+            self.close_guard_armed = None;
+        }
+        self.window_close_guard_armed = false;
+        self.discard_on_quit = false;
+        let now = Instant::now();
+        if let Some(wakeup) = self.autosave.schedule(note, now) {
+            // Wake at the earliest pending deadline, not this note's: an
+            // edit to note B must not push out a save already due for A.
+            let wait = self.autosave.time_until_next(now).unwrap_or(wakeup.wait);
+            self.arm_autosave_timer(Wakeup { wait, ..wakeup }, cx);
+        }
+        cx.notify();
+    }
+
+    fn arm_autosave_timer(&mut self, wakeup: Wakeup, cx: &mut Context<Self>) {
+        // Replacing the task drops and cancels the previous timer. The
+        // generation check covers a timer that was already running.
+        self.autosave_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wakeup.wait).await;
+            this.update(cx, |this, cx| this.autosave_due(wakeup.generation, cx))
+                .ok();
+        }));
+    }
+
+    /// The autosave timer fired: write every note whose debounce deadline
+    /// has passed and that is still dirty. Failures keep the note dirty,
+    /// surface in the status bar, and are not retried on a timer (the next
+    /// edit, manual save or close retries) so a read-only file is not
+    /// hammered forever.
+    fn autosave_due(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if !self.autosave.is_current(generation) {
+            return;
+        }
+        let due = self.autosave.due(Instant::now());
+        let mut saved_any = false;
+        let mut failures: Vec<String> = Vec::new();
+        for note in due {
+            if !self.dirty.contains(&note) {
+                continue;
+            }
+            match self.save_note(note, cx) {
+                Ok(()) => saved_any = true,
+                Err(error) => failures.push(error),
+            }
+        }
+        if saved_any {
+            self.refresh_git_status();
+            if failures.is_empty() {
+                self.save_status = None;
+            }
+        }
+        if !failures.is_empty() {
+            self.save_status = Some(failures.join("; "));
+        }
+        // Notes with later deadlines are still pending: re-arm for them
+        // (this also covers a timer that fired a hair early).
+        if let Some(wait) = self.autosave.time_until_next(Instant::now()) {
+            let generation = self.autosave.generation();
+            self.arm_autosave_timer(Wakeup { generation, wait }, cx);
+        }
+        cx.notify();
+    }
+
+    /// Write one note to its file. On success the note is no longer dirty
+    /// and any pending autosave for it is cancelled. On failure the note
+    /// stays dirty and the error is returned for the status bar. A note
+    /// with no file yet is an error, not a silent success: the old manual
+    /// save cleared the dirty flag for untitled notes without writing
+    /// anything, which is exactly the data loss this guard exists to stop.
+    ///
+    /// This is a plain `fs::write`, matching the existing manual save;
+    /// atomic write-temp-then-rename is a separate roadmap item.
+    fn save_note(&mut self, note: usize, cx: &App) -> Result<(), String> {
+        if self.notes.get(note).is_none() {
+            self.dirty.remove(&note);
+            self.autosave.cancel(note);
+            return Ok(());
+        }
+        self.commit(note, cx);
+        let title = self.note_title(note);
+        let Some(path) = self.note_path(note) else {
+            return Err(format!("'{title}' has no file yet and cannot be saved"));
+        };
+        std::fs::write(&path, &self.notes[note].source)
+            .map_err(|error| format!("Could not save '{title}': {error}"))?;
+        self.dirty.remove(&note);
+        self.autosave.cancel(note);
+        if self.close_guard_armed == Some(note) {
+            self.close_guard_armed = None;
+        }
+        Ok(())
+    }
+
+    /// Flush every dirty note now, regardless of the autosave setting.
+    /// Used where there is no later chance to save: quit, window close
+    /// (autosave on) and vault switch. Returns one message per note that
+    /// could not be saved; those notes stay dirty.
+    fn save_all_dirty(&mut self, cx: &App) -> Vec<String> {
+        self.autosave.cancel_all();
+        self.autosave_task = None;
+        let mut dirty: Vec<usize> = self.dirty.iter().copied().collect();
+        dirty.sort_unstable();
+        let mut saved_any = false;
+        let mut failures: Vec<String> = Vec::new();
+        for note in dirty {
+            match self.save_note(note, cx) {
+                Ok(()) => saved_any = true,
+                Err(error) => failures.push(error),
+            }
+        }
+        if saved_any {
+            self.refresh_git_status();
+        }
+        if failures.is_empty() {
+            if saved_any {
+                self.save_status = None;
+            }
+        } else {
+            self.save_status = Some(failures.join("; "));
+        }
+        failures
+    }
+
+    /// May the window close? Same guard as tab close, for all dirty notes:
+    /// with autosave on they are saved first and only a failure (or a
+    /// file-less note) blocks the close; with autosave off the first close
+    /// is blocked so the user can save manually. Either way, closing again
+    /// discards. Returning `false` keeps the window open.
+    fn guard_window_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.dirty.is_empty() {
+            return true;
+        }
+        if self.window_close_guard_armed {
+            // Confirmed discard: stop the quit flush resurrecting these.
+            self.discard_on_quit = true;
+            return true;
+        }
+        if self.autosave.enabled() {
+            let failures = self.save_all_dirty(cx);
+            if failures.is_empty() {
+                return true;
+            }
+            self.window_close_guard_armed = true;
+            self.save_status = Some(format!(
+                "{}. Close the window again to discard the unsaved changes.",
+                failures.join("; ")
+            ));
+        } else {
+            self.window_close_guard_armed = true;
+            self.save_status = Some(format!(
+                "{} note(s) have unsaved changes (autosave is off). Save first, or close the window again to discard them.",
+                self.dirty.len()
+            ));
+        }
+        cx.notify();
+        false
+    }
+
+    /// The app-painted caption close button. `Window::remove_window` does
+    /// not consult `on_window_should_close`, so it goes through the guard
+    /// explicitly; the OS close path uses the registered hook instead.
+    fn request_window_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.guard_window_close(cx) {
+            window.remove_window();
+        }
+    }
+
+    pub(crate) fn toggle_autosave(&mut self, cx: &mut Context<Self>) {
+        self.settings.autosave_enabled = !self.settings.autosave_enabled;
+        let enabled = self.settings.autosave_enabled;
+        self.autosave.set_enabled(enabled);
+        if enabled {
+            // Flush the existing dirty backlog after the usual quiet
+            // period instead of waiting for the next keystroke.
+            let now = Instant::now();
+            let mut dirty: Vec<usize> = self.dirty.iter().copied().collect();
+            dirty.sort_unstable();
+            let mut wakeup = None;
+            for note in dirty {
+                wakeup = self.autosave.schedule(note, now);
+            }
+            if let Some(wakeup) = wakeup {
+                let wait = self.autosave.time_until_next(now).unwrap_or(wakeup.wait);
+                self.arm_autosave_timer(Wakeup { wait, ..wakeup }, cx);
+            }
+        } else {
+            self.autosave_task = None;
+        }
+        self.persist_state(cx);
         cx.notify();
     }
 
@@ -1097,6 +1379,21 @@ impl NotesApp {
     }
 
     fn load_vault_from_path_with_restore(&mut self, path: PathBuf, restore: bool, cx: &mut Context<Self>) {
+        // Switching vaults replaces every note index, so dirty notes are
+        // flushed first (like quit, regardless of the autosave setting).
+        // If any cannot be saved the switch is aborted rather than
+        // silently dropping the edits; the status bar says why.
+        if !self.dirty.is_empty() {
+            let failures = self.save_all_dirty(cx);
+            if !failures.is_empty() {
+                self.save_status = Some(format!(
+                    "Vault not switched: {}. Save or discard those notes first.",
+                    failures.join("; ")
+                ));
+                cx.notify();
+                return;
+            }
+        }
         let Some((name, folders, notes)) = read_vault(&path) else {
             return;
         };
@@ -1114,6 +1411,10 @@ impl NotesApp {
         self.open.clear();
         self.tabs = Strip::new();
         self.dirty.clear();
+        self.autosave.cancel_all();
+        self.autosave_task = None;
+        self.close_guard_armed = None;
+        self.window_close_guard_armed = false;
         self.bookmarked.clear();
         self.history.clear();
         self.history_at = 0;
@@ -1208,6 +1509,7 @@ impl NotesApp {
                 RightTab::Backlinks => "backlinks".into(),
             }),
             sort_alpha: self.sort_alpha,
+            autosave_enabled: self.settings.autosave_enabled,
             git_integration_enabled: self.settings.git_integration_enabled,
             diff_view_mode: self.settings.diff_view_mode.clone(),
             diff_show_commits: self.settings.diff_show_commits,
@@ -1354,6 +1656,8 @@ impl NotesApp {
     fn restore_persisted_state(&mut self, state: &PersistedState, cx: &mut Context<Self>) {
         self.readable_line_length = state.readable_line_length;
         self.settings.glass_opacity = state.glass_opacity.clamp(0, 100);
+        self.settings.autosave_enabled = state.autosave_enabled;
+        self.autosave.set_enabled(state.autosave_enabled);
         self.settings.git_integration_enabled = state.git_integration_enabled;
         self.settings.diff_view_mode = state.diff_view_mode.clone();
         self.settings.diff_show_commits = state.diff_show_commits;
@@ -1443,6 +1747,7 @@ impl NotesApp {
                 self.tabs = Strip::new();
                 self.open.clear();
                 self.dirty.clear();
+                self.autosave.cancel_all();
                 self.history.clear();
                 self.history_at = 0;
                 for tab_path in &state.open_tabs {
@@ -1983,6 +2288,12 @@ impl NotesApp {
             .filter(|n| *n != note)
             .map(|n| if n > note { n - 1 } else { n })
             .collect();
+        self.autosave.shift_after_removal(note);
+        self.close_guard_armed = match self.close_guard_armed {
+            Some(n) if n == note => None,
+            Some(n) if n > note => Some(n - 1),
+            other => other,
+        };
         for n in &mut self.history {
             if *n > note {
                 *n -= 1;
@@ -2488,12 +2799,15 @@ impl NotesApp {
 
     fn save(&mut self, _: &SaveNote, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(note) = self.tabs.active().copied() {
-            self.commit(note, cx);
-            if let Some(path) = self.notes.get(note).and_then(|n| n.path.clone()) {
-                let _ = std::fs::write(path, &self.notes[note].source);
+            match self.save_note(note, cx) {
+                Ok(()) => {
+                    self.save_status = None;
+                    self.refresh_git_status();
+                }
+                // Keep the dirty dot and say why: a failed manual save
+                // used to look exactly like a successful one.
+                Err(error) => self.save_status = Some(error),
             }
-            self.dirty.remove(&note);
-            self.refresh_git_status();
             cx.notify();
         }
     }
@@ -2822,7 +3136,9 @@ impl NotesApp {
                     .child(
                         shell::caption_button(theme, "window-close", glyph::X, true)
                             .tooltip(|window, cx| Tooltip::text("Close", window, cx))
-                            .on_click(|_, window, _| window.remove_window()),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.request_window_close(window, cx)
+                            })),
                     )
             })
             .into_any_element()
@@ -3720,7 +4036,9 @@ impl NotesApp {
                     .w(px(22.0))
                     .on_click(cx.listener(|this, _, _, cx| this.show(0, cx))),
             )
-
+            .when_some(self.save_status.clone(), |bar, status| {
+                bar.child(shell::text(TextStyle::Caption, theme.danger, status))
+            })
             .child(shell::spacer())
             .child(
                 shell::item(theme, "status-backlinks")
@@ -3761,6 +4079,19 @@ impl NotesApp {
 
 impl Render for NotesApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.window_close_hook_installed {
+            self.window_close_hook_installed = true;
+            // OS-initiated close (compositor/window-manager close button,
+            // Alt+F4): returning false vetoes it. The app-painted caption
+            // button bypasses this hook, so it calls the same guard via
+            // `request_window_close`.
+            let handle = cx.entity().downgrade();
+            window.on_window_should_close(cx, move |_window, cx| {
+                handle
+                    .update(cx, |this, cx| this.guard_window_close(cx))
+                    .unwrap_or(true)
+            });
+        }
         if let Some(note) = self.pending_focus.take()
             && let Some(open) = self.open.get(&note)
         {
@@ -3982,6 +4313,8 @@ struct PersistedState {
     right_tab: Option<String>,
     #[serde(default)]
     sort_alpha: bool,
+    #[serde(default = "default_true")]
+    autosave_enabled: bool,
     #[serde(default = "default_true")]
     git_integration_enabled: bool,
     #[serde(default = "default_diff_view_mode")]
