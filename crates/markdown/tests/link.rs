@@ -21,6 +21,25 @@ static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 static BASES: Mutex<Vec<Option<PathBuf>>> = Mutex::new(Vec::new());
 
+/// The recording handler writes process-wide statics, so the click
+/// tests must not run concurrently or see each other's clicks.
+static CLICK_TESTS: Mutex<()> = Mutex::new(());
+
+fn click_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    let guard = CLICK_TESTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    OPENED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    BASES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    guard
+}
+
 struct Record;
 
 impl Links for Record {
@@ -42,6 +61,7 @@ impl Render for Page {
 
 #[gpui::test]
 fn a_clicked_link_goes_to_the_installed_handler(cx: &mut TestAppContext) {
+    let _guard = click_test_guard();
     cx.update(|cx| {
         theme::Theme::install(theme::Appearance::Dark, cx);
         cx.set_links::<Record>();
@@ -79,6 +99,7 @@ impl Render for Based {
 
 #[gpui::test]
 fn a_clicked_link_hands_the_handler_the_document_base(cx: &mut TestAppContext) {
+    let _guard = click_test_guard();
     cx.update(|cx| {
         theme::Theme::install(theme::Appearance::Dark, cx);
         cx.set_links::<Record>();
@@ -117,6 +138,7 @@ impl Render for Jumping {
 
 #[gpui::test]
 fn a_clicked_fragment_link_jumps_to_its_heading(cx: &mut TestAppContext) {
+    let _guard = click_test_guard();
     cx.update(|cx| {
         theme::Theme::install(theme::Appearance::Dark, cx);
         cx.set_links::<Record>();
@@ -145,6 +167,7 @@ fn a_clicked_fragment_link_jumps_to_its_heading(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_fragment_link_with_no_jump_opens_nothing(cx: &mut TestAppContext) {
+    let _guard = click_test_guard();
     cx.update(|cx| {
         theme::Theme::install(theme::Appearance::Dark, cx);
         cx.set_links::<Record>();
