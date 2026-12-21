@@ -46,6 +46,7 @@ mod secrets;
 mod settings;
 mod shell;
 mod spellcheck;
+mod switcher;
 mod tags;
 mod tasks;
 mod templater;

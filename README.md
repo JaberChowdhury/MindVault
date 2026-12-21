@@ -47,7 +47,7 @@ cargo build -p markdown-editor
 | --- | --- |
 | `Ctrl+Shift+N` | New note |
 | `Ctrl+W` | Close current tab |
-| `Ctrl+O` | Quick switcher (focus search) |
+| `Ctrl+O` | Quick switcher (find or create a note; `#` jumps to a heading) |
 | `Ctrl+S` | Save editor content back to the in-memory vault |
 | `Ctrl+Shift+E` | Toggle Live preview / Source |
 | `Ctrl+Shift+B` | Toggle left sidebar |
