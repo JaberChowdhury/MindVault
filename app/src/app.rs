@@ -49,8 +49,6 @@ actions!(bezel_notes, [
     CloseSettings,
     CommitProperty,
     CancelProperty,
-    QuickCapture,
-    NewUniqueNote,
     SubmitCapture,
 ]);
 
@@ -124,8 +122,8 @@ pub(crate) struct AttachmentFile {
 /// keeps its own undo history, so switching tabs does not lose a stroke.
 #[derive(Clone)]
 pub(crate) struct OpenNote {
-    document: Entity<Document>,
-    editor: Entity<Editor>,
+    pub(crate) document: Entity<Document>,
+    pub(crate) editor: Entity<Editor>,
     scroll: ScrollHandle,
 }
 
@@ -423,13 +421,12 @@ pub struct NotesApp {
     /// The graph header's filter field. Lives here because entities
     /// are created in `new`; the text mirrors `GraphState::query`.
     graph_filter: Entity<TextField>,
-    /// Command palette overlay: Bezel's `CommandPalette`, recreated on
-    /// each open so its labels carry current chords (see `commands.rs`).
-    palette_open: bool,
-    palette: Entity<ui::palette::CommandPalette>,
-    /// Command chosen in the palette, run on the next render (palette
-    /// events carry no window; some commands need one).
-    pending_command: Option<&'static str>,
+    /// Command palette overlay state (see `commands.rs`): the query
+    /// field and active row of the app-layer fuzzy palette.
+    pub(crate) palette_open: bool,
+    pub(crate) palette: crate::commands::PaletteState,
+    /// Find/replace bar state (see `find_replace.rs`).
+    pub(crate) find: crate::find_replace::FindState,
     /// Persisted hotkey overrides + ribbon pins (global state).
     hotkey_overrides: crate::commands::Overrides,
     pinned_commands: Vec<String>,
@@ -532,7 +529,21 @@ impl NotesApp {
             }
         })
         .detach();
-        let palette = Self::make_palette(&crate::commands::Overrides::new(), cx);
+        let palette = crate::commands::PaletteState::new(cx);
+        cx.subscribe(&palette.query, |this, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                this.palette.active = 0;
+                cx.notify();
+            }
+        })
+        .detach();
+        let find = crate::find_replace::FindState::new(cx);
+        cx.subscribe(&find.query, |this, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                this.find_query_changed(cx);
+            }
+        })
+        .detach();
         let capture = crate::quick_capture::CaptureState::new(cx);
         // Unique-note settings fields write through on every change.
         for field in [&capture.unique_format, &capture.unique_folder] {
@@ -780,7 +791,7 @@ impl NotesApp {
             graph_filter,
             palette_open: false,
             palette,
-            pending_command: None,
+            find,
             hotkey_overrides: crate::commands::Overrides::new(),
             pinned_commands: Vec::new(),
             capturing_command: None,
@@ -916,6 +927,16 @@ impl NotesApp {
         if std::env::var_os("MINDVAULT_OPEN_QUICK_CAPTURE").is_some() {
             this.open_quick_capture(cx);
         }
+        // SHOT_FIND=<query> opens the find/replace bar seeded with the
+        // query (empty value: just open it), for the shot example.
+        if let Ok(query) = std::env::var("SHOT_FIND") {
+            if !query.is_empty() {
+                this.find
+                    .query
+                    .update(cx, |field, cx| field.set_content(query, cx));
+            }
+            this.open_find(true, cx);
+        }
         this
     }
 
@@ -938,14 +959,23 @@ impl NotesApp {
             KeyBinding::new("enter", CommitProperty, Some(PROPERTY_CONTEXT)),
             KeyBinding::new("escape", CancelProperty, Some(PROPERTY_CONTEXT)),
             KeyBinding::new("escape", CloseSettings, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-q", QuickCapture, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-shift-q", QuickCapture, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-u", NewUniqueNote, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-shift-u", NewUniqueNote, None),
+            // The find bar's fields: Enter steps, Shift+Enter steps
+            // back, Escape closes — only while a find field is focused.
+            KeyBinding::new(
+                "enter",
+                crate::find_replace::FindNext,
+                Some(crate::find_replace::FIND_CONTEXT),
+            ),
+            KeyBinding::new(
+                "shift-enter",
+                crate::find_replace::FindPrevious,
+                Some(crate::find_replace::FIND_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                crate::find_replace::CloseFind,
+                Some(crate::find_replace::FIND_CONTEXT),
+            ),
             #[cfg(target_os = "macos")]
             KeyBinding::new(
                 "cmd-enter",
@@ -1075,7 +1105,7 @@ impl NotesApp {
     }
 
     /// Show an honest status message in the status bar.
-    fn show_notice(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+    pub(crate) fn show_notice(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.notice = Some(message.into());
         cx.notify();
     }
@@ -1164,39 +1194,15 @@ impl NotesApp {
         self.hotkey_message.as_deref()
     }
 
-    pub(crate) fn palette(&self) -> Entity<ui::palette::CommandPalette> {
-        self.palette.clone()
-    }
-
-    /// A fresh Bezel palette with current labels, wired to run the chosen
-    /// command. Recreated per open: items are fixed at construction, and
-    /// chords may have been rebound since last time.
-    fn make_palette(
-        overrides: &crate::commands::Overrides,
-        cx: &mut Context<Self>,
-    ) -> Entity<ui::palette::CommandPalette> {
-        let labels = crate::commands::palette_labels(overrides, cx);
-        let palette = cx.new(|cx| ui::palette::CommandPalette::new(labels, cx));
-        cx.subscribe(&palette, |this, _palette, event, cx| match event {
-            ui::palette::PaletteEvent::Selected(index) => {
-                if let Some(command) = crate::commands::palette_commands().get(*index) {
-                    this.pending_command = Some(command.id);
-                    this.palette_open = false;
-                    cx.notify();
-                }
-            }
-            ui::palette::PaletteEvent::Dismissed => this.close_palette(cx),
-        })
-        .detach();
-        palette
-    }
-
+    /// Open the palette with a fresh query, keyboard in the field.
     fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let overrides = self.hotkey_overrides.clone();
-        self.palette = Self::make_palette(&overrides, cx);
         self.palette_open = true;
-        let palette = self.palette.clone();
-        palette.update(cx, |palette, cx| palette.focus(window, cx));
+        self.palette.active = 0;
+        self.palette
+            .query
+            .update(cx, |field, cx| field.set_content("", cx));
+        let handle = self.palette.query.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
         cx.notify();
     }
 
@@ -1334,6 +1340,39 @@ impl NotesApp {
                     "Autosave off"
                 };
                 self.show_notice(state, cx);
+            }
+            "find-in-note" => self.open_find(false, cx),
+            "replace-in-note" => self.open_find(true, cx),
+            "find-next" => self.find_step(1, cx),
+            "find-previous" => self.find_step(-1, cx),
+            "quick-capture" => {
+                if self.capture.open {
+                    self.close_quick_capture(cx);
+                } else {
+                    self.open_quick_capture(cx);
+                }
+            }
+            "new-unique-note" => match self.create_unique_note(None, cx) {
+                Ok(note) => {
+                    let title = self.note_title(note);
+                    self.show(note, cx);
+                    self.show_notice(format!("Created unique note {title}"), cx);
+                }
+                Err(error) => self.show_notice(error, cx),
+            },
+            "insert-template" => self.open_template_picker(cx),
+            "show-calendar" => self.show_in_left(LeftView::Calendar, cx),
+            "weekly-note" => {
+                self.open_period_note_current(crate::periodic::Period::Weekly, cx)
+            }
+            "monthly-note" => {
+                self.open_period_note_current(crate::periodic::Period::Monthly, cx)
+            }
+            "quarterly-note" => {
+                self.open_period_note_current(crate::periodic::Period::Quarterly, cx)
+            }
+            "yearly-note" => {
+                self.open_period_note_current(crate::periodic::Period::Yearly, cx)
             }
             "toggle-git-integration" => {
                 self.toggle_git_integration(cx);
@@ -2365,6 +2404,10 @@ impl NotesApp {
             self.close_quick_capture(cx);
             return;
         }
+        if self.find_is_open() {
+            self.close_find(cx);
+            return;
+        }
         if self.template_picker_open {
             self.close_template_picker(cx);
             return;
@@ -2448,6 +2491,7 @@ impl NotesApp {
                 this.notes[note].source = open.document.read(cx).source();
             }
             this.on_note_edited(note, cx);
+            this.find_note_edited(note, cx);
         })
         .detach();
         self.open.insert(
@@ -3956,6 +4000,7 @@ impl NotesApp {
             let document = open.document.clone();
             document.update(cx, |document, cx| document.reload(body, cx));
         }
+        self.find_note_edited(note, cx);
     }
 
     fn load_vault_from_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -7574,25 +7619,6 @@ impl NotesApp {
         }
     }
 
-    fn on_quick_capture(&mut self, _: &QuickCapture, _: &mut Window, cx: &mut Context<Self>) {
-        if self.capture.open {
-            self.close_quick_capture(cx);
-        } else {
-            self.open_quick_capture(cx);
-        }
-    }
-
-    fn on_new_unique_note(&mut self, _: &NewUniqueNote, _: &mut Window, cx: &mut Context<Self>) {
-        match self.create_unique_note(None, cx) {
-            Ok(note) => {
-                let title = self.note_title(note);
-                self.show(note, cx);
-                self.show_notice(format!("Created unique note {title}"), cx);
-            }
-            Err(error) => self.show_notice(error, cx),
-        }
-    }
-
     fn on_submit_capture(&mut self, _: &SubmitCapture, _: &mut Window, cx: &mut Context<Self>) {
         if self.capture.open {
             self.submit_quick_capture(cx);
@@ -9842,9 +9868,12 @@ impl NotesApp {
         let banner = self
             .active_note()
             .and_then(|note| self.conflict_banner(theme, note, cx));
+        let find_bar = (self.find.open && self.find.note == self.active_note())
+            .then(|| crate::find_replace::render_bar(self, theme, cx));
         shell::page(theme)
             .child(self.editor_nav(theme, window, cx))
             .when_some(banner, |page, banner| page.child(banner))
+            .when_some(find_bar, |page, bar| page.child(bar))
             .child(match self.active_note().and_then(|note| self.open.get(&note)) {
                 Some(open) => self.document(theme, open, cx),
                 None => self.empty_state(theme, cx),
@@ -11575,14 +11604,21 @@ impl Render for NotesApp {
             let handle = self.capture.text.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if let Some(focus) = self.find.focus_next.take() {
+            let field = match focus {
+                crate::find_replace::FindFocus::Query => self.find.query.clone(),
+                crate::find_replace::FindFocus::Replacement => self.find.replacement.clone(),
+            };
+            let handle = field.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            let end = field.read(cx).content().len();
+            field.update(cx, |field, cx| field.select(0..end, cx));
+        }
         if std::mem::take(&mut self.focus_search_next) {
             let handle = self.search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
             let end = self.search.read(cx).content().len();
             self.search.update(cx, |field, cx| field.select(0..end, cx));
-        }
-        if let Some(id) = self.pending_command.take() {
-            self.run_command(id, window, cx);
         }
         let title = self.window_title_text();
         if self.window_title != title {
@@ -11608,9 +11644,10 @@ impl Render for NotesApp {
             .on_action(cx.listener(Self::on_close_settings))
             .on_action(cx.listener(Self::commit_property_action))
             .on_action(cx.listener(Self::cancel_property_action))
-            .on_action(cx.listener(Self::on_quick_capture))
-            .on_action(cx.listener(Self::on_new_unique_note))
             .on_action(cx.listener(Self::on_submit_capture))
+            .on_action(cx.listener(Self::on_find_next))
+            .on_action(cx.listener(Self::on_find_previous))
+            .on_action(cx.listener(Self::on_close_find))
             .child(self.title_bar(&theme, window, cx))
             .child(
                 stack::row()

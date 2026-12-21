@@ -3,6 +3,7 @@
 
 pub mod app;
 mod commands;
+mod find_replace;
 mod attachments;
 mod frontmatter;
 mod graph;
