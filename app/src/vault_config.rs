@@ -37,6 +37,9 @@ pub(crate) const VAULT_STATE_FILE: &str = "state.json";
 /// How many recent vaults the switcher remembers.
 pub(crate) const MAX_RECENT_VAULTS: usize = 10;
 /// Where attachments go when a vault has not configured a folder.
+/// (The live default is `attachments::DEFAULT_FOLDER`; this mirrors it
+/// for the state-shape tests.)
+#[cfg(test)]
 pub(crate) const DEFAULT_ATTACHMENTS_FOLDER: &str = "attachments";
 
 // ---- persisted shapes ----------------------------------------------------
@@ -126,7 +129,7 @@ pub(crate) struct VaultState {
     #[serde(default)]
     pub(crate) sort_alpha: bool,
     /// Attachments folder, vault-relative (or absolute). `None` means
-    /// [`DEFAULT_ATTACHMENTS_FOLDER`] inside the vault.
+    /// the default `attachments/` inside the vault.
     #[serde(default)]
     pub(crate) attachments_folder: Option<String>,
 }
@@ -269,6 +272,7 @@ pub(crate) fn resolve_stored_path(vault: &Path, stored: &str) -> PathBuf {
 }
 
 /// The vault's attachments directory, honoring its configured folder.
+#[cfg(test)]
 pub(crate) fn attachments_dir(vault: &Path, state: &VaultState) -> PathBuf {
     match state.attachments_folder.as_deref() {
         Some(folder) if !folder.trim().is_empty() => resolve_stored_path(vault, folder),
