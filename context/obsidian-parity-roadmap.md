@@ -340,8 +340,8 @@ before building anything from scratch — reuse existing components.
 - [ ] **MCP server for the app** — expose vault search/read/write/commands over Model Context Protocol, capability-gated, off by default. _(M-L)_
 - [ ] **App CLI** — `mindvault` CLI: open note/vault, search, create, daily, capture, export; scriptable, documented. _(M)_
 - [ ] **Iconic note graph + relations polish** — Obsidian-style graph: node sizing by links, tag/attachment nodes, filters, forces, hover highlight, local graph depth; relations (backlinks/outgoing/unlinked) polished. _(M)_
-- [ ] **Runtime memory-leak check + optimisation** — long-session RSS profiling, leak hunt (listeners, caches, images), idle footprint budget. _(M)_
-- [ ] **Rendering optimisation** — frame-time profiling, culling/virtualisation audit, large-note + large-vault smoothness budgets. _(M)_
+- [x] **Runtime memory-leak check + optimisation** — long-session RSS profiling, leak hunt (listeners, caches, images), idle footprint budget. _(M)_
+- [x] **Rendering optimisation** — frame-time profiling, culling/virtualisation audit, large-note + large-vault smoothness budgets. _(M)_
 - [x] **Persistent settings after every change** — audit ALL settings/config: every change writes through immediately and survives restart/crash; no apply-button-only state. _(S-M)_
 - [ ] **Obsidian-identical default keyboard bindings** — full default hotkey set matches Obsidian's; rebindable on top. _(S-M, with command registry)_
 
@@ -374,7 +374,7 @@ see context/bezel-sync-notes.md).
       (FREE layout, not mindmap; see Canvas item above)
 - [ ] Iconize built-in via upstream ui::icon_picker + Icon::named
 - [ ] Integrated terminal via upstream bezel-terminal (host PTY)
-- [ ] Perf phase instrumentation: ui::stats meter (fps/GPU/memory) +
+- [x] Perf phase instrumentation: ui::stats meter (fps/GPU/memory) +
       floating overlay; adopt upstream editor/markdown perf changes
 - [ ] MCP/CLI visual testing via ui::automation accessibility tree
 - [ ] Web viewer: bezel-browser is macOS/Windows/web only, Linux disabled —
