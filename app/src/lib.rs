@@ -9,6 +9,7 @@ mod graph_view;
 mod autosave;
 mod git;
 mod link_rewrite;
+mod links_pane;
 mod shell;
 mod settings;
 mod pdf_export;

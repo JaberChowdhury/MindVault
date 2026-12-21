@@ -125,7 +125,7 @@ fn match_rank(query: &str, text: &str) -> Option<u8> {
 /// The destination to write for a candidate: its title, unless another
 /// candidate shares that title, in which case the vault-relative path is
 /// the only spelling that names this one.
-fn target_for(ix: usize, candidates: &[Candidate]) -> String {
+pub(crate) fn target_for(ix: usize, candidates: &[Candidate]) -> String {
     let candidate = &candidates[ix];
     let shared = candidates
         .iter()
@@ -280,6 +280,21 @@ pub(crate) fn install(app: WeakEntity<NotesApp>, cx: &mut App) {
     cx.set_global(Host(app));
     markdown::AppExt::set_links::<VaultLinks>(cx);
     editor::AppExt::set_wikilink_source(cx, suggestions_source);
+    editor::AppExt::set_tag_source(cx, tag_suggestions_source);
+}
+
+/// The editor's `#` source, answering from the vault's tags the way
+/// [`suggestions_source`] answers from its notes. A separate source
+/// from the mention menu's on purpose: a mention confirms into a
+/// chip (`[url](url "chip")` on disk), while a tag must land as the
+/// plain `#tag` text Obsidian and the index read.
+fn tag_suggestions_source(query: &str, cx: &App) -> Vec<editor::TagSuggestion> {
+    let Some(host) = cx.try_global::<Host>() else {
+        return Vec::new();
+    };
+    host.0
+        .read_with(cx, |app, _| app.tag_suggestions(query))
+        .unwrap_or_default()
 }
 
 /// The editor's `[[` source. Asked at paint, so it reads the app without

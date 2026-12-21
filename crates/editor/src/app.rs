@@ -48,6 +48,10 @@ pub trait AppExt {
     /// [`crate::Chrome::wikilink`] is on. Without one, `[[` opens nothing.
     fn set_wikilink_source(&mut self, source: crate::WikilinkSource);
 
+    /// Installs what the `#` menu lists, in editors whose
+    /// [`crate::Chrome::tag`] is on. Without one, `#` opens nothing.
+    fn set_tag_source(&mut self, source: crate::TagSource);
+
     /// Adjusts every open document by the given points and refreshes windows.
     fn adjust_editor_text_size(&mut self, points: f32);
 
@@ -95,6 +99,10 @@ impl AppExt for App {
 
     fn set_wikilink_source(&mut self, source: crate::WikilinkSource) {
         self.set_global(crate::wikilink::Installed(Some(source)));
+    }
+
+    fn set_tag_source(&mut self, source: crate::TagSource) {
+        self.set_global(crate::tag::Installed(Some(source)));
     }
 
     fn set_slash_items(&mut self, items: Vec<crate::SlashItem>) {

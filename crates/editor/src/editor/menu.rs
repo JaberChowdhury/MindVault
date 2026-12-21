@@ -41,6 +41,8 @@ const CHIP_PAD_Y: f32 = 3.0;
 pub const SLASH_MENU: &str = "slash-menu";
 /// The `[[` menu's, for the same reason.
 pub const WIKILINK_MENU: &str = "wikilink-menu";
+/// The `#` menu's, for the same reason.
+pub const TAG_MENU: &str = "tag-menu";
 /// The gutter handle's, for the same reason.
 pub const BLOCK_HANDLE: &str = "block-handle";
 /// The menu that handle opens, so a test can ask whether a second press on it
@@ -1101,6 +1103,58 @@ impl Editor {
         .max_h(px(280.0));
         Some(ui::popover::menu_at(
             "wikilink-menu",
+            gpui::point(point.x, point.y + line_height),
+            card.into_any_element(),
+            None,
+        ))
+    }
+}
+
+impl Editor {
+    /// The `#` menu, under the hash the way [`Self::wikilink_menu`]
+    /// hangs under its trigger. Nothing while the source has no rows
+    /// for the query.
+    pub(super) fn tag_menu(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let tag = self.tag.as_ref()?;
+        let items = tag.menu();
+        if items.is_empty() {
+            return None;
+        }
+        let (point, line_height) = self.layouts.position(tag.at, Affinity::Downstream)?;
+        let card = ui::menu::card(
+            theme,
+            "tag",
+            &items,
+            &tag.cursor,
+            None,
+            window,
+            cx,
+            |this: &mut Self, hit, _, cx| match hit {
+                Hit::Point(path) => {
+                    if let Some(tag) = this.tag.as_mut()
+                        && tag.cursor.point_at(&tag.menu(), &path)
+                    {
+                        cx.notify();
+                    }
+                }
+                Hit::Choose(path) => {
+                    this.confirm_tag(path.first().copied(), cx);
+                }
+                Hit::Dismiss => {
+                    this.tag = None;
+                    cx.notify();
+                }
+            },
+        )
+        .debug_selector(|| TAG_MENU.to_string())
+        .max_h(px(280.0));
+        Some(ui::popover::menu_at(
+            "tag-menu",
             gpui::point(point.x, point.y + line_height),
             card.into_any_element(),
             None,
