@@ -600,10 +600,10 @@ pub(crate) fn extract_block_ids(lines: &[String]) -> Vec<String> {
 /// whitespace/`(`/`[`, followed by tag characters and containing at
 /// least one letter or underscore (so `# Heading`, `##x`, URL fragments
 /// and `#123` are not tags). Nested tags keep their `/`.
-pub(crate) fn extract_tags(lines: &[String]) -> Vec<String> {
+pub(crate) fn extract_tags<S: AsRef<str>>(lines: &[S]) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
     for line in lines {
-        let chars: Vec<char> = line.chars().collect();
+        let chars: Vec<char> = line.as_ref().chars().collect();
         let mut i = 0;
         while i < chars.len() {
             if chars[i] != '#' {

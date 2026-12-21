@@ -296,6 +296,21 @@ pub fn register(cx: &mut App, editor: EntityId, target: Target) {
     });
 }
 
+/// Forget one editor's target. Called when its tab closes (or the
+/// editor is replaced): without this the registry grows by one entry
+/// per editor ever created, for the life of the process.
+pub fn unregister(cx: &App, editor: EntityId) {
+    let _ = with_registry(cx, |inner| {
+        inner.targets.remove(&editor);
+    });
+}
+
+/// How many editor targets are registered. Leak-check accounting:
+/// this must track open editors, not every editor ever created.
+pub fn target_count(cx: &App) -> usize {
+    with_registry(cx, |inner| inner.targets.len()).unwrap_or(0)
+}
+
 /// Take the files the store created inside `vault` since the last drain,
 /// for the explorer to list. Files for other vaults (a second window)
 /// stay queued for their own app.
@@ -341,12 +356,22 @@ fn keep(source: Source, editor: &Entity<Editor>, base: Option<&Path>, cx: &App) 
         Ok(path) => {
             let link = relative_link(note_dir, &path);
             if link.is_some() && !already_in_vault {
-                let _ = with_registry(cx, |inner| inner.created.push(path));
+                let _ = with_registry(cx, |inner| {
+                    // Bounded: drained on the next edit; if no edit
+                    // ever comes, do not queue paths forever.
+                    if inner.created.len() >= 256 {
+                        inner.created.remove(0);
+                    }
+                    inner.created.push(path);
+                });
             }
             link
         }
         Err(error) => {
             let _ = with_registry(cx, |inner| {
+                if inner.failures.len() >= 32 {
+                    inner.failures.remove(0);
+                }
                 inner
                     .failures
                     .push(format!("Could not store the image in the vault: {error}"));
