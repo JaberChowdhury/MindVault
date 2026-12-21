@@ -29,10 +29,10 @@
 use std::cell::Cell;
 
 use gpui::{
-    AnyElement, Axis, Context, Entity, MouseButton, ScrollHandle, SharedString, Window, actions,
-    div, prelude::*, px,
+    AnyElement, Axis, Context, Entity, Focusable as _, MouseButton, ScrollHandle, SharedString,
+    Window, actions, div, prelude::*, px,
 };
-use theme::{TextStyle, Theme, Typeset as _};
+use theme::{TextStyle, Theme};
 use ui::drag::{self, Domain};
 use ui::icons::glyph;
 use ui::input::TextField;
@@ -73,8 +73,7 @@ pub(crate) fn is_kanban_frontmatter(frontmatter: Option<&str>) -> bool {
         let Some((key, value)) = line.split_once(':') else {
             return false;
         };
-        key.trim() == PLUGIN_KEY
-            && value.trim().trim_matches(['"', '\'']) == PLUGIN_VALUE
+        key.trim() == PLUGIN_KEY && value.trim().trim_matches(['"', '\'']) == PLUGIN_VALUE
     })
 }
 
@@ -137,10 +136,7 @@ impl Card {
         let parts = parse_card_line(self.head());
         let head = format!(
             "{}{} [{}] {}",
-            parts.indent,
-            parts.bullet,
-            mark,
-            parts.title
+            parts.indent, parts.bullet, mark, parts.title
         );
         match self.lines.first_mut() {
             Some(first) => *first = head,
@@ -385,7 +381,7 @@ impl Board {
             }
         }
         let mut out = lines.join(self.eol);
-        if self.final_newline && !out.is_empty() {
+        if self.final_newline {
             out.push_str(self.eol);
         }
         out
@@ -396,7 +392,7 @@ impl Board {
             .iter()
             .filter_map(|segment| match segment {
                 Segment::Lane(lane) => Some(lane),
-                _ => None,
+                Segment::Raw(_) | Segment::Settings(_) => None,
             })
             .collect()
     }
@@ -406,7 +402,7 @@ impl Board {
             .iter_mut()
             .filter_map(|segment| match segment {
                 Segment::Lane(lane) => Some(lane),
-                _ => None,
+                Segment::Raw(_) | Segment::Settings(_) => None,
             })
             .nth(index)
     }
@@ -440,7 +436,7 @@ impl Board {
     fn settings_value(&self) -> Option<&serde_json::Value> {
         self.segments.iter().find_map(|segment| match segment {
             Segment::Settings(settings) => Some(&settings.value),
-            _ => None,
+            Segment::Raw(_) | Segment::Lane(_) => None,
         })
     }
 
@@ -487,8 +483,7 @@ impl Board {
                 Some(Segment::Raw(raw)) if raw.last().is_some_and(|line| line.trim().is_empty())
             );
             if needs_blank && !self.segments.is_empty() {
-                self.segments
-                    .push(Segment::Raw(vec![String::new()]));
+                self.segments.push(Segment::Raw(vec![String::new()]));
             }
             self.segments.push(Segment::Settings(SettingsBlock {
                 raw: Vec::new(),
@@ -528,8 +523,8 @@ impl Board {
 
     pub(crate) fn add_card(&mut self, lane: usize, title: &str) -> Option<u64> {
         let id = self.next_id;
-        let lane = self.lane_mut(lane)?;
         self.next_id += 1;
+        let lane = self.lane_mut(lane)?;
         // After the last card, before any trailing raw lines (the
         // blank line before the next heading stays last).
         let at = lane
@@ -609,7 +604,7 @@ impl Board {
             for item in lane.items.drain(..) {
                 match item {
                     LaneItem::Card(card) if card.id == id => taken = Some(card),
-                    other => kept.push(other),
+                    other @ (LaneItem::Card(_) | LaneItem::Raw(_)) => kept.push(other),
                 }
             }
             lane.items = kept;
@@ -677,8 +672,7 @@ impl Board {
                 Some(Segment::Raw(raw)) if raw.last().is_some_and(|line| line.trim().is_empty())
             );
         if needs_blank {
-            self.segments
-                .insert(at, Segment::Raw(vec![String::new()]));
+            self.segments.insert(at, Segment::Raw(vec![String::new()]));
             self.segments.insert(at + 1, Segment::Lane(lane));
         } else {
             self.segments.insert(at, Segment::Lane(lane));
@@ -719,8 +713,7 @@ impl Board {
         };
         if lane.is_archive() {
             if let Some(lane) = self.lane_mut(index) {
-                lane.items
-                    .retain(|item| matches!(item, LaneItem::Raw(_)));
+                lane.items.retain(|item| matches!(item, LaneItem::Raw(_)));
             }
             return true;
         }
@@ -855,13 +848,14 @@ pub(crate) fn card_meta(title: &str) -> CardMeta {
         let ch = chars.next().unwrap_or(' ');
         if ch == '#'
             && (display.is_empty() || display.ends_with(char::is_whitespace))
-            && chars.clone().next().is_some_and(|next| next.is_alphabetic())
+            && chars
+                .clone()
+                .next()
+                .is_some_and(|next| next.is_alphabetic())
         {
             let tag: String = chars
                 .by_ref()
-                .take_while(|next| {
-                    next.is_alphanumeric() || matches!(next, '-' | '_' | '/')
-                })
+                .take_while(|next| next.is_alphanumeric() || matches!(next, '-' | '_' | '/'))
                 .collect();
             // take_while consumed one char too many when it stopped
             // on a delimiter; recompute the remainder from lengths.
@@ -943,11 +937,8 @@ impl KanbanState {
             board,
             mode: KanbanMode::Board,
             domain: Domain::with_ghost(|id, _window, _cx| {
-                drag::ghost_label(
-                    SharedString::from(format!("kanban-ghost-{id}")),
-                    "Card",
-                )
-                .into_any_element()
+                drag::ghost_label(SharedString::from(format!("kanban-ghost-{id}")), "Card")
+                    .into_any_element()
             }),
             field: cx.new(|cx| {
                 TextField::new(cx)
@@ -1142,11 +1133,7 @@ impl NotesApp {
         cx.notify();
     }
 
-    fn kanban_drop(
-        &mut self,
-        drop: &drag::Drop<usize, u64>,
-        cx: &mut Context<Self>,
-    ) {
+    fn kanban_drop(&mut self, drop: &drag::Drop<usize, u64>, cx: &mut Context<Self>) {
         let Some(state) = &mut self.kanban else {
             return;
         };
@@ -1169,7 +1156,11 @@ fn chip(theme: &Theme, id: SharedString, label: String, active: bool) -> gpui::S
     } else {
         theme.surface_raised
     };
-    let fg = if active { theme.on_accent } else { theme.text_muted };
+    let fg = if active {
+        theme.on_accent
+    } else {
+        theme.text_muted
+    };
     let hover = theme.element_hover;
     div()
         .id(id)
@@ -1185,11 +1176,7 @@ fn chip(theme: &Theme, id: SharedString, label: String, active: bool) -> gpui::S
         .child(label)
 }
 
-fn small_button(
-    theme: &Theme,
-    id: SharedString,
-    label: &str,
-) -> gpui::Stateful<gpui::Div> {
+fn small_button(theme: &Theme, id: SharedString, label: &str) -> gpui::Stateful<gpui::Div> {
     let hover = theme.element_hover;
     div()
         .id(id)
@@ -1258,11 +1245,13 @@ pub(crate) fn render(
         )
         .child(shell::spacer())
         .child(
-            chip(theme, "kanban-add-list".into(), "+ Add list".to_string(), false).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.kanban_begin_edit(Edit::NewLane, "", cx)
-                }),
-            ),
+            chip(
+                theme,
+                "kanban-add-list".into(),
+                "+ Add list".to_string(),
+                false,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.kanban_begin_edit(Edit::NewLane, "", cx))),
         )
         .child(
             chip(
@@ -1278,10 +1267,7 @@ pub(crate) fn render(
                 cx.notify();
             })),
         );
-    let mut header = stack::column()
-        .flex_none()
-        .gap(px(0.0))
-        .child(header_row);
+    let mut header = stack::column().flex_none().gap(px(0.0)).child(header_row);
     if state.settings_open {
         header = header.child(
             div()
@@ -1506,7 +1492,11 @@ fn render_lane(
                 .truncate()
                 .text_size(px(13.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(if archive { theme.text_muted } else { theme.text })
+                .text_color(if archive {
+                    theme.text_muted
+                } else {
+                    theme.text
+                })
                 .child(lane.title.clone()),
         );
     if lane.is_complete() {
@@ -1576,11 +1566,7 @@ fn render_lane(
         );
     }
     let handle = cx.entity().downgrade();
-    let scroll_handle = state
-        .lane_scrolls
-        .get(index)
-        .cloned()
-        .unwrap_or_default();
+    let scroll_handle = state.lane_scrolls.get(index).cloned().unwrap_or_default();
     let region = state
         .domain
         .region(
@@ -1806,38 +1792,46 @@ fn render_card(
         stack::row()
             .gap(px(2.0))
             .child(
-                small_button(theme, SharedString::from(format!("kanban-card-edit-{id}")), "Edit")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            let title = this
-                                .kanban
-                                .as_ref()
-                                .and_then(|state| state.board.find_card(id))
-                                .map(|(_, card)| card.title())
-                                .unwrap_or_default();
-                            this.kanban_begin_edit(Edit::Card(id), &title, cx);
-                        }),
-                    ),
+                small_button(
+                    theme,
+                    SharedString::from(format!("kanban-card-edit-{id}")),
+                    "Edit",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        let title = this
+                            .kanban
+                            .as_ref()
+                            .and_then(|state| state.board.find_card(id))
+                            .map(|(_, card)| card.title())
+                            .unwrap_or_default();
+                        this.kanban_begin_edit(Edit::Card(id), &title, cx);
+                    }),
+                ),
             )
             .child(
-                small_button(theme, SharedString::from(format!("kanban-card-move-{id}")), "Move to…")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(state) = &mut this.kanban {
-                                state.move_menu = if state.move_menu == Some(id) {
-                                    None
-                                } else {
-                                    Some(id)
-                                };
-                                state.lane_menu = None;
-                            }
-                            cx.notify();
-                        }),
-                    ),
+                small_button(
+                    theme,
+                    SharedString::from(format!("kanban-card-move-{id}")),
+                    "Move to…",
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if let Some(state) = &mut this.kanban {
+                            state.move_menu = if state.move_menu == Some(id) {
+                                None
+                            } else {
+                                Some(id)
+                            };
+                            state.lane_menu = None;
+                        }
+                        cx.notify();
+                    }),
+                ),
             )
             .child(
                 small_button(
@@ -1957,11 +1951,7 @@ fn move_menu(
 }
 
 /// The editor-nav toggle icon for a board note (board ⇄ markdown).
-pub(crate) fn nav_toggle(
-    app: &NotesApp,
-    theme: &Theme,
-    cx: &mut Context<NotesApp>,
-) -> AnyElement {
+pub(crate) fn nav_toggle(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let showing = app.kanban_showing();
     shell::icon(
         theme,
@@ -2054,7 +2044,10 @@ mod tests {
         assert!(!first.checked());
         // The sub-item rides with its card, not as its own card.
         let second = lanes[0].cards().nth(1).unwrap();
-        assert_eq!(second.detail_lines(), vec!["- [ ] a sub-item that stays with its card"]);
+        assert_eq!(
+            second.detail_lines(),
+            vec!["- [ ] a sub-item that stays with its card"]
+        );
     }
 
     #[test]
@@ -2074,18 +2067,12 @@ mod tests {
         let doing_card = board.lanes()[1].cards().next().unwrap().id;
         // Between lanes, before the Doing card.
         assert!(board.move_card(spec, 1, None, Some(doing_card)));
-        let doing: Vec<String> = board.lanes()[1]
-            .cards()
-            .map(|card| card.title())
-            .collect();
+        let doing: Vec<String> = board.lanes()[1].cards().map(|card| card.title()).collect();
         assert_eq!(doing[0], "Write the spec @{2026-12-24} #work");
         assert_eq!(board.lanes()[0].card_count(), 2);
         // Within a lane: move it after the other card.
         assert!(board.move_card(spec, 1, Some(doing_card), None));
-        let doing: Vec<String> = board.lanes()[1]
-            .cards()
-            .map(|card| card.title())
-            .collect();
+        let doing: Vec<String> = board.lanes()[1].cards().map(|card| card.title()).collect();
         assert_eq!(doing[1], "Write the spec @{2026-12-24} #work");
         // Untouched lanes/settings are byte-identical still.
         let out = board.serialize();
@@ -2109,7 +2096,11 @@ mod tests {
     fn card_crud_and_checkbox_toggle() {
         let mut board = Board::parse(OBSIDIAN);
         let id = board.add_card(1, "New card #fresh").unwrap();
-        assert!(board.serialize().contains("## Doing\n\n- [/] In progress @@{09:30}\n- [ ] New card #fresh"));
+        assert!(
+            board
+                .serialize()
+                .contains("## Doing\n\n- [/] In progress @@{09:30}\n- [ ] New card #fresh")
+        );
         assert!(board.edit_card(id, "Renamed @{2027-01-01}"));
         assert!(board.serialize().contains("- [ ] Renamed @{2027-01-01}"));
         assert!(board.toggle_card(id));
@@ -2135,10 +2126,22 @@ mod tests {
         // Archive the Doing list: its card lands in Archive, checked,
         // and the list is gone.
         assert!(board.archive_lane(1));
-        let titles: Vec<&str> = board.lanes().iter().map(|lane| lane.title.as_str()).collect();
+        let titles: Vec<&str> = board
+            .lanes()
+            .iter()
+            .map(|lane| lane.title.as_str())
+            .collect();
         assert!(!titles.contains(&"Doing"));
-        let archive = board.lanes().into_iter().find(|lane| lane.is_archive()).unwrap();
-        assert!(archive.cards().any(|card| card.title().starts_with("In progress") && card.checked()));
+        let archive = board
+            .lanes()
+            .into_iter()
+            .find(|lane| lane.is_archive())
+            .unwrap();
+        assert!(
+            archive
+                .cards()
+                .any(|card| card.title().starts_with("In progress") && card.checked())
+        );
     }
 
     #[test]
@@ -2179,7 +2182,8 @@ mod tests {
 
     #[test]
     fn card_meta_extracts_dates_tags_links() {
-        let meta = card_meta("Ship [[Roadmap|the roadmap]] @{2026-12-24} @@{09:30} #work/release #urgent");
+        let meta =
+            card_meta("Ship [[Roadmap|the roadmap]] @{2026-12-24} @@{09:30} #work/release #urgent");
         assert_eq!(meta.display, "Ship the roadmap");
         assert_eq!(meta.dates, vec!["2026-12-24", "09:30"]);
         assert_eq!(meta.tags, vec!["work/release", "urgent"]);
