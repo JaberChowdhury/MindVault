@@ -187,7 +187,7 @@ impl Editor {
         }
         // The one paste people expect to *not* overwrite what they chose.
         if !self.selection.is_collapsed() {
-            return self.toggle_mark(Mark::Link(url), cx);
+            return self.toggle_mark(Mark::Link(markdown::LinkTarget::inline(url)), cx);
         }
         // A card needs a block with nothing else in it; a chip needs a body or
         // a cell to sit in. A fence holds its URL literally and offers neither.
@@ -248,6 +248,8 @@ impl Editor {
                     url: pasted.url,
                     alt: Text::default(),
                     width: None,
+                    title: None,
+                    reference: None,
                 },
                 cx,
             ),

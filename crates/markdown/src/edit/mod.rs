@@ -103,6 +103,12 @@ impl Doc {
             .text_at_mut(Part::Body)
             .map(|text| text.split_off(at))
             .unwrap_or_default();
+        // Enter in a footnote definition continues the footnote: the tail
+        // is a paragraph one level in, where the serializer writes it
+        // indented under the definition and the parser reads it back as
+        // part of it. Enter again in the empty continuation peels it back
+        // out to the margin, which is how the footnote is left.
+        let footnote = matches!(self.blocks[ix].kind, BlockKind::FootnoteDefinition { .. });
         let kind = match &self.blocks[ix].kind {
             BlockKind::Bullet(_) => BlockKind::Bullet(tail),
             BlockKind::Ordered { .. } => BlockKind::Ordered {
@@ -115,6 +121,7 @@ impl Doc {
             },
             _ => BlockKind::Paragraph(tail),
         };
+        let indent = if footnote { indent + 1 } else { indent };
         self.blocks.insert(
             ix + 1,
             Block {
@@ -142,6 +149,7 @@ impl Doc {
         let unwrapped = match &block.kind {
             kind if is_marker(kind) => block.text_at(Part::Body).cloned(),
             BlockKind::Heading { text, .. } => Some(text.clone()),
+            BlockKind::FootnoteDefinition { text, .. } => Some(text.clone()),
             BlockKind::Code { code, .. } => Some(code.clone()),
             _ => None,
         };
@@ -384,6 +392,12 @@ impl Doc {
             // A bookmark's text is the link it shows, so turning one back into
             // prose hands the URL over instead of an empty block.
             BlockKind::Bookmark { url, .. } => Text::link(url),
+            // A definition turned into prose keeps its spelling as text:
+            // the label and URL are the content, and dropping either is
+            // the loss this block exists to prevent.
+            BlockKind::LinkDefinition { label, url, .. } => {
+                Text::plain(format!("[{label}]: {url}"))
+            }
             BlockKind::Image { alt, .. } => alt.clone(),
             _ => block.text_at(Part::Body).cloned().unwrap_or_default(),
         };
@@ -1057,9 +1071,10 @@ impl Doc {
 
     /// How deep block `ix` is allowed to sit.
     ///
-    /// Markdown expresses nesting through list items and nothing else, so a
-    /// block may only go deeper than the one above it when that one is a
-    /// marker. Indenting a paragraph under a *heading* would serialize to four
+    /// Markdown expresses nesting through list items and footnote
+    /// definitions and nothing else, so a block may only go deeper than the
+    /// one above it when that one is a marker or a footnote definition.
+    /// Indenting a paragraph under a *heading* would serialize to four
     /// leading spaces, which reads back as an indented code block.
     ///
     /// A block that does not carry on the blockquote above it sits no deeper
@@ -1078,7 +1093,9 @@ impl Doc {
         let Some(previous) = ix.checked_sub(1).map(|previous| &self.blocks[previous]) else {
             return 0;
         };
-        let ceiling = if is_marker(&previous.kind) {
+        let ceiling = if is_marker(&previous.kind)
+            || matches!(previous.kind, BlockKind::FootnoteDefinition { .. })
+        {
             previous.indent + 1
         } else {
             previous.indent
@@ -1151,7 +1168,8 @@ impl Block {
             | BlockKind::Heading { text, .. }
             | BlockKind::Bullet(text)
             | BlockKind::Ordered { text, .. }
-            | BlockKind::Task { text, .. } => {
+            | BlockKind::Task { text, .. }
+            | BlockKind::FootnoteDefinition { text, .. } => {
                 *text = crate::parse::normalize(&text.text, &text.marks);
                 text.normalize_marks();
                 if one_line {
@@ -1168,7 +1186,10 @@ impl Block {
             // A caption lives between brackets, where a line break has no
             // spelling at all.
             BlockKind::Image { alt, .. } => crate::parse::collapse_to_one_line(alt),
-            BlockKind::Code { .. } | BlockKind::Bookmark { .. } | BlockKind::Rule => {}
+            BlockKind::Code { .. }
+            | BlockKind::Bookmark { .. }
+            | BlockKind::LinkDefinition { .. }
+            | BlockKind::Rule => {}
         }
     }
 }

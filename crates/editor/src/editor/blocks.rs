@@ -252,12 +252,20 @@ impl Editor {
                 .iter()
                 .enumerate()
                 .filter_map(|(ix, block)| match &block.kind {
-                    BlockKind::Image { url, alt, width } if url == from => Some((
+                    BlockKind::Image {
+                        url,
+                        alt,
+                        width,
+                        title,
+                        reference,
+                    } if url == from => Some((
                         ix,
                         BlockKind::Image {
                             url: to.to_owned(),
                             alt: alt.clone(),
                             width: *width,
+                            title: title.clone(),
+                            reference: reference.clone(),
                         },
                     )),
                     _ => None,

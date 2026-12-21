@@ -12,7 +12,10 @@
 //! they would actually mean something.
 
 use crate::{
-    doc::{Align, Block, BlockKind, Doc, Mark, Part, Run, SharedBlock, Text, Wikilink},
+    doc::{
+        Align, Block, BlockKind, Doc, LinkTarget, Mark, Part, RefStyle, Reference, Run,
+        SharedBlock, Text, Wikilink,
+    },
     marks::Marks,
     select::Cursor,
 };
@@ -298,6 +301,23 @@ fn is_marker(kind: &BlockKind) -> bool {
 /// written tight is read as more text in the item above, and needs the blank
 /// line that ends that paragraph.
 fn tight_after(previous: &BlockKind, next: &BlockKind, nested: bool) -> bool {
+    // Definitions of one kind are written as the run they were read as:
+    // a blank line between them is legal, and is also a rewrite of a file
+    // that only had to be opened.
+    if !nested
+        && matches!(
+            (previous, next),
+            (
+                BlockKind::LinkDefinition { .. },
+                BlockKind::LinkDefinition { .. }
+            ) | (
+                BlockKind::FootnoteDefinition { .. },
+                BlockKind::FootnoteDefinition { .. }
+            )
+        )
+    {
+        return true;
+    }
     if is_empty_marker(previous) {
         return true;
     }
@@ -366,7 +386,13 @@ fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
             out.push_str(&pad);
             out.push_str(&fence);
         }
-        BlockKind::Image { url, alt, width } => {
+        BlockKind::Image {
+            url,
+            alt,
+            width,
+            title,
+            reference,
+        } => {
             out.push_str(&pad);
             out.push_str("![");
             escape_inline(out, &alt.text, marks, Lead::Line, false);
@@ -377,9 +403,44 @@ fn write_block(out: &mut String, kind: &BlockKind, indent: u8, marks: &Marks) {
                 out.push('|');
                 out.push_str(&width.to_string());
             }
-            out.push_str("](");
+            // The caption as the reference spellings compare it: width and
+            // all, since that is the alt text the parser handed over.
+            let caption = match width {
+                Some(width) => format!("{}|{width}", alt.text),
+                None => alt.text.clone(),
+            };
+            write_target(
+                out,
+                &LinkTarget {
+                    url: url.clone(),
+                    title: title.clone(),
+                    reference: reference.clone(),
+                },
+                &caption,
+            );
+        }
+        BlockKind::FootnoteDefinition { label, text } => {
+            let opener = format!("{pad}[^{label}]:");
+            if text.is_empty() && text.marks.is_empty() {
+                out.push_str(&opener);
+            } else {
+                // Continuation lines sit in the definition's content
+                // column, four spaces in — where the parser reads them
+                // back as this paragraph's, not a code block's.
+                let rest = format!("{pad}    ");
+                write_lines(out, &format!("{opener} "), &rest, &inline(text, marks));
+            }
+        }
+        BlockKind::LinkDefinition { label, url, title } => {
+            out.push_str(&pad);
+            out.push('[');
+            out.push_str(label);
+            out.push_str("]: ");
             write_destination(out, url);
-            out.push(')');
+            if let Some(title) = title {
+                out.push(' ');
+                write_title(out, title);
+            }
         }
         // The angles are what makes a line with a link on it into a card, and
         // they are core CommonMark — every other reader still shows a link
@@ -602,6 +663,9 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
                 close_mark(
                     &mut out,
                     &text.marks[top].mark,
+                    text.text
+                        .get(text.marks[top].range.clone())
+                        .unwrap_or_default(),
                     delimiters[top],
                     marks,
                     in_table,
@@ -643,6 +707,17 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
                 cursor = cursor.max(span.range.end);
                 continue;
             }
+            // A footnote reference is its spelling, emitted whole like a
+            // code span: the label is the mark's, and the text under it is
+            // that spelling kept for the caret and the reader, not a second
+            // copy to write out.
+            if let Mark::FootnoteRef(label) = &span.mark {
+                out.push_str("[^");
+                out.push_str(label);
+                out.push(']');
+                cursor = cursor.max(span.range.end);
+                continue;
+            }
             // Code spans are literal to their closing backtick: nothing inside
             // is markup, so they are emitted whole rather than opened.
             if span.mark == Mark::Code {
@@ -674,12 +749,14 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
             // Only when no other mark touches it: like a code span this is
             // emitted whole, and a boundary inside it would have nowhere to
             // land.
-            if let Mark::Link(url) = &span.mark
-                && text.text.get(span.range.clone()) == Some(url.as_str())
-                && crate::parse::is_url(url)
+            if let Mark::Link(target) = &span.mark
+                && target.reference.is_none()
+                && target.title.is_none()
+                && text.text.get(span.range.clone()) == Some(target.url.as_str())
+                && crate::parse::is_url(&target.url)
                 && text.alone(ix)
             {
-                out.push_str(url);
+                out.push_str(&target.url);
                 cursor = cursor.max(span.range.end);
                 continue;
             }
@@ -689,7 +766,7 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
             // A mark over nothing — an image with no alt text — closes here.
             // Leaving it on the stack would stretch it to the next boundary.
             if span.range.is_empty() {
-                close_mark(&mut out, &span.mark, italic, marks, in_table);
+                close_mark(&mut out, &span.mark, "", italic, marks, in_table);
             } else {
                 open.push(ix);
             }
@@ -707,6 +784,9 @@ fn inline_in(text: &Text, marks: &Marks, lead: Lead, in_table: bool) -> String {
         close_mark(
             &mut out,
             &text.marks[ix].mark,
+            text.text
+                .get(text.marks[ix].range.clone())
+                .unwrap_or_default(),
             delimiters[ix],
             marks,
             in_table,
@@ -784,6 +864,8 @@ fn open_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, in_tabl
             out.push_str(if in_table { "\\|" } else { "|" });
         }
         Mark::Image(_) => out.push_str("!["),
+        // Emitted whole in `inline_in`; nothing opens here.
+        Mark::FootnoteRef(_) => {}
         // A name no registry spells writes nothing and reads back as the text
         // it wrapped, which is the only degradation that cannot corrupt a file.
         Mark::Custom(name) => out.push_str(marks.delimiter(name).unwrap_or("")),
@@ -791,17 +873,21 @@ fn open_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, in_tabl
     }
 }
 
-fn close_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, _in_table: bool) {
+fn close_mark(
+    out: &mut String,
+    mark: &Mark,
+    display: &str,
+    italic: char,
+    marks: &Marks,
+    _in_table: bool,
+) {
     match mark {
         Mark::Bold => out.push_str("**"),
         Mark::Italic => out.push(italic),
         Mark::Strike => out.push_str("~~"),
         Mark::Wikilink(_) => out.push_str("]]"),
-        Mark::Link(url) | Mark::Image(url) => {
-            out.push_str("](");
-            write_destination(out, url);
-            out.push(')');
-        }
+        Mark::Link(target) | Mark::Image(target) => write_target(out, target, display),
+        Mark::FootnoteRef(_) => {}
         // The title names the form. It is the only slot CommonMark leaves for
         // it, and the shorthand having been ruled out is what got us here.
         Mark::Mention { url, form } => {
@@ -814,6 +900,57 @@ fn close_mark(out: &mut String, mark: &Mark, italic: char, marks: &Marks, _in_ta
         Mark::Custom(name) => out.push_str(marks.delimiter(name).unwrap_or("")),
         Mark::Code => {}
     }
+}
+
+/// What follows a link's or image's closing bracket: the reference spelling
+/// it was written with, or the inline destination and title.
+///
+/// A collapsed or shortcut reference whose text no longer repeats its label
+/// — an edit renamed the link — is written in full, which is the spelling
+/// that keeps both the new text and the old target. The title is written
+/// only inline: by reference it is the definition's, and writing it at the
+/// use as well would give the file two answers.
+fn write_target(out: &mut String, target: &LinkTarget, display: &str) {
+    match &target.reference {
+        Some(Reference { label, style }) => {
+            out.push(']');
+            match style {
+                RefStyle::Full => {
+                    out.push('[');
+                    out.push_str(label);
+                    out.push(']');
+                }
+                RefStyle::Collapsed if display == label => out.push_str("[]"),
+                RefStyle::Shortcut if display == label => {}
+                RefStyle::Collapsed | RefStyle::Shortcut => {
+                    out.push('[');
+                    out.push_str(label);
+                    out.push(']');
+                }
+            }
+        }
+        None => {
+            out.push_str("](");
+            write_destination(out, &target.url);
+            if let Some(title) = &target.title {
+                out.push(' ');
+                write_title(out, title);
+            }
+            out.push(')');
+        }
+    }
+}
+
+/// A title in double quotes, escaping what would end it early.
+fn write_title(out: &mut String, title: &str) {
+    out.push('"');
+    for c in title.chars() {
+        if matches!(c, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
 }
 
 /// A link destination, in whichever of CommonMark's two spellings reads back
@@ -876,6 +1013,7 @@ fn open_brackets(text: &Text, open: &[usize], from: usize) -> bool {
                 | Mark::Mention { .. }
                 | Mark::Image(_)
                 | Mark::Wikilink(_)
+                | Mark::FootnoteRef(_)
                 | Mark::Custom(_)
         )
     };

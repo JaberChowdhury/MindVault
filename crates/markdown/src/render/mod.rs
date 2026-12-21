@@ -1142,6 +1142,13 @@ fn guess(block: &Block, run: Option<Run>, typography: &Typography, selection_her
             extra: body * 3.0,
             ..prose(0, body)
         },
+        BlockKind::FootnoteDefinition { label, text } => {
+            prose(label.len() + text.text.len() + 4, body)
+        }
+        BlockKind::LinkDefinition { label, url, title } => prose(
+            label.len() + url.len() + title.as_ref().map_or(0, |title| title.len() + 3) + 4,
+            body,
+        ),
         BlockKind::Rule => Guess {
             extra: body,
             ..prose(0, px(0.0))
@@ -1303,9 +1310,39 @@ fn block_element(
                 ),
             }
         }
-        BlockKind::Image { url, alt, width } => {
-            image(url, alt, *width, overlay, typography, theme, window, cx)
-        }
+        BlockKind::Image {
+            url, alt, width, ..
+        } => image(url, alt, *width, overlay, typography, theme, window, cx),
+        // The label stands where a list marker would: the definition's
+        // body is prose, edited as prose, and its continuation blocks sit
+        // indented under it.
+        BlockKind::FootnoteDefinition { label, text } => marker_row(
+            div()
+                .flex_none()
+                .text_size(px(typography.body.size()))
+                .line_height(px(typography.body.line_height()))
+                .text_color(theme.accent)
+                .child(SharedString::from(format!("[^{label}]:")))
+                .into_any_element(),
+            text,
+            body,
+            typography,
+            theme,
+            window,
+            cx,
+        ),
+        // Atomic and muted: a definition is machinery, shown so it is not
+        // lost, spelled the way the file spells it. Its editing surface
+        // is the source.
+        BlockKind::LinkDefinition { label, url, title } => div()
+            .text_size(px(typography.body.size()))
+            .line_height(px(typography.body.line_height()))
+            .text_color(theme.text_muted)
+            .child(SharedString::from(match title {
+                Some(title) => format!("[{label}]: {url} \"{title}\""),
+                None => format!("[{label}]: {url}"),
+            }))
+            .into_any_element(),
         BlockKind::Bookmark { url, form } => match crate::app::link::card(
             crate::Link::new(url, overlay.base),
             match (*form, overlay.held_height()) {

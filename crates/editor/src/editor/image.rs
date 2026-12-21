@@ -190,6 +190,8 @@ impl Editor {
                     url,
                     alt: Text::default(),
                     width: None,
+                    title: None,
+                    reference: None,
                 },
             );
             this.selection =
@@ -283,6 +285,8 @@ impl Editor {
                             url,
                             alt: Text::default(),
                             width: None,
+                            title: None,
+                            reference: None,
                         },
                         indent,
                     )

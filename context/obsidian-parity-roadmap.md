@@ -147,8 +147,8 @@
 ### Editor core gaps
 
 - [ ] **Math rendering** — `$inline$` and `$$block$$` LaTeX (KaTeX-compatible). No math support at all currently. Native Rust renderer or bundled engine — decide early. _(L)_
-- [ ] **Footnotes** — parser explicitly drops footnotes/reference links (crates/markdown parse docs). Support `[^1]` + definitions + footnotes pane. _(M)_
-- [ ] **Reference-style links preserved** — currently not carried through parse/serialize; round-trip must not lose them. _(M)_
+- [x] **Footnotes** — parser explicitly drops footnotes/reference links (crates/markdown parse docs). Support `[^1]` + definitions + footnotes pane. _(M)_ — Wave 7: `Mark::FootnoteRef` + `BlockKind::FootnoteDefinition` (multi-paragraph/list/fence continuations nest one indent in), click jumps ref→definition, typed `[^1]`/`[^1]: ` create them in live preview, HTML/source highlighting. Gap: no footnotes pane yet (`Doc::footnote_references` is the API for it); refs paint as `[^label]`, not superscript.
+- [x] **Reference-style links preserved** — currently not carried through parse/serialize; round-trip must not lose them. _(M)_ — Wave 7: full/collapsed/shortcut links and images keep spelling, label, URL and title (`LinkTarget`/`Reference`); definitions are `BlockKind::LinkDefinition` blocks standing where written, used or not; inline titles preserved too. Canonical forms round-trip byte for byte. Gap: duplicate definitions keep only the first (CommonMark's winner); empty inline title `""` not carried at the use.
 - [ ] **Raw HTML handling** — currently read as literal text; render common HTML (details/summary, kbd, sub/sup, comments `%%...%%`). _(M)_
 - [ ] **Obsidian comments** — `%% hidden %%` not rendered in preview. _(S)_
 - [ ] **Highlight `==text==`** — verify mark exists (Custom marks registry may cover); wire syntax + rendering. _(S)_

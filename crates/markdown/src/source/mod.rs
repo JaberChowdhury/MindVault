@@ -41,10 +41,24 @@ pub fn spans(source: &str) -> Vec<(Range<usize>, HighlightKind)> {
             Event::Start(Tag::Strong | Tag::Emphasis | Tag::Strikethrough) => {
                 paint(range, HighlightKind::Constant);
             }
+            Event::FootnoteReference(_) => paint(range, HighlightKind::Attribute),
+            // The marker only: a footnote's body is prose.
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                paint(
+                    range.start..range.start + label.len() + 4,
+                    HighlightKind::Attribute,
+                );
+            }
             // The destination only: a link's label is prose and reads as prose.
             // An autolink has no `](` and is a destination all through.
             Event::Start(Tag::Link { link_type, .. } | Tag::Image { link_type, .. }) => {
-                if matches!(link_type, LinkType::WikiLink { .. }) {
+                if matches!(link_type, LinkType::Reference | LinkType::Collapsed) {
+                    // The reference label, not the text it follows.
+                    let at = source[range.clone()]
+                        .rfind("][")
+                        .map_or(range.start, |ix| range.start + ix);
+                    paint(at..range.end, HighlightKind::Attribute);
+                } else if matches!(link_type, LinkType::WikiLink { .. }) {
                     // The brackets and the destination; an alias after the
                     // pipe is prose and reads as prose.
                     let text = &source[range.clone()];

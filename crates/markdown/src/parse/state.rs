@@ -35,6 +35,20 @@ pub(super) struct OpenQuote {
     at: usize,
 }
 
+/// An open footnote definition. Its block is pushed empty the moment it
+/// opens — a definition whose first content is a list or a fence still has
+/// a block to stand in — and its first paragraph fills that block's text
+/// instead of becoming a block of its own. Everything after sits one
+/// indent deeper, which [`ParseState::indent`] counts from this stack.
+pub(super) struct OpenFootnote {
+    /// The definition block's index.
+    block: usize,
+    /// The quote it opened in: its first paragraph fills it only from the
+    /// same quote, so a quote *inside* the footnote is a child, not the body.
+    quote: Option<Quoted>,
+    filled: bool,
+}
+
 #[derive(Default)]
 pub(super) struct ParseState {
     pub(super) doc: Doc,
@@ -43,6 +57,8 @@ pub(super) struct ParseState {
     lists: Vec<Option<u64>>,
     /// One entry per open blockquote, innermost last.
     quotes: Vec<OpenQuote>,
+    /// One entry per open footnote definition, innermost last.
+    footnotes: Vec<OpenFootnote>,
     /// The marker, and the quote its item opened in.
     pending_marker: Option<(Marker, Option<Quoted>)>,
     heading: Option<u8>,
@@ -64,10 +80,12 @@ pub(super) struct ParseState {
 impl ParseState {
     /// Indent level for a block that is not a list marker.
     ///
-    /// Only list nesting counts. A blockquote sets a block's
-    /// [`Block::quote`], not how deep it sits.
+    /// List nesting counts, and so does a footnote definition: its
+    /// continuation blocks sit one level under it, exactly where a list
+    /// item's do. A blockquote sets a block's [`Block::quote`], not how
+    /// deep it sits.
     pub(super) fn indent(&self) -> u8 {
-        self.lists.len() as u8
+        (self.lists.len() + self.footnotes.len()) as u8
     }
 
     /// The quote a block opened now sits in. Nested blockquotes are one quote,
@@ -139,23 +157,52 @@ impl ParseState {
     pub(super) fn finish_paragraph(&mut self) {
         let text = self.builder.take();
 
+        // A footnote definition's first paragraph is its body. It is taken
+        // whole — a lone image or mention in it stays the mark it is,
+        // because promoting it would leave the definition empty and the
+        // picture a child the source never spelled.
+        let quoted = self.quoted();
+        if self.pending_marker.is_none()
+            && let Some(open) = self.footnotes.last_mut()
+            && !open.filled
+            && open.quote == quoted
+        {
+            open.filled = true;
+            let block = open.block;
+            if let Some(BlockKind::FootnoteDefinition { text: body, .. }) =
+                self.doc.blocks.get_mut(block).map(|block| &mut block.kind)
+            {
+                *body = text;
+            }
+            return;
+        }
+
         // A paragraph that is nothing but one image is an image block — the
         // `![](media://…)`-on-its-own-line shape. Anything else keeps the image
         // inline, where it stays an image rather than decaying to a link.
         if let [
             MarkSpan {
                 range,
-                mark: Mark::Image(url),
+                mark: Mark::Image(target),
             },
         ] = text.marks.as_slice()
             && range.start == 0
             && range.end == text.text.len()
         {
             let (caption, width) = split_width(&text.text);
-            let (url, alt) = (url.clone(), Text::plain(caption.to_string()));
+            let (target, alt) = (target.clone(), Text::plain(caption.to_string()));
             self.flush_marker();
             let indent = self.indent();
-            self.push(BlockKind::Image { url, alt, width }, indent);
+            self.push(
+                BlockKind::Image {
+                    url: target.url,
+                    alt,
+                    width,
+                    title: target.title,
+                    reference: target.reference,
+                },
+                indent,
+            );
             return;
         }
 
@@ -258,7 +305,9 @@ impl ParseState {
                 }
             }
             Event::FootnoteReference(label) => {
-                self.builder.text.push_str(&format!("[^{label}]"));
+                let label = label.into_string();
+                let spelled = format!("[^{label}]");
+                self.builder.wrap(Mark::FootnoteRef(label), &spelled);
             }
             _ => {}
         }
@@ -343,7 +392,7 @@ impl ParseState {
                 link_type,
                 dest_url,
                 title,
-                ..
+                id,
             } => {
                 let url = dest_url.into_string();
                 if let LinkType::WikiLink { has_pothole } = link_type {
@@ -353,6 +402,18 @@ impl ParseState {
                         piped: has_pothole,
                         embed: false,
                     }));
+                } else if let Some(style) = ref_style(link_type) {
+                    // A reference link keeps its spelling even when its
+                    // definition's title names a mention form: the form is
+                    // the definition's to change, not the use's to swallow.
+                    self.builder.open(Mark::Link(LinkTarget {
+                        url,
+                        title: title_of(&title),
+                        reference: Some(Reference {
+                            label: id.into_string(),
+                            style,
+                        }),
+                    }));
                 } else {
                     let form = match link_type {
                         LinkType::Autolink => Some(Form::Auto),
@@ -360,14 +421,19 @@ impl ParseState {
                     };
                     self.builder.open(match form {
                         Some(form) => Mark::Mention { url, form },
-                        None => Mark::Link(url),
+                        None => Mark::Link(LinkTarget {
+                            url,
+                            title: title_of(&title),
+                            reference: None,
+                        }),
                     });
                 }
             }
             Tag::Image {
                 link_type,
                 dest_url,
-                ..
+                title,
+                id,
             } => {
                 let url = dest_url.into_string();
                 if let LinkType::WikiLink { has_pothole } = link_type {
@@ -381,7 +447,35 @@ impl ParseState {
                         embed: true,
                     }));
                 } else {
-                    self.builder.open(Mark::Image(url));
+                    self.builder.open(Mark::Image(LinkTarget {
+                        url,
+                        title: title_of(&title),
+                        reference: ref_style(link_type).map(|style| Reference {
+                            label: id.into_string(),
+                            style,
+                        }),
+                    }));
+                }
+            }
+            Tag::FootnoteDefinition(label) => {
+                self.flush_inline();
+                self.flush_marker();
+                let quote = self.quoted();
+                self.footnotes.push(OpenFootnote {
+                    block: 0,
+                    quote,
+                    filled: false,
+                });
+                let indent = self.indent().saturating_sub(1);
+                self.push(
+                    BlockKind::FootnoteDefinition {
+                        label: label.into_string(),
+                        text: Text::default(),
+                    },
+                    indent,
+                );
+                if let Some(open) = self.footnotes.last_mut() {
+                    open.block = self.doc.blocks.len().saturating_sub(1);
                 }
             }
             _ => {}
@@ -473,6 +567,13 @@ impl ParseState {
                     table.row.push(cell);
                 }
             }
+            // Flushed before the definition closes, so its last paragraph
+            // still fills or continues it.
+            TagEnd::FootnoteDefinition => {
+                self.flush_inline();
+                self.flush_marker();
+                self.footnotes.pop();
+            }
             TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link => {
                 self.builder.close();
             }
@@ -488,4 +589,26 @@ pub(super) fn align_of(alignment: &Alignment) -> Align {
         Alignment::Right => Align::Right,
         Alignment::Left | Alignment::None => Align::Left,
     }
+}
+
+/// The reference spelling a link type names, or `None` for an inline,
+/// autolink or wikilink one. The `Unknown` spellings never arrive — no
+/// broken-link callback is installed, so an undefined reference is the
+/// literal text it was written as — and are read as their known forms if
+/// one ever does.
+fn ref_style(link_type: LinkType) -> Option<RefStyle> {
+    match link_type {
+        LinkType::Reference | LinkType::ReferenceUnknown => Some(RefStyle::Full),
+        LinkType::Collapsed | LinkType::CollapsedUnknown => Some(RefStyle::Collapsed),
+        LinkType::Shortcut | LinkType::ShortcutUnknown => Some(RefStyle::Shortcut),
+        _ => None,
+    }
+}
+
+/// A tag's title, where an empty one is none: the tag cannot tell `[x](u)`
+/// from `[x](u "")`, so the empty title is the one spelling not carried
+/// at the use. A definition still carries it — its title is an `Option`
+/// there — so nothing is lost from the file.
+fn title_of(title: &str) -> Option<String> {
+    (!title.is_empty()).then(|| title.to_string())
 }
