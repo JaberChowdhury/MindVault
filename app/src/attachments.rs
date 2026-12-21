@@ -26,6 +26,9 @@ pub const DEFAULT_FOLDER: &str = "attachments";
 /// it to the system's default application (everything else).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    /// An Obsidian `.canvas` board: opens in the canvas pane, not as a
+    /// preview or in the default app.
+    Canvas,
     Image,
     Pdf,
     Audio,
@@ -38,6 +41,7 @@ impl Kind {
     /// A short human name, for the preview header and notices.
     pub fn label(self) -> &'static str {
         match self {
+            Kind::Canvas => "Canvas",
             Kind::Image => "Image",
             Kind::Pdf => "PDF",
             Kind::Audio => "Audio",
@@ -55,6 +59,7 @@ pub fn classify(path: &Path) -> Kind {
         return Kind::Other;
     };
     match extension.to_ascii_lowercase().as_str() {
+        "canvas" => Kind::Canvas,
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff" | "avif"
         | "svg" => Kind::Image,
         "pdf" => Kind::Pdf,

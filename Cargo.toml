@@ -40,11 +40,11 @@ mermaid = { package = "bezel-mermaid", path = "crates/mermaid", version = "0.3.2
 editor = { package = "bezel-editor", path = "crates/editor", version = "0.3.2" }
 syntax = { package = "bezel-syntax", path = "crates/syntax", version = "0.3.2" }
 agent = { package = "bezel-agent", path = "crates/agent", version = "0.3.2" }
-# Upstream 0.3.2 workspace deps used by the synced crates. Canvas, terminal,
-# agent and the bezel facade are vendored as workspace members (crates/canvas
-# etc.); add a workspace dependency entry here when the app first depends on
-# one. Browser is not vendored: Linux-disabled upstream. See
-# context/bezel-sync-notes.md.
+canvas = { package = "bezel-canvas", path = "crates/canvas", version = "0.3.2" }
+# Upstream 0.3.2 workspace deps used by the synced crates. Terminal, agent
+# and the bezel facade are vendored as workspace members; add a workspace
+# dependency entry here when the app first depends on one. Browser is not
+# vendored: Linux-disabled upstream. See context/bezel-sync-notes.md.
 url = "2"
 alacritty_terminal = "0.26"
 
