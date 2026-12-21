@@ -393,6 +393,7 @@ impl NotesApp {
             status_message: None,
         };
         let handle = cx.entity().downgrade();
+        let wikilink_handle = handle.clone();
         markdown::fence::mermaid::set_viewer(cx, move |code, _, cx| {
             if let Some(app) = handle.upgrade() {
                 app.update(cx, |this, cx| {
@@ -404,6 +405,8 @@ impl NotesApp {
                 });
             }
         });
+        // Wikilink clicks and the `[[` popup reach this app through here.
+        crate::wikilinks::install(wikilink_handle, cx);
         // Only install a theme if we didn't just set one from SHOT_APPEARANCE.
         // If SHOT_APPEARANCE was set, the host (shot example) already handled
         // appearance mode via ui::init, and we should not override it.
@@ -3895,6 +3898,229 @@ impl NotesApp {
         self.right_open = true;
         self.right_tab = tab;
         cx.notify();
+    }
+
+    // ---- wikilinks -------------------------------------------------------
+
+    /// Every note a wikilink can name, in explorer order: title, the
+    /// vault-relative path that disambiguates a shared title, and the
+    /// frontmatter aliases the index parsed.
+    pub(crate) fn wikilink_candidates(&self) -> Vec<crate::wikilinks::Candidate> {
+        self.notes
+            .iter()
+            .map(|note| {
+                let relative = note.path.as_deref().and_then(|path| {
+                    let vault = self.vault_path.as_deref()?;
+                    let relative = path.strip_prefix(vault).ok()?;
+                    let relative = relative.with_extension("");
+                    Some(
+                        relative
+                            .components()
+                            .filter_map(|component| component.as_os_str().to_str())
+                            .collect::<Vec<_>>()
+                            .join("/"),
+                    )
+                });
+                let aliases = note
+                    .path
+                    .as_deref()
+                    .and_then(|path| self.index.get(path))
+                    .map(|entry| entry.aliases.clone())
+                    .unwrap_or_default();
+                crate::wikilinks::Candidate {
+                    title: note.title.clone(),
+                    relative,
+                    aliases,
+                }
+            })
+            .collect()
+    }
+
+    /// A clicked wikilink: open the note it names (creating it when it does
+    /// not exist yet, as Obsidian does), then jump to its heading or block.
+    pub(crate) fn open_wikilink(
+        &mut self,
+        target: &markdown::Wikilink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let note = target.note();
+        if crate::wikilinks::is_attachment(note) {
+            self.open_wikilink_attachment(note, target.embed, cx);
+            return;
+        }
+        if note.is_empty() {
+            // `[[#heading]]` names this note.
+            if let Some(active) = self.tabs.active().copied() {
+                self.jump_to_fragment(active, target, window, cx);
+            }
+            return;
+        }
+        let candidates = self.wikilink_candidates();
+        match crate::wikilinks::resolve(note, &candidates) {
+            Some(found) => {
+                self.show(found, cx);
+                self.jump_to_fragment(found, target, window, cx);
+            }
+            None => self.create_note_for_wikilink(note, cx),
+        }
+    }
+
+    /// An attachment wikilink (`[[pic.png]]`, `![[report.pdf]]`): embeds do
+    /// not render inline yet, so a click opens the file in its own app when
+    /// the vault holds it where the link says, and says so when it does not.
+    fn open_wikilink_attachment(&mut self, note: &str, embed: bool, cx: &mut Context<Self>) {
+        let mut places = Vec::new();
+        if let Some(vault) = &self.vault_path {
+            places.push(vault.join(note));
+        }
+        if let Some(active) = self.tabs.active().copied()
+            && let Some(dir) = self.note_path(active).and_then(|path| path.parent().map(Path::to_path_buf))
+        {
+            places.push(dir.join(note));
+        }
+        match places.into_iter().find(|path| path.is_file()) {
+            Some(path) => {
+                let _ = cx.open_with_system(&path);
+                if embed {
+                    self.show_notice(
+                        format!("Embeds do not render inline yet; opened {note}"),
+                        cx,
+                    );
+                }
+            }
+            None => self.show_notice(format!("No file in the vault matches [[{note}]]"), cx),
+        }
+    }
+
+    /// Create the note an unresolved wikilink names and open it. A
+    /// destination with folders creates them; one that would leave the
+    /// vault is refused with a notice rather than written.
+    fn create_note_for_wikilink(&mut self, note: &str, cx: &mut Context<Self>) {
+        let title = note
+            .trim()
+            .trim_end_matches(".md")
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let Some(vault) = self.vault_path.clone() else {
+            // No vault: the note lives in memory, like `add_note`'s.
+            let id = self.notes.len();
+            self.notes.push(Note {
+                title: title.clone(),
+                source: format!("# {title}\n\n"),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            self.show(id, cx);
+            return;
+        };
+        let Some(path) = crate::wikilinks::create_path(&vault, note) else {
+            self.show_notice(format!("[[{note}]] does not name a note in this vault"), cx);
+            return;
+        };
+        if let Some(existing) = self.note_index_for_path(&path) {
+            self.show(existing, cx);
+            return;
+        }
+        let exists = path.is_file();
+        if !exists {
+            if let Some(parent) = path.parent()
+                && let Err(error) = std::fs::create_dir_all(parent)
+            {
+                self.show_notice(format!("Could not create [[{note}]]: {error}"), cx);
+                return;
+            }
+            let source = format!("# {title}\n\n");
+            let hash = crate::watcher::content_hash(source.as_bytes());
+            self.own_writes.record_write(&path, hash);
+            if let Err(error) = crate::save::atomic_write(&path, &source) {
+                self.show_notice(format!("Could not create [[{note}]]: {error}"), cx);
+                return;
+            }
+            self.disk_hashes.insert(path.clone(), hash);
+        }
+        let folder = self.ensure_folder_for_path(&path);
+        let id = self.notes.len();
+        self.index_path_from_disk(&path);
+        self.notes.push(Note {
+            title,
+            // An existing file the scan missed is read lazily by `ensure_open`.
+            source: if exists {
+                String::new()
+            } else {
+                let stem = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or_default();
+                format!("# {stem}\n\n")
+            },
+            folder,
+            path: Some(path),
+            frontmatter: None,
+        });
+        self.refresh_git_status();
+        self.show(id, cx);
+    }
+
+    /// Scroll `note` (already shown) to the heading or `^block` a wikilink
+    /// names. A fragment that names nothing there is a notice, not silence.
+    fn jump_to_fragment(
+        &mut self,
+        note: usize,
+        target: &markdown::Wikilink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(heading) = target.heading() {
+            let found = self.outline(note, cx).into_iter().find_map(|(block, _, text)| {
+                (text.eq_ignore_ascii_case(heading)
+                    || markdown::doc::slug(&text) == markdown::doc::slug(heading))
+                .then_some(block)
+            });
+            match found {
+                Some(block) => self.jump_to(block, window, cx),
+                None => self.show_notice(
+                    format!("No heading \"{heading}\" in {}", self.note_title(note)),
+                    cx,
+                ),
+            }
+        } else if let Some(id) = target.block_id() {
+            let marker = format!("^{id}");
+            let found = self.open.get(&note).and_then(|open| {
+                open.document
+                    .read(cx)
+                    .doc()
+                    .blocks
+                    .iter()
+                    .position(|block| {
+                        block.parts().into_iter().any(|part| {
+                            block.text_at(part).is_some_and(|text| {
+                                text.text.match_indices(&marker).any(|(at, _)| {
+                                    let before_ok = at == 0
+                                        || text.text[..at].ends_with(char::is_whitespace);
+                                    let after = &text.text[at + marker.len()..];
+                                    let after_ok = after
+                                        .chars()
+                                        .next()
+                                        .is_none_or(|c| !c.is_alphanumeric() && c != '-' && c != '_');
+                                    before_ok && after_ok
+                                })
+                            })
+                        })
+                    })
+            });
+            match found {
+                Some(block) => self.jump_to(block, window, cx),
+                None => self.show_notice(
+                    format!("No block ^{id} in {}", self.note_title(note)),
+                    cx,
+                ),
+            }
+        }
     }
 
     fn find_note(&self, title: &str) -> Option<usize> {

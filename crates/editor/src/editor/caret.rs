@@ -214,6 +214,7 @@ impl Editor {
             this.selection = Selection::at(splice.caret.clamp(&this.doc));
             this.track_slash("", Vec::new());
             this.track_mention(None);
+            this.track_wikilink("", None);
             vec![Delta::Spliced(splice)]
         });
     }
@@ -328,6 +329,10 @@ impl Editor {
         }
         if let Some(mention) = &mut self.mention {
             mention.step(delta);
+            return cx.notify();
+        }
+        if let Some(wikilink) = &mut self.wikilink {
+            wikilink.step(delta);
             return cx.notify();
         }
         if self.dropdown_step(delta, cx) {

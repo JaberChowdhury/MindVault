@@ -13,3 +13,4 @@ mod themes;
 mod trash;
 mod vault_index;
 mod watcher;
+mod wikilinks;

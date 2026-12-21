@@ -12,6 +12,7 @@ impl Editor {
     pub(super) fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
         let items = crate::slash::installed(cx);
         let trigger = crate::mention::Installed::source(cx, text);
+        let wikilinks = crate::wikilink::Installed::source(cx);
         self.edit(EditKind::Insert, cx, |this| {
             let mut typed = Text::plain(text);
             // A stored mark applies to what is typed next and to nothing else,
@@ -29,6 +30,7 @@ impl Editor {
             let inline = this.apply_inline_rule();
             this.track_slash(text, items);
             this.track_mention(trigger);
+            this.track_wikilink(text, wikilinks);
             std::iter::once(Delta::Spliced(splice))
                 .chain(shortcut)
                 .chain(promoted)
@@ -155,6 +157,92 @@ impl Editor {
         };
         self.edit(EditKind::Insert, cx, |this| {
             let splice = this.doc.edit().replace(Selection::new(at, caret), chip);
+            this.selection = Selection::at(splice.caret.clamp(&this.doc));
+            vec![Delta::Spliced(splice)]
+        });
+        true
+    }
+
+    /// Open the wikilink menu when `typed` completes a `[[`, and keep its
+    /// query in step afterwards — [`Self::track_mention`]'s shape, except
+    /// that a note's name may hold spaces, so the query may too. It closes
+    /// on anything that ends the destination being typed: a bracket, the
+    /// alias pipe, a heading's `#`, a newline, or the caret leaving.
+    pub(super) fn track_wikilink(&mut self, typed: &str, source: Option<crate::WikilinkSource>) {
+        if !self.chrome.wikilink {
+            return;
+        }
+        let at = self.cursor();
+        let text = self
+            .doc
+            .blocks
+            .get(at.block)
+            .and_then(|block| block.text_at(at.part))
+            .map(|text| text.text.clone())
+            .unwrap_or_default();
+        let Some(menu) = &mut self.wikilink else {
+            // The second `[` of a pair, typed or pasted as `[[`: the caret
+            // stands just past two brackets that are not themselves escaped
+            // or already the inside of a link being written out.
+            let opened = source.and_then(|source| {
+                let start = at.offset.checked_sub(2)?;
+                let completes = typed == "[" || typed.ends_with("[[");
+                let brackets = text.get(start..at.offset) == Some("[[");
+                let escaped = text[..start].ends_with('\\');
+                // Only where a link can be spelled: a fence holds its
+                // brackets literally, and a caption belongs to its picture.
+                let spelled = matches!(at.part, Part::Body | Part::Cell { .. });
+                (completes && brackets && !escaped && spelled).then_some((start, source))
+            });
+            if let Some((start, source)) = opened {
+                self.wikilink = Some(crate::wikilink::WikilinkMenu::open(
+                    Cursor {
+                        offset: start,
+                        ..at
+                    },
+                    source,
+                ));
+            }
+            return;
+        };
+        let start = menu.at.offset + 2;
+        let query = (at.block == menu.at.block && at.part == menu.at.part && at.offset >= start)
+            .then(|| text.get(start..at.offset))
+            .flatten()
+            .filter(|query| !query.contains(['[', ']', '|', '#', '\n']));
+        match query {
+            Some(query) => menu.set_query(query.to_owned()),
+            None => self.wikilink = None,
+        }
+    }
+
+    /// Replace the `[[query` with a wikilink to the row at `ix`, or the live
+    /// one. `false` when no menu is open or it has no row to take, so Enter
+    /// and Tab keep their ordinary meanings over a query nothing matches.
+    pub(super) fn confirm_wikilink(&mut self, ix: Option<usize>, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = &self.wikilink else {
+            return false;
+        };
+        let Some(row) = menu.row(ix).cloned() else {
+            return false;
+        };
+        let (at, caret) = (menu.at, self.cursor());
+        // The caret walked away from the brackets (a click the menu did not
+        // dismiss): there is no query left to replace.
+        if caret.block != at.block || caret.part != at.part || caret.offset < at.offset + 2 {
+            self.wikilink = None;
+            return false;
+        }
+        self.wikilink = None;
+        let link = Text {
+            marks: vec![markdown::MarkSpan {
+                range: 0..row.display.len(),
+                mark: markdown::Mark::Wikilink(markdown::Wikilink::new(row.target)),
+            }],
+            text: row.display,
+        };
+        self.edit(EditKind::Insert, cx, |this| {
+            let splice = this.doc.edit().replace(Selection::new(at, caret), link);
             this.selection = Selection::at(splice.caret.clamp(&this.doc));
             vec![Delta::Spliced(splice)]
         });
@@ -454,6 +542,7 @@ impl Editor {
             // itself is what closes the menu.
             this.track_slash("", Vec::new());
             this.track_mention(None);
+            this.track_wikilink("", None);
             vec![Delta::Spliced(splice)]
         });
     }
@@ -492,6 +581,9 @@ impl Editor {
         }
         if self.dropdown_enter(window, cx) {
             return true;
+        }
+        if self.wikilink.as_ref().is_some_and(|menu| menu.has_rows()) {
+            return self.confirm_wikilink(None, cx);
         }
         if self.mention.is_some() {
             return self.confirm_mention(None, cx);
@@ -616,6 +708,12 @@ impl Editor {
     }
 
     pub(super) fn indent(&mut self, _: &Indent, _: &mut Window, cx: &mut Context<Self>) {
+        // Tab takes the highlighted note, the way Obsidian's popup does.
+        if self.wikilink.as_ref().is_some_and(|menu| menu.has_rows())
+            && self.confirm_wikilink(None, cx)
+        {
+            return;
+        }
         // In the source there is one block to indent and indenting it would be
         // invisible, so tab is what it is in any text editor: two spaces.
         if !self.blocks() {
@@ -697,6 +795,7 @@ impl Editor {
         if self.pasted.take().is_none()
             && self.slash.take().is_none()
             && self.mention.take().is_none()
+            && self.wikilink.take().is_none()
             && !self.dropdown_dismiss(cx)
         {
             self.selection = Selection::at(self.selection.head);
