@@ -55,7 +55,8 @@ jobs:
       - name: script/unwrap-ratchet
         run: |
           if [ -f script/unwrap-ratchet ]; then
-            bash script/unwrap-ratchet
+            # python3 script (shebang), not bash: `bash script/...` fails.
+            python3 script/unwrap-ratchet
           else
             echo "::notice::script/unwrap-ratchet not present on this branch yet; ratchet inactive until the hardening work merges."
           fi
@@ -122,3 +123,45 @@ jobs:
         run: cargo build --workspace --all-targets --locked
       - name: Test workspace
         run: cargo test --workspace --locked
+
+  # Wave 6.5 stress smoke: seeded L0 vault (100 notes) generated and
+  # measured through the headless CLI (scan/index/search/tags/backlinks
+  # + budgets + data-loss hash). Generator+CLI only, no GUI shot: the
+  # headless shot needs lavapipe Vulkan + fonts, which is slow/flaky on
+  # hosted runners and already exercised locally per wave; the CLI path
+  # covers the index/search regressions CI can catch deterministically.
+  # Full levels (L1-L4, shots, leak) run via script/stress.py locally.
+  stress-smoke:
+    name: stress smoke (L0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-ubuntu-latest
+      - name: Install GPUI system dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake \
+            libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libdbus-1-dev
+      - name: Build CLI binary
+        run: cargo build -p markdown-editor --bin mindvault --locked
+      - name: Stress L0 (gen + CLI run, quick)
+        run: |
+          python3 script/stress.py gen --level L0
+          python3 script/stress.py run --level L0 --quick \
+            --no-shot --no-leak --bin-dir target/debug \
+            --out /tmp/mv-stress/results
+      - name: Upload stress results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stress-l0
+          path: /tmp/mv-stress/results
+          if-no-files-found: ignore
