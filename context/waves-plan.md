@@ -270,6 +270,15 @@ dialog, menu, empty/loading/error state, light+dark+glass, narrow/wide
 window), papercut list ranked big→minor, **before/after screenshot per
 fix**, no behaviour changes without a test. Roadmap items owned here are
 the UI-shaped ones; the rest of the wave is the audit list itself.
+**Reference:** Obsidian catalogue `~/workspace/notes/obsidian-reference/
+INDEX.md` (20 shots) side-by-side per surface; glassmorphic theme audit
+(translucency/blur/contrast/borders/perf). Reference gaps added to
+roadmap 2026-12-21 (keychain W6/W12, slow-startup/HW-accel W6.5/W13,
+custom icon/native menus/window frame/settings window, inline title +
+properties-in-document, confirm-delete/delete-attachments/focus-new-tabs/
+default-file, backlinks footer, canvas behaviour settings, pinned palette
+commands, copy-path variants, hotkey conflicts/filter chips — mostly
+W11 settings/menu completeness, assignments in roadmap section).
 
 Workers (7):
 1. **Layout & responsive panes** — "Split panes + dockable sidebars on
