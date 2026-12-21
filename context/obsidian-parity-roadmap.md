@@ -319,7 +319,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [ ] **Mind map view** — heading tree map, click-to-jump, export. _(M)_
 - [ ] **Chart blocks** — ```chart YAML → native charts; query-fed later. _(M)_
 - [ ] **Drawing (Excalidraw-compat)** — render/edit `.excalidraw.md` scenes, SVG/PNG export, embeds. _(L, after Canvas)_
-- [ ] **Theme settings UI** — theme-declared sliders/toggles/colors (Style Settings parity). _(M)_
+- [x] **Theme settings UI** — Style Settings-style sliders/colors in Settings → Appearance (tint/accent/radius/font/line-width + colour pickers, saved themes). Theme-*declared* controls remain future work. _(M)_
 - [ ] **Navigator explorer mode** — folder tree + note list with previews. _(M)_
 
 ### P3 / evaluate
@@ -336,7 +336,7 @@ Each feature below is tested one by one **visually** (screenshot per feature)
 before being ticked. Bezel-first: check Bezel docs/repo and vendored crates
 before building anything from scratch — reuse existing components.
 
-- [ ] **Theme configuration** — custom themes with CSS-like variables + Style Settings-style UI (sliders/toggles/color pickers declared by theme), persisted per vault. _(M)_
+- [x] **Theme configuration** — Settings → Appearance custom-theme editor: Brand tint/accent hue+strength sliders + base-colour presets, exact accent/background/text via `ui::color::ColorPicker`, corner radius, font size, line width; named save/load/delete, JSON import/export, reset to family default; live preview, write-through persisted in global state (with `theme_name`). Screenshot-verified (`SHOT_THEMES=1`).
 - [ ] **MCP server for the app** — expose vault search/read/write/commands over Model Context Protocol, capability-gated, off by default. _(M-L)_
 - [ ] **App CLI** — `mindvault` CLI: open note/vault, search, create, daily, capture, export; scriptable, documented. _(M)_
 - [ ] **Iconic note graph + relations polish** — Obsidian-style graph: node sizing by links, tag/attachment nodes, filters, forces, hover highlight, local graph depth; relations (backlinks/outgoing/unlinked) polished. _(M)_
@@ -364,8 +364,8 @@ see context/bezel-sync-notes.md).
 - [ ] Split panes + dockable sidebars on ui::split + ui::docking + ui::drag
 - [ ] Bases/table view on ui::table; filters via ui::multi_select/combobox
 - [ ] Virtualize explorer/search/tags with ui::list; tree via ui::tree
-- [ ] Theme configuration: Brand/Tint sliders + ui::color::ColorPicker +
-      set_palette custom colors, persisted per vault/global, live preview
+- [x] Theme configuration: Brand/Tint sliders + ui::color::ColorPicker +
+      set_palette custom colors, persisted global, live preview
 - [ ] Wikilink hover preview via ui::hover_card; autocomplete via editor
       MentionSource; slash items via editor set_slash_items
 - [ ] Dataview/Tasks/Kanban fences via markdown set_block_renderer
