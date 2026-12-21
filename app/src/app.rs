@@ -519,6 +519,10 @@ pub struct NotesApp {
     canvas_menu: ContextMenu<Self, CanvasMenuKey>,
     canvas_menu_key: Option<CanvasMenuKey>,
     pending_canvas_menu: Option<(Point<gpui::Pixels>, Point<f32>, Option<canvas::Item>)>,
+    /// The kanban board, when the active note is one (see
+    /// `kanban.rs`). Board face replaces the editor area, like the
+    /// canvas; markdown face is the ordinary editor.
+    pub(crate) kanban: Option<crate::kanban::KanbanState>,
     /// The graph header's filter field. Lives here because entities
     /// are created in `new`; the text mirrors `GraphState::query`.
     graph_filter: Entity<TextField>,
@@ -922,6 +926,7 @@ impl NotesApp {
             canvas_menu: ContextMenu::default(),
             canvas_menu_key: None,
             pending_canvas_menu: None,
+            kanban: None,
             graph_filter,
             palette_open: false,
             palette,
@@ -1140,6 +1145,13 @@ impl NotesApp {
             if let Some(state) = &mut this.graph {
                 state.show_controls = true;
             }
+        // Headless screenshot hook, like the above:
+        // MINDVAULT_OPEN_KANBAN=/path/to/board.md opens that board.
+        if let Some(path) = std::env::var_os("MINDVAULT_OPEN_KANBAN") {
+            this.kanban_seed_path(PathBuf::from(path), cx);
+        } else {
+            // A restored active note that is a board opens as one.
+            this.kanban_sync(cx);
         }
         this
     }
@@ -1166,6 +1178,16 @@ impl NotesApp {
             KeyBinding::new("enter", OpenSearchResult, Some(SEARCH_CONTEXT)),
             KeyBinding::new("enter", CommitProperty, Some(PROPERTY_CONTEXT)),
             KeyBinding::new("escape", CancelProperty, Some(PROPERTY_CONTEXT)),
+            KeyBinding::new(
+                "enter",
+                crate::kanban::CommitKanbanEdit,
+                Some(crate::kanban::KANBAN_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                crate::kanban::CancelKanbanEdit,
+                Some(crate::kanban::KANBAN_CONTEXT),
+            ),
             KeyBinding::new("escape", CloseSettings, None),
             // The find bar's fields: Enter steps, Shift+Enter steps
             // back, Escape closes — only while a find field is focused.
@@ -1563,6 +1585,8 @@ impl NotesApp {
             "graph-animate" => self.graph_animate(cx),
             "graph-fit" => self.graph_fit(cx),
             "new-canvas" => self.create_canvas(cx),
+            "new-kanban-board" => self.kanban_create_board(cx),
+            "toggle-kanban-board" => self.kanban_toggle(cx),
             "open-canvas" => self.open_canvas_command(cx),
             "toggle-left-sidebar" => {
                 self.left_open = !self.left_open;
@@ -1676,6 +1700,7 @@ impl NotesApp {
         if self.tabs.cycle(step) {
             if let Some(note) = self.tabs.active().copied() {
                 self.graph = None;
+                self.kanban_sync(cx);
                 self.pending_focus = Some(note);
                 self.persist_state(cx);
             }
@@ -2766,6 +2791,96 @@ impl NotesApp {
             state.zoom_at(position, factor);
             cx.notify();
         }
+    }
+
+
+    // ---- kanban -----------------------------------------------------------
+    //
+    // Thin host half for `kanban.rs`: the board logic lives there and
+    // reaches the note store through these. Board edits write through
+    // `apply_task_source`, so dirty/autosave/recovery behave as typing.
+
+    /// `(frontmatter, body)` for a note, loading it first.
+    pub(crate) fn kanban_note_parts(&mut self, note: usize) -> Option<(Option<String>, String)> {
+        self.ensure_loaded(note);
+        self.notes
+            .get(note)
+            .map(|note| (note.frontmatter.clone(), note.source.clone()))
+    }
+
+    pub(crate) fn kanban_note_title(&self, note: usize) -> String {
+        self.note_title(note)
+    }
+
+    /// Commit the editor's live text into the note store.
+    pub(crate) fn kanban_commit_note(&mut self, note: usize, cx: &Context<Self>) {
+        self.commit(note, cx);
+    }
+
+    /// Create a board note from full file contents and open it.
+    /// In a vault it is a real file (collision-safe, like capture);
+    /// without one it is an untitled buffer, like a new note.
+    pub(crate) fn kanban_create_note(
+        &mut self,
+        contents: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        let note = match self.vault_path.clone() {
+            Some(vault) => {
+                let contents = contents.to_string();
+                let (note, _) = self.create_note_file(&vault, |attempt| {
+                    let stem = match attempt {
+                        0 => "Untitled Board".to_string(),
+                        n => format!("Untitled Board {n}"),
+                    };
+                    (stem, contents.clone())
+                })?;
+                // `create_note_file` registers the whole file as the
+                // body; split the frontmatter back out so the editor
+                // and the board detection see the note's real shape.
+                let (frontmatter, body) = frontmatter::split(contents.as_str());
+                if let Some(entry) = self.notes.get_mut(note) {
+                    entry.frontmatter = frontmatter;
+                    entry.source = body;
+                }
+                note
+            }
+            None => {
+                let (frontmatter, body) = frontmatter::split(contents);
+                let id = self.notes.len();
+                self.notes.push(Note {
+                    title: "Untitled Board".to_string(),
+                    source: body,
+                    frontmatter,
+                    folder: None,
+                    path: None,
+                });
+                id
+            }
+        };
+        self.show(note, cx);
+        Ok(note)
+    }
+
+    /// Open a board file by path (screenshot hook; also the shape a
+    /// future "open board" command wants).
+    pub(crate) fn kanban_seed_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if let Some(note) = self.note_index_for_path(&path) {
+            self.show(note, cx);
+            return;
+        }
+        let Ok(contents) = std::fs::read_to_string(&path) else {
+            self.show_notice(format!("Could not read {}", path.display()), cx);
+            return;
+        };
+        let title = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("Board")
+            .to_string();
+        let (frontmatter, body) = frontmatter::split(&contents);
+        let note = self.register_note_at_path(&path, &title, body, frontmatter);
+        self.show(note, cx);
     }
 
     // ---- canvas -----------------------------------------------------------
@@ -4267,6 +4382,7 @@ impl NotesApp {
         self.ensure_open(note, cx);
         self.tabs.open(note);
         self.ensure_split_editor(cx);
+        self.kanban_sync(cx);
         self.visit(note);
         self.pending_focus = Some(note);
         self.persist_state(cx);
@@ -4283,6 +4399,7 @@ impl NotesApp {
         self.ensure_open(note, cx);
         self.tabs.open(note);
         self.ensure_split_editor(cx);
+        self.kanban_sync(cx);
         self.pending_focus = Some(note);
         self.persist_state(cx);
         cx.notify();
@@ -11778,6 +11895,9 @@ impl NotesApp {
             cx,
         );
 
+        let kanban_toggle = self
+            .kanban_active()
+            .then(|| crate::kanban::nav_toggle(self, theme, cx));
         let more = gpui::div()
             .relative()
             .child(more_button)
@@ -11833,6 +11953,7 @@ impl NotesApp {
                     .tooltip(|window, cx| Tooltip::text("Toggle source/reading view", window, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx))),
             )
+            .children(kanban_toggle)
             .child(more)
             .into_any_element()
     }
@@ -11845,6 +11966,9 @@ impl NotesApp {
     ) -> AnyElement {
         if self.canvas_pane.is_some() {
             return crate::canvas_pane::render(self, theme, window, cx);
+        }
+        if self.kanban_showing() {
+            return crate::kanban::render(self, theme, window, cx);
         }
         if self.graph.is_some() {
             return crate::graph_view::render(self, theme, window, cx);
