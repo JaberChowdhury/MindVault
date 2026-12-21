@@ -1622,6 +1622,8 @@ impl NotesApp {
         }
         if self.snapshot_browser.is_some() {
             self.close_snapshot_browser(cx);
+            return;
+        }
         if self.graph.is_some() && !self.settings.open && !self.help_open {
             self.graph_close(cx);
             return;
