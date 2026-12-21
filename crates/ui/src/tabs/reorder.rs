@@ -24,6 +24,10 @@ pub struct Reorder<Id> {
     domain: Domain<(), Id>,
     scroll: ScrollHandle,
     pill: Rc<RefCell<Pill<Id>>>,
+    /// The active tab last scrolled into view, and the strip width it was
+    /// scrolled at. A change of either re-scrolls; a wheel scroll that
+    /// carries the active tab away changes neither, so it is left alone.
+    followed: Rc<RefCell<Option<(Id, Pixels)>>>,
 }
 
 impl<Id> Clone for Reorder<Id> {
@@ -32,6 +36,7 @@ impl<Id> Clone for Reorder<Id> {
             domain: self.domain.clone(),
             scroll: self.scroll.clone(),
             pill: self.pill.clone(),
+            followed: self.followed.clone(),
         }
     }
 }
@@ -125,6 +130,7 @@ impl<Id: Clone + PartialEq + 'static> Reorder<Id> {
             domain: Domain::new(),
             scroll: ScrollHandle::new(),
             pill: Rc::default(),
+            followed: Rc::default(),
         }
     }
 
@@ -224,7 +230,25 @@ impl<Id: Clone + PartialEq + 'static> RenderOnce for Bar<Id> {
             domain,
             scroll,
             pill,
+            followed,
         } = self.reorder;
+        // Keep the active tab visible: opening, cycling, closing into a
+        // neighbour or restoring a session whose active tab sits past the
+        // fold all change activation, and a narrower strip can strand it
+        // too. gpui drops a scroll request made before the row has been
+        // laid out (width zero) and measures one against last frame's
+        // viewport, so only record the follow once the strip has a width;
+        // until then every render retries.
+        let width = scroll.bounds().size.width;
+        if width > px(0.0)
+            && let Some(active) = &self.active
+            && followed.borrow().as_ref() != Some(&(active.clone(), width))
+            && let Some(at) = self.tabs.iter().position(|(id, _)| id == active)
+        {
+            // The track's pill canvas is the row's first child.
+            scroll.scroll_to_item(at + usize::from(self.track.is_some()));
+            *followed.borrow_mut() = Some((active.clone(), width));
+        }
         let order: Vec<Id> = self.tabs.iter().map(|(id, _)| id.clone()).collect();
         let (track, active) = (self.track, self.active);
         let trailing = self.trailing;
@@ -298,7 +322,8 @@ impl<Id: Clone + PartialEq + 'static> RenderOnce for Bar<Id> {
                     .size_full()
                 };
                 let tab = match track {
-                    None => tab.flex_none(),
+                    // Plain tabs shrink to MIN_WIDTH, then the row scrolls.
+                    None => tab,
                     Some(_) => tab
                         .material(false)
                         .when(shown, |tab| tab.bg(transparent_black()).shadow(Vec::new()))
