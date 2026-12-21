@@ -233,7 +233,7 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
 /// keeps blanks out of the way. A row too short to have the column counts
 /// as empty there.
 pub fn sort_rows(rows: &mut [Vec<Text>], column: usize, direction: SortDirection) {
-    fn cell<'a>(row: &'a [Text], column: usize) -> &'a str {
+    fn cell(row: &[Text], column: usize) -> &str {
         row.get(column).map_or("", |text| text.text.as_str())
     }
     rows.sort_by(|a, b| {
