@@ -15,7 +15,7 @@
 //! the shells themselves are session state and are never restored —
 //! reopening the panel spawns a fresh shell in the vault.
 
-use std::io::{Read as _, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
