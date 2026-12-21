@@ -285,6 +285,32 @@ mod tests {
     }
 
     #[test]
+    fn corrupted_yaml_is_preserved_verbatim() {
+        // Hostile/corrupt frontmatter is never parsed here, so tabs,
+        // duplicate keys, anchors, unclosed quotes/brackets and
+        // binary-ish control characters all round-trip byte-for-byte;
+        // saving the note cannot "fix" (i.e. destroy) them.
+        for source in [
+            "---\n\ttitle: tab-indented\n---\nBody.\n",
+            "---\ntitle: one\ntitle: two\ntitle: three\n---\nBody.\n",
+            "---\nanchor: &a [1, 2\nalias: *a\n---\nBody.\n",
+            "---\ntitle: 'unclosed\nlist: [a, b\n---\nBody.\n",
+            "---\nkey: \"\\u0000\\u0007\"\nemoji: \u{1f600}\nrtl: \u{645}\u{631}\u{62d}\u{628}\u{627}\n---\nBody \u{202e}text.\n",
+            "---\n: : :\n- - -\n{}\n---\nBody.\n",
+        ] {
+            round_trip(source);
+            let (frontmatter, _) = split(source);
+            let frontmatter = frontmatter.expect("fences still split");
+            assert!(source.starts_with(&frontmatter));
+            assert_eq!(
+                join(Some(&frontmatter), "Edited.\n"),
+                format!("{frontmatter}Edited.\n"),
+                "edited body must keep corrupt frontmatter for {source:?}"
+            );
+        }
+    }
+
+    #[test]
     fn round_trip_is_identity() {
         for source in [
             "",

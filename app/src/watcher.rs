@@ -29,6 +29,12 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 
 /// Quiet period after the last raw event before a batch is delivered.
 const DEBOUNCE: Duration = Duration::from_millis(250);
+/// Longest a batch may accumulate, however busy the vault is. Without
+/// this, continuous external churn (a sync client, a build writing
+/// into the vault, 1k changes/min) never goes quiet for [`DEBOUNCE`],
+/// so no batch is ever delivered and the app silently stops seeing
+/// external changes while the coalescer grows.
+const MAX_BATCH_WINDOW: Duration = Duration::from_secs(2);
 /// How long an own-write record suppresses matching events. The debounce is
 /// far shorter; this only needs to cover slow event delivery.
 const OWN_WRITE_WINDOW: Duration = Duration::from_secs(30);
@@ -45,8 +51,28 @@ pub(crate) fn content_hash(bytes: &[u8]) -> u64 {
 }
 
 /// Hash of what is currently on disk at `path`; `None` if unreadable/gone.
+///
+/// Streamed in chunks: this runs on every watcher batch and every save
+/// conflict check, so a huge note (or a binary file renamed `.md`)
+/// must not be slurped whole into RAM — least of all during an
+/// external-change storm, when it runs per changed path.
 pub(crate) fn disk_hash(path: &Path) -> Option<u64> {
-    std::fs::read(path).ok().map(|bytes| content_hash(&bytes))
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Some(hash),
+            Ok(read) => {
+                for byte in &buffer[..read] {
+                    hash ^= u64::from(*byte);
+                    hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+            Err(_) => return None,
+        }
+    }
 }
 
 /// Directory names the vault scan skips (`should_skip_dir` in `app.rs`);
@@ -391,28 +417,46 @@ impl OwnWrites {
         self.record_write_at(path, hash, Instant::now());
     }
 
-    fn record_write_at(&self, path: &Path, hash: u64, now: Instant) {
-        let mut inner = self.lock();
-        // Prune here too, not only in `should_suppress_at`: a session
-        // that saves many distinct files without watcher echoes
-        // would otherwise retain every path it ever wrote.
+    /// Drop records older than the suppression window once any map
+    /// grows past a threshold. Called on every record path, not only
+    /// in `should_suppress_at`: a session that mutates many distinct
+    /// files without watcher echoes (bulk rename/delete) would
+    /// otherwise retain every path it ever touched.
+    fn prune(inner: &mut OwnWritesInner, now: Instant) {
         if inner.writes.len() > 1024 {
             inner
                 .writes
                 .retain(|_, (_, at)| now.duration_since(*at) <= OWN_WRITE_WINDOW);
         }
+        if inner.removals.len() > 1024 {
+            inner
+                .removals
+                .retain(|_, at| now.duration_since(*at) <= OWN_WRITE_WINDOW);
+        }
+        if inner.renames.len() > 1024 {
+            inner
+                .renames
+                .retain(|(_, _, at)| now.duration_since(*at) <= OWN_WRITE_WINDOW);
+        }
+    }
+
+    fn record_write_at(&self, path: &Path, hash: u64, now: Instant) {
+        let mut inner = self.lock();
+        Self::prune(&mut inner, now);
         inner.writes.insert(path.to_path_buf(), (hash, now));
     }
 
     pub(crate) fn record_removal(&self, path: &Path) {
-        self.lock()
-            .removals
-            .insert(path.to_path_buf(), Instant::now());
+        let now = Instant::now();
+        let mut inner = self.lock();
+        Self::prune(&mut inner, now);
+        inner.removals.insert(path.to_path_buf(), now);
     }
 
     pub(crate) fn record_rename(&self, from: &Path, to: &Path, hash: Option<u64>) {
         let now = Instant::now();
         let mut inner = self.lock();
+        Self::prune(&mut inner, now);
         inner
             .renames
             .push((from.to_path_buf(), to.to_path_buf(), now));
@@ -527,8 +571,13 @@ fn debounce_loop(
         for raw in classify_event(root, &first) {
             coalescer.push(raw);
         }
+        let batch_deadline = Instant::now() + MAX_BATCH_WINDOW;
         loop {
-            match raw_rx.recv_timeout(DEBOUNCE) {
+            let wait = DEBOUNCE.min(batch_deadline.saturating_duration_since(Instant::now()));
+            if wait.is_zero() {
+                break;
+            }
+            match raw_rx.recv_timeout(wait) {
                 Ok(event) => {
                     for raw in classify_event(root, &event) {
                         coalescer.push(raw);
@@ -913,6 +962,75 @@ mod tests {
             "expected remove for {note:?}, got {batch:?}"
         );
 
+        drop(watcher);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn coalescer_storm_stays_bounded_per_path() {
+        // Watcher storm: 20k raw events over 100 paths must coalesce
+        // to at most one entry per path — memory follows distinct
+        // paths, not event count — and the final kind per path wins.
+        let mut raw = Vec::new();
+        for round in 0..200 {
+            for i in 0..100 {
+                let path = PathBuf::from(format!("/vault/note-{i}.md"));
+                raw.push(if round == 0 {
+                    RawChange::Created(path)
+                } else {
+                    RawChange::Modified(path)
+                });
+            }
+        }
+        let batch = coalesce(raw);
+        assert_eq!(batch.len(), 100);
+        assert!(
+            batch.iter().all(|c| c.kind == ChangeKind::Created),
+            "create-then-modify stays Created: {batch:?}"
+        );
+    }
+
+    #[test]
+    fn disk_hash_matches_content_hash_for_large_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "mindvault-disk-hash-test-{}-{}",
+            std::process::id(),
+            content_hash(format!("{:?}", Instant::now()).as_bytes())
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big.md");
+        // Larger than the streaming chunk, with a ragged tail.
+        let bytes: Vec<u8> = (0..200_001u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(disk_hash(&path), Some(content_hash(&bytes)));
+        assert_eq!(disk_hash(&dir.join("missing.md")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A symlink loop inside the vault must not hang or break the
+    /// watcher: starting it returns, and ordinary notes still report.
+    #[cfg(unix)]
+    #[test]
+    fn watcher_survives_a_symlink_loop() {
+        let dir = std::env::temp_dir().join(format!(
+            "mindvault-watcher-loop-test-{}-{}",
+            std::process::id(),
+            content_hash(format!("{:?}", Instant::now()).as_bytes())
+        ));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        // sub/loop -> vault root, and a self-referential link.
+        std::os::unix::fs::symlink(&dir, dir.join("sub/loop")).unwrap();
+        std::os::unix::fs::symlink(dir.join("self"), dir.join("self")).unwrap();
+        std::fs::write(dir.join("note.md"), "# Before\n").unwrap();
+
+        let watcher = VaultWatcher::start(&dir, OwnWrites::default()).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        std::fs::write(dir.join("note.md"), "# After\n").unwrap();
+        let batch = recv_batch(&watcher);
+        assert!(
+            batch.iter().any(|c| c.path == dir.join("note.md")),
+            "expected the real note in {batch:?}"
+        );
         drop(watcher);
         let _ = std::fs::remove_dir_all(&dir);
     }

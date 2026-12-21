@@ -75,15 +75,16 @@ pub fn atomic_write_bytes(path: &Path, contents: &[u8]) -> io::Result<()> {
 /// Create the temp file next to the target. `create_new` refuses to
 /// follow a pre-planted symlink or clobber another save's temp file;
 /// on a name collision (stale temp from a crashed run) try the next name.
-fn create_temp(dir: &Path, file_name: &std::ffi::OsStr) -> io::Result<(PathBuf, fs::File)> {
+///
+/// The temp name is deliberately short and does *not* embed the target
+/// name: a note whose file name is already near the filesystem's
+/// 255-byte component limit (long unicode titles do this easily) must
+/// still save, and `.{name}.mindvault-tmp-…` would push it over.
+fn create_temp(dir: &Path, _file_name: &std::ffi::OsStr) -> io::Result<(PathBuf, fs::File)> {
     let mut last_err = None;
     for _ in 0..16 {
         let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let temp_path = dir.join(format!(
-            ".{}.mindvault-tmp-{}-{n}",
-            file_name.to_string_lossy(),
-            std::process::id(),
-        ));
+        let temp_path = dir.join(format!(".mindvault-tmp-{}-{n}", std::process::id()));
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -107,8 +108,7 @@ fn write_and_replace(
     contents: &[u8],
     permissions: Option<fs::Permissions>,
 ) -> io::Result<()> {
-    temp.write_all(contents)?;
-    temp.flush()?;
+    write_contents(&mut temp, contents)?;
     if let Some(permissions) = permissions {
         temp.set_permissions(permissions)?;
     }
@@ -120,6 +120,15 @@ fn write_and_replace(
     fs::rename(temp_path, path)?;
     sync_dir(dir);
     Ok(())
+}
+
+/// Write the full contents and flush. Split out so the disk-full path
+/// (a writer that fails part-way, e.g. ENOSPC) is unit-testable without
+/// a full filesystem: any error here aborts before the rename, so the
+/// original file is never touched by a partial write.
+fn write_contents(writer: &mut impl Write, contents: &[u8]) -> io::Result<()> {
+    writer.write_all(contents)?;
+    writer.flush()
 }
 
 /// Best-effort fsync of the directory so the rename itself survives a
@@ -245,10 +254,105 @@ mod tests {
         Ok(())
     }
 
+    /// A writer that accepts `budget` bytes then fails like a full disk.
+    struct FullDisk {
+        budget: usize,
+        written: Vec<u8>,
+    }
+
+    impl Write for FullDisk {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.budget == 0 {
+                return Err(io::Error::from_raw_os_error(28)); // ENOSPC
+            }
+            let take = self.budget.min(buf.len());
+            self.written.extend_from_slice(&buf[..take]);
+            self.budget -= take;
+            Ok(take)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn disk_full_mid_write_is_an_error_not_a_partial_success() {
+        // The rename only happens after write_contents succeeds, so an
+        // ENOSPC part-way leaves the original file as the only version.
+        let mut disk = FullDisk {
+            budget: 10,
+            written: Vec::new(),
+        };
+        let result = write_contents(&mut disk, b"0123456789abcdef0123456789");
+        let err = match result {
+            Ok(()) => panic!("a full disk must fail the write"),
+            Err(err) => err,
+        };
+        assert_eq!(err.raw_os_error(), Some(28));
+        assert_eq!(disk.written.len(), 10);
+    }
+
+    #[test]
+    fn unicode_rtl_emoji_name_and_content_round_trip() -> io::Result<()> {
+        let dir = TempDir::new("unicode")?;
+        // Arabic (RTL) + Hebrew + emoji ZWJ sequence + combining marks.
+        let name = "\u{645}\u{644}\u{627}\u{62d}\u{638}\u{627}\u{62a} \
+                    \u{5e9}\u{5dc}\u{5d5}\u{5dd} \
+                    \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} e\u{301}.md";
+        let path = dir.0.join(name);
+        let content = "# \u{645}\u{631}\u{62d}\u{628}\u{627}\n\n\
+                       \u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{1f600} \u{202e}rtl-override\n";
+        atomic_write(&path, content)?;
+        assert_eq!(fs::read_to_string(&path)?, content);
+        atomic_write(&path, "second\n")?;
+        assert_eq!(fs::read_to_string(&path)?, "second\n");
+        assert_eq!(dir.entries()?, vec![name.to_string()]);
+        Ok(())
+    }
+
+    #[test]
+    fn near_name_max_file_name_still_saves() -> io::Result<()> {
+        // Regression: the temp name used to embed the target name, so a
+        // file name near the 255-byte component limit could never save.
+        let dir = TempDir::new("longname")?;
+        let name = format!("{}.md", "\u{00e9}".repeat(120)); // 243 bytes
+        let path = dir.0.join(&name);
+        atomic_write(&path, "long name\n")?;
+        assert_eq!(fs::read_to_string(&path)?, "long name\n");
+        atomic_write(&path, "again\n")?;
+        assert_eq!(fs::read_to_string(&path)?, "again\n");
+        Ok(())
+    }
+
+    #[test]
+    fn saving_over_a_directory_fails_and_leaves_no_temp() -> io::Result<()> {
+        let dir = TempDir::new("dirtarget")?;
+        let target = dir.0.join("a-directory.md");
+        fs::create_dir(&target)?;
+        assert!(atomic_write(&target, "nope").is_err());
+        assert!(target.is_dir());
+        assert_eq!(dir.entries()?, vec!["a-directory.md".to_string()]);
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn errors_in_an_unwritable_directory_and_keeps_the_original() -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
+        // Root ignores directory mode bits, so a 0o555 directory is
+        // still writable and this scenario cannot be constructed.
+        // (The hostile-checks script covers read-only via a ro mount.)
+        if std::fs::read_to_string("/proc/self/status")
+            .map(|status| {
+                status
+                    .lines()
+                    .any(|line| line.starts_with("Uid:\t0\t") || line == "Uid:\t0")
+            })
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
         let dir = TempDir::new("readonly")?;
         let path = dir.0.join("note.md");
         fs::write(&path, "original")?;
