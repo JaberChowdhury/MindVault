@@ -1,4 +1,4 @@
-//! Bezel Notes — an Obsidian-shaped vault around the bezel markdown editor.
+//! MindVault — an Obsidian-shaped vault around the bezel markdown editor.
 //!
 //! The shell is the library's `NotesApp`: ribbon, file explorer, tabs, editor and
 //! inspector. This file is only the window it lives in — fonts, the theme, the

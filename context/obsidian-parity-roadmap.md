@@ -59,19 +59,19 @@
 
 ### Broken / fake UI found in audit (fix or remove — fake buttons erode trust)
 
-- [ ] **Ribbon "Graph view"** currently opens note index 0 (`show(0)`). Wire to real graph (P1) or disable until then. _(S)_
-- [ ] **Ribbon "Canvas"** currently opens note index 2 (`show(2)`). Same. _(S)_
-- [ ] **Ribbon "Help"** currently opens note index 0. Point at docs/shortcuts or remove. _(S)_
-- [ ] **Ribbon "Tags"** opens Backlinks panel. Wire to real tags pane (P1) or remove. _(S)_
-- [ ] **Ribbon "Command palette"** just focuses search. Build the real palette (P1). _(S to disable, M to build)_
-- [ ] **Ribbon "Daily note"** only finds a note literally titled "Daily note". Implement real daily notes (P1). _(S)_
-- [ ] **Editor menu dead items**: "Split right", "Split down", "Add file property", "Replace...", "Open linked view", "New drawing" have no handler. Implement (P1/P2) or remove from menu. _(S)_
-- [ ] **Tabs menu dead items**: "Stack tabs" and "Bookmark N tabs" do nothing. Implement or remove. _(S)_
-- [ ] **Explorer "New drawing"** is an explicit no-op. Implement drawings (P2) or remove. _(S)_
-- [ ] **"Publish current file"** only saves + copies markdown to clipboard. Rename to what it does, or build real publish (P3). _(S)_
-- [ ] **Settings → Editor tab is decorative** — readable line length / strict line breaks / line numbers are "(planned)" info rows, and readable-line-length state shown there is hardcoded "On" regardless of the real toggle. Wire real settings. _(M)_
-- [ ] **Settings → General placeholders** — vault name hardcoded "Bezel vault", "Files & links: Default" placeholder. Show real vault name; implement the settings. _(S)_
-- [ ] **Settings → About** says "Bezel Notes", not MindVault. Fix branding everywhere (also window title, actions namespace is internal-only, fine). _(S)_
+- [x] **Ribbon "Graph view"** currently opens note index 0 (`show(0)`). Wire to real graph (P1) or disable until then. _(S)_
+- [x] **Ribbon "Canvas"** currently opens note index 2 (`show(2)`). Same. _(S)_
+- [x] **Ribbon "Help"** currently opens note index 0. Point at docs/shortcuts or remove. _(S)_
+- [x] **Ribbon "Tags"** opens Backlinks panel. Wire to real tags pane (P1) or remove. _(S)_
+- [x] **Ribbon "Command palette"** just focuses search. Build the real palette (P1). _(S to disable, M to build)_
+- [x] **Ribbon "Daily note"** only finds a note literally titled "Daily note". Implement real daily notes (P1). _(S)_
+- [x] **Editor menu dead items**: "Split right", "Split down", "Add file property", "Replace...", "Open linked view", "New drawing" have no handler. Implement (P1/P2) or remove from menu. _(S)_
+- [x] **Tabs menu dead items**: "Stack tabs" and "Bookmark N tabs" do nothing. Implement or remove. _(S)_
+- [x] **Explorer "New drawing"** is an explicit no-op. Implement drawings (P2) or remove. _(S)_
+- [x] **"Publish current file"** only saves + copies markdown to clipboard. Rename to what it does, or build real publish (P3). _(S)_
+- [x] **Settings → Editor tab is decorative** — readable line length / strict line breaks / line numbers are "(planned)" info rows, and readable-line-length state shown there is hardcoded "On" regardless of the real toggle. Wire real settings. _(M)_
+- [x] **Settings → General placeholders** — vault name hardcoded "Bezel vault", "Files & links: Default" placeholder. Show real vault name; implement the settings. _(S)_
+- [x] **Settings → About** says "Bezel Notes", not MindVault. Fix branding everywhere (also window title, actions namespace is internal-only, fine). _(S)_
 - [ ] **Hotkeys settings are display-only** — no rebinding, and list is hardcoded (can drift from real bindings). Make bindings data-driven + rebindable (P1). _(M)_
 
 ### Core workflows that are silently incomplete
