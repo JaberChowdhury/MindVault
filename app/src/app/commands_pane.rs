@@ -299,6 +299,7 @@ impl NotesApp {
             "replace-in-note" => self.open_find(true, cx),
             "find-next" => self.find_step(1, cx),
             "find-previous" => self.find_step(-1, cx),
+            "replace-in-vault" => self.open_vault_replace(cx),
             "quick-capture" => {
                 if self.capture.open {
                     self.close_quick_capture(cx);

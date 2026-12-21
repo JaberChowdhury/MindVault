@@ -126,6 +126,7 @@ actions!(
         CmdReplaceInNote,
         CmdFindNext,
         CmdFindPrevious,
+        CmdReplaceInVault,
         CmdQuickCapture,
         CmdNewUniqueNote,
         CmdInsertTemplate,
@@ -1031,6 +1032,19 @@ pub(crate) const COMMANDS: &[Command] = &[
         Some("primary-h"),
         glyph::Replace,
         CmdReplaceInNote
+    ),
+    // Obsidian has no vault-wide replace (its search panel is
+    // read-only); the chord is VS Code's Ctrl/Cmd+Shift+H, next to
+    // Obsidian's Ctrl/Cmd+Shift+F search above.
+    command!(
+        "replace-in-vault",
+        "Search and replace in vault",
+        "Editor",
+        "Preview and replace text across every note, confirming per file and per match",
+        "find substitute all files global",
+        Some("primary-shift-h"),
+        glyph::Replace,
+        CmdReplaceInVault
     ),
     command!(
         "find-next",
@@ -2124,6 +2138,7 @@ where
     let root = on!(root, CmdReplaceInNote, "replace-in-note");
     let root = on!(root, CmdFindNext, "find-next");
     let root = on!(root, CmdFindPrevious, "find-previous");
+    let root = on!(root, CmdReplaceInVault, "replace-in-vault");
     let root = on!(root, CmdToggleFold, "toggle-fold");
     let root = on!(root, CmdFoldAll, "fold-all");
     let root = on!(root, CmdUnfoldAll, "unfold-all");
