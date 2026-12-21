@@ -19,6 +19,9 @@ gpui.workspace = true
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
 serde.workspace = true
 regex = "1"
+# CLI HTML export renders pulldown-cmark events directly (already in the
+# lockfile via crates/markdown; no html feature / extra deps needed).
+pulldown-cmark = { version = "0.13", default-features = false }
 chrono.workspace = true
 notify.workspace = true
 serde_json.workspace = true

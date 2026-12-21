@@ -4182,6 +4182,7 @@ dependencies = [
  "image",
  "markdown2pdf",
  "notify",
+ "pulldown-cmark",
  "regex",
  "resvg 0.49.0",
  "serde",

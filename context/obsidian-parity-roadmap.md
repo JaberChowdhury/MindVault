@@ -235,7 +235,7 @@
 - [ ] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. Current "Publish" menu item is clipboard copy. _(L)_
 - [ ] **Mobile apps** — iOS/Android (GPUI mobile story _(verify)_); at minimum a read/capture companion. _(L)_
 - [ ] **Web version** — WASM build of editor/markdown crates for browser vault access. Mermaid crate is already wasm-capable. _(L)_
-- [ ] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
+- [x] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
 - [ ] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_
 
 ### Packaging & platforms
@@ -338,7 +338,7 @@ before building anything from scratch — reuse existing components.
 
 - [x] **Theme configuration** — Settings → Appearance custom-theme editor: Brand tint/accent hue+strength sliders + base-colour presets, exact accent/background/text via `ui::color::ColorPicker`, corner radius, font size, line width; named save/load/delete, JSON import/export, reset to family default; live preview, write-through persisted in global state (with `theme_name`). Screenshot-verified (`SHOT_THEMES=1`).
 - [x] **MCP server for the app** — separate `mindvault-mcp <vault>` binary (stdio JSON-RPC; initialize/tools/list/tools/call) so the app CLI owns `mindvault …`; per-vault capability toggles in Settings → General (off by default, read/write split, write-through to `.mindvault/state.json`, revocation live); tools search_notes/read_note/create_note/update_note/backlinks/tags/daily_note/list_tasks over the vault index, vault-relative path-traversal-safe, atomic writes; client setup in `docs/mcp.md`. Bezel has no MCP pieces (agent = cosmetics, ui::automation = a11y tree). Screenshot-verified (`SHOT_MCP=1`) + JSON-RPC transcript.
-- [ ] **App CLI** — `mindvault` CLI: open note/vault, search, create, daily, capture, export; scriptable, documented. _(M)_
+- [x] **App CLI** — `mindvault` CLI: search, create, daily, capture, export; scriptable, documented. _(M)_ (headless; no open command by design)
 - [x] **Iconic note graph + relations polish** — Obsidian-style graph: node sizing by links, tag/attachment nodes, filters, forces, hover highlight, local graph depth; relations (backlinks/outgoing/unlinked) polished. _(M)_
 - [x] **Runtime memory-leak check + optimisation** — long-session RSS profiling, leak hunt (listeners, caches, images), idle footprint budget. _(M)_
 - [x] **Rendering optimisation** — frame-time profiling, culling/virtualisation audit, large-note + large-vault smoothness budgets. _(M)_
