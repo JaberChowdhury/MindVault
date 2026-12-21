@@ -121,6 +121,22 @@ enum ExplorerMenu {
     Folder(usize),
 }
 
+/// What the delete-confirmation dialog is asking about. The name and path
+/// are snapshotted when the dialog opens so confirming can verify the index
+/// still points at the same note/folder (hotkeys still fire behind it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingDeleteKind {
+    Note(usize),
+    Folder(usize),
+}
+
+#[derive(Clone, Debug)]
+struct PendingDelete {
+    kind: PendingDeleteKind,
+    name: String,
+    path: Option<PathBuf>,
+}
+
 pub struct NotesApp {
     notes: Vec<Note>,
     folders: Vec<Folder>,
@@ -172,6 +188,10 @@ pub struct NotesApp {
     git_status: crate::git::GitStatusMap,
     version_history: Option<VersionHistoryState>,
     history_tab_active: bool,
+    /// The delete awaiting confirmation, if the dialog is up.
+    pending_delete: Option<PendingDelete>,
+    /// Transient status-bar message: `(text, is_error)`. Click dismisses it.
+    status_message: Option<(String, bool)>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -265,6 +285,8 @@ impl NotesApp {
             git_status: crate::git::GitStatusMap::default(),
             version_history: None,
             history_tab_active: false,
+            pending_delete: None,
+            status_message: None,
         };
         let handle = cx.entity().downgrade();
         markdown::fence::mermaid::set_viewer(cx, move |code, _, cx| {
@@ -910,6 +932,11 @@ impl NotesApp {
     }
 
     fn on_close_settings(&mut self, _: &CloseSettings, _: &mut Window, cx: &mut Context<Self>) {
+        // Escape dismisses the topmost dialog: a pending delete first.
+        if self.pending_delete.is_some() {
+            self.cancel_delete(cx);
+            return;
+        }
         self.close_settings(cx);
     }
 
@@ -1327,7 +1354,7 @@ impl NotesApp {
                 }
                 cx.notify();
             }
-            28 => { if let Some(note) = self.active_note() { self.delete_note(note, cx); } }
+            28 => { if let Some(note) = self.active_note() { self.request_delete_note(note, cx); } }
             _ => {}
         }
     }
@@ -1524,6 +1551,8 @@ impl NotesApp {
                 items.push(menu::Item::action("New note").with_icon(glyph::FilePlus));
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Open vault...").with_icon(glyph::Folder));
+                items.push(menu::Item::Separator);
+                items.push(menu::Item::action("Delete").with_icon(glyph::Trash).danger());
                 items
             }
 
@@ -1562,14 +1591,14 @@ impl NotesApp {
                     15 => self.open_note_in_default_app(note, cx),
                     16 => self.reveal_note_in_system_explorer(note, cx),
                     18 => self.prompt_rename_note(note, window, cx),
-                    19 => self.delete_note(note, cx),
+                    19 => self.request_delete_note(note, cx),
                     _ => {}
                 }
             }
             ExplorerMenu::Folder(folder) => {
                 let has_path = self.folders.get(folder).and_then(|f| f.path.as_ref()).is_some();
-                // no path:  [Expand/Collapse, sep, New note, sep, Open vault...]
-                // has path: [Expand/Collapse, sep, Reveal, Copy path, sep, New note, sep, Open vault...]
+                // no path:  [Expand/Collapse, sep, New note, sep, Open vault..., sep, Delete]
+                // has path: [Expand/Collapse, sep, Reveal, Copy path, sep, New note, sep, Open vault..., sep, Delete]
                 match (index, has_path) {
                     (0, _) => self.toggle_folder(folder, cx),
                     (2, true) => {
@@ -1584,6 +1613,7 @@ impl NotesApp {
                     }
                     (2, false) | (5, true) => self.add_note(cx),
                     (4, false) | (7, true) => self.open_vault_picker(window, cx),
+                    (6, false) | (9, true) => self.request_delete_folder(folder, cx),
                     _ => {}
                 }
             }
@@ -1911,14 +1941,137 @@ impl NotesApp {
         cx.notify();
     }
 
+    // ---- delete: confirm first, then the OS trash ------------------------
+
+    fn set_status(&mut self, message: String, is_error: bool) {
+        self.status_message = Some((message, is_error));
+    }
+
+    /// Ask before deleting a note. Every delete entry point (explorer and
+    /// editor context menus) lands here; nothing is removed until the
+    /// dialog's Delete button calls [`Self::confirm_delete`].
+    fn request_delete_note(&mut self, note: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.notes.get(note) else { return; };
+        self.pending_delete = Some(PendingDelete {
+            kind: PendingDeleteKind::Note(note),
+            name: entry.title.clone(),
+            path: entry.path.clone(),
+        });
+        cx.notify();
+    }
+
+    fn request_delete_folder(&mut self, folder: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.folders.get(folder) else { return; };
+        if entry.path.is_some() && entry.path == self.vault_path {
+            self.set_status("The vault folder itself cannot be deleted.".into(), true);
+            cx.notify();
+            return;
+        }
+        self.pending_delete = Some(PendingDelete {
+            kind: PendingDeleteKind::Folder(folder),
+            name: entry.name.clone(),
+            path: entry.path.clone(),
+        });
+        cx.notify();
+    }
+
+    fn cancel_delete(&mut self, cx: &mut Context<Self>) {
+        if self.pending_delete.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_delete.take() else { return; };
+        // Indices may have shifted while the dialog was up; only delete the
+        // exact note/folder the dialog named.
+        let still_same = match pending.kind {
+            PendingDeleteKind::Note(note) => self
+                .notes
+                .get(note)
+                .is_some_and(|n| n.path == pending.path && n.title == pending.name),
+            PendingDeleteKind::Folder(folder) => self
+                .folders
+                .get(folder)
+                .is_some_and(|f| f.path == pending.path && f.name == pending.name),
+        };
+        if !still_same {
+            self.set_status(
+                format!(
+                    "\u{201c}{}\u{201d} changed while the dialog was open; nothing was deleted.",
+                    pending.name
+                ),
+                true,
+            );
+            cx.notify();
+            return;
+        }
+        match pending.kind {
+            PendingDeleteKind::Note(note) => self.delete_note(note, cx),
+            PendingDeleteKind::Folder(folder) => self.delete_folder(folder, cx),
+        }
+    }
+
+    /// The folder indices under `folder` (itself included) and the notes in
+    /// any of them.
+    fn folder_subtree(&self, folder: usize) -> (HashSet<usize>, HashSet<usize>) {
+        let mut folders = HashSet::new();
+        let mut stack = vec![folder];
+        while let Some(current) = stack.pop() {
+            if !folders.insert(current) {
+                continue;
+            }
+            for (index, entry) in self.folders.iter().enumerate() {
+                if entry.parent == Some(current) {
+                    stack.push(index);
+                }
+            }
+        }
+        let notes = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| note.folder.is_some_and(|f| folders.contains(&f)))
+            .map(|(index, _)| index)
+            .collect();
+        (folders, notes)
+    }
+
+    /// Delete a confirmed note: move its file to the OS trash (never a
+    /// permanent delete), then close its tab and drop it from the vault.
+    /// On any failure the note is kept and the error lands in the status bar.
     fn delete_note(&mut self, note: usize, cx: &mut Context<Self>) {
         if note >= self.notes.len() {
             return;
         }
+        let title = self.notes[note].title.clone();
         let path = self.note_path(note);
+        let had_path = path.is_some();
         self.commit(note, cx);
         if let Some(path) = path.as_ref() {
-            let _ = std::fs::remove_file(path);
+            // Write unsaved changes first so the trashed copy is the latest
+            // version, not the stale one already on disk.
+            if self.dirty.contains(&note) {
+                if let Err(error) = std::fs::write(path, &self.notes[note].source) {
+                    self.set_status(
+                        format!(
+                            "Could not save \u{201c}{title}\u{201d} before deleting it: {error}"
+                        ),
+                        true,
+                    );
+                    cx.notify();
+                    return;
+                }
+                self.dirty.remove(&note);
+            }
+            if let Err(error) = crate::trash::move_to_trash(path) {
+                self.set_status(
+                    format!("Could not move \u{201c}{title}\u{201d} to the trash: {error}"),
+                    true,
+                );
+                cx.notify();
+                return;
+            }
         }
         // Remove from tabs/open/history/bookmarks/dirty.
         self.tabs.close(&note);
@@ -2002,8 +2155,337 @@ impl NotesApp {
         if let Some(active) = self.tabs.active().copied() {
             self.pending_focus = Some(active);
         }
+        self.set_status(
+            if had_path {
+                format!("Moved \u{201c}{title}\u{201d} to the trash")
+            } else {
+                format!("Discarded \u{201c}{title}\u{201d}")
+            },
+            false,
+        );
+        self.refresh_git_status();
         self.persist_state(cx);
         cx.notify();
+    }
+
+
+    /// Delete a confirmed folder. A folder on disk is trashed whole, with
+    /// every note and subfolder in it; a virtual folder (no path) is only
+    /// removed from the explorer and its children move up to its parent.
+    /// On any failure nothing is removed and the error lands in the status bar.
+    fn delete_folder(&mut self, folder: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.folders.get(folder) else { return; };
+        let name = entry.name.clone();
+        let path = entry.path.clone();
+        let parent = entry.parent;
+        if path.is_some() && path == self.vault_path {
+            self.set_status("The vault folder itself cannot be deleted.".into(), true);
+            cx.notify();
+            return;
+        }
+        let (removed_folders, removed_notes) = if path.is_some() {
+            self.folder_subtree(folder)
+        } else {
+            (HashSet::from([folder]), HashSet::new())
+        };
+        if let Some(path) = path.as_ref() {
+            // Save dirty notes in the subtree so their trashed copies are
+            // the latest versions.
+            for &note in &removed_notes {
+                if !self.dirty.contains(&note) {
+                    continue;
+                }
+                self.commit(note, cx);
+                if let Some(note_path) = self.note_path(note) {
+                    if let Err(error) = std::fs::write(&note_path, &self.notes[note].source) {
+                        self.set_status(
+                            format!(
+                                "Could not save \u{201c}{}\u{201d} before deleting the folder: {error}",
+                                self.notes[note].title
+                            ),
+                            true,
+                        );
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+            if let Err(error) = crate::trash::move_to_trash(path) {
+                self.set_status(
+                    format!("Could not move folder \u{201c}{name}\u{201d} to the trash: {error}"),
+                    true,
+                );
+                cx.notify();
+                return;
+            }
+        } else {
+            for child in &mut self.folders {
+                if child.parent == Some(folder) {
+                    child.parent = parent;
+                }
+            }
+            for note in &mut self.notes {
+                if note.folder == Some(folder) {
+                    note.folder = parent;
+                }
+            }
+        }
+        self.remove_notes_and_folders(&removed_notes, &removed_folders);
+        self.set_status(
+            if path.is_some() {
+                format!("Moved folder \u{201c}{name}\u{201d} to the trash")
+            } else {
+                format!("Removed folder \u{201c}{name}\u{201d}")
+            },
+            false,
+        );
+        self.refresh_git_status();
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Drop the given notes/folders and remap every index that pointed at
+    /// the survivors (tabs, open editors, history, expansion, focus).
+    fn remove_notes_and_folders(
+        &mut self,
+        removed_notes: &HashSet<usize>,
+        removed_folders: &HashSet<usize>,
+    ) {
+        let note_map: HashMap<usize, usize> = (0..self.notes.len())
+            .filter(|index| !removed_notes.contains(index))
+            .enumerate()
+            .map(|(new, old)| (old, new))
+            .collect();
+        let folder_map: HashMap<usize, usize> = (0..self.folders.len())
+            .filter(|index| !removed_folders.contains(index))
+            .enumerate()
+            .map(|(new, old)| (old, new))
+            .collect();
+
+        let mut notes = Vec::new();
+        for (old, mut note) in std::mem::take(&mut self.notes).into_iter().enumerate() {
+            if removed_notes.contains(&old) {
+                continue;
+            }
+            note.folder = note.folder.and_then(|f| folder_map.get(&f).copied());
+            notes.push(note);
+        }
+        self.notes = notes;
+
+        let mut folders = Vec::new();
+        for (old, mut folder) in std::mem::take(&mut self.folders).into_iter().enumerate() {
+            if removed_folders.contains(&old) {
+                continue;
+            }
+            folder.parent = folder.parent.and_then(|f| folder_map.get(&f).copied());
+            folders.push(folder);
+        }
+        self.folders = folders;
+
+        let order: Vec<usize> = self
+            .tabs
+            .tabs()
+            .iter()
+            .filter_map(|note| note_map.get(note).copied())
+            .collect();
+        let active = self
+            .tabs
+            .active()
+            .copied()
+            .and_then(|note| note_map.get(&note).copied());
+        self.tabs = Strip::from_iter(order.clone());
+        if let Some(active) = active.or_else(|| order.last().copied()) {
+            self.tabs.open(active);
+        }
+
+        self.open = std::mem::take(&mut self.open)
+            .into_iter()
+            .filter_map(|(note, open)| note_map.get(&note).map(|&new| (new, open)))
+            .collect();
+        self.dirty = self
+            .dirty
+            .iter()
+            .filter_map(|note| note_map.get(note).copied())
+            .collect();
+        self.bookmarked = self
+            .bookmarked
+            .iter()
+            .filter_map(|note| note_map.get(note).copied())
+            .collect();
+        self.history = self
+            .history
+            .iter()
+            .filter_map(|note| note_map.get(note).copied())
+            .collect();
+        self.history_at = if self.history.is_empty() {
+            0
+        } else {
+            self.history_at.min(self.history.len() - 1)
+        };
+        self.expanded = self
+            .expanded
+            .iter()
+            .filter_map(|folder| folder_map.get(folder).copied())
+            .collect();
+        self.pending_focus = self
+            .pending_focus
+            .and_then(|note| note_map.get(&note).copied())
+            .or_else(|| self.tabs.active().copied());
+        let history_note = self
+            .version_history
+            .as_ref()
+            .map(|history| note_map.get(&history._note).copied());
+        match history_note {
+            Some(Some(new)) => {
+                if let Some(history) = self.version_history.as_mut() {
+                    history._note = new;
+                }
+            }
+            Some(None) => {
+                self.version_history = None;
+                self.history_tab_active = false;
+            }
+            None => {}
+        }
+        if self.tree_cursor >= self.notes.len() && !self.notes.is_empty() {
+            self.tree_cursor = self.notes.len() - 1;
+        }
+    }
+
+    /// The delete-confirmation modal, styled after the settings overlay:
+    /// scrim, dialog card, Cancel / Delete. Backdrop click and Escape
+    /// (via `on_close_settings`) cancel.
+    fn render_delete_confirm(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Some(pending) = self.pending_delete.as_ref() else {
+            return gpui::div().into_any_element();
+        };
+        let (title, body, confirm_label) = match pending.kind {
+            PendingDeleteKind::Note(note) => {
+                let mut body = if pending.path.is_some() {
+                    format!(
+                        "\u{201c}{}\u{201d} will be moved to the trash. You can restore it from there until the trash is emptied.",
+                        pending.name
+                    )
+                } else {
+                    format!(
+                        "\u{201c}{}\u{201d} has not been saved to a file yet. It will be discarded.",
+                        pending.name
+                    )
+                };
+                if self.dirty.contains(&note) {
+                    body.push_str(
+                        " It has unsaved changes; the latest version will be written to the file first, so the trashed copy is current.",
+                    );
+                }
+                ("Delete note?", body, "Delete")
+            }
+            PendingDeleteKind::Folder(folder) => {
+                if pending.path.is_some() {
+                    let (_, notes) = self.folder_subtree(folder);
+                    let contents = match notes.len() {
+                        0 => "It contains no notes.".to_string(),
+                        1 => "It contains 1 note.".to_string(),
+                        count => format!("It contains {count} notes."),
+                    };
+                    (
+                        "Delete folder?",
+                        format!(
+                            "\u{201c}{}\u{201d} and everything in it will be moved to the trash. {contents} You can restore it from there until the trash is emptied.",
+                            pending.name
+                        ),
+                        "Delete",
+                    )
+                } else {
+                    (
+                        "Remove folder?",
+                        format!(
+                            "\u{201c}{}\u{201d} is not a folder on disk. It will be removed from the explorer, and anything in it will move to its parent.",
+                            pending.name
+                        ),
+                        "Remove",
+                    )
+                }
+            }
+        };
+        let hover = theme.element_hover;
+        let danger = theme.danger;
+        let danger_hover = theme.danger_muted;
+        let card = gpui::div()
+            .id("delete-confirm-card")
+            .w(px(420.0))
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface_dialog)
+            .p(px(20.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(
+                gpui::div()
+                    .text_size(px(15.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(title),
+            )
+            .child(
+                gpui::div()
+                    .text_size(px(13.0))
+                    .text_color(theme.text_muted)
+                    .child(body),
+            )
+            .child(
+                stack::row()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(
+                        gpui::div()
+                            .id("delete-confirm-cancel")
+                            .px(px(14.0))
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(theme.border)
+                            .hover(move |style| style.bg(hover))
+                            .cursor_pointer()
+                            .text_size(px(13.0))
+                            .text_color(theme.text)
+                            .child("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_delete(cx))),
+                    )
+                    .child(
+                        gpui::div()
+                            .id("delete-confirm-delete")
+                            .px(px(14.0))
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .bg(danger)
+                            .hover(move |style| style.bg(danger_hover))
+                            .cursor_pointer()
+                            .text_size(px(13.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(theme.on_accent)
+                            .child(confirm_label)
+                            .on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx))),
+                    ),
+            );
+        gpui::div()
+            .id("delete-confirm-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.scrim())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.cancel_delete(cx)),
+            )
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(card)
+            .into_any_element()
     }
 
     pub(crate) fn toggle_git_integration(&mut self, cx: &mut Context<Self>) {
@@ -3721,6 +4203,23 @@ impl NotesApp {
                     .on_click(cx.listener(|this, _, _, cx| this.show(0, cx))),
             )
 
+            .when_some(self.status_message.clone(), |bar, (message, is_error)| {
+                bar.child(
+                    shell::item(theme, "status-message")
+                        .tooltip(|window, cx| Tooltip::text("Dismiss", window, cx))
+                        .px(px(3.0))
+                        .text_color(if is_error {
+                            theme.danger_muted
+                        } else {
+                            theme.text_muted
+                        })
+                        .child(message)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.status_message = None;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(shell::spacer())
             .child(
                 shell::item(theme, "status-backlinks")
@@ -3815,6 +4314,9 @@ impl Render for NotesApp {
         }
         if self.mermaid_viewer.is_some() {
             frame = frame.child(self.render_mermaid_viewer(&theme, window, cx));
+        }
+        if self.pending_delete.is_some() {
+            frame = frame.child(self.render_delete_confirm(&theme, cx));
         }
         frame
     }
