@@ -88,7 +88,7 @@ impl Default for SettingsState {
     }
 }
 
-pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Context<NotesApp>) -> AnyElement {
+pub fn render(app: &NotesApp, theme: &Theme, window: &mut Window, cx: &mut Context<NotesApp>) -> AnyElement {
     let painter = app.painter();
     let active = app.settings().tab;
 
@@ -126,7 +126,7 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
             scroll::pane("settings-content", Axes::Vertical)
                 .flex_1()
                 .min_h_0()
-                .child(content_body(app, theme, active, cx)),
+                .child(content_body(app, theme, active, window, cx)),
         );
 
     let card = stack::row()
@@ -223,12 +223,12 @@ fn content_header(theme: &Theme, tab: SettingsTab, painter: motion::Painter, cx:
         .into_any_element()
 }
 
-fn content_body(app: &NotesApp, theme: &Theme, tab: SettingsTab, cx: &mut Context<NotesApp>) -> AnyElement {
+fn content_body(app: &NotesApp, theme: &Theme, tab: SettingsTab, window: &Window, cx: &mut Context<NotesApp>) -> AnyElement {
     let body = match tab {
         SettingsTab::Appearance => appearance_tab(app, theme, cx),
         SettingsTab::General => general_tab(app, theme, cx),
         SettingsTab::Editor => editor_tab(app, theme, cx),
-        SettingsTab::Hotkeys => hotkeys_tab(theme),
+        SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
         SettingsTab::About => about_tab(theme),
     };
     stack::column().p(px(28.0)).gap(px(8.0)).child(body).into_any_element()
@@ -635,60 +635,6 @@ fn about_tab(theme: &Theme) -> AnyElement {
         .child(info_row(theme, "Version", "Application version.", env!("CARGO_PKG_VERSION")))
         .child(info_row(theme, "Engine", "UI framework.", "GPUI + Bezel"))
         .into_any_element()
-}
-
-/// The app's actual keyboard shortcuts: (name, description, chord).
-/// Shared by the Hotkeys settings tab and the Help dialog so the two
-/// cannot drift apart. Chords match the bindings in `NotesApp::init`.
-pub(crate) fn shortcuts() -> Vec<(&'static str, &'static str, String)> {
-    let modifier = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
-    vec![
-        ("New note", "Create a new note", format!("{modifier}+Shift+N")),
-        ("Close note", "Close the current note", format!("{modifier}+W")),
-        ("Quick switcher", "Search notes", format!("{modifier}+O")),
-        ("Save", "Save the active note", format!("{modifier}+S")),
-        (
-            "Toggle source mode",
-            "Switch between live preview and source mode",
-            format!("{modifier}+Shift+E"),
-        ),
-        (
-            "Toggle left sidebar",
-            "Show or hide the left sidebar",
-            format!("{modifier}+Shift+B"),
-        ),
-        (
-            "Toggle right sidebar",
-            "Show or hide the right sidebar",
-            format!("{modifier}+Shift+R"),
-        ),
-        ("Open settings", "Open the settings dialog", format!("{modifier}+,")),
-        ("Open first search result", "While searching notes", "Enter".to_string()),
-        ("Close dialog", "Close settings or help", "Esc".to_string()),
-    ]
-}
-
-fn hotkeys_tab(theme: &Theme) -> AnyElement {
-    let mut col = stack::column().gap(px(6.0)).child(group_title(theme, "Hotkeys"));
-    for (name, description, chord) in shortcuts() {
-        col = col.child(setting_row(
-            theme,
-            name,
-            description,
-            gpui::div()
-                .px(px(10.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(theme.surface_raised)
-                .border_1()
-                .border_color(theme.border_faint)
-                .text_size(px(12.0))
-                .text_color(theme.text_muted)
-                .child(chord)
-                .into_any_element(),
-        ));
-    }
-    col.into_any_element()
 }
 
 fn group_title(theme: &Theme, title: &str) -> AnyElement {
