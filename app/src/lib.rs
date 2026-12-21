@@ -7,3 +7,4 @@ mod shell;
 mod settings;
 mod pdf_export;
 mod themes;
+mod watcher;
