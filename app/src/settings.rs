@@ -245,6 +245,8 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
 
     let mut col = stack::column().gap(px(8.0));
 
+    col = col.child(theme_editor(app, theme, cx));
+
     col = col
         .child(group_title(theme, "Color scheme"))
         .child(setting_row(
@@ -326,10 +328,444 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
     col.child(grid).into_any_element()
 }
 
+// ---- custom theme editor ----------------------------------------------------
+//
+// Style Settings-style controls over the selected family: Brand
+// tint/accent sliders, exact colours via ui::color::ColorPicker,
+// radius/font-size/line-width, and named saved themes with JSON
+// import/export. Every control writes through immediately (live
+// preview + persisted global state); see `themes.rs`.
+
+fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    use themes::range;
+
+    let custom = app.custom_theme();
+    let mut col = stack::column().gap(px(4.0));
+    col = col.child(group_title(theme, "Custom theme")).child(
+        gpui::div()
+            .text_size(px(12.0))
+            .text_color(theme.text_muted)
+            .child(match app.active_custom_theme() {
+                Some(name) => format!(
+                    "\u{201c}{name}\u{201d} on {}. Every change previews live and is saved immediately.",
+                    app.theme_name()
+                ),
+                None if custom.is_default() => format!(
+                    "{} family default. Move a slider or pick a colour to customise; \
+                     every change previews live and is saved immediately.",
+                    app.theme_name()
+                ),
+                None => format!(
+                    "Unsaved overrides on {}. Every change previews live and is saved immediately.",
+                    app.theme_name()
+                ),
+            }),
+    );
+
+    // Save under a name.
+    col = col.child(
+        stack::row()
+            .items_center()
+            .gap(px(8.0))
+            .py(px(4.0))
+            .child(gpui::div().w(px(240.0)).child(app.theme_name_field()))
+            .child(action_button(
+                theme,
+                "theme-save",
+                "Save theme",
+                cx.listener(|this, _, _, cx| this.save_custom_theme(cx)),
+            ))
+            .child(action_button(
+                theme,
+                "theme-export",
+                "Export JSON\u{2026}",
+                cx.listener(|this, _, _, cx| this.export_custom_theme(cx)),
+            ))
+            .child(action_button(
+                theme,
+                "theme-import",
+                "Import JSON\u{2026}",
+                cx.listener(|this, _, _, cx| this.import_custom_theme(cx)),
+            ))
+            .child(action_button(
+                theme,
+                "theme-reset",
+                "Reset to family default",
+                cx.listener(|this, _, _, cx| this.reset_custom_theme(cx)),
+            )),
+    );
+
+    // Saved themes: load / delete.
+    for saved in app.saved_themes() {
+        let name = saved.name.clone();
+        let load_name = name.clone();
+        let delete_name = name.clone();
+        let active = app.active_custom_theme() == Some(name.as_str());
+        // Preview tokens from the saved theme itself, so a theme
+        // defined by sliders (no exact colours) still swatches true.
+        let preview = themes::find_def(&saved.base_theme)
+            .map(|def| themes::build_custom(&def, saved.glass_opacity, saved));
+        let (preview_bg, preview_accent, preview_text) = match &preview {
+            Some(preview) => (preview.bg, preview.accent, preview.text),
+            None => (theme.bg, theme.accent, theme.text),
+        };
+        let swatch = |hex: &Option<String>, fallback: gpui::Hsla| {
+            let color = hex
+                .as_deref()
+                .and_then(themes::parse_hex)
+                .unwrap_or(fallback);
+            gpui::div()
+                .w(px(16.0))
+                .h(px(16.0))
+                .rounded(px(4.0))
+                .bg(color)
+                .border_1()
+                .border_color(theme.border_faint)
+        };
+        col = col.child(
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .px(px(10.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(if active { theme.accent } else { theme.border_faint })
+                .child(swatch(&saved.background_color, preview_bg))
+                .child(swatch(&saved.accent_color, preview_accent))
+                .child(swatch(&saved.text_color, preview_text))
+                .child(
+                    stack::column()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            gpui::div()
+                                .text_size(px(13.0))
+                                .text_color(theme.text)
+                                .child(name.clone()),
+                        )
+                        .child(
+                            gpui::div()
+                                .text_size(px(11.0))
+                                .text_color(theme.text_faint)
+                                .child(if saved.base_theme.is_empty() {
+                                    "Current family".to_string()
+                                } else {
+                                    saved.base_theme.clone()
+                                }),
+                        ),
+                )
+                .child(small_button(
+                    theme,
+                    SharedString::from(format!("theme-load-{name}")),
+                    if active { "Active" } else { "Load" },
+                    active,
+                    cx.listener(move |this, _, _, cx| this.load_saved_theme(&load_name, cx)),
+                ))
+                .child(small_button(
+                    theme,
+                    SharedString::from(format!("theme-delete-{name}")),
+                    "Delete",
+                    false,
+                    cx.listener(move |this, _, _, cx| {
+                        this.delete_saved_theme(&delete_name, cx)
+                    }),
+                )),
+        );
+    }
+    if let Some(message) = app.theme_message() {
+        col = col.child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(message.to_string()),
+        );
+    }
+
+    // Brand base-colour presets (theme::BASE_COLORS).
+    let mut presets = stack::row().items_center().gap(px(6.0)).py(px(4.0)).child(
+        gpui::div()
+            .w(px(180.0))
+            .text_size(px(13.0))
+            .text_color(theme.text)
+            .child("Base colour"),
+    );
+    for (label, tint) in theme::BASE_COLORS {
+        let selected = (custom.tint_hue - tint.hue).abs() < 0.01
+            && (custom.tint_chroma - tint.chroma).abs() < 0.001;
+        presets = presets.child(small_button(
+            theme,
+            SharedString::from(format!("theme-base-{label}")),
+            label,
+            selected,
+            cx.listener(move |this, _, _, cx| {
+                this.update_custom_theme(cx, |c| {
+                    c.tint_hue = tint.hue;
+                    c.tint_chroma = tint.chroma;
+                });
+            }),
+        ));
+    }
+    col = col.child(presets);
+
+    col = col
+        .child(theme_slider(
+            theme,
+            "theme-tint-hue",
+            "Tint hue",
+            custom.tint_hue / 360.0,
+            format!("{:.0}\u{b0}", custom.tint_hue),
+            cx,
+            |this, f, cx| this.update_custom_theme(cx, |c| c.tint_hue = f * 360.0),
+        ))
+        .child(theme_slider(
+            theme,
+            "theme-tint-chroma",
+            "Tint strength",
+            custom.tint_chroma / range::TINT_CHROMA_MAX,
+            format!("{:.3}", custom.tint_chroma),
+            cx,
+            |this, f, cx| {
+                this.update_custom_theme(cx, |c| c.tint_chroma = f * range::TINT_CHROMA_MAX)
+            },
+        ))
+        .child(theme_slider(
+            theme,
+            "theme-accent-hue",
+            "Accent hue",
+            custom.accent_hue / 360.0,
+            format!("{:.0}\u{b0}", custom.accent_hue),
+            cx,
+            |this, f, cx| this.update_custom_theme(cx, |c| c.accent_hue = f * 360.0),
+        ))
+        .child(theme_slider(
+            theme,
+            "theme-accent-chroma",
+            "Accent strength",
+            custom.accent_chroma / range::ACCENT_CHROMA_MAX,
+            format!("{:.3}", custom.accent_chroma),
+            cx,
+            |this, f, cx| {
+                this.update_custom_theme(cx, |c| {
+                    c.accent_chroma = f * range::ACCENT_CHROMA_MAX
+                })
+            },
+        ));
+
+    for slot in themes::ColorSlot::ALL {
+        col = col.child(color_row(app, theme, slot, cx));
+    }
+
+    col.child(theme_slider(
+        theme,
+        "theme-radius",
+        "Corner radius",
+        (custom.radius - range::RADIUS.0) / (range::RADIUS.1 - range::RADIUS.0),
+        format!("{:.0}px", custom.radius),
+        cx,
+        |this, f, cx| {
+            this.update_custom_theme(cx, |c| {
+                c.radius = (range::RADIUS.0 + f * (range::RADIUS.1 - range::RADIUS.0)).round()
+            })
+        },
+    ))
+    .child(theme_slider(
+        theme,
+        "theme-font-size",
+        "Font size",
+        (custom.font_size - range::FONT_SIZE.0) / (range::FONT_SIZE.1 - range::FONT_SIZE.0),
+        format!("{:.1}pt", custom.font_size),
+        cx,
+        |this, f, cx| {
+            this.update_custom_theme(cx, |c| {
+                c.font_size =
+                    ((range::FONT_SIZE.0 + f * (range::FONT_SIZE.1 - range::FONT_SIZE.0)) * 2.0)
+                        .round()
+                        / 2.0
+            })
+        },
+    ))
+    .child(theme_slider(
+        theme,
+        "theme-line-width",
+        "Line width",
+        (custom.line_width - range::LINE_WIDTH.0) / (range::LINE_WIDTH.1 - range::LINE_WIDTH.0),
+        format!("{:.0}px", custom.line_width),
+        cx,
+        |this, f, cx| {
+            this.update_custom_theme(cx, |c| {
+                c.line_width =
+                    ((range::LINE_WIDTH.0 + f * (range::LINE_WIDTH.1 - range::LINE_WIDTH.0))
+                        / 10.0)
+                        .round()
+                        * 10.0
+            })
+        },
+    ))
+    .child(
+        gpui::div()
+            .text_size(px(11.0))
+            .text_color(theme.text_faint)
+            .child(
+                "Line width caps the editor column while Readable line length is on \
+                 (Editor tab). An exact colour wins over its hue/strength sliders.",
+            ),
+    )
+    .into_any_element()
+}
+
+fn theme_slider(
+    theme: &Theme,
+    id: &'static str,
+    label: &'static str,
+    fraction: f32,
+    value: String,
+    cx: &mut Context<NotesApp>,
+    on_fraction: impl Fn(&mut NotesApp, f32, &mut Context<NotesApp>) + 'static,
+) -> AnyElement {
+    use ui::widgets::{Controls as _, SliderDrag, slider_fraction};
+
+    let slider_id: gpui::ElementId = id.into();
+    let slider = theme
+        .slider(fraction.clamp(0.0, 1.0))
+        .id(slider_id.clone())
+        .w(px(220.0))
+        .on_drag(SliderDrag(slider_id), |_, _, _, cx| cx.new(|_| gpui::Empty))
+        .on_drag_move(cx.listener(move |this, event: &gpui::DragMoveEvent<SliderDrag>, _, cx| {
+            let Some(f) = slider_fraction(event, id, cx) else { return };
+            on_fraction(this, f, cx);
+        }));
+    stack::row()
+        .items_center()
+        .gap(px(12.0))
+        .py(px(5.0))
+        .child(
+            gpui::div()
+                .w(px(180.0))
+                .text_size(px(13.0))
+                .text_color(theme.text)
+                .child(label),
+        )
+        .child(slider)
+        .child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(value),
+        )
+        .into_any_element()
+}
+
+/// One exact-colour slot: swatch + hex, opens the Bezel
+/// `ColorPicker` inline; Clear returns to sliders/family.
+fn color_row(
+    app: &NotesApp,
+    theme: &Theme,
+    slot: themes::ColorSlot,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let override_hex = app.custom_theme().color(slot).map(str::to_string);
+    let effective = override_hex
+        .as_deref()
+        .and_then(themes::parse_hex)
+        .unwrap_or(match slot {
+            themes::ColorSlot::Accent => theme.accent,
+            themes::ColorSlot::Background => theme.bg,
+            themes::ColorSlot::Text => theme.text,
+        });
+    let open = app.theme_open_slot() == Some(slot);
+    let hover = theme.element_hover;
+    let mut col = stack::column().gap(px(6.0)).child(
+        stack::row()
+            .items_center()
+            .gap(px(12.0))
+            .py(px(5.0))
+            .child(
+                gpui::div()
+                    .w(px(180.0))
+                    .text_size(px(13.0))
+                    .text_color(theme.text)
+                    .child(slot.label()),
+            )
+            .child(
+                gpui::div()
+                    .id(SharedString::from(format!("theme-color-{}", slot.id())))
+                    .w(px(44.0))
+                    .h(px(24.0))
+                    .rounded(px(6.0))
+                    .bg(effective)
+                    .border_1()
+                    .border_color(if open { theme.accent } else { theme.border })
+                    .hover(move |s| s.bg(hover))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_color_picker(slot, cx)
+                    })),
+            )
+            .child(
+                gpui::div()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_muted)
+                    .child(override_hex.clone().unwrap_or_else(|| "Family default".into())),
+            )
+            .when(override_hex.is_some(), |row| {
+                row.child(small_button(
+                    theme,
+                    SharedString::from(format!("theme-color-clear-{}", slot.id())),
+                    "Clear",
+                    false,
+                    cx.listener(move |this, _, _, cx| this.set_custom_color(slot, None, cx)),
+                ))
+            }),
+    );
+    if open {
+        col = col.child(
+            gpui::div()
+                .w(px(320.0))
+                .p(px(12.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(theme.border_faint)
+                .bg(theme.surface_card)
+                .child(app.theme_picker(slot)),
+        );
+    }
+    col.into_any_element()
+}
+
+fn small_button(
+    theme: &Theme,
+    id: SharedString,
+    label: &str,
+    active: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let hover = theme.element_hover;
+    gpui::div()
+        .id(id)
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(8.0))
+        .bg(if active { theme.accent } else { theme.surface_raised })
+        .border_1()
+        .border_color(theme.border_faint)
+        .text_size(px(12.0))
+        .text_color(if active { theme.on_accent } else { theme.text })
+        .hover(move |s| s.bg(hover))
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(label.to_string())
+        .into_any_element()
+}
+
 fn theme_card(app: &NotesApp, theme: &Theme, def: themes::ThemeDef, cx: &mut Context<NotesApp>) -> AnyElement {
     let name = def.name;
     let active = app.theme_name() == name;
-    let preview = themes::build(&def, app.settings().glass_opacity);
+    let preview = if active {
+        themes::build_custom(&def, app.settings().glass_opacity, app.custom_theme())
+    } else {
+        themes::build(&def, app.settings().glass_opacity)
+    };
     let border = if active { theme.accent } else { theme.border_faint };
     let hover = theme.element_hover;
     let text = if active { theme.text } else { theme.text_muted };
