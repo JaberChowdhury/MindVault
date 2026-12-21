@@ -29,7 +29,8 @@ use ui::titlebar::{self, DragState};
 use ui::tree::{self, Direction, Row};
 use ui::tooltip::Tooltip;
 use ui::widgets::{
-    ButtonStyle, Buttons as _, Content as _, Icons as _, Layout as _, SplitStyle, Status as _,
+    ButtonStyle, Buttons as _, Content as _, Controls as _, Icons as _, Layout as _,
+    SplitStyle, Status as _,
 };
 
 use crate::{frontmatter, shell};
@@ -46,11 +47,17 @@ actions!(bezel_notes, [
     OpenSearchResult,
     OpenSettings,
     CloseSettings,
+    CommitProperty,
+    CancelProperty,
 ]);
 
 /// The text field's key context, so `enter` can mean "open the first match"
 /// only while the field is the one holding the keyboard.
 const SEARCH_CONTEXT: &str = "BezelNotesSearch";
+
+/// The property edit fields' key context, so `enter` commits and
+/// `escape` cancels only while a property field holds the keyboard.
+const PROPERTY_CONTEXT: &str = "BezelNotesProperty";
 
 const SIDEBAR_MIN: f32 = 190.0;
 const SIDEBAR_MAX: f32 = 460.0;
@@ -100,6 +107,7 @@ struct OpenNote {
 enum RightTab {
     Outline,
     Backlinks,
+    Properties,
 }
 
 /// Which view the left sidebar is showing. Obsidian's titlebar carries the
@@ -109,6 +117,7 @@ enum LeftView {
     Files,
     Search,
     Bookmarks,
+    Tags,
 }
 
 /// What a sidebar divider is being dragged by. Two markers, because the two
@@ -153,6 +162,29 @@ struct PendingDelete {
     kind: PendingDeleteKind,
     name: String,
     path: Option<PathBuf>,
+}
+
+/// One property value being edited in the properties pane. One field
+/// at a time: clicking a value swaps it for this field, enter (or the
+/// check button) commits, escape (or the cross) cancels.
+struct PropEdit {
+    note: usize,
+    index: usize,
+    /// Verified against the note's frontmatter at commit time, so an
+    /// external change mid-edit cannot redirect the write to another key.
+    key: String,
+    kind: crate::properties::PropKind,
+    field: Entity<TextField>,
+}
+
+/// The add-property form in the properties pane.
+struct PropAdd {
+    note: usize,
+    kind: crate::properties::PropKind,
+    /// Checkbox value, when `kind` is Checkbox (a toggle, not a field).
+    checked: bool,
+    key_field: Entity<TextField>,
+    value_field: Entity<TextField>,
 }
 
 pub struct NotesApp {
@@ -262,6 +294,15 @@ pub struct NotesApp {
     index_pending: HashSet<PathBuf>,
     /// Transient status-bar message: `(text, is_error)`. Click dismisses it.
     status_message: Option<(String, bool)>,
+    /// Tag selected in the Tags pane; the pane lists its notes.
+    selected_tag: Option<String>,
+    /// Collapsed tag-tree nodes, by lowercased tag path.
+    collapsed_tags: HashSet<String>,
+    /// Property value being edited / add-property form, if open.
+    prop_edit: Option<PropEdit>,
+    prop_add: Option<PropAdd>,
+    /// Focus the property field once the frame that shows it is laid out.
+    focus_prop_next: bool,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -391,6 +432,11 @@ impl NotesApp {
             index_building: false,
             index_pending: HashSet::new(),
             status_message: None,
+            selected_tag: None,
+            collapsed_tags: HashSet::new(),
+            prop_edit: None,
+            prop_add: None,
+            focus_prop_next: false,
         };
         let handle = cx.entity().downgrade();
         markdown::fence::mermaid::set_viewer(cx, move |code, _, cx| {
@@ -470,6 +516,8 @@ impl NotesApp {
             #[cfg(not(target_os = "macos"))]
             KeyBinding::new("ctrl-shift-r", ToggleRightSidebar, None),
             KeyBinding::new("enter", OpenSearchResult, Some(SEARCH_CONTEXT)),
+            KeyBinding::new("enter", CommitProperty, Some(PROPERTY_CONTEXT)),
+            KeyBinding::new("escape", CancelProperty, Some(PROPERTY_CONTEXT)),
             #[cfg(target_os = "macos")]
             KeyBinding::new("cmd-,", OpenSettings, None),
             #[cfg(not(target_os = "macos"))]
@@ -2124,12 +2172,14 @@ impl NotesApp {
                 LeftView::Files => "files".into(),
                 LeftView::Search => "search".into(),
                 LeftView::Bookmarks => "bookmarks".into(),
+                LeftView::Tags => "tags".into(),
             }),
             right_open: self.right_open,
             right_width: self.right_width,
             right_tab: Some(match self.right_tab {
                 RightTab::Outline => "outline".into(),
                 RightTab::Backlinks => "backlinks".into(),
+                RightTab::Properties => "properties".into(),
             }),
             sort_alpha: self.sort_alpha,
             autosave_enabled: self.settings.autosave_enabled,
@@ -2187,6 +2237,7 @@ impl NotesApp {
             menu::Item::action("Readable line length").with_icon(glyph::TextWrap).checked(self.readable_line_length),
             menu::Item::Separator,
             menu::Item::action("Backlinks in document").with_icon(glyph::Link2),
+            menu::Item::action("Add file property").with_icon(glyph::Plus),
             menu::Item::action("Reading view").with_icon(glyph::BookOpen).checked(!source_mode),
             menu::Item::action("Source mode").with_icon(glyph::Code).checked(source_mode),
             menu::Item::Separator,
@@ -2220,21 +2271,22 @@ impl NotesApp {
                 cx.notify();
             }
             2 => { self.right_open = true; self.right_tab = RightTab::Backlinks; cx.notify(); }
-            3 => { self.set_editor_mode(Mode::Blocks, cx); }
-            4 => { self.set_editor_mode(Mode::Source, cx); }
-            6 => { if let Some(note) = self.active_note() { self.open_note_in_new_window(note, window, cx); } }
-            8 => { if let Some(note) = self.active_note() { self.prompt_rename_note(note, window, cx); } }
-            9 => { if let Some(note) = self.active_note() { self.move_note_to_folder_picker(note, window, cx); } }
-            10 => { if let Some(note) = self.active_note() { self.toggle_bookmark(note, cx); } }
-            11 => { if let Some(note) = self.active_note() { self.merge_note_with_picker(note, window, cx); } }
-            12 => { if let Some(note) = self.active_note() { self.copy_markdown_to_clipboard(note, cx); } }
-            13 => { self.open_pdf_export(cx); }
-            15 => { self.focus_search(window, cx); }
-            17 => { if let Some(note) = self.active_note() { self.copy_note_path(note, cx); } }
-            18 => { if let Some(note) = self.active_note() { self.open_version_history_for_note(note, cx); } }
-            19 => { if let Some(note) = self.active_note() { self.open_note_in_default_app(note, cx); } }
-            20 => { if let Some(note) = self.active_note() { self.reveal_note_in_system_explorer(note, cx); } }
-            21 => {
+            3 => { self.start_add_property(cx); }
+            4 => { self.set_editor_mode(Mode::Blocks, cx); }
+            5 => { self.set_editor_mode(Mode::Source, cx); }
+            7 => { if let Some(note) = self.active_note() { self.open_note_in_new_window(note, window, cx); } }
+            9 => { if let Some(note) = self.active_note() { self.prompt_rename_note(note, window, cx); } }
+            10 => { if let Some(note) = self.active_note() { self.move_note_to_folder_picker(note, window, cx); } }
+            11 => { if let Some(note) = self.active_note() { self.toggle_bookmark(note, cx); } }
+            12 => { if let Some(note) = self.active_note() { self.merge_note_with_picker(note, window, cx); } }
+            13 => { if let Some(note) = self.active_note() { self.copy_markdown_to_clipboard(note, cx); } }
+            14 => { self.open_pdf_export(cx); }
+            16 => { self.focus_search(window, cx); }
+            18 => { if let Some(note) = self.active_note() { self.copy_note_path(note, cx); } }
+            19 => { if let Some(note) = self.active_note() { self.open_version_history_for_note(note, cx); } }
+            20 => { if let Some(note) = self.active_note() { self.open_note_in_default_app(note, cx); } }
+            21 => { if let Some(note) = self.active_note() { self.reveal_note_in_system_explorer(note, cx); } }
+            22 => {
                 self.left_open = true;
                 self.left_view = LeftView::Files;
                 if let Some(note) = self.active_note() {
@@ -2242,7 +2294,7 @@ impl NotesApp {
                 }
                 cx.notify();
             }
-            23 => { if let Some(note) = self.active_note() { self.request_delete_note(note, cx); } }
+            24 => { if let Some(note) = self.active_note() { self.request_delete_note(note, cx); } }
             _ => {}
         }
     }
@@ -2282,10 +2334,12 @@ impl NotesApp {
         self.left_view = match state.left_view.as_deref() {
             Some("search") => LeftView::Search,
             Some("bookmarks") => LeftView::Bookmarks,
+            Some("tags") => LeftView::Tags,
             _ => LeftView::Files,
         };
         self.right_tab = match state.right_tab.as_deref() {
             Some("backlinks") => RightTab::Backlinks,
+            Some("properties") => RightTab::Properties,
             _ => RightTab::Outline,
         };
 
@@ -4467,6 +4521,7 @@ impl NotesApp {
         let files = self.left_open && self.left_view == LeftView::Files;
         let search = self.left_open && self.left_view == LeftView::Search;
         let bookmarks = self.left_open && self.left_view == LeftView::Bookmarks;
+        let tags = self.left_open && self.left_view == LeftView::Tags;
         let outline = self.right_open && self.right_tab == RightTab::Outline;
         let backlinks = self.right_open && self.right_tab == RightTab::Backlinks;
         let painter = self.painter;
@@ -4546,12 +4601,16 @@ impl NotesApp {
                     cx.notify();
                 }),
             ))
-            .child(
-                item("ribbon-tags", glyph::Tag, false, "Tags (not yet implemented)")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.not_yet_implemented("Tags", cx)
-                    })),
-            )
+            .child(item("ribbon-tags", glyph::Tag, tags, "Tags").on_click(
+                cx.listener(|this, _, _, cx| {
+                    if this.left_open && this.left_view == LeftView::Tags {
+                        this.left_open = false;
+                    } else {
+                        this.show_in_left(LeftView::Tags, cx);
+                    }
+                    cx.notify();
+                }),
+            ))
             .child(shell::spacer())
             .child(
                 item("ribbon-settings", glyph::Settings, false, "Settings")
@@ -4688,6 +4747,7 @@ impl NotesApp {
             LeftView::Files => self.files_tree(theme, window, cx),
             LeftView::Search => self.search_panel(theme, cx),
             LeftView::Bookmarks => self.bookmarks_panel(theme, cx),
+            LeftView::Tags => self.tags_panel(theme, cx),
         };
 
         shell::side_pane(theme)
@@ -5145,6 +5205,15 @@ impl NotesApp {
                                 this.right_tab = RightTab::Backlinks;
                                 cx.notify();
                             })),
+                    )
+                    .child(
+                        theme
+                            .tab("Properties", self.right_tab == RightTab::Properties)
+                            .id("inspector-properties")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.right_tab = RightTab::Properties;
+                                cx.notify();
+                            })),
                     ),
             )
             .child(
@@ -5162,6 +5231,7 @@ impl NotesApp {
             Some(note) => match self.right_tab {
                 RightTab::Outline => self.outline_panel(note, theme, cx),
                 RightTab::Backlinks => self.backlinks_panel(note, theme, cx),
+                RightTab::Properties => self.properties_panel(note, theme, cx),
             },
         };
 
@@ -5254,6 +5324,679 @@ impl NotesApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.show(link, cx)))
             }))
             .into_any_element()
+    }
+
+    // ---- tags pane --------------------------------------------------------
+
+    /// Tags per note (by note index): the vault index for saved notes,
+    /// live extraction for dirty or file-less notes so the pane reflects
+    /// unsaved edits the index has not seen yet.
+    fn note_tags(&self) -> Vec<Vec<String>> {
+        let indexed: HashMap<PathBuf, Vec<String>> =
+            self.index.tag_entries().into_iter().collect();
+        self.notes
+            .iter()
+            .enumerate()
+            .map(|(index, note)| {
+                let live = self.dirty.contains(&index) || note.path.is_none();
+                if !live
+                    && let Some(path) = &note.path
+                    && let Some(tags) = indexed.get(path)
+                {
+                    return tags.clone();
+                }
+                let mut tags = note
+                    .frontmatter
+                    .as_deref()
+                    .map(|raw| crate::vault_index::parse_frontmatter_fields(raw).0)
+                    .unwrap_or_default();
+                let lines: Vec<String> =
+                    note.source.lines().map(str::to_string).collect();
+                for tag in crate::vault_index::extract_tags(&lines) {
+                    if !tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+                        tags.push(tag);
+                    }
+                }
+                tags
+            })
+            .collect()
+    }
+
+    fn tags_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if self.vault_path.is_none() {
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .child(shell::hint(theme, "Open a vault to see its tags."))
+                .into_any_element();
+        }
+        let per_note = self.note_tags();
+
+        // A selected tag lists its notes (descendants included).
+        if let Some(selected) = self.selected_tag.clone() {
+            let mut notes: Vec<usize> = per_note
+                .iter()
+                .enumerate()
+                .filter(|(_, tags)| {
+                    tags.iter().any(|tag| crate::tags::matches(tag, &selected))
+                })
+                .map(|(index, _)| index)
+                .collect();
+            notes.sort_by(|a, b| {
+                self.notes[*a]
+                    .title
+                    .to_lowercase()
+                    .cmp(&self.notes[*b].title.to_lowercase())
+            });
+            let header = stack::row()
+                .flex_none()
+                .items_center()
+                .gap(px(4.0))
+                .px(px(6.0))
+                .py(px(6.0))
+                .child(
+                    shell::icon(theme, self.painter, "tags-back", glyph::ChevronLeft, false)
+                        .id("tags-back")
+                        .tooltip(|window, cx| Tooltip::text("All tags", window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.selected_tag = None;
+                            cx.notify();
+                        })),
+                )
+                .child(shell::text(
+                    TextStyle::Callout,
+                    theme.text,
+                    format!("#{selected}"),
+                ))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    format!("{}", notes.len()),
+                ));
+            let body: AnyElement = if notes.is_empty() {
+                shell::hint(theme, "No notes carry this tag anymore.").into_any_element()
+            } else {
+                stack::column()
+                    .gap(px(1.0))
+                    .children(notes.into_iter().map(|note| {
+                        let active = self.tabs.active() == Some(&note);
+                        shell::item(theme, ("tag-note", note))
+                            .h(px(shell::TREE_ROW))
+                            .gap(px(8.0))
+                            .px(px(8.0))
+                            .child(
+                                theme
+                                    .icon(glyph::FileText)
+                                    .size(px(14.0))
+                                    .text_color(if active {
+                                        theme.text
+                                    } else {
+                                        theme.text_muted
+                                    }),
+                            )
+                            .child(shell::line(self.notes[note].title.clone()))
+                            .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)))
+                    }))
+                    .into_any_element()
+            };
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .child(header)
+                .child(
+                    scroll::pane("bezel-tag-notes", Axes::Vertical)
+                        .flex_1()
+                        .min_h_0()
+                        .px(px(6.0))
+                        .pb(px(6.0))
+                        .child(body),
+                )
+                .into_any_element();
+        }
+
+        let tree = crate::tags::aggregate(per_note.iter().map(Vec::as_slice));
+        if tree.is_empty() {
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .child(theme.empty_state(
+                    glyph::Tag,
+                    "No tags",
+                    "Add #tags in a note, or a tags property.",
+                ))
+                .into_any_element();
+        }
+        let rows = crate::tags::flatten(&tree, &self.collapsed_tags);
+        stack::column()
+            .flex_1()
+            .min_h_0()
+            .child(
+                scroll::pane("bezel-tags", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(6.0))
+                    .child(stack::column().gap(px(1.0)).children(
+                        rows.into_iter().enumerate().map(|(row, tag)| {
+                            let path = tag.path.clone();
+                            let toggle_path = tag.path.to_lowercase();
+                            let chevron: AnyElement = if tag.has_children {
+                                gpui::div()
+                                    .id(("tag-chevron", row))
+                                    .flex_none()
+                                    .cursor_pointer()
+                                    .child(
+                                        theme
+                                            .icon(if tag.collapsed {
+                                                glyph::ChevronRight
+                                            } else {
+                                                glyph::ChevronDown
+                                            })
+                                            .size(px(14.0))
+                                            .text_color(theme.text_faint),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if !this.collapsed_tags.remove(&toggle_path) {
+                                            this.collapsed_tags.insert(toggle_path.clone());
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .into_any_element()
+                            } else {
+                                gpui::div().w(px(14.0)).flex_none().into_any_element()
+                            };
+                            stack::row()
+                                .items_center()
+                                .gap(px(2.0))
+                                .pl(px(4.0 + tag.depth as f32 * 14.0))
+                                .child(chevron)
+                                .child(
+                                    shell::item(theme, ("tag", row))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h(px(shell::TREE_ROW))
+                                        .gap(px(6.0))
+                                        .px(px(6.0))
+                                        .child(shell::line(format!("#{}", tag.label)))
+                                        .child(shell::text(
+                                            TextStyle::Caption,
+                                            theme.text_faint,
+                                            format!("{}", tag.count),
+                                        ))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.selected_tag = Some(path.clone());
+                                            cx.notify();
+                                        })),
+                                )
+                        }),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    // ---- properties pane --------------------------------------------------
+
+    fn properties_panel(
+        &self,
+        note: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(current) = self.notes.get(note) else {
+            return shell::hint(theme, "Open a note to see its properties.")
+                .into_any_element();
+        };
+        let props = crate::properties::parse(current.frontmatter.as_deref());
+        let painter = self.painter;
+        let mut column = stack::column().gap(px(2.0));
+
+        if props.is_empty() && self.prop_add.as_ref().is_none_or(|add| add.note != note) {
+            column = column.child(shell::hint(
+                theme,
+                "No properties. Add one to store metadata in this note's frontmatter.",
+            ));
+        }
+
+        for (index, prop) in props.into_iter().enumerate() {
+            let key = prop.key.clone();
+            let editing = self
+                .prop_edit
+                .as_ref()
+                .is_some_and(|edit| edit.note == note && edit.index == index);
+            let value: AnyElement = if editing {
+                let field = self
+                    .prop_edit
+                    .as_ref()
+                    .map(|edit| edit.field.clone())
+                    .unwrap_or_else(|| self.search.clone());
+                stack::row()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(stack::column().flex_1().min_w_0().child(field))
+                    .child(
+                        shell::icon(theme, painter, format!("prop-commit-{index}"), glyph::Check, false)
+                            .id(("prop-commit", index))
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .tooltip(|window, cx| Tooltip::text("Save property", window, cx))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.commit_edit_property(cx);
+                            })),
+                    )
+                    .child(
+                        shell::icon(theme, painter, format!("prop-cancel-{index}"), glyph::X, false)
+                            .id(("prop-cancel", index))
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .tooltip(|window, cx| Tooltip::text("Cancel", window, cx))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.prop_edit = None;
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element()
+            } else {
+                match &prop.value {
+                    crate::properties::PropValue::Bool(checked) => {
+                        let checked = *checked;
+                        gpui::div()
+                            .id(("prop-toggle", index))
+                            .flex_1()
+                            .cursor_pointer()
+                            .child(theme.toggle(checked))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_property(
+                                    note,
+                                    index,
+                                    &key,
+                                    crate::properties::PropValue::Bool(!checked),
+                                    cx,
+                                );
+                            }))
+                            .into_any_element()
+                    }
+                    crate::properties::PropValue::Raw(raw) => {
+                        let first = raw.lines().next().unwrap_or_default().to_string();
+                        stack::column()
+                            .flex_1()
+                            .min_w_0()
+                            .child(shell::line(first))
+                            .child(shell::text(
+                                TextStyle::Caption2,
+                                theme.text_faint,
+                                "Complex YAML — read-only here",
+                            ))
+                            .into_any_element()
+                    }
+                    value => {
+                        let display = value.display();
+                        let empty = display.is_empty();
+                        shell::item(theme, ("prop-value", index))
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(6.0))
+                            .py(px(4.0))
+                            .child(shell::text(
+                                TextStyle::Callout,
+                                if empty { theme.text_faint } else { theme.text },
+                                if empty { "Empty".to_string() } else { display },
+                            ))
+                            .tooltip(|window, cx| Tooltip::text("Edit value", window, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.start_edit_property(note, index, cx);
+                            }))
+                            .into_any_element()
+                    }
+                }
+            };
+            let remove_key = prop.key.clone();
+            column = column.child(
+                stack::row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .px(px(4.0))
+                    .child(
+                        gpui::div()
+                            .w(px(104.0))
+                            .flex_none()
+                            .truncate()
+                            .child(shell::text(
+                                TextStyle::Callout,
+                                theme.text_muted,
+                                prop.key.clone(),
+                            )),
+                    )
+                    .child(value)
+                    .child(
+                        shell::icon(theme, painter, format!("prop-remove-{index}"), glyph::X, false)
+                            .id(("prop-remove", index))
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .tooltip(|window, cx| {
+                                Tooltip::text("Remove property", window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.remove_property(note, index, &remove_key, cx);
+                            })),
+                    ),
+            );
+        }
+
+        // Add-property form, or the button that opens it.
+        if let Some(add) = self.prop_add.as_ref().filter(|add| add.note == note) {
+            let kind = add.kind;
+            let checked = add.checked;
+            let value: AnyElement = if kind == crate::properties::PropKind::Checkbox {
+                gpui::div()
+                    .id("prop-add-toggle")
+                    .cursor_pointer()
+                    .child(theme.toggle(checked))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(add) = &mut this.prop_add {
+                            add.checked = !add.checked;
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            } else {
+                stack::column()
+                    .flex_1()
+                    .min_w_0()
+                    .child(add.value_field.clone())
+                    .into_any_element()
+            };
+            column = column.child(
+                stack::column()
+                    .gap(px(6.0))
+                    .px(px(4.0))
+                    .py(px(6.0))
+                    .child(add.key_field.clone())
+                    .child(
+                        stack::row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                theme
+                                    .button(kind.label(), ButtonStyle::Secondary, None)
+                                    .id("prop-add-kind")
+                                    .tooltip(|window, cx| {
+                                        Tooltip::text("Property type", window, cx)
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(add) = &mut this.prop_add {
+                                            add.kind = add.kind.next();
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(value),
+                    )
+                    .child(
+                        stack::row()
+                            .gap(px(6.0))
+                            .child(
+                                theme
+                                    .button("Add", ButtonStyle::Prominent, None)
+                                    .id("prop-add-commit")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.commit_add_property(cx);
+                                    })),
+                            )
+                            .child(
+                                theme
+                                    .button("Cancel", ButtonStyle::Secondary, None)
+                                    .id("prop-add-cancel")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.prop_add = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        } else {
+            column = column.child(
+                shell::item(theme, "prop-add-open")
+                    .gap(px(6.0))
+                    .px(px(6.0))
+                    .py(px(6.0))
+                    .child(
+                        theme
+                            .icon(glyph::Plus)
+                            .size(px(14.0))
+                            .text_color(theme.text_muted),
+                    )
+                    .child(shell::text(
+                        TextStyle::Callout,
+                        theme.text_muted,
+                        "Add property",
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.start_add_property(cx))),
+            );
+        }
+
+        column.into_any_element()
+    }
+
+    fn start_edit_property(&mut self, note: usize, index: usize, cx: &mut Context<Self>) {
+        self.ensure_loaded(note);
+        let Some(prop) = self
+            .notes
+            .get(note)
+            .and_then(|current| {
+                crate::properties::parse(current.frontmatter.as_deref())
+                    .into_iter()
+                    .nth(index)
+            })
+        else {
+            return;
+        };
+        let Some(kind) = prop.value.kind() else {
+            return;
+        };
+        let text = prop.value.edit_text();
+        let field = cx.new(|cx| {
+            let mut field = TextField::new(cx)
+                .with_placeholder(kind.label())
+                .with_key_context(PROPERTY_CONTEXT);
+            if !text.is_empty() {
+                field.set_content(text, cx);
+            }
+            field
+        });
+        self.prop_add = None;
+        self.prop_edit = Some(PropEdit {
+            note,
+            index,
+            key: prop.key,
+            kind,
+            field,
+        });
+        self.focus_prop_next = true;
+        cx.notify();
+    }
+
+    /// Open the add-property form for the active note (properties pane
+    /// button and the editor menu's "Add file property").
+    fn start_add_property(&mut self, cx: &mut Context<Self>) {
+        let Some(note) = self.active_note() else {
+            self.show_notice("Open a note before adding a property", cx);
+            return;
+        };
+        self.ensure_loaded(note);
+        let key_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Property name")
+                .with_key_context(PROPERTY_CONTEXT)
+        });
+        let value_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Value")
+                .with_key_context(PROPERTY_CONTEXT)
+        });
+        self.prop_edit = None;
+        self.prop_add = Some(PropAdd {
+            note,
+            kind: crate::properties::PropKind::Text,
+            checked: false,
+            key_field,
+            value_field,
+        });
+        self.right_open = true;
+        self.right_tab = RightTab::Properties;
+        self.focus_prop_next = true;
+        cx.notify();
+    }
+
+    fn commit_property_action(
+        &mut self,
+        _: &CommitProperty,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.prop_add.is_some() {
+            self.commit_add_property(cx);
+        } else if self.prop_edit.is_some() {
+            self.commit_edit_property(cx);
+        }
+    }
+
+    fn cancel_property_action(
+        &mut self,
+        _: &CancelProperty,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.prop_add.is_some() || self.prop_edit.is_some() {
+            self.prop_add = None;
+            self.prop_edit = None;
+            cx.notify();
+        }
+    }
+
+    fn commit_edit_property(&mut self, cx: &mut Context<Self>) {
+        let Some(edit) = self.prop_edit.take() else {
+            return;
+        };
+        let text = edit.field.read(cx).content().to_string();
+        match crate::properties::PropValue::from_edit(edit.kind, &text) {
+            Ok(value) => self.set_property(edit.note, edit.index, &edit.key, value, cx),
+            Err(error) => {
+                // Keep the field open so the typo can be fixed.
+                self.prop_edit = Some(edit);
+                self.show_notice(error, cx);
+            }
+        }
+    }
+
+    fn commit_add_property(&mut self, cx: &mut Context<Self>) {
+        let Some(add) = self.prop_add.take() else {
+            return;
+        };
+        let key = add.key_field.read(cx).content().to_string();
+        let value = if add.kind == crate::properties::PropKind::Checkbox {
+            Ok(crate::properties::PropValue::Bool(add.checked))
+        } else {
+            let text = add.value_field.read(cx).content().to_string();
+            crate::properties::PropValue::from_edit(add.kind, &text)
+        };
+        let result = value.and_then(|value| {
+            self.ensure_loaded(add.note);
+            let block = self
+                .notes
+                .get(add.note)
+                .and_then(|current| current.frontmatter.as_deref());
+            crate::properties::add(block, &key, &value)
+        });
+        match result {
+            Ok(block) => self.apply_property_block(add.note, block, cx),
+            Err(error) => {
+                self.prop_add = Some(add);
+                self.show_notice(error, cx);
+            }
+        }
+    }
+
+    /// Write one property value, verifying the key at `index` is still
+    /// the one the user clicked.
+    fn set_property(
+        &mut self,
+        note: usize,
+        index: usize,
+        key: &str,
+        value: crate::properties::PropValue,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_loaded(note);
+        let block = self
+            .notes
+            .get(note)
+            .and_then(|current| current.frontmatter.clone());
+        let current_key = crate::properties::parse(block.as_deref())
+            .into_iter()
+            .nth(index)
+            .map(|prop| prop.key);
+        if current_key.as_deref() != Some(key) {
+            self.show_notice("That property changed; reopen the properties pane", cx);
+            return;
+        }
+        match crate::properties::set_at(block.as_deref(), index, &value) {
+            Ok(block) => self.apply_property_block(note, block, cx),
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    fn remove_property(
+        &mut self,
+        note: usize,
+        index: usize,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_loaded(note);
+        let block = self
+            .notes
+            .get(note)
+            .and_then(|current| current.frontmatter.clone());
+        let current_key = crate::properties::parse(block.as_deref())
+            .into_iter()
+            .nth(index)
+            .map(|prop| prop.key);
+        if current_key.as_deref() != Some(key) {
+            self.show_notice("That property changed; reopen the properties pane", cx);
+            return;
+        }
+        if self
+            .prop_edit
+            .as_ref()
+            .is_some_and(|edit| edit.note == note && edit.index == index)
+        {
+            self.prop_edit = None;
+        }
+        match crate::properties::remove_at(block.as_deref(), index) {
+            Ok(block) => self.apply_property_block(note, block, cx),
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    /// Land a rewritten frontmatter block on a note: re-index so tags
+    /// reflect it immediately, then mark dirty so autosave (or the
+    /// unsaved-changes guard) treats it like any other edit. The block
+    /// rejoins the body on save via `Note::full_source`, as always.
+    fn apply_property_block(
+        &mut self,
+        note: usize,
+        block: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(current) = self.notes.get_mut(note) else {
+            return;
+        };
+        current.frontmatter = block;
+        self.index_note_content(note);
+        self.on_note_edited(note, cx);
     }
 
     /// The help dialog: the app's actual keyboard shortcuts, nothing else.
@@ -5505,6 +6248,17 @@ impl Render for NotesApp {
             let handle = open.editor.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         }
+        if std::mem::take(&mut self.focus_prop_next) {
+            if let Some(add) = &self.prop_add {
+                let handle = add.key_field.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            } else if let Some(edit) = &self.prop_edit {
+                let handle = edit.field.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+                let end = edit.field.read(cx).content().len();
+                edit.field.update(cx, |field, cx| field.select(0..end, cx));
+            }
+        }
         if std::mem::take(&mut self.focus_search_next) {
             let handle = self.search.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -5533,6 +6287,8 @@ impl Render for NotesApp {
             .on_action(cx.listener(Self::open_search_result))
             .on_action(cx.listener(Self::on_open_settings))
             .on_action(cx.listener(Self::on_close_settings))
+            .on_action(cx.listener(Self::commit_property_action))
+            .on_action(cx.listener(Self::cancel_property_action))
             .child(self.title_bar(&theme, window, cx))
             .child(
                 stack::row()

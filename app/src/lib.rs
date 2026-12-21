@@ -8,6 +8,8 @@ mod git;
 mod shell;
 mod settings;
 mod pdf_export;
+mod properties;
+mod tags;
 mod save;
 mod themes;
 mod trash;
