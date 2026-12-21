@@ -41,6 +41,8 @@ fn every_kind_declares_the_parts_a_caret_can_enter() {
                 url: String::new(),
                 alt: Text::default(),
                 width: None,
+                title: None,
+                reference: None,
             },
             vec![Part::Caption],
         ),

@@ -299,7 +299,8 @@ impl Block {
                 | BlockKind::Heading { text, .. }
                 | BlockKind::Bullet(text)
                 | BlockKind::Ordered { text, .. }
-                | BlockKind::Task { text, .. },
+                | BlockKind::Task { text, .. }
+                | BlockKind::FootnoteDefinition { text, .. },
                 Part::Body,
             ) => Some(text),
             (BlockKind::Code { code, .. }, Part::Code) => Some(code),
@@ -319,7 +320,8 @@ impl Block {
                 | BlockKind::Heading { text, .. }
                 | BlockKind::Bullet(text)
                 | BlockKind::Ordered { text, .. }
-                | BlockKind::Task { text, .. },
+                | BlockKind::Task { text, .. }
+                | BlockKind::FootnoteDefinition { text, .. },
                 Part::Body,
             ) => Some(text),
             (BlockKind::Code { code, .. }, Part::Code) => Some(code),
@@ -341,7 +343,8 @@ impl Block {
             | BlockKind::Heading { .. }
             | BlockKind::Bullet(_)
             | BlockKind::Ordered { .. }
-            | BlockKind::Task { .. } => vec![Part::Body],
+            | BlockKind::Task { .. }
+            | BlockKind::FootnoteDefinition { .. } => vec![Part::Body],
             BlockKind::Code { .. } => vec![Part::Code],
             BlockKind::Image { .. } => vec![Part::Caption],
             BlockKind::Table { header, rows, .. } => {
@@ -357,7 +360,9 @@ impl Block {
                 }
                 parts
             }
-            BlockKind::Bookmark { .. } | BlockKind::Rule => Vec::new(),
+            BlockKind::Bookmark { .. } | BlockKind::LinkDefinition { .. } | BlockKind::Rule => {
+                Vec::new()
+            }
         }
     }
 
@@ -375,7 +380,10 @@ impl Block {
     pub fn opaque(&self) -> bool {
         matches!(
             self.kind,
-            BlockKind::Image { .. } | BlockKind::Bookmark { .. } | BlockKind::Rule
+            BlockKind::Image { .. }
+                | BlockKind::Bookmark { .. }
+                | BlockKind::LinkDefinition { .. }
+                | BlockKind::Rule
         )
     }
 }
@@ -445,6 +453,13 @@ pub enum BlockKind {
         /// a `f32` cannot because of NaN. Spelled `![alt|480](url)`, which
         /// leaves the title slot to say what a title says.
         width: Option<u32>,
+        /// The title written with it, inline or in its definition.
+        title: Option<String>,
+        /// Written by reference — `![alt][img]` — and which spelling.
+        /// `url` and `title` still hold what the definition said, so the
+        /// picture paints and opens without resolving the label; the
+        /// definition itself is a [`BlockKind::LinkDefinition`] of its own.
+        reference: Option<Reference>,
     },
     /// A link with a block to itself, painted richly. Atomic on purpose:
     /// everything it shows past the URL comes from [`crate::app::preview`], so there
@@ -461,6 +476,24 @@ pub enum BlockKind {
         align: Vec<Align>,
         header: Vec<Text>,
         rows: Vec<Vec<Text>>,
+    },
+    /// A footnote definition: `[^label]: text`. The first paragraph is the
+    /// block's own text; anything after it — a second paragraph, a list, a
+    /// fence — is a child block one indent deeper, the way a list item's
+    /// continuation is, and is written indented under the definition.
+    FootnoteDefinition {
+        label: String,
+        text: Text,
+    },
+    /// A link reference definition: `[label]: url "title"`. Atomic, like a
+    /// bookmark: everything it says is in its spelling, and the spelling is
+    /// edited in source. It stands where it was written, used or not —
+    /// dropping an unused one is how a save loses a definition another note
+    /// (or a later edit) was about to use.
+    LinkDefinition {
+        label: String,
+        url: String,
+        title: Option<String>,
     },
     Rule,
 }
@@ -557,7 +590,7 @@ impl Text {
             text: url.to_string(),
             marks: vec![MarkSpan {
                 range: 0..url.len(),
-                mark: Mark::Link(url.to_string()),
+                mark: Mark::Link(LinkTarget::inline(url)),
             }],
         }
     }
@@ -566,13 +599,15 @@ impl Text {
         self.text.is_empty()
     }
 
-    /// The mention `offset` falls strictly inside. A caret has no place there:
-    /// the mention shows its preview, not its text.
+    /// The atomic mark `offset` falls strictly inside — a mention, a footnote
+    /// reference. A caret has no place there: the mention shows its preview,
+    /// not its text, and a footnote reference's text is its label's spelling,
+    /// which an edit inside would only desync.
     pub(crate) fn mention_around(&self, offset: usize) -> Option<Range<usize>> {
         self.marks
             .iter()
             .find(|span| {
-                matches!(span.mark, Mark::Mention { .. })
+                matches!(span.mark, Mark::Mention { .. } | Mark::FootnoteRef(_))
                     && span.range.start < offset
                     && offset < span.range.end
             })
@@ -853,6 +888,8 @@ impl Block {
             | BlockKind::Image { .. }
             | BlockKind::Bookmark { .. }
             | BlockKind::Table { .. }
+            | BlockKind::FootnoteDefinition { .. }
+            | BlockKind::LinkDefinition { .. }
             | BlockKind::Rule => None,
         }
     }
@@ -886,6 +923,43 @@ impl Doc {
                 Some(ix)
             }
         })
+    }
+
+    /// The block defining footnote `label`, if the document defines it.
+    /// Matching folds case and collapses whitespace, as the parser's does.
+    pub fn footnote_definition(&self, label: &str) -> Option<usize> {
+        let wanted = normalize_label(label);
+        self.blocks.iter().position(|block| {
+            matches!(&block.kind, BlockKind::FootnoteDefinition { label, .. }
+                if normalize_label(label) == wanted)
+        })
+    }
+
+    /// The block defining link reference `label`, if the document defines it.
+    pub fn link_definition(&self, label: &str) -> Option<usize> {
+        let wanted = normalize_label(label);
+        self.blocks.iter().position(|block| {
+            matches!(&block.kind, BlockKind::LinkDefinition { label, .. }
+                if normalize_label(label) == wanted)
+        })
+    }
+
+    /// Every footnote reference in the document, as `(label, block)` in
+    /// document order — what a footnotes pane lists, and what a definition's
+    /// back-jump goes to first.
+    pub fn footnote_references(&self) -> Vec<(String, usize)> {
+        let mut out = Vec::new();
+        for (ix, block) in self.blocks.iter().enumerate() {
+            for part in block.parts() {
+                if let Some(text) = block.text_at(part) {
+                    out.extend(text.marks.iter().filter_map(|span| match &span.mark {
+                        Mark::FootnoteRef(label) => Some((label.clone(), ix)),
+                        _ => None,
+                    }));
+                }
+            }
+        }
+        out
     }
 
     /// The section under the heading `heading` names — the heading itself
@@ -1017,7 +1091,7 @@ pub enum Mark {
     Italic,
     Strike,
     Code,
-    Link(String),
+    Link(LinkTarget),
     /// An Obsidian wikilink — see [`Wikilink`]. Painted as a link over its
     /// display text; clicking it hands the app [`Wikilink::to_url`].
     Wikilink(Wikilink),
@@ -1039,5 +1113,104 @@ pub enum Mark {
     /// this is what keeps `see ![x](u) here` from silently becoming a link when
     /// the document is saved. No width: one among text has no box of its own to
     /// resize, and the `|480` that would say so stays the ordinary text it is.
-    Image(String),
+    Image(LinkTarget),
+    /// A footnote reference, `[^label]`. The mark's text is that spelling,
+    /// whole and atomic — a caret sits at either end, never inside — and
+    /// clicking it jumps to the [`BlockKind::FootnoteDefinition`] it names.
+    FootnoteRef(String),
+}
+
+/// Where a link or an image points, and how it was written down.
+///
+/// The spelling is part of the value for the same reason [`Wikilink`]'s is:
+/// `[text][ref]`, `[text][]` and `[text]` are three documents, and resolving
+/// any of them to `[text](url)` on the first save rewrites a file the reader
+/// only opened. The URL and title the definition gave are held here too, so
+/// painting and clicking never resolve a label; the definition itself stands
+/// in the document as a [`BlockKind::LinkDefinition`], and the two can
+/// disagree only where an edit made them — the serializer writes the
+/// reference, and the next read takes the definition's word again.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LinkTarget {
+    pub url: String,
+    pub title: Option<String>,
+    /// `Some` when written by reference rather than inline.
+    pub reference: Option<Reference>,
+}
+
+impl LinkTarget {
+    /// An inline target: `[text](url)`.
+    pub fn inline(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            title: None,
+            reference: None,
+        }
+    }
+}
+
+impl From<&str> for LinkTarget {
+    fn from(url: &str) -> Self {
+        Self::inline(url)
+    }
+}
+
+impl From<String> for LinkTarget {
+    fn from(url: String) -> Self {
+        Self::inline(url)
+    }
+}
+
+/// A reference-style link's label, and which of CommonMark's three spellings
+/// used it. The label is as written at the use, which may differ in case
+/// from its definition's — matching folds case and collapses whitespace, so
+/// both spellings are the reader's to keep.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Reference {
+    pub label: String,
+    pub style: RefStyle,
+}
+
+/// How a [`Reference`] was spelled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RefStyle {
+    /// `[text][label]`
+    Full,
+    /// `[label][]` — the text is the label.
+    Collapsed,
+    /// `[label]` — the text is the label, and nothing follows it.
+    Shortcut,
+}
+
+/// A label as matching sees it: case folded, whitespace collapsed.
+/// CommonMark's rule, near enough — full Unicode case folding is the
+/// parser's, and this is for finding a definition from a use.
+pub fn normalize_label(label: &str) -> String {
+    label
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The click channel a footnote reference travels: `footnote:` and the
+/// label percent-encoded where a URL cannot hold it as written, the same
+/// spelling [`Wikilink::to_url`] uses. [`footnote_label`] reads it back.
+pub fn footnote_url(label: &str) -> String {
+    let mut url = String::from("footnote:");
+    for c in label.chars() {
+        if c.is_ascii_alphanumeric() || "-_.~/".contains(c) {
+            url.push(c);
+        } else {
+            for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+                url.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    url
+}
+
+/// The label a [`footnote_url`] names, or `None` for any other link.
+pub fn footnote_label(url: &str) -> Option<String> {
+    url.strip_prefix("footnote:").map(percent_decode)
 }

@@ -135,6 +135,7 @@ pub fn flatten_with(
         let (mut bold, mut italic, mut mono, mut strike) = (false, false, false, false);
         let mut link = None;
         let mut wikilink = false;
+        let mut footnote = false;
         // The app's own marks, merged in the order they cover this run: the
         // last one to say something about a field is the one that says it.
         let mut custom = crate::MarkPaint::default();
@@ -145,12 +146,20 @@ pub fn flatten_with(
                 Mark::Strike => strike = true,
                 Mark::Code => mono = true,
                 Mark::Mention { .. } => {}
-                Mark::Link(url) | Mark::Image(url) => link = Some(url.clone()),
+                Mark::Link(target) | Mark::Image(target) => link = Some(target.url.clone()),
                 // The click travels as a `wikilink:` URL — see
                 // [`crate::Wikilink::to_url`]. Resolving it is the app's.
                 Mark::Wikilink(target) => {
                     link = Some(target.to_url());
                     wikilink = true;
+                }
+                // A footnote reference jumps within the document, the way
+                // a `#fragment` link does; the click travels as a
+                // `footnote:` URL for `follow` to resolve against the
+                // definitions the document holds.
+                Mark::FootnoteRef(label) => {
+                    link = Some(crate::doc::footnote_url(label));
+                    footnote = true;
                 }
                 Mark::Custom(name) => {
                     let Some(painted) = paint(name) else { continue };
@@ -264,11 +273,11 @@ pub fn flatten_with(
             color: match (mono, custom.color) {
                 (_, Some(color)) => color,
                 (true, None) => theme.code_text,
-                (false, None) if wikilink => theme.accent,
+                (false, None) if wikilink || footnote => theme.accent,
                 (false, None) => theme.text,
             },
             background_color: None,
-            underline: (link.is_some() || custom.underline).then_some(underline),
+            underline: ((link.is_some() && !footnote) || custom.underline).then_some(underline),
             strikethrough: strike.then_some(StrikethroughStyle {
                 thickness: px(1.0),
                 color: Some(theme.text_muted),
