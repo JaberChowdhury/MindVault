@@ -210,6 +210,9 @@ impl Editor {
     }
 
     pub(super) fn head_to(&mut self, head: Cursor, extend: bool) {
+        // Motion is the primary caret's alone; secondary carets do not
+        // follow it (see `multi`).
+        self.clear_extra();
         self.selection = if extend {
             self.selection.extend_to(head)
         } else {
@@ -237,6 +240,11 @@ impl Editor {
         // Any edit answers the paste menu by ignoring it — whatever it offered
         // was about a block that no longer holds only the link.
         self.pasted = None;
+        // An edit that is not a multi-caret edit collapses the secondary
+        // carets first: their positions name the document as it was.
+        if !self.applying_multi {
+            self.clear_extra();
+        }
         let joins =
             self.run.joins(kind, self.selection) && self.document.read(cx).history.can_undo();
         if !joins {

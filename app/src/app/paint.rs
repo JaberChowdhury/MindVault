@@ -5,6 +5,17 @@
 
 use super::*;
 
+/// The floating copy of an explorer row being dragged into the editor:
+/// Bezel's `ui::drag` ghost label, as the entity gpui's `on_drag`
+/// wants back.
+struct ExplorerGhost(SharedString);
+
+impl Render for ExplorerGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        ui::drag::ghost_label("explorer-drag-ghost", self.0.clone())
+    }
+}
+
 impl NotesApp {
     // ---- paint -----------------------------------------------------------
 
@@ -1306,6 +1317,20 @@ impl NotesApp {
                 .into_any_element();
         }
         let rows = self.tree_rows();
+        // Titles more than one note answers to: a dragged link to one
+        // of those carries its folder, like the `[[` menu's insert.
+        // Once per paint, linear — the fingerprint above already is.
+        let shared_titles: std::rc::Rc<HashSet<String>> = {
+            let mut seen: HashSet<String> = HashSet::new();
+            let mut shared: HashSet<String> = HashSet::new();
+            for note in &self.notes {
+                let title = note.title.to_lowercase();
+                if !seen.insert(title.clone()) {
+                    shared.insert(title);
+                }
+            }
+            std::rc::Rc::new(shared)
+        };
         let view = cx.entity().downgrade();
         let row_height = px(shell::TREE_ROW);
         let list = ui::list::virtual_list(
@@ -1476,6 +1501,48 @@ impl NotesApp {
                                 } else {
                                     theme.text_muted
                                 };
+                                // Dragging a file into the editor writes
+                                // its link or embed (see `explorer_drag`);
+                                // folders have no markdown to write.
+                                let drag_markdown: Option<String> = match entry.kind {
+                                    TreeKind::Folder(_) => None,
+                                    TreeKind::Note(note) => this.notes.get(note).map(|note| {
+                                        let relative = shared_titles
+                                            .contains(&note.title.to_lowercase())
+                                            .then(|| {
+                                                let vault = this.vault_path.as_deref()?;
+                                                let relative = note
+                                                    .path
+                                                    .as_deref()?
+                                                    .strip_prefix(vault)
+                                                    .ok()?
+                                                    .with_extension("");
+                                                Some(
+                                                    relative
+                                                        .components()
+                                                        .filter_map(|component| {
+                                                            component.as_os_str().to_str()
+                                                        })
+                                                        .collect::<Vec<_>>()
+                                                        .join("/"),
+                                                )
+                                            })
+                                            .flatten();
+                                        crate::explorer_drag::note_markdown(
+                                            &note.title,
+                                            relative.as_deref(),
+                                        )
+                                    }),
+                                    TreeKind::Attachment(index) => {
+                                        this.attachments.get(index).map(|attachment| {
+                                            crate::explorer_drag::attachment_markdown(
+                                                &attachment.name,
+                                                attachment.kind,
+                                            )
+                                        })
+                                    }
+                                };
+                                let drag_label = entry.label.clone();
                                 let row = tree::tree_row(
                                     &theme,
                                     &entry.row,
@@ -1505,6 +1572,14 @@ impl NotesApp {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.tree_click(index, window, cx)
                                 }))
+                                .when_some(drag_markdown, |row, markdown| {
+                                    row.on_drag(
+                                        editor::FileDrop::new(markdown),
+                                        move |_, _, _, cx| {
+                                            cx.new(|_| ExplorerGhost(drag_label.clone().into()))
+                                        },
+                                    )
+                                })
                                 .child(theme.icon(icon).size(px(14.0)).text_color(icon_color))
                                 .child(
                                     gpui::div()

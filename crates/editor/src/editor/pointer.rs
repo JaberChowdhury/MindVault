@@ -72,6 +72,7 @@ impl Editor {
     /// image resize.
     pub(super) fn in_drag(&self) -> bool {
         self.dragging.is_some()
+            || self.extra_drag.is_some()
             || self.lifted.is_some()
             || self.resizing.is_some()
             || self.sizing.is_some()
@@ -102,7 +103,7 @@ impl Editor {
         let (Some(scroll), Some(at)) = (&self.scroll, self.drag_at) else {
             return 0.0;
         };
-        if self.dragging.is_none() && self.lifted.is_none() {
+        if self.dragging.is_none() && self.lifted.is_none() && self.extra_drag.is_none() {
             return 0.0;
         }
         let view = scroll.bounds();
@@ -149,6 +150,9 @@ impl Editor {
 
     /// Move whatever is being dragged to `position`.
     fn follow(&mut self, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        if self.extra_drag.is_some() {
+            return self.extra_drag_to(position, cx);
+        }
         if self.table_drag.is_some() {
             return self.drag_table_to(position, cx);
         }
@@ -196,6 +200,14 @@ impl Editor {
         ui::popover::close_popup(self, cx, |this| &mut this.image_menu);
         self.pasted = None;
         self.focus_handle.clone().focus(window, cx);
+        // Alt adds a caret instead of moving the one there is;
+        // Alt+Shift starts a column of them. See `multi`.
+        if modifiers.alt && self.blocks() {
+            return self.alt_pressed(position, modifiers.shift, cx);
+        }
+        if !modifiers.shift {
+            self.clear_extra();
+        }
         // Ahead of the hit test, and returning without one: the
         // box is a control, and a caret dropped into the row
         // behind it would move the caret on every check.
@@ -272,6 +284,7 @@ impl Editor {
     ) {
         ui::popover::close_popup(self, cx, |this| &mut this.block_menu);
         ui::popover::close_popup(self, cx, |this| &mut this.language_menu);
+        self.clear_extra();
         if let Some(target) = self.image_target_at(position) {
             self.focus_handle.clone().focus(window, cx);
             self.image_menu.open(Dropped::new(target, position));

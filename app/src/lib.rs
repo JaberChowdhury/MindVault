@@ -12,6 +12,7 @@ mod commands;
 mod dataview;
 mod embeds;
 mod excalidraw;
+mod explorer_drag;
 mod find_replace;
 mod folding;
 mod frontmatter;

@@ -40,6 +40,7 @@ mod input;
 pub mod keys;
 pub(crate) mod menu;
 pub(crate) mod mode;
+mod multi;
 mod pointer;
 mod render;
 mod sizing;
@@ -51,14 +52,14 @@ mod vim;
 pub use folding::FoldSettings;
 pub use keys::init;
 use keys::{
-    Backspace, Copy, Cut, DecreaseTextSize, Delete, DeleteToHome, DeleteWordLeft, DeleteWordRight,
-    Dismiss, DocumentEnd, DocumentStart, Down, DuplicateBlock, End, FoldAll, FoldLess, FoldMore,
-    Home, IncreaseTextSize, Indent, InsertParagraph, KillLine, Left, MoveBlockDown, MoveBlockUp,
-    Outdent, Paste, PastePlain, Redo, RemoveBlock, ResetTextSize, Right, SelectAll,
-    SelectDocumentEnd, SelectDocumentStart, SelectDown, SelectEnd, SelectHome, SelectLeft,
-    SelectRight, SelectUp, SelectWordLeft, SelectWordRight, SoftBreak, SplitBlock, ToggleBold,
-    ToggleCode, ToggleFold, ToggleHighlight, ToggleItalic, ToggleStrike, Undo, UnfoldAll, Up,
-    WordLeft, WordRight,
+    AddCaretAbove, AddCaretBelow, Backspace, Copy, Cut, DecreaseTextSize, Delete, DeleteToHome,
+    DeleteWordLeft, DeleteWordRight, Dismiss, DocumentEnd, DocumentStart, Down, DuplicateBlock,
+    End, FoldAll, FoldLess, FoldMore, Home, IncreaseTextSize, Indent, InsertParagraph, KillLine,
+    Left, MoveBlockDown, MoveBlockUp, Outdent, Paste, PastePlain, Redo, RemoveBlock, ResetTextSize, Right,
+    SelectAll, SelectDocumentEnd, SelectDocumentStart, SelectDown, SelectEnd, SelectHome,
+    SelectLeft, SelectRight, SelectUp, SelectWordLeft, SelectWordRight, SoftBreak, SplitBlock,
+    ToggleBold, ToggleCode, ToggleFold, ToggleHighlight, ToggleItalic, ToggleStrike, Undo,
+    UnfoldAll, Up, WordLeft, WordRight,
 };
 pub use vim::{VimMode, set_vim_suspended};
 
@@ -117,6 +118,27 @@ pub enum Mode {
     Blocks,
     /// The markdown a save would write, in one editable text.
     Source,
+}
+
+/// A file dragged in from the host's own explorer, as the markdown that
+/// naming it takes — `[[Note]]` for a note, `![[pic.png]]` for an
+/// attachment. The host puts this on its row with `on_drag` (and
+/// `ui::drag::ghost_label` for the floating copy); the editor lights the
+/// same drop indicator an outside file gets and inserts the markdown
+/// where it lands, as one undo step. What a file is called in markdown
+/// is the host's knowledge — vault paths, duplicate titles — so the
+/// payload carries the finished spelling, not a path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileDrop {
+    pub markdown: String,
+}
+
+impl FileDrop {
+    pub fn new(markdown: impl Into<String>) -> Self {
+        Self {
+            markdown: markdown.into(),
+        }
+    }
 }
 
 /// Which of the editor's own affordances are on.
@@ -384,6 +406,14 @@ pub struct Editor {
     /// Collapsed for an ordinary caret, so there is one position here rather
     /// than a caret and a range that can disagree.
     selection: Selection,
+    /// Secondary carets beside the primary — Alt+click and friends.
+    /// See [`multi`]; empty in ordinary editing.
+    extra: Vec<Selection>,
+    /// How an Alt press is being dragged out, while it is.
+    extra_drag: Option<multi::ExtraDrag>,
+    /// Set while a multi-caret edit runs, so [`Self::edit`] does not
+    /// collapse the carets it is applying.
+    applying_multi: bool,
     focus_handle: FocusHandle,
     /// The IME composition range within the caret's text, underlined while it
     /// is being composed.
@@ -417,6 +447,9 @@ pub struct Editor {
     url_prompt: Option<image::Prompt>,
     /// The block a file being dragged over the document would land after.
     dropping: Option<usize>,
+    /// Where a [`FileDrop`] last hovered, so its markdown lands at the
+    /// caret under the pointer rather than after a whole block.
+    dropping_at: Option<gpui::Point<gpui::Pixels>>,
     /// The block the pointer is over, which is the only one showing a handle.
     hovered: Option<usize>,
     /// The table cell the pointer is over, whose row and column show handles.
@@ -552,6 +585,9 @@ impl Editor {
             // has no body at block zero, and a caret claiming one resolves
             // against nothing until something moves it.
             selection: Selection::at(Cursor::default().clamp(&doc)),
+            extra: Vec::new(),
+            extra_drag: None,
+            applying_multi: false,
             doc,
             mode,
             synced,
@@ -577,6 +613,7 @@ impl Editor {
             pasted: None,
             url_prompt: None,
             dropping: None,
+            dropping_at: None,
             hovered: None,
             hovered_cell: None,
             table_menu: Default::default(),
@@ -755,6 +792,7 @@ impl Editor {
     }
 
     fn select_revealing(&mut self, selection: Selection, reveal: Reveal, cx: &mut Context<Self>) {
+        self.clear_extra();
         self.selection = selection.clamp(&self.doc);
         // A jump into a folded section — an outline click, a find hit —
         // opens the folds hiding its target rather than landing a caret

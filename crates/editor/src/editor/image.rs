@@ -225,6 +225,32 @@ impl Editor {
         cx.notify();
     }
 
+    /// A file dragged from the host's explorer ([`super::FileDrop`]):
+    /// its markdown goes in at the caret under the pointer — or at the
+    /// caret, when the drag never hovered a block — as one undo step.
+    /// In source mode that is the same insert, spelled out.
+    pub(super) fn drop_file(&mut self, drop: &super::FileDrop, cx: &mut Context<Self>) {
+        let at = self
+            .dropping_at
+            .take()
+            .and_then(|position| self.layouts.hit(position))
+            .map(|(hit, _)| hit);
+        self.dropping = None;
+        if let Some(at) = at {
+            self.selection = Selection::at(at.clamp(&self.doc));
+        }
+        let markdown = drop.markdown.clone();
+        self.edit(EditKind::Insert, cx, |this| {
+            let splice = this
+                .doc
+                .edit()
+                .replace(this.selection, Text::plain(markdown));
+            this.selection = Selection::at(splice.caret.clamp(&this.doc));
+            vec![Delta::Spliced(splice)]
+        });
+        cx.notify();
+    }
+
     /// Files copied in a file manager, which is a drop by another route — the
     /// clipboard holds the same paths. `false` when none of them named a
     /// picture, leaving the paste to the path text the platform put on
