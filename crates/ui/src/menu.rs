@@ -1051,7 +1051,9 @@ impl<V: 'static> Tree<V> {
                 row.when(indent > 0, |row| {
                     row.pl(px(popover::MENU_ROW_INSET) + step * indent as f32)
                 })
-                .when(gutter, |row| row.child(glyph_slot(theme, icon, enabled, danger)))
+                .when(gutter, |row| {
+                    row.child(glyph_slot(theme, icon, enabled, danger))
+                })
                 .child(
                     div()
                         .flex_1()

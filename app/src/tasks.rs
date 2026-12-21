@@ -148,7 +148,6 @@ impl Priority {
         }
     }
 
-
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Highest => "Highest",
@@ -338,7 +337,6 @@ pub(crate) enum DateField {
     Cancelled,
     Created,
 }
-
 
 /// The shape of a checkbox line, before metadata is read out of it.
 pub(crate) struct ParsedLine<'a> {
@@ -1527,16 +1525,12 @@ fn render_plugin_fence(
         Some((generation, result)) => {
             // Verify the generation is still current; a reload since
             // the entry was cached re-renders below.
-            let current = host
-                .read_with(cx, |app, _| app.plugin_generation())
-                .ok()?;
+            let current = host.read_with(cx, |app, _| app.plugin_generation()).ok()?;
             if current == generation {
                 (generation, result)
             } else {
-                host.read_with(cx, |app, _| {
-                    app.render_plugin_fence(&language, fence.code)
-                })
-                .ok()??
+                host.read_with(cx, |app, _| app.render_plugin_fence(&language, fence.code))
+                    .ok()??
             }
         }
         None => host
@@ -1697,7 +1691,12 @@ fn query_element(
     card.into_any_element()
 }
 
-pub(crate) fn task_row(host: &WeakEntity<NotesApp>, theme: &Theme, task: &Task, day: NaiveDate) -> AnyElement {
+pub(crate) fn task_row(
+    host: &WeakEntity<NotesApp>,
+    theme: &Theme,
+    task: &Task,
+    day: NaiveDate,
+) -> AnyElement {
     let done = task.status.is_done();
     let cancelled = task.status == Status::Cancelled;
     let mut meta: Vec<(String, gpui::Hsla)> = Vec::new();

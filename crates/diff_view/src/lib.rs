@@ -9,7 +9,7 @@ mod model;
 mod render;
 
 pub use model::{
-    DiffLineKind, DiffRow, DiffSide, DiffViewMode, DiffDisplayRow, DiffNoticeTone,
-    MAX_DIFF_LINES, MAX_SPLIT_BLOCK_ROWS, parse_unified_diff, display_rows, word_diff,
+    DiffDisplayRow, DiffLineKind, DiffNoticeTone, DiffRow, DiffSide, DiffViewMode, MAX_DIFF_LINES,
+    MAX_SPLIT_BLOCK_ROWS, display_rows, parse_unified_diff, word_diff,
 };
 pub use render::{DiffViewState, render_rows};

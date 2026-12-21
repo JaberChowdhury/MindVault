@@ -323,7 +323,15 @@ pub fn show_commit_diff(path: &Path, commit: &str) -> Option<String> {
         // Re-run with both pathspecs: rename detection then fires and
         // a rename+edit shows the real edit, not the whole file added.
         if let Ok(out) = Command::new("git")
-            .args(["show", "--unified=5", "--format=", "--no-color", "-M", commit, "--"])
+            .args([
+                "show",
+                "--unified=5",
+                "--format=",
+                "--no-color",
+                "-M",
+                commit,
+                "--",
+            ])
             .arg(&from)
             .arg(rel)
             .current_dir(&root)
@@ -1181,11 +1189,23 @@ mod tests {
         let root = Path::new("/vault");
         let text = " M café 🚀.md\0R  new name.md\0old name.md\0?? untracked.md\0UU clash.md\0";
         let files = parse_status_z(text, root);
-        assert_eq!(files.get(&root.join("café 🚀.md")), Some(&GitFileStatus::Modified));
-        assert_eq!(files.get(&root.join("new name.md")), Some(&GitFileStatus::Renamed));
+        assert_eq!(
+            files.get(&root.join("café 🚀.md")),
+            Some(&GitFileStatus::Modified)
+        );
+        assert_eq!(
+            files.get(&root.join("new name.md")),
+            Some(&GitFileStatus::Renamed)
+        );
         assert!(!files.contains_key(&root.join("old name.md")));
-        assert_eq!(files.get(&root.join("untracked.md")), Some(&GitFileStatus::Untracked));
-        assert_eq!(files.get(&root.join("clash.md")), Some(&GitFileStatus::Conflict));
+        assert_eq!(
+            files.get(&root.join("untracked.md")),
+            Some(&GitFileStatus::Untracked)
+        );
+        assert_eq!(
+            files.get(&root.join("clash.md")),
+            Some(&GitFileStatus::Conflict)
+        );
     }
 
     #[test]
@@ -1201,7 +1221,14 @@ mod tests {
 /// detection for the renamed-away side).
 fn rename_source(root: &Path, commit: &str, rel: &Path) -> Option<String> {
     let out = Command::new("git")
-        .args(["diff-tree", "--no-commit-id", "--name-status", "-M", "-r", commit])
+        .args([
+            "diff-tree",
+            "--no-commit-id",
+            "--name-status",
+            "-M",
+            "-r",
+            commit,
+        ])
         .current_dir(root)
         .output()
         .ok()?;

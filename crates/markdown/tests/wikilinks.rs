@@ -297,13 +297,19 @@ fn block_section_is_the_anchored_block() {
     // A list item brings what is nested under it, rebased to the margin.
     let doc = parse("- parent ^item-1\n  - child\n  - other child\n- sibling");
     let section = doc.block_section("item-1").expect("the item");
-    assert_eq!(serialize(&section), "- parent\n    - child\n    - other child");
+    assert_eq!(
+        serialize(&section),
+        "- parent\n    - child\n    - other child"
+    );
 
     // A lone ^id anchors the block before it — a table, here — and is not
     // itself shown.
     let doc = parse("| a   | b   |\n| --- | --- |\n| 1   | 2   |\n\n^table-1\n\nafter");
     let section = doc.block_section("table-1").expect("the table");
-    assert_eq!(serialize(&section), "| a   | b   |\n| --- | --- |\n| 1   | 2   |");
+    assert_eq!(
+        serialize(&section),
+        "| a   | b   |\n| --- | --- |\n| 1   | 2   |"
+    );
     assert_eq!(doc.block_index_for_id("table-1"), Some(0));
 
     // A heading's block id names its whole section.

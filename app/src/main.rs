@@ -5,13 +5,16 @@
 //! app's chords, and a client-decorated window the app paints the frame of.
 
 use gpui::{
-    App, AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowOptions, point, px, size,
+    App, AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowOptions, point, px, size,
 };
 use markdown_editor::app::NotesApp;
 use theme::{Theme, appearance};
 
-fn md_highlight(language: &str, code: &str) -> Option<Vec<(std::ops::Range<usize>, theme::HighlightKind)>> {
+fn md_highlight(
+    language: &str,
+    code: &str,
+) -> Option<Vec<(std::ops::Range<usize>, theme::HighlightKind)>> {
     syntax::highlight(code, language)
 }
 
@@ -60,7 +63,9 @@ fn main() {
                 // platforms that don't force a transparent client frame.
                 let theme = Theme::of(cx);
                 let appearance = match (theme.window_background_appearance(), client_frame) {
-                    (WindowBackgroundAppearance::Opaque, true) => WindowBackgroundAppearance::Transparent,
+                    (WindowBackgroundAppearance::Opaque, true) => {
+                        WindowBackgroundAppearance::Transparent
+                    }
                     (appearance, _) => appearance,
                 };
                 window.set_background_appearance(appearance);

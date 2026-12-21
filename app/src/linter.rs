@@ -269,7 +269,6 @@ pub(crate) struct LintOutcome {
     pub(crate) rename_to_stem: Option<String>,
 }
 
-
 // ---- engine ----------------------------------------------------------------
 
 /// Lint one note's full text. Pure and idempotent: linting the

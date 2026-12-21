@@ -352,8 +352,7 @@ fn keep(source: Source, editor: &Entity<Editor>, base: Option<&Path>, cx: &App) 
     let target = with_registry(cx, |inner| inner.targets.get(&editor.entity_id()).cloned())??;
     let note_dir = base.unwrap_or(&target.note_dir);
     let dir = target.vault.join(&target.folder);
-    let already_in_vault =
-        matches!(source, Source::File(path) if path.starts_with(&target.vault));
+    let already_in_vault = matches!(source, Source::File(path) if path.starts_with(&target.vault));
     let stored = match source {
         Source::Bytes(image) => {
             store_bytes(&dir, &pasted_stem(), image.format.extension(), &image.bytes)

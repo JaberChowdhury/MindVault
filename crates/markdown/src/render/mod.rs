@@ -1096,17 +1096,19 @@ fn block_element(
 ) -> AnyElement {
     let body = overlay.at(Part::Body);
     match &block.kind {
-        BlockKind::Paragraph(text) => embed_element(text, body, theme, window, cx).unwrap_or_else(|| {
-            text_element(
-                text,
-                typography.body.size(),
-                typography.body.line_height(),
-                FontWeight::NORMAL,
-                body,
-                theme,
-                cx,
-            )
-        }),
+        BlockKind::Paragraph(text) => {
+            embed_element(text, body, theme, window, cx).unwrap_or_else(|| {
+                text_element(
+                    text,
+                    typography.body.size(),
+                    typography.body.line_height(),
+                    FontWeight::NORMAL,
+                    body,
+                    theme,
+                    cx,
+                )
+            })
+        }
         BlockKind::Heading { level, text } => {
             let heading = typography.heading(*level);
             text_element(
@@ -1434,4 +1436,3 @@ fn embed_element(
             .into_any_element(),
     )
 }
-

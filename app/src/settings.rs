@@ -132,7 +132,12 @@ impl Default for SettingsState {
     }
 }
 
-pub fn render(app: &NotesApp, theme: &Theme, window: &mut Window, cx: &mut Context<NotesApp>) -> AnyElement {
+pub fn render(
+    app: &NotesApp,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
     let painter = app.painter();
     let active = app.settings().tab;
 
@@ -177,9 +182,13 @@ pub fn render(app: &NotesApp, theme: &Theme, window: &mut Window, cx: &mut Conte
     // close affordances and content in small windows (scenario audit).
     let viewport = window.viewport_size();
     let card = stack::row()
-        .w(px(980.0_f32.min((f32::from(viewport.width) - 32.0).max(320.0))))
+        .w(px(
+            980.0_f32.min((f32::from(viewport.width) - 32.0).max(320.0))
+        ))
         .max_w(px(980.0))
-        .h(px(700.0_f32.min((f32::from(viewport.height) - 32.0).max(320.0))))
+        .h(px(
+            700.0_f32.min((f32::from(viewport.height) - 32.0).max(320.0))
+        ))
         .max_h(px(700.0))
         .rounded(px(12.0))
         .border_1()
@@ -197,9 +206,12 @@ pub fn render(app: &NotesApp, theme: &Theme, window: &mut Window, cx: &mut Conte
         .items_center()
         .justify_center()
         .bg(theme.scrim())
-        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _, _, cx| {
-            this.close_settings(cx);
-        }))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.close_settings(cx);
+            }),
+        )
         .on_scroll(cx.listener(|_, _, _, cx| {
             cx.stop_propagation();
         }))
@@ -222,9 +234,19 @@ fn section_label(theme: &Theme, label: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn nav_item(theme: &Theme, _painter: motion::Painter, tab: SettingsTab, active: bool, cx: &mut Context<NotesApp>) -> AnyElement {
+fn nav_item(
+    theme: &Theme,
+    _painter: motion::Painter,
+    tab: SettingsTab,
+    active: bool,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
     let hover = theme.element_hover;
-    let bg = if active { theme.element_active } else { gpui::transparent_black() };
+    let bg = if active {
+        theme.element_active
+    } else {
+        gpui::transparent_black()
+    };
     let text = if active { theme.text } else { theme.text_muted };
     let icon_color = if active { theme.text } else { theme.text_muted };
     gpui::div()
@@ -241,12 +263,26 @@ fn nav_item(theme: &Theme, _painter: motion::Painter, tab: SettingsTab, active: 
         .on_click(cx.listener(move |this, _, _, cx| {
             this.set_settings_tab(tab, cx);
         }))
-        .child(ui::icons::icon(tab.icon()).size(px(14.0)).text_color(icon_color))
-        .child(gpui::div().text_size(px(13.0)).text_color(text).child(tab.name()))
+        .child(
+            ui::icons::icon(tab.icon())
+                .size(px(14.0))
+                .text_color(icon_color),
+        )
+        .child(
+            gpui::div()
+                .text_size(px(13.0))
+                .text_color(text)
+                .child(tab.name()),
+        )
         .into_any_element()
 }
 
-fn content_header(theme: &Theme, tab: SettingsTab, painter: motion::Painter, cx: &mut Context<NotesApp>) -> AnyElement {
+fn content_header(
+    theme: &Theme,
+    tab: SettingsTab,
+    painter: motion::Painter,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
     stack::row()
         .flex_none()
         .w_full()
@@ -258,8 +294,19 @@ fn content_header(theme: &Theme, tab: SettingsTab, painter: motion::Painter, cx:
         .child(
             stack::column()
                 .gap(px(4.0))
-                .child(gpui::div().text_size(px(24.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(theme.text).child(tab.name()))
-                .child(gpui::div().text_size(px(13.0)).text_color(theme.text_muted).child(tab.description())),
+                .child(
+                    gpui::div()
+                        .text_size(px(24.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(tab.name()),
+                )
+                .child(
+                    gpui::div()
+                        .text_size(px(13.0))
+                        .text_color(theme.text_muted)
+                        .child(tab.description()),
+                ),
         )
         .child(gpui::div().flex_1())
         .child(
@@ -271,7 +318,13 @@ fn content_header(theme: &Theme, tab: SettingsTab, painter: motion::Painter, cx:
         .into_any_element()
 }
 
-fn content_body(app: &NotesApp, theme: &Theme, tab: SettingsTab, window: &Window, cx: &mut Context<NotesApp>) -> AnyElement {
+fn content_body(
+    app: &NotesApp,
+    theme: &Theme,
+    tab: SettingsTab,
+    window: &Window,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
     let body = match tab {
         SettingsTab::Appearance => appearance_tab(app, theme, cx),
         SettingsTab::General => general_tab(app, theme, cx),
@@ -282,7 +335,11 @@ fn content_body(app: &NotesApp, theme: &Theme, tab: SettingsTab, window: &Window
         SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
         SettingsTab::About => about_tab(theme),
     };
-    stack::column().p(px(28.0)).gap(px(8.0)).child(body).into_any_element()
+    stack::column()
+        .p(px(28.0))
+        .gap(px(8.0))
+        .child(body)
+        .into_any_element()
 }
 
 fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
@@ -305,17 +362,19 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
     let selected_is_glass = app.theme_name().contains("Glass");
     let opacity = app.settings().glass_opacity as f32 / 100.0;
     let slider_id: gpui::ElementId = "glass-opacity-slider".into();
-    let mut slider = theme.slider(opacity)
-        .id(slider_id.clone())
-        .w(px(220.0));
+    let mut slider = theme.slider(opacity).id(slider_id.clone()).w(px(220.0));
     if selected_is_glass {
         slider = slider
             .on_drag(SliderDrag(slider_id), |_, _, _, cx| cx.new(|_| gpui::Empty))
-            .on_drag_move(cx.listener(move |this, event: &gpui::DragMoveEvent<SliderDrag>, window, cx| {
-                let Some(f) = slider_fraction(event, "glass-opacity-slider", cx) else { return; };
-                let pct = (f * 100.0).round().clamp(0.0, 100.0) as u8;
-                this.set_glass_opacity(pct, window, cx);
-            }));
+            .on_drag_move(cx.listener(
+                move |this, event: &gpui::DragMoveEvent<SliderDrag>, window, cx| {
+                    let Some(f) = slider_fraction(event, "glass-opacity-slider", cx) else {
+                        return;
+                    };
+                    let pct = (f * 100.0).round().clamp(0.0, 100.0) as u8;
+                    this.set_glass_opacity(pct, window, cx);
+                },
+            ));
     } else {
         slider = slider.opacity(0.45).cursor_not_allowed();
     }
@@ -324,38 +383,54 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         .items_center()
         .gap(px(12.0))
         .child(slider)
-        .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child(format!("{}%", app.settings().glass_opacity)));
+        .child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(format!("{}%", app.settings().glass_opacity)),
+        );
 
     col = col
         .child(group_title(theme, "Glass opacity"))
         .child(setting_row(
             theme,
             "Glass intensity",
-            if selected_is_glass { "Adjust glass effect (0 = solid, 100 = most transparent)." } else { "Select a Glass theme to enable this slider." },
+            if selected_is_glass {
+                "Adjust glass effect (0 = solid, 100 = most transparent)."
+            } else {
+                "Select a Glass theme to enable this slider."
+            },
             slider_row.into_any_element(),
         ));
 
-    col = col
-        .child(group_title(theme, "Themes"))
-        .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child("Bezel themes + DBDelve themes (normal / glass)."));
+    col = col.child(group_title(theme, "Themes")).child(
+        gpui::div()
+            .text_size(px(12.0))
+            .text_color(theme.text_muted)
+            .child("Bezel themes + DBDelve themes (normal / glass)."),
+    );
 
     // 2-column grid: normal | glass
-    let mut grid = gpui::div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .pt(px(6.0));
+    let mut grid = gpui::div().flex().flex_col().gap(px(8.0)).pt(px(6.0));
 
     // group by (family, appearance) preserving order
     let mut seen: Vec<(String, Appearance)> = Vec::new();
     for def in themes::all() {
         let key = (def.family.to_string(), def.appearance);
-        if !seen.contains(&key) { seen.push(key); }
+        if !seen.contains(&key) {
+            seen.push(key);
+        }
     }
 
     for (family, appearance) in seen {
-        let normal = themes::all().iter().find(|d| d.family == family && d.appearance == appearance && !d.glass).copied();
-        let glass = themes::all().iter().find(|d| d.family == family && d.appearance == appearance && d.glass).copied();
+        let normal = themes::all()
+            .iter()
+            .find(|d| d.family == family && d.appearance == appearance && !d.glass)
+            .copied();
+        let glass = themes::all()
+            .iter()
+            .find(|d| d.family == family && d.appearance == appearance && d.glass)
+            .copied();
         let mut row = gpui::div().flex().gap(px(8.0)).w_full();
         if let Some(def) = normal {
             row = row.child(theme_card(app, theme, def, cx));
@@ -475,7 +550,11 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
                 .px(px(10.0))
                 .rounded(px(8.0))
                 .border_1()
-                .border_color(if active { theme.accent } else { theme.border_faint })
+                .border_color(if active {
+                    theme.accent
+                } else {
+                    theme.border_faint
+                })
                 .child(swatch(&saved.background_color, preview_bg))
                 .child(swatch(&saved.accent_color, preview_accent))
                 .child(swatch(&saved.text_color, preview_text))
@@ -512,9 +591,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
                     SharedString::from(format!("theme-delete-{name}")),
                     "Delete",
                     false,
-                    cx.listener(move |this, _, _, cx| {
-                        this.delete_saved_theme(&delete_name, cx)
-                    }),
+                    cx.listener(move |this, _, _, cx| this.delete_saved_theme(&delete_name, cx)),
                 )),
         );
     }
@@ -591,9 +668,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
             format!("{:.3}", custom.accent_chroma),
             cx,
             |this, f, cx| {
-                this.update_custom_theme(cx, |c| {
-                    c.accent_chroma = f * range::ACCENT_CHROMA_MAX
-                })
+                this.update_custom_theme(cx, |c| c.accent_chroma = f * range::ACCENT_CHROMA_MAX)
             },
         ));
 
@@ -623,10 +698,10 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
         cx,
         |this, f, cx| {
             this.update_custom_theme(cx, |c| {
-                c.font_size =
-                    ((range::FONT_SIZE.0 + f * (range::FONT_SIZE.1 - range::FONT_SIZE.0)) * 2.0)
-                        .round()
-                        / 2.0
+                c.font_size = ((range::FONT_SIZE.0 + f * (range::FONT_SIZE.1 - range::FONT_SIZE.0))
+                    * 2.0)
+                    .round()
+                    / 2.0
             })
         },
     ))
@@ -640,8 +715,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
         |this, f, cx| {
             this.update_custom_theme(cx, |c| {
                 c.line_width =
-                    ((range::LINE_WIDTH.0 + f * (range::LINE_WIDTH.1 - range::LINE_WIDTH.0))
-                        / 10.0)
+                    ((range::LINE_WIDTH.0 + f * (range::LINE_WIDTH.1 - range::LINE_WIDTH.0)) / 10.0)
                         .round()
                         * 10.0
             })
@@ -676,10 +750,14 @@ fn theme_slider(
         .id(slider_id.clone())
         .w(px(220.0))
         .on_drag(SliderDrag(slider_id), |_, _, _, cx| cx.new(|_| gpui::Empty))
-        .on_drag_move(cx.listener(move |this, event: &gpui::DragMoveEvent<SliderDrag>, _, cx| {
-            let Some(f) = slider_fraction(event, id, cx) else { return };
-            on_fraction(this, f, cx);
-        }));
+        .on_drag_move(cx.listener(
+            move |this, event: &gpui::DragMoveEvent<SliderDrag>, _, cx| {
+                let Some(f) = slider_fraction(event, id, cx) else {
+                    return;
+                };
+                on_fraction(this, f, cx);
+            },
+        ));
     stack::row()
         .items_center()
         .gap(px(12.0))
@@ -743,15 +821,19 @@ fn color_row(
                     .border_color(if open { theme.accent } else { theme.border })
                     .hover(move |s| s.bg(hover))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_color_picker(slot, cx)
-                    })),
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.toggle_color_picker(slot, cx)),
+                    ),
             )
             .child(
                 gpui::div()
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child(override_hex.clone().unwrap_or_else(|| "Family default".into())),
+                    .child(
+                        override_hex
+                            .clone()
+                            .unwrap_or_else(|| "Family default".into()),
+                    ),
             )
             .when(override_hex.is_some(), |row| {
                 row.child(small_button(
@@ -791,7 +873,11 @@ fn small_button(
         .px(px(10.0))
         .py(px(5.0))
         .rounded(px(8.0))
-        .bg(if active { theme.accent } else { theme.surface_raised })
+        .bg(if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        })
         .border_1()
         .border_color(theme.border_faint)
         .text_size(px(12.0))
@@ -803,7 +889,12 @@ fn small_button(
         .into_any_element()
 }
 
-fn theme_card(app: &NotesApp, theme: &Theme, def: themes::ThemeDef, cx: &mut Context<NotesApp>) -> AnyElement {
+fn theme_card(
+    app: &NotesApp,
+    theme: &Theme,
+    def: themes::ThemeDef,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
     let name = def.name;
     let active = app.theme_name() == name;
     let preview = if active {
@@ -811,7 +902,11 @@ fn theme_card(app: &NotesApp, theme: &Theme, def: themes::ThemeDef, cx: &mut Con
     } else {
         themes::build(&def, app.settings().glass_opacity)
     };
-    let border = if active { theme.accent } else { theme.border_faint };
+    let border = if active {
+        theme.accent
+    } else {
+        theme.border_faint
+    };
     let hover = theme.element_hover;
     let text = if active { theme.text } else { theme.text_muted };
     let kind = match (def.appearance, def.glass) {
@@ -825,10 +920,42 @@ fn theme_card(app: &NotesApp, theme: &Theme, def: themes::ThemeDef, cx: &mut Con
     let swatches = gpui::div()
         .flex()
         .gap(px(4.0))
-        .child(gpui::div().w(px(18.0)).h(px(18.0)).rounded(px(4.0)).bg(preview.bg).border_1().border_color(theme.border_faint))
-        .child(gpui::div().w(px(18.0)).h(px(18.0)).rounded(px(4.0)).bg(preview.surface).border_1().border_color(theme.border_faint))
-        .child(gpui::div().w(px(18.0)).h(px(18.0)).rounded(px(4.0)).bg(preview.accent).border_1().border_color(theme.border_faint))
-        .child(gpui::div().w(px(18.0)).h(px(18.0)).rounded(px(4.0)).bg(preview.text).border_1().border_color(theme.border_faint));
+        .child(
+            gpui::div()
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(4.0))
+                .bg(preview.bg)
+                .border_1()
+                .border_color(theme.border_faint),
+        )
+        .child(
+            gpui::div()
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(4.0))
+                .bg(preview.surface)
+                .border_1()
+                .border_color(theme.border_faint),
+        )
+        .child(
+            gpui::div()
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(4.0))
+                .bg(preview.accent)
+                .border_1()
+                .border_color(theme.border_faint),
+        )
+        .child(
+            gpui::div()
+                .w(px(18.0))
+                .h(px(18.0))
+                .rounded(px(4.0))
+                .bg(preview.text)
+                .border_1()
+                .border_color(theme.border_faint),
+        );
 
     gpui::div()
         .id(SharedString::from(format!("settings-theme-{name}")))
@@ -849,9 +976,17 @@ fn theme_card(app: &NotesApp, theme: &Theme, def: themes::ThemeDef, cx: &mut Con
             this.apply_theme(name, window, cx);
         }))
         .child(
-            gpui::div().flex().flex_col().gap(px(2.0))
+            gpui::div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
                 .child(gpui::div().text_size(px(13.0)).text_color(text).child(name))
-                .child(gpui::div().text_size(px(10.0)).text_color(theme.text_faint).child(kind)),
+                .child(
+                    gpui::div()
+                        .text_size(px(10.0))
+                        .text_color(theme.text_faint)
+                        .child(kind),
+                ),
         )
         .child(swatches)
         .into_any_element()
@@ -866,10 +1001,24 @@ fn mode_control(theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
         .into_any_element()
 }
 
-fn mode_button(theme: &Theme, label: &str, active: bool, appearance: Appearance, cx: &mut Context<NotesApp>) -> AnyElement {
+fn mode_button(
+    theme: &Theme,
+    label: &str,
+    active: bool,
+    appearance: Appearance,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
     let hover = theme.element_hover;
-    let bg = if active { theme.accent } else { theme.surface_raised };
-    let text = if active { theme.on_accent } else { theme.text_muted };
+    let bg = if active {
+        theme.accent
+    } else {
+        theme.surface_raised
+    };
+    let text = if active {
+        theme.on_accent
+    } else {
+        theme.text_muted
+    };
     gpui::div()
         .id(SharedString::from(format!("mode-{label}")))
         .px(px(12.0))
@@ -955,9 +1104,14 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         theme,
         "Open another vault",
         "Pick a folder to open as a vault. It is added to the recent list.",
-        action_button(theme, "open-another-vault", "Open vault…", cx.listener(|this, _, window, cx| {
-            this.open_another_vault(window, cx);
-        })),
+        action_button(
+            theme,
+            "open-another-vault",
+            "Open vault…",
+            cx.listener(|this, _, window, cx| {
+                this.open_another_vault(window, cx);
+            }),
+        ),
     ));
     col
         .child(group_title(theme, "Search"))
@@ -1058,57 +1212,91 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
 /// ✕ to forget it. The current vault and missing folders are marked and
 /// do not switch.
 
-fn auto_commit_mode_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+fn auto_commit_mode_control(
+    app: &NotesApp,
+    theme: &Theme,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
     use crate::git::AutoCommitMode;
     let current = app.settings().git_auto_commit.mode;
     let mut row = stack::row().gap(px(6.0));
-    for mode in [AutoCommitMode::Off, AutoCommitMode::OnSave, AutoCommitMode::Interval] {
+    for mode in [
+        AutoCommitMode::Off,
+        AutoCommitMode::OnSave,
+        AutoCommitMode::Interval,
+    ] {
         let active = current == mode;
         let hover = theme.element_hover;
-        let bg = if active { theme.accent } else { theme.surface_raised };
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
         row = row.child(
             gpui::div()
-                .id(SharedString::from(format!("git-auto-commit-{}", mode.label())))
+                .id(SharedString::from(format!(
+                    "git-auto-commit-{}",
+                    mode.label()
+                )))
                 .px(px(12.0))
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
                 .text_size(px(13.0))
-                .text_color(if active { theme.on_accent } else { theme.text_muted })
+                .text_color(if active {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
                 .hover(move |s| s.bg(if active { bg } else { hover }))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_git_auto_commit_mode(mode, cx)
-                }))
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.set_git_auto_commit_mode(mode, cx)),
+                )
                 .child(mode.label()),
         );
     }
     row.into_any_element()
 }
 
-fn auto_commit_interval_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+fn auto_commit_interval_control(
+    app: &NotesApp,
+    theme: &Theme,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
     let current = app.settings().git_auto_commit.interval_minutes;
     let mut row = stack::row().gap(px(6.0));
     for minutes in [5_u32, 15, 30, 60] {
         let active = current == minutes;
         let hover = theme.element_hover;
-        let bg = if active { theme.accent } else { theme.surface_raised };
-        row = row.child(
-            gpui::div()
-                .id(SharedString::from(format!("git-auto-commit-interval-{minutes}")))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(bg)
-                .text_size(px(13.0))
-                .text_color(if active { theme.on_accent } else { theme.text_muted })
-                .hover(move |s| s.bg(if active { bg } else { hover }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_git_auto_commit_interval(minutes, cx)
-                }))
-                .child(format!("{minutes} min")),
-        );
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        row =
+            row.child(
+                gpui::div()
+                    .id(SharedString::from(format!(
+                        "git-auto-commit-interval-{minutes}"
+                    )))
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .rounded(px(8.0))
+                    .bg(bg)
+                    .text_size(px(13.0))
+                    .text_color(if active {
+                        theme.on_accent
+                    } else {
+                        theme.text_muted
+                    })
+                    .hover(move |s| s.bg(if active { bg } else { hover }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_git_auto_commit_interval(minutes, cx)
+                    }))
+                    .child(format!("{minutes} min")),
+            );
     }
     row.into_any_element()
 }
@@ -1134,12 +1322,19 @@ fn vault_row(
     } else {
         "Missing"
     };
-    let name_color = if exists || is_current { theme.text } else { theme.text_faint };
+    let name_color = if exists || is_current {
+        theme.text
+    } else {
+        theme.text_faint
+    };
     let hover = theme.element_hover;
     let switch_path = path.to_path_buf();
     let remove_path = path.to_path_buf();
     let mut row = stack::row()
-        .id(SharedString::from(format!("recent-vault-{}", path.display())))
+        .id(SharedString::from(format!(
+            "recent-vault-{}",
+            path.display()
+        )))
         .w_full()
         .items_center()
         .gap(px(12.0))
@@ -1147,14 +1342,27 @@ fn vault_row(
         .px(px(10.0))
         .rounded(px(8.0))
         .border_1()
-        .border_color(if is_current { theme.accent } else { theme.border_faint })
-        .child(ui::icons::icon(glyph::Vault).size(px(16.0)).text_color(theme.text_muted))
+        .border_color(if is_current {
+            theme.accent
+        } else {
+            theme.border_faint
+        })
+        .child(
+            ui::icons::icon(glyph::Vault)
+                .size(px(16.0))
+                .text_color(theme.text_muted),
+        )
         .child(
             stack::column()
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.0))
-                .child(gpui::div().text_size(px(13.0)).text_color(name_color).child(name))
+                .child(
+                    gpui::div()
+                        .text_size(px(13.0))
+                        .text_color(name_color)
+                        .child(name),
+                )
                 .child(
                     gpui::div()
                         .text_size(px(11.0))
@@ -1173,13 +1381,20 @@ fn vault_row(
                 .border_1()
                 .border_color(theme.border_faint)
                 .text_size(px(12.0))
-                .text_color(if is_current { theme.accent } else { theme.text_muted })
+                .text_color(if is_current {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                })
                 .child(status),
         );
     if !is_current {
         row = row.child(
             gpui::div()
-                .id(SharedString::from(format!("recent-vault-remove-{}", path.display())))
+                .id(SharedString::from(format!(
+                    "recent-vault-remove-{}",
+                    path.display()
+                )))
                 .px(px(6.0))
                 .py(px(5.0))
                 .rounded(px(8.0))
@@ -1192,7 +1407,11 @@ fn vault_row(
                     cx.stop_propagation();
                     this.remove_recent_vault(&remove_path, cx);
                 }))
-                .child(ui::icons::icon(glyph::X).size(px(12.0)).text_color(theme.text_muted)),
+                .child(
+                    ui::icons::icon(glyph::X)
+                        .size(px(12.0))
+                        .text_color(theme.text_muted),
+                ),
         );
     }
     if exists && !is_current {
@@ -1268,7 +1487,12 @@ fn about_tab(theme: &Theme) -> AnyElement {
         .gap(px(6.0))
         .child(group_title(theme, "App"))
         .child(info_row(theme, "Name", "Application name.", "MindVault"))
-        .child(info_row(theme, "Version", "Application version.", env!("CARGO_PKG_VERSION")))
+        .child(info_row(
+            theme,
+            "Version",
+            "Application version.",
+            env!("CARGO_PKG_VERSION"),
+        ))
         .child(info_row(theme, "Engine", "UI framework.", "GPUI + Bezel"))
         .into_any_element()
 }
@@ -1296,8 +1520,18 @@ fn setting_row(theme: &Theme, title: &str, description: &str, control: AnyElemen
                 .flex_1()
                 .min_w_0()
                 .gap(px(3.0))
-                .child(gpui::div().text_size(px(14.0)).text_color(theme.text).child(title.to_string()))
-                .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child(description.to_string())),
+                .child(
+                    gpui::div()
+                        .text_size(px(14.0))
+                        .text_color(theme.text)
+                        .child(title.to_string()),
+                )
+                .child(
+                    gpui::div()
+                        .text_size(px(12.0))
+                        .text_color(theme.text_muted)
+                        .child(description.to_string()),
+                ),
         )
         .child(control)
         .into_any_element()
@@ -1439,9 +1673,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                     theme,
                     open_id,
                     "Open",
-                    cx.listener(move |this, _, _, cx| {
-                        this.open_period_note_current(period, cx)
-                    }),
+                    cx.listener(move |this, _, _, cx| this.open_period_note_current(period, cx)),
                 ),
             ));
     }
@@ -1458,7 +1690,6 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
 // reloads the host, so what is shown is what is running.
 
 fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
-
     let settings = app.plugin_settings();
     let entries = app.plugin_entries();
     let mut col = stack::column().gap(px(6.0));

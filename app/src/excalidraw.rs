@@ -669,7 +669,10 @@ pub(crate) fn export_png(scene_json: &str) -> Result<Vec<u8>, String> {
     render_export(scene_json, excalidraw_render::OutputFormat::Png)
 }
 
-fn render_export(scene_json: &str, format: excalidraw_render::OutputFormat) -> Result<Vec<u8>, String> {
+fn render_export(
+    scene_json: &str,
+    format: excalidraw_render::OutputFormat,
+) -> Result<Vec<u8>, String> {
     let scene = excalidraw_render::SceneDocument::parse(scene_json.as_bytes())
         .map_err(|error| format!("scene does not parse for export: {error}"))?;
     let request = excalidraw_render::RenderRequest::builder(format)
@@ -808,10 +811,9 @@ impl DrawingPane {
 
     /// Screen (window) point -> scene units.
     pub(crate) fn to_scene(&self, position: gpui::Point<gpui::Pixels>) -> (f32, f32) {
-        let origin = self
-            .bounds
-            .get()
-            .map_or((0.0, 0.0), |b| (f32::from(b.origin.x), f32::from(b.origin.y)));
+        let origin = self.bounds.get().map_or((0.0, 0.0), |b| {
+            (f32::from(b.origin.x), f32::from(b.origin.y))
+        });
         let (pan_x, pan_y, zoom) = self.camera.get();
         (
             pan_x + (f32::from(position.x) - origin.0) / zoom,
@@ -896,38 +898,35 @@ pub(crate) fn render(
     let active_plate = gpui::rgb(0xb9c8c0);
     let border = gpui::rgb(0xe2e2e2);
 
-    let tool_button = |id: &'static str,
-                       icon: &'static [u8],
-                       letter: &'static str,
-                       active: bool,
-                       tip: String| {
-        div()
-            .id(id)
-            .relative()
-            .w(px(40.0))
-            .h(px(40.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(9.0))
-            .cursor_pointer()
-            .text_color(ink)
-            .when(active, |el| el.bg(active_plate))
-            .hover(move |s| s.bg(gpui::rgb(0xececec)))
-            .tooltip(move |window: &mut Window, cx| Tooltip::text(tip.clone(), window, cx))
-            .child(ui::icons::icon(icon).size(px(19.0)).text_color(ink))
-            .when(!letter.is_empty(), |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .right(px(4.0))
-                        .bottom(px(2.0))
-                        .text_size(px(8.0))
-                        .text_color(muted)
-                        .child(letter),
-                )
-            })
-    };
+    let tool_button =
+        |id: &'static str, icon: &'static [u8], letter: &'static str, active: bool, tip: String| {
+            div()
+                .id(id)
+                .relative()
+                .w(px(40.0))
+                .h(px(40.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(9.0))
+                .cursor_pointer()
+                .text_color(ink)
+                .when(active, |el| el.bg(active_plate))
+                .hover(move |s| s.bg(gpui::rgb(0xececec)))
+                .tooltip(move |window: &mut Window, cx| Tooltip::text(tip.clone(), window, cx))
+                .child(ui::icons::icon(icon).size(px(19.0)).text_color(ink))
+                .when(!letter.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .right(px(4.0))
+                            .bottom(px(2.0))
+                            .text_size(px(8.0))
+                            .text_color(muted)
+                            .child(letter),
+                    )
+                })
+        };
     let divider = || div().w(px(1.0)).h(px(26.0)).mx(px(4.0)).bg(border);
 
     let mut pill = div()
@@ -981,8 +980,14 @@ pub(crate) fn render(
             );
         }
         pill = pill.child(
-            tool_button(id, icon, letter, pane.tool == tool, format!("{label} ({letter})"))
-                .on_click(cx.listener(move |this, _, _, cx| this.drawing_set_tool(tool, cx))),
+            tool_button(
+                id,
+                icon,
+                letter,
+                pane.tool == tool,
+                format!("{label} ({letter})"),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.drawing_set_tool(tool, cx))),
         );
     }
     let pill = pill.child(divider()).child(
@@ -1013,8 +1018,14 @@ pub(crate) fn render(
         .shadow_md()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
-            tool_button("drawing-menu", glyph::Gem, "", pane.menu_open, "Drawing menu".into())
-                .on_click(cx.listener(|this, _, _, cx| this.drawing_toggle_menu(cx))),
+            tool_button(
+                "drawing-menu",
+                glyph::Gem,
+                "",
+                pane.menu_open,
+                "Drawing menu".into(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.drawing_toggle_menu(cx))),
         )
         .child(
             tool_button(
@@ -1081,8 +1092,14 @@ pub(crate) fn render(
                     .on_click(cx.listener(|this, _, _, cx| this.drawing_toggle_menu(cx))),
                 )
                 .child(
-                    tool_button("drawing-undo", glyph::Undo2, "", false, "Undo (Ctrl+Z)".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.drawing_undo(cx))),
+                    tool_button(
+                        "drawing-undo",
+                        glyph::Undo2,
+                        "",
+                        false,
+                        "Undo (Ctrl+Z)".into(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.drawing_undo(cx))),
                 )
                 .child(
                     tool_button(
@@ -1177,38 +1194,47 @@ pub(crate) fn render(
                                 pane.name.clone()
                             }),
                     )
-                    .child(item("drawing-menu-save", "Save").on_click(
-                        cx.listener(|this, _, _, cx| {
+                    .child(item("drawing-menu-save", "Save").on_click(cx.listener(
+                        |this, _, _, cx| {
                             this.drawing_save_now(cx);
                             this.drawing_toggle_menu(cx);
-                        }),
-                    ))
-                    .child(item("drawing-menu-svg", "Export as SVG").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.drawing_export(false, cx);
-                            this.drawing_toggle_menu(cx);
-                        }),
-                    ))
-                    .child(item("drawing-menu-png", "Export as PNG").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.drawing_export(true, cx);
-                            this.drawing_toggle_menu(cx);
-                        }),
-                    ))
-                    .child(item("drawing-menu-markdown", "Open as markdown").on_click(
-                        cx.listener(|this, _, _, cx| this.drawing_open_markdown(cx)),
-                    ))
-                    .child(item("drawing-menu-delete", "Delete selected").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.drawing_delete_selected(cx);
-                            this.drawing_toggle_menu(cx);
-                        }),
-                    ))
-                    .child(item("drawing-menu-close", "Close drawing").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.drawing_close(cx);
-                        }),
-                    )),
+                        },
+                    )))
+                    .child(
+                        item("drawing-menu-svg", "Export as SVG").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.drawing_export(false, cx);
+                                this.drawing_toggle_menu(cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        item("drawing-menu-png", "Export as PNG").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.drawing_export(true, cx);
+                                this.drawing_toggle_menu(cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        item("drawing-menu-markdown", "Open as markdown")
+                            .on_click(cx.listener(|this, _, _, cx| this.drawing_open_markdown(cx))),
+                    )
+                    .child(
+                        item("drawing-menu-delete", "Delete selected").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.drawing_delete_selected(cx);
+                                this.drawing_toggle_menu(cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        item("drawing-menu-close", "Close drawing").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.drawing_close(cx);
+                            },
+                        )),
+                    ),
             )
             .into_any_element()
     });
@@ -1344,9 +1370,7 @@ pub(crate) fn render(
                         .bg(active_plate)
                         .text_color(ink)
                         .on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.drawing_finish_text(window, cx)
-                            }),
+                            cx.listener(|this, _, window, cx| this.drawing_finish_text(window, cx)),
                         )
                         .child("Done"),
                 ),
@@ -1389,7 +1413,9 @@ fn fit_camera(scene: &Value, view_w: f32, view_h: f32) -> (f32, f32, f32) {
     match scene_bounds(scene) {
         Some((x0, y0, x1, y1)) => {
             let (w, h) = ((x1 - x0).max(1.0), (y1 - y0).max(1.0));
-            let zoom = (view_w / (w + 80.0)).min(view_h / (h + 80.0)).clamp(0.05, 2.0);
+            let zoom = (view_w / (w + 80.0))
+                .min(view_h / (h + 80.0))
+                .clamp(0.05, 2.0);
             (
                 x0 - (view_w / zoom - w) / 2.0,
                 y0 - (view_h / zoom - h) / 2.0,
@@ -1719,10 +1745,9 @@ fn paint_text(
             underline: None,
             strikethrough: None,
         };
-        if let Ok(lines) =
-            window
-                .text_system()
-                .shape_text(shared, px(size), &[run], None, None)
+        if let Ok(lines) = window
+            .text_system()
+            .shape_text(shared, px(size), &[run], None, None)
             && let Some(shaped) = lines.first()
         {
             let _ = shaped.paint(
@@ -1751,7 +1776,10 @@ mod tests {
         assert_eq!(drawing.elements().len(), 5);
         let written = drawing.serialize();
         // Everything outside the fence is byte-identical.
-        assert!(written.starts_with("---\n\nexcalidraw-plugin: parsed"), "{written}");
+        assert!(
+            written.starts_with("---\n\nexcalidraw-plugin: parsed"),
+            "{written}"
+        );
         assert!(written.contains("## Text Elements\nHello ^t1"), "{written}");
         assert!(written.ends_with("```\n%%\n"), "{written}");
         // Unknown fields survive at every level.
@@ -1788,7 +1816,8 @@ mod tests {
 
     #[test]
     fn bare_scene_and_empty_and_garbage() -> Result<(), String> {
-        let bare = parse_drawing(r#"{"type":"excalidraw","elements":[],"appState":{},"files":{}}"#)?;
+        let bare =
+            parse_drawing(r#"{"type":"excalidraw","elements":[],"appState":{},"files":{}}"#)?;
         assert!(bare.elements().is_empty());
         assert!(bare.serialize().contains("\"elements\""));
         assert!(parse_drawing("")?.elements().is_empty());
@@ -1813,7 +1842,8 @@ mod tests {
     fn compressed_drawing_decodes_and_saves_plain() -> Result<(), String> {
         use std::io::Write as _;
         let scene = r#"{"type":"excalidraw","elements":[],"appState":{},"files":{}}"#;
-        let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut encoder =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
         encoder
             .write_all(scene.as_bytes())
             .map_err(|e| e.to_string())?;
@@ -1882,7 +1912,11 @@ mod tests {
     fn export_produces_svg_and_png() -> Result<(), String> {
         let drawing = parse_drawing(OBSIDIAN)?;
         let svg = export_svg(&drawing.scene_json())?;
-        assert!(svg.starts_with(b"<svg"), "{}", String::from_utf8_lossy(&svg[..64.min(svg.len())]));
+        assert!(
+            svg.starts_with(b"<svg"),
+            "{}",
+            String::from_utf8_lossy(&svg[..64.min(svg.len())])
+        );
         let png = export_png(&drawing.scene_json())?;
         assert!(png.starts_with(b"\x89PNG"));
         Ok(())

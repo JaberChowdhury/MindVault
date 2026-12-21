@@ -504,7 +504,6 @@ impl VaultWatcher {
         })
     }
 
-
     /// Next debounced batch, if one is already waiting.
     pub(crate) fn try_recv_batch(&self) -> Option<Vec<VaultChange>> {
         self.batches.try_recv().ok()

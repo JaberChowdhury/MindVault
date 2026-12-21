@@ -379,7 +379,9 @@ pub(crate) fn element(
             path,
             title,
             source,
-        } => drawing_element(&host, &target, display, block, &path, &title, &source, &theme),
+        } => drawing_element(
+            &host, &target, display, block, &path, &title, &source, &theme,
+        ),
         Gathered::MissingAttachment => placeholder(
             &host,
             &target,

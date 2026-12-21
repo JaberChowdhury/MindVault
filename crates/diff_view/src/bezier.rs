@@ -1,6 +1,4 @@
-use gpui::{
-    Bounds, Hsla, IntoElement, PathBuilder, Pixels, Window, canvas, fill, point, px, size,
-};
+use gpui::{Bounds, Hsla, IntoElement, PathBuilder, Pixels, Window, canvas, fill, point, px, size};
 
 #[derive(Clone, Copy)]
 pub struct Connector {
@@ -31,11 +29,17 @@ pub fn connector_gutter(
 
             window.paint_quad(fill(bounds, background));
             window.paint_quad(fill(
-                Bounds { origin: point(px(x0), px(y0)), size: size(px(1.0), px(h)) },
+                Bounds {
+                    origin: point(px(x0), px(y0)),
+                    size: size(px(1.0), px(h)),
+                },
                 border,
             ));
             window.paint_quad(fill(
-                Bounds { origin: point(px(x1 - 1.0), px(y0)), size: size(px(1.0), px(h)) },
+                Bounds {
+                    origin: point(px(x1 - 1.0), px(y0)),
+                    size: size(px(1.0), px(h)),
+                },
                 border,
             ));
 

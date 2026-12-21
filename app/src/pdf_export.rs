@@ -1496,8 +1496,7 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
     let export_path = note_path
         .as_ref()
         .map(|path| path.to_string_lossy().to_string());
-    let markdown =
-        app.apply_plugin_post_processors(&markdown, export_path.as_deref(), cx);
+    let markdown = app.apply_plugin_post_processors(&markdown, export_path.as_deref(), cx);
 
     let mut default_name = if note_title.trim().is_empty() {
         "note".to_string()

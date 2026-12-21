@@ -285,8 +285,7 @@ impl Editor {
                 // hash literally, and a caption belongs to its picture.
                 let spelled = matches!(at.part, Part::Body | Part::Cell { .. });
                 let alone = self.wikilink.is_none() && self.mention.is_none();
-                (completes && hash && starts_word && spelled && alone)
-                    .then_some((start, source))
+                (completes && hash && starts_word && spelled && alone).then_some((start, source))
             });
             if let Some((start, source)) = opened {
                 self.tag = Some(crate::tag::TagMenu::open(
@@ -811,9 +810,7 @@ impl Editor {
         {
             return;
         }
-        if self.tag.as_ref().is_some_and(|menu| menu.has_rows())
-            && self.confirm_tag(None, cx)
-        {
+        if self.tag.as_ref().is_some_and(|menu| menu.has_rows()) && self.confirm_tag(None, cx) {
             return;
         }
         // In the source there is one block to indent and indenting it would be
