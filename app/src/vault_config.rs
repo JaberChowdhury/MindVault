@@ -72,6 +72,13 @@ pub(crate) struct GlobalState {
     pub(crate) diff_show_commits: bool,
     #[serde(default)]
     pub(crate) pdf: PersistedPdfState,
+    /// Hotkey overrides: command id -> canonical chord (`""` = unbound).
+    /// See `commands.rs`; missing entries use the registry default.
+    #[serde(default)]
+    pub(crate) hotkey_overrides: std::collections::BTreeMap<String, String>,
+    /// Command ids pinned to the ribbon, in ribbon order.
+    #[serde(default)]
+    pub(crate) pinned_commands: Vec<String>,
 }
 
 impl Default for GlobalState {
@@ -87,6 +94,8 @@ impl Default for GlobalState {
             diff_view_mode: default_diff_view_mode(),
             diff_show_commits: true,
             pdf: PersistedPdfState::default(),
+            hotkey_overrides: std::collections::BTreeMap::new(),
+            pinned_commands: Vec::new(),
         }
     }
 }

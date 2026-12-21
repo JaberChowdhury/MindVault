@@ -359,6 +359,20 @@ pub struct NotesApp {
     /// The graph header's filter field. Lives here because entities
     /// are created in `new`; the text mirrors `GraphState::query`.
     graph_filter: Entity<TextField>,
+    /// Command palette overlay: Bezel's `CommandPalette`, recreated on
+    /// each open so its labels carry current chords (see `commands.rs`).
+    palette_open: bool,
+    palette: Entity<ui::palette::CommandPalette>,
+    /// Command chosen in the palette, run on the next render (palette
+    /// events carry no window; some commands need one).
+    pending_command: Option<&'static str>,
+    /// Persisted hotkey overrides + ribbon pins (global state).
+    hotkey_overrides: crate::commands::Overrides,
+    pinned_commands: Vec<String>,
+    /// Command whose chord is being captured in Settings → Hotkeys.
+    capturing_command: Option<&'static str>,
+    /// Feedback line in Settings → Hotkeys (conflicts, confirmations).
+    hotkey_message: Option<String>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -405,6 +419,7 @@ impl NotesApp {
             }
         })
         .detach();
+        let palette = Self::make_palette(&crate::commands::Overrides::new(), cx);
         // Quit cannot be cancelled in GPUI, so this is a flush, not a guard:
         // every path-backed dirty note is written synchronously before the
         // app exits. Notes with no file yet (or whose write fails) cannot be
@@ -538,6 +553,13 @@ impl NotesApp {
             focus_prop_next: false,
             graph: None,
             graph_filter,
+            palette_open: false,
+            palette,
+            pending_command: None,
+            hotkey_overrides: crate::commands::Overrides::new(),
+            pinned_commands: Vec::new(),
+            capturing_command: None,
+            hotkey_message: None,
         };
         let handle = cx.entity().downgrade();
         let wikilink_handle = handle.clone();
@@ -554,6 +576,20 @@ impl NotesApp {
         });
         // Wikilink clicks and the `[[` popup reach this app through here.
         crate::wikilinks::install(wikilink_handle, cx);
+        // While Settings → Hotkeys is capturing a chord, keystrokes are
+        // intercepted before any binding can fire them (rebinding Ctrl+S
+        // must not save). Inert the rest of the time.
+        let capture_handle = cx.entity().downgrade();
+        cx.intercept_keystrokes(move |event, _window, cx| {
+            if let Some(app) = capture_handle.upgrade() {
+                let consumed =
+                    app.update(cx, |this, cx| this.capture_keystroke(&event.keystroke, cx));
+                if consumed {
+                    cx.stop_propagation();
+                }
+            }
+        })
+        .detach();
         // Only install a theme if we didn't just set one from SHOT_APPEARANCE.
         // If SHOT_APPEARANCE was set, the host (shot example) already handled
         // appearance mode via ui::init, and we should not override it.
@@ -584,6 +620,16 @@ impl NotesApp {
             // session left in the crash-recovery file.
             this.apply_recovery(cx);
         }
+        // Screenshot hooks for the headless shot example (cf. SHOT_APPEARANCE):
+        // SHOT_PALETTE=1 opens the command palette, SHOT_HOTKEYS=1 opens
+        // Settings on the Hotkeys tab.
+        if std::env::var_os("SHOT_PALETTE").is_some() {
+            this.palette_open = true;
+        }
+        if std::env::var_os("SHOT_HOTKEYS").is_some() {
+            this.settings.open = true;
+            this.settings.tab = crate::settings::SettingsTab::Hotkeys;
+        }
         this
     }
 
@@ -594,42 +640,17 @@ impl NotesApp {
     /// is a valid chord there.
     pub fn init(cx: &mut App) {
         tree::init(cx);
+        // Command chords come from the registry plus the persisted
+        // overrides, so a rebind survives restart without a second list.
+        let global = crate::vault_config::load_global();
+        crate::commands::bind_all(
+            cx,
+            &crate::commands::clean_overrides(&global.hotkey_overrides),
+        );
         cx.bind_keys([
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-n", NewNote, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-shift-n", NewNote, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-w", CloseNote, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-w", CloseNote, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-o", QuickSwitch, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-o", QuickSwitch, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-s", SaveNote, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-s", SaveNote, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-e", ToggleSource, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-shift-e", ToggleSource, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-b", ToggleLeftSidebar, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-shift-b", ToggleLeftSidebar, None),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-shift-r", ToggleRightSidebar, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-shift-r", ToggleRightSidebar, None),
             KeyBinding::new("enter", OpenSearchResult, Some(SEARCH_CONTEXT)),
             KeyBinding::new("enter", CommitProperty, Some(PROPERTY_CONTEXT)),
             KeyBinding::new("escape", CancelProperty, Some(PROPERTY_CONTEXT)),
-            #[cfg(target_os = "macos")]
-            KeyBinding::new("cmd-,", OpenSettings, None),
-            #[cfg(not(target_os = "macos"))]
-            KeyBinding::new("ctrl-,", OpenSettings, None),
             KeyBinding::new("escape", CloseSettings, None),
         ]);
     }
@@ -786,6 +807,382 @@ impl NotesApp {
         }
     }
 
+
+
+    // ---- commands: palette, hotkeys, ribbon pins -------------------------
+
+    pub(crate) fn hotkey_overrides(&self) -> &crate::commands::Overrides {
+        &self.hotkey_overrides
+    }
+
+    pub(crate) fn pinned_commands(&self) -> &[String] {
+        &self.pinned_commands
+    }
+
+    pub(crate) fn capturing_command(&self) -> Option<&'static str> {
+        self.capturing_command
+    }
+
+    pub(crate) fn hotkey_message(&self) -> Option<&str> {
+        self.hotkey_message.as_deref()
+    }
+
+    pub(crate) fn palette(&self) -> Entity<ui::palette::CommandPalette> {
+        self.palette.clone()
+    }
+
+    /// A fresh Bezel palette with current labels, wired to run the chosen
+    /// command. Recreated per open: items are fixed at construction, and
+    /// chords may have been rebound since last time.
+    fn make_palette(
+        overrides: &crate::commands::Overrides,
+        cx: &mut Context<Self>,
+    ) -> Entity<ui::palette::CommandPalette> {
+        let labels = crate::commands::palette_labels(overrides, cx);
+        let palette = cx.new(|cx| ui::palette::CommandPalette::new(labels, cx));
+        cx.subscribe(&palette, |this, _palette, event, cx| match event {
+            ui::palette::PaletteEvent::Selected(index) => {
+                if let Some(command) = crate::commands::palette_commands().get(*index) {
+                    this.pending_command = Some(command.id);
+                    this.palette_open = false;
+                    cx.notify();
+                }
+            }
+            ui::palette::PaletteEvent::Dismissed => this.close_palette(cx),
+        })
+        .detach();
+        palette
+    }
+
+    fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let overrides = self.hotkey_overrides.clone();
+        self.palette = Self::make_palette(&overrides, cx);
+        self.palette_open = true;
+        let palette = self.palette.clone();
+        palette.update(cx, |palette, cx| palette.focus(window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn close_palette(&mut self, cx: &mut Context<Self>) {
+        if self.palette_open {
+            self.palette_open = false;
+            cx.notify();
+        }
+    }
+
+    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette_open {
+            self.close_palette(cx);
+        } else {
+            self.open_palette(window, cx);
+        }
+    }
+
+    /// Run a registered command by id. Every id in `commands::COMMANDS`
+    /// has an arm here dispatching to the existing app method; an unknown
+    /// id says so instead of failing silently.
+    pub(crate) fn run_command(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match id {
+            "open-command-palette" => self.toggle_palette(window, cx),
+            "new-note" => self.add_note(cx),
+            "new-folder" => self.add_folder(cx),
+            "daily-note" => self.open_daily_note(cx),
+            "save-note" => self.save_active(cx),
+            "save-all-notes" => {
+                let errors = self.save_all_dirty(cx);
+                if errors.is_empty() {
+                    self.save_status = None;
+                    self.refresh_git_status();
+                    self.show_notice("All notes saved", cx);
+                } else {
+                    self.save_status = Some(errors.join("; "));
+                    cx.notify();
+                }
+                self.schedule_recovery_sync(cx);
+            }
+            "close-tab" => {
+                if let Some(note) = self.tabs.active().copied() {
+                    self.close(note, cx);
+                }
+            }
+            "close-all-tabs" => {
+                let tabs: Vec<usize> = self.tabs.tabs().to_vec();
+                for note in tabs {
+                    self.close(note, cx);
+                }
+            }
+            "next-tab" => self.cycle_tab(1, cx),
+            "previous-tab" => self.cycle_tab(-1, cx),
+            "duplicate-note" => self.with_active_note(cx, |this, note, cx| {
+                this.duplicate_note(note, cx)
+            }),
+            "rename-note" => {
+                if let Some(note) = self.active_note() {
+                    self.prompt_rename_note(note, window, cx);
+                } else {
+                    self.show_notice("Open a note first", cx);
+                }
+            }
+            "delete-note" => self.with_active_note(cx, |this, note, cx| {
+                this.request_delete_note(note, cx)
+            }),
+            "toggle-bookmark" => self.with_active_note(cx, |this, note, cx| {
+                this.toggle_bookmark(note, cx)
+            }),
+            "copy-note-path" => self.with_active_note(cx, |this, note, cx| {
+                this.copy_note_path(note, cx)
+            }),
+            "reveal-note" => self.with_active_note(cx, |this, note, cx| {
+                this.reveal_note_in_system_explorer(note, cx)
+            }),
+            "open-note-default-app" => self.with_active_note(cx, |this, note, cx| {
+                this.open_note_in_default_app(note, cx)
+            }),
+            "merge-note" => {
+                if let Some(note) = self.active_note() {
+                    self.merge_note_with_picker(note, window, cx);
+                } else {
+                    self.show_notice("Open a note first", cx);
+                }
+            }
+            "export-pdf" => self.open_pdf_export(cx),
+            "version-history" => self.with_active_note(cx, |this, note, cx| {
+                this.open_version_history_for_note(note, cx)
+            }),
+            "file-recovery" => self.with_active_note(cx, |this, note, cx| {
+                this.open_snapshot_browser(note, cx)
+            }),
+            "open-vault" => self.open_vault_picker(window, cx),
+            "switch-vault" => self.open_vault_switcher(cx),
+            "quick-switcher" | "show-search" => self.focus_search(window, cx),
+            "show-files" => self.show_in_left(LeftView::Files, cx),
+            "show-bookmarks" => self.show_in_left(LeftView::Bookmarks, cx),
+            "show-tags" => self.show_in_left(LeftView::Tags, cx),
+            "show-outline" => self.show_in_right(RightTab::Outline, cx),
+            "show-backlinks" => self.show_in_right(RightTab::Backlinks, cx),
+            "show-properties" => self.show_in_right(RightTab::Properties, cx),
+            "graph-global" => self.open_graph(crate::graph_view::GraphMode::Global, cx),
+            "graph-local" => self.open_graph(crate::graph_view::GraphMode::Local, cx),
+            "toggle-left-sidebar" => {
+                self.left_open = !self.left_open;
+                cx.notify();
+            }
+            "toggle-right-sidebar" => {
+                self.right_open = !self.right_open;
+                cx.notify();
+            }
+            "toggle-source-mode" => self.toggle_source(cx),
+            "toggle-readable-line-length" => self.toggle_readable_line_length(cx),
+            "go-back" => self.back(cx),
+            "go-forward" => self.forward(cx),
+            "open-settings" => self.open_settings(cx),
+            "open-hotkeys" => {
+                self.settings.open = true;
+                self.settings.tab = crate::settings::SettingsTab::Hotkeys;
+                cx.notify();
+            }
+            "open-help" => self.open_help(cx),
+            "toggle-autosave" => {
+                self.toggle_autosave(cx);
+                let state = if self.settings.autosave_enabled {
+                    "Autosave on"
+                } else {
+                    "Autosave off"
+                };
+                self.show_notice(state, cx);
+            }
+            "toggle-git-integration" => {
+                self.toggle_git_integration(cx);
+                let state = if self.settings.git_integration_enabled {
+                    "Git integration on"
+                } else {
+                    "Git integration off"
+                };
+                self.show_notice(state, cx);
+            }
+            other => self.show_notice(format!("Unknown command: {other}"), cx),
+        }
+    }
+
+    fn with_active_note(
+        &mut self,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut Self, usize, &mut Context<Self>),
+    ) {
+        match self.active_note() {
+            Some(note) => action(self, note, cx),
+            None => self.show_notice("Open a note first", cx),
+        }
+    }
+
+    fn cycle_tab(&mut self, step: isize, cx: &mut Context<Self>) {
+        if self.tabs.cycle(step) {
+            if let Some(note) = self.tabs.active().copied() {
+                self.graph = None;
+                self.pending_focus = Some(note);
+                self.persist_state(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn save_active(&mut self, cx: &mut Context<Self>) {
+        if let Some(note) = self.tabs.active().copied() {
+            match self.save_note(note, cx) {
+                Ok(()) => {
+                    self.save_status = None;
+                    self.save_error = None;
+                    self.refresh_git_status();
+                }
+                Err(error) => self.save_status = Some(error),
+            }
+            self.schedule_recovery_sync(cx);
+            cx.notify();
+        }
+    }
+
+    // ---- hotkey capture / rebind ------------------------------------------
+
+    pub(crate) fn begin_capture(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.capturing_command = Some(id);
+        self.hotkey_message = None;
+        cx.notify();
+    }
+
+    /// Feed a keystroke to an in-progress capture. Returns true when the
+    /// keystroke was consumed (the interceptor then stops it reaching any
+    /// binding or the editor).
+    fn capture_keystroke(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(id) = self.capturing_command else {
+            return false;
+        };
+        if keystroke.key == "escape" && !keystroke.modifiers.modified() {
+            self.capturing_command = None;
+            self.hotkey_message = Some("Rebinding cancelled.".to_string());
+            cx.notify();
+            return true;
+        }
+        let Some(chord) = crate::commands::Chord::from_keystroke(keystroke) else {
+            return true; // modifiers only: keep waiting
+        };
+        if !chord.is_bindable() {
+            self.hotkey_message = Some(
+                "Add Ctrl/Cmd or Alt, or use a function key — a bare key would block typing."
+                    .to_string(),
+            );
+            cx.notify();
+            return true;
+        }
+        if self.apply_rebind(id, Some(chord), cx) {
+            self.capturing_command = None;
+            cx.notify();
+        }
+        true
+    }
+
+    /// Set `id`'s chord (`None` = unbound), checking conflicts first.
+    /// Returns false (with a message) when another command holds the chord.
+    fn apply_rebind(
+        &mut self,
+        id: &'static str,
+        new: Option<crate::commands::Chord>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(command) = crate::commands::command(id) else {
+            return false;
+        };
+        if let Some(chord) = &new
+            && let Some(other) =
+                crate::commands::conflict(&self.hotkey_overrides, id, chord)
+        {
+            self.hotkey_message = Some(format!(
+                "{} is already bound to “{}”. Unbind or rebind that command first.",
+                chord.display(),
+                other.title
+            ));
+            cx.notify();
+            return false;
+        }
+        let old = crate::commands::effective_chord(command, &self.hotkey_overrides);
+        if new == crate::commands::default_chord(command) {
+            self.hotkey_overrides.remove(id);
+        } else {
+            self.hotkey_overrides.insert(
+                id.to_string(),
+                new.as_ref().map(|chord| chord.canonical()).unwrap_or_default(),
+            );
+        }
+        crate::commands::rebind(cx, command, old.as_ref(), new.as_ref());
+        self.hotkey_message = Some(match &new {
+            Some(chord) => format!("{} → {}", command.title, chord.display()),
+            None => format!("{} unbound", command.title),
+        });
+        self.persist_state(cx);
+        cx.notify();
+        true
+    }
+
+    pub(crate) fn reset_hotkey(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if let Some(command) = crate::commands::command(id) {
+            let default = crate::commands::default_chord(command);
+            self.apply_rebind(id, default, cx);
+        }
+    }
+
+    pub(crate) fn clear_hotkey(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.apply_rebind(id, None, cx);
+    }
+
+    pub(crate) fn reset_all_hotkeys(&mut self, cx: &mut Context<Self>) {
+        let olds: Vec<(&'static crate::commands::Command, Option<crate::commands::Chord>)> =
+            crate::commands::COMMANDS
+                .iter()
+                .filter(|command| self.hotkey_overrides.contains_key(command.id))
+                .map(|command| {
+                    (
+                        command,
+                        crate::commands::effective_chord(command, &self.hotkey_overrides),
+                    )
+                })
+                .collect();
+        self.hotkey_overrides.clear();
+        self.capturing_command = None;
+        for (command, old) in olds {
+            let default = crate::commands::default_chord(command);
+            crate::commands::rebind(cx, command, old.as_ref(), default.as_ref());
+        }
+        self.hotkey_message = Some("All hotkeys reset to defaults.".to_string());
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_pinned(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if let Some(at) = self.pinned_commands.iter().position(|pinned| pinned == id) {
+            self.pinned_commands.remove(at);
+            self.hotkey_message = None;
+        } else if self.pinned_commands.len() >= crate::commands::MAX_PINNED {
+            self.hotkey_message = Some(format!(
+                "The ribbon holds at most {} pinned commands. Unpin one first.",
+                crate::commands::MAX_PINNED
+            ));
+            cx.notify();
+            return;
+        } else {
+            self.pinned_commands.push(id.to_string());
+            self.hotkey_message = None;
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
 
     // ---- graph -----------------------------------------------------------
 
@@ -1616,6 +2013,10 @@ impl NotesApp {
     }
 
     fn on_close_settings(&mut self, _: &CloseSettings, _: &mut Window, cx: &mut Context<Self>) {
+        if self.palette_open {
+            self.close_palette(cx);
+            return;
+        }
         // Escape dismisses the topmost dialog: a pending delete first,
         // then the file-recovery dialog.
         if self.pending_delete.is_some() {
@@ -3778,6 +4179,8 @@ impl NotesApp {
             diff_view_mode: self.settings.diff_view_mode.clone(),
             diff_show_commits: self.settings.diff_show_commits,
             pdf,
+            hotkey_overrides: self.hotkey_overrides.clone(),
+            pinned_commands: self.pinned_commands.clone(),
         });
         // Vault-scoped: workspace + panel state into `<vault>/.mindvault/`.
         if let Some(vault) = self.vault_path.as_deref() {
@@ -3955,6 +4358,9 @@ impl NotesApp {
         self.settings.git_integration_enabled = global.git_integration_enabled;
         self.settings.diff_view_mode = global.diff_view_mode.clone();
         self.settings.diff_show_commits = global.diff_show_commits;
+        self.hotkey_overrides =
+            crate::commands::clean_overrides(&global.hotkey_overrides);
+        self.pinned_commands = crate::commands::clean_pinned(&global.pinned_commands);
         if let Some(name) = global.theme_name.as_deref() {
             self.install_theme(name, cx);
         }
@@ -6075,20 +6481,9 @@ impl NotesApp {
     }
 
     fn save(&mut self, _: &SaveNote, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(note) = self.tabs.active().copied() {
-            match self.save_note(note, cx) {
-                Ok(()) => {
-                    self.save_status = None;
-                    self.save_error = None;
-                    self.refresh_git_status();
-                }
-                // Keep the dirty dot and say why: a failed manual save
-                // used to look exactly like a successful one.
-                Err(error) => self.save_status = Some(error),
-            }
-            self.schedule_recovery_sync(cx);
-            cx.notify();
-        }
+        // Keep the dirty dot and say why on failure: a failed manual save
+        // used to look exactly like a successful one (see `save_active`).
+        self.save_active(cx);
     }
 
     fn open_search_result(
@@ -6567,7 +6962,7 @@ impl NotesApp {
                 .tooltip(move |window, cx| Tooltip::text(tip, window, cx))
         };
 
-        shell::rail()
+        let mut rail = shell::rail()
             .w(px(RIBBON_WIDTH))
             .h_full()
             .gap(px(3.0))
@@ -6609,12 +7004,34 @@ impl NotesApp {
                 cx.listener(|this, _, _, cx| this.open_daily_note(cx)),
             ))
             .child(
-                item("ribbon-command", glyph::Command, false, "Command palette (not yet implemented)")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.not_yet_implemented("Command palette", cx)
+                item("ribbon-command", glyph::Command, self.palette_open, "Command palette")
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
+            );
+
+        // Commander-lite: commands pinned in Settings → Hotkeys.
+        for pinned in &self.pinned_commands {
+            if let Some(command) = crate::commands::command(pinned) {
+                let id = command.id;
+                rail = rail.child(
+                    shell::icon(
+                        theme,
+                        painter,
+                        SharedString::from(format!("ribbon-pinned-{id}")),
+                        command.icon,
+                        false,
+                    )
+                    .id(SharedString::from(format!("ribbon-pinned-{id}")))
+                    .w(px(34.0))
+                    .h(px(32.0))
+                    .tooltip(move |window, cx| Tooltip::text(command.title, window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.run_command(id, window, cx)
                     })),
-            )
-            .child(item("ribbon-outline", glyph::ListTree, outline, "Outline").on_click(
+                );
+            }
+        }
+
+        rail.child(item("ribbon-outline", glyph::ListTree, outline, "Outline").on_click(
                 cx.listener(|this, _, _, cx| {
                     if this.right_open && this.right_tab == RightTab::Outline {
                         this.right_open = false;
@@ -8198,7 +8615,7 @@ impl NotesApp {
     fn render_help(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let painter = self.painter;
         let mut rows = stack::column().gap(px(2.0));
-        for (name, description, chord) in crate::settings::shortcuts() {
+        for (name, description, chord) in crate::commands::shortcuts(&self.hotkey_overrides) {
             rows = rows.child(
                 stack::row()
                     .w_full()
@@ -8260,7 +8677,11 @@ impl NotesApp {
                             .on_click(cx.listener(|this, _, _, cx| this.close_help(cx))),
                     ),
             )
-            .child(rows);
+            .child(
+                scroll::pane("help-shortcuts", Axes::Vertical)
+                    .max_h(px(560.0))
+                    .child(rows),
+            );
         gpui::div()
             .id("help-overlay")
             .absolute()
@@ -8460,6 +8881,9 @@ impl Render for NotesApp {
             let end = self.search.read(cx).content().len();
             self.search.update(cx, |field, cx| field.select(0..end, cx));
         }
+        if let Some(id) = self.pending_command.take() {
+            self.run_command(id, window, cx);
+        }
         let title = self.window_title_text();
         if self.window_title != title {
             window.set_window_title(&title);
@@ -8494,6 +8918,7 @@ impl Render for NotesApp {
                     .child(self.workspace(&theme, window, cx)),
             )
             .child(self.status_bar(&theme, cx));
+        let root = crate::commands::register_handlers(root, cx);
 
         let mut frame = gpui::div().relative().size_full().child(ui::window::frame(root, window, cx));
         if self.settings.open {
@@ -8513,6 +8938,9 @@ impl Render for NotesApp {
         }
         if self.snapshot_browser.is_some() {
             frame = frame.child(self.render_snapshot_browser(&theme, cx));
+        }
+        if self.palette_open {
+            frame = frame.child(crate::commands::render_palette(self, &theme, cx));
         }
         frame
     }
