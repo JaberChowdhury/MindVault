@@ -404,10 +404,10 @@ impl Render for Editor {
                 this.moved(false, |_, doc| Selection::all(doc).head, cx)
             }))
             .on_action(
-                cx.listener(|this, _: &WordLeft, _, cx| this.moved(false, Cursor::word_left, cx)),
+                cx.listener(|this, _: &WordLeft, _, cx| this.word_horizontal(false, false, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &WordRight, _, cx| this.moved(false, Cursor::word_right, cx)),
+                cx.listener(|this, _: &WordRight, _, cx| this.word_horizontal(true, false, cx)),
             )
             .on_action(cx.listener(|this, _: &SelectLeft, _, cx| this.horizontal(false, true, cx)))
             .on_action(cx.listener(|this, _: &SelectRight, _, cx| this.horizontal(true, true, cx)))
@@ -421,12 +421,16 @@ impl Render for Editor {
             .on_action(cx.listener(|this, _: &SelectDocumentEnd, _, cx| {
                 this.moved(true, |_, doc| Selection::all(doc).head, cx)
             }))
-            .on_action(cx.listener(|this, _: &SelectWordLeft, _, cx| {
-                this.moved(true, Cursor::word_left, cx)
-            }))
-            .on_action(cx.listener(|this, _: &SelectWordRight, _, cx| {
-                this.moved(true, Cursor::word_right, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &SelectWordLeft, _, cx| {
+                    this.word_horizontal(false, true, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &SelectWordRight, _, cx| {
+                    this.word_horizontal(true, true, cx)
+                }),
+            )
             .w_full()
             // Text under the pointer, so the pointer says so — and only there,
             // or while a drag is still sweeping one out. The editor's box

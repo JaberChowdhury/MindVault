@@ -49,6 +49,7 @@ impl Editor {
     }
 
     pub(super) fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition(cx);
         let (mode, selection) = (self.mode, self.selection);
         let step = self.document.update(cx, |document, _| {
             document
@@ -61,6 +62,7 @@ impl Editor {
     }
 
     pub(super) fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        self.commit_composition(cx);
         let (mode, selection) = (self.mode, self.selection);
         let step = self.document.update(cx, |document, _| {
             document

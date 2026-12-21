@@ -1562,6 +1562,83 @@ fn platform_ranges_use_utf16_for_chinese_and_emoji(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn arrows_step_visually_in_an_rtl_paragraph(cx: &mut TestAppContext) {
+    // אבג: Left from the logical start (the visual right edge)
+    // walks the letters in logical order; Right walks back.
+    let (editor, _window, mut cx) = open_with("אבג", cx);
+    assert_eq!(head(&editor, &mut cx).offset, 0);
+    cx.simulate_keystrokes("left");
+    assert_eq!(head(&editor, &mut cx).offset, 2);
+    cx.simulate_keystrokes("left left");
+    assert_eq!(head(&editor, &mut cx).offset, 6);
+    cx.simulate_keystrokes("right");
+    assert_eq!(head(&editor, &mut cx).offset, 4);
+    // Home is the visual left edge: the logical end.
+    cx.simulate_keystrokes("home");
+    assert_eq!(head(&editor, &mut cx).offset, 6);
+    cx.simulate_keystrokes("end");
+    assert_eq!(head(&editor, &mut cx).offset, 0);
+}
+
+#[gpui::test]
+fn backspace_takes_a_bengali_conjunct_whole(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) = open_with("ক্ষ", cx);
+    cx.simulate_keystrokes("end backspace");
+    assert_eq!(source(&editor, &mut cx).trim(), "");
+}
+
+#[gpui::test]
+fn a_composition_replaces_the_selection_and_unmark_commits_it(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+    let (editor, window, mut cx) = open_with("hello world", cx);
+    window
+        .update(&mut cx, |editor, window, cx| {
+            editor.select(
+                markdown::Selection::new(
+                    markdown::Cursor::new(0, markdown::Part::Body, 6),
+                    markdown::Cursor::new(0, markdown::Part::Body, 11),
+                ),
+                cx,
+            );
+            // The Linux platforms send no range: the preedit
+            // replaces the selection rather than landing beside it.
+            editor.replace_and_mark_text_in_range(None, "বাংলা", None, window, cx);
+            assert_eq!(editor.source().trim(), "hello বাংলা");
+            // Committing by unmark alone records the step: undo
+            // returns to before the composition, selection and all.
+            editor.unmark_text(window, cx);
+            assert_eq!(editor.marked_text_range(window, cx), None);
+        })
+        .unwrap();
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(source(&editor, &mut cx).trim(), "hello world");
+}
+
+#[gpui::test]
+fn undo_after_an_ime_commit_skips_the_half_composed_text(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+    let (editor, window, mut cx) = open_with("ab", cx);
+    window
+        .update(&mut cx, |editor, window, cx| {
+            editor.select(
+                markdown::Selection::at(markdown::Cursor::new(0, markdown::Part::Body, 2)),
+                cx,
+            );
+            editor.replace_and_mark_text_in_range(None, "か", None, window, cx);
+            editor.replace_and_mark_text_in_range(None, "かな", None, window, cx);
+            editor.replace_text_in_range(None, "仮名", window, cx);
+            assert_eq!(editor.source().trim(), "ab仮名");
+        })
+        .unwrap();
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(
+        source(&editor, &mut cx).trim(),
+        "ab",
+        "one undo step for the whole composition"
+    );
+}
+
+#[gpui::test]
 fn a_press_on_a_checkbox_toggles_it_and_leaves_the_caret(cx: &mut TestAppContext) {
     let (editor, _window, mut cx) = open_with("- [ ] open\n- [x] done", cx);
     let caret = head(&editor, &mut cx);

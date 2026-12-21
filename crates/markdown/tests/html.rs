@@ -62,7 +62,7 @@ fn a_quote_inside_an_item() {
 fn code_table_rule_and_pictures() {
     assert_eq!(
         render("```rust\nfn a() {}\n```"),
-        "<pre><code class=\"language-rust\">fn a() {}\n</code></pre>"
+        "<pre dir=\"ltr\"><code class=\"language-rust\">fn a() {}\n</code></pre>"
     );
     assert_eq!(
         render("| a | b |\n| --- | :-: |\n| 1 | 2 |"),
@@ -131,7 +131,7 @@ fn hooks_resolve_urls_and_render_fences() {
         html,
         "<p><a href=\"/site/b\">a</a></p>\
          <div class=\"md-fence\" data-language=\"mermaid\" style=\"height:300px\"><svg>graph</svg></div>\
-         <pre><code class=\"language-sh\">ls\n</code></pre>"
+         <pre dir=\"ltr\"><code class=\"language-sh\">ls\n</code></pre>"
     );
 }
 
@@ -147,7 +147,7 @@ fn highlighted_code_takes_classes() {
         .render(&parse("```rust\nfn <a>\n```"));
     assert_eq!(
         html,
-        "<pre><code class=\"language-rust\"><span class=\"hl-keyword\">fn</span> &lt;a&gt;\n</code></pre>"
+        "<pre dir=\"ltr\"><code class=\"language-rust\"><span class=\"hl-keyword\">fn</span> &lt;a&gt;\n</code></pre>"
     );
 }
 
@@ -167,4 +167,16 @@ fn the_stylesheet_names_what_the_markup_writes() {
     ] {
         assert!(css.contains(name), "{name} missing");
     }
+}
+
+#[test]
+fn rtl_blocks_carry_their_direction() {
+    assert_eq!(
+        render("# مرحبا\n\nשלום עולם\n\n- বাংলা\n- مرحبا بالعالم\n\nhello مرحبا"),
+        "<h1 dir=\"rtl\" id=\"مرحبا\">مرحبا</h1><p dir=\"rtl\">שלום עולם</p><ul><li>বাংলা</li><li dir=\"rtl\">مرحبا بالعالم</li></ul><p>hello مرحبا</p>"
+    );
+    assert_eq!(
+        render("| a | b |\n| --- | --- |\n| مرحبا | x |"),
+        "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td dir=\"rtl\">مرحبا</td><td>x</td></tr></tbody></table>"
+    );
 }

@@ -82,6 +82,7 @@ pub(super) fn code_lines(
                         span.clone(),
                         layout.clone(),
                         Shown::default(),
+                        TextAlign::Left,
                     );
                 }
                 paint.paint_under(span, layout, window);
@@ -295,7 +296,7 @@ impl RowPaint {
         window: &mut Window,
     ) {
         for (range, color, ()) in self.layers.clipped(span).painted() {
-            for rect in range_rects(layout, range, 0.0, 0.0) {
+            for rect in range_rects(layout, range, 0.0, 0.0, TextAlign::Left) {
                 window.paint_quad(quad(
                     rect,
                     px(2.0),
@@ -317,14 +318,19 @@ impl RowPaint {
         window: &mut Window,
     ) {
         let layers = self.layers.clipped(span);
-        ui::input::overdraw::paint(
-            layout.line_layouts().iter().map(|line| &**line),
-            layout.bounds().origin,
-            layout.line_height(),
-            px(2.0),
-            &ui::input::overdraw::overdraws(runs, self.page, &layers),
-            window,
-        );
+        // The overdraw walks logical offsets as visual ones; over
+        // an RTL string in the code it would re-ink glyphs in the
+        // wrong places. The underlay's rects still paint.
+        if !crate::bidi::contains_rtl(&layout.text()) {
+            ui::input::overdraw::paint(
+                layout.line_layouts().iter().map(|line| &**line),
+                layout.bounds().origin,
+                layout.line_height(),
+                px(2.0),
+                &ui::input::overdraw::overdraws(runs, self.page, &layers),
+                window,
+            );
+        }
         if let Some(offset) = self.caret.filter(|at| span.contains(at) || *at == span.end) {
             let glyph = self
                 .cut()
@@ -333,6 +339,7 @@ impl RowPaint {
                 layout,
                 offset - span.start,
                 self.affinity,
+                TextAlign::Left,
                 glyph.as_ref(),
                 CaretPaint {
                     shape: self.shape,

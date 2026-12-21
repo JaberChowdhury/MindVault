@@ -1750,6 +1750,65 @@ impl NotesApp {
                 });
             }
         }
+        // SHOT_RTL=1 seeds one in-memory note exercising RTL and
+        // complex scripts (Wave 8): Arabic and Hebrew paragraphs
+        // with numbers and embedded Latin, a mixed LTR paragraph,
+        // Bengali and Devanagari conjuncts, RTL list/quote/table
+        // cells. The caret selects part of the Arabic paragraph so
+        // the selection paint is in the frame. In-memory only.
+        if std::env::var_os("SHOT_RTL").is_some() {
+            let source = concat!(
+                "# مرحبا بالعالم — RTL and complex scripts\n\n",
+                "هذا نص عربي فيه رقم 123 وكلمة MindVault في الوسط، ثم يستمر النص بعدها إلى نهاية الفقرة.\n\n",
+                "זהו טקסט בעברית עם מספר 42 ומילה English באמצע המשפט.\n\n",
+                "Mixed direction: the Arabic word مرحبا and the Hebrew word שלום sit inside an English sentence with 7 items.\n\n",
+                "বাংলা ভাষা: ক্ষত্রিয়, স্ত্রী, যুক্তাক্ষর, কৃষ্ণ — আমি বাংলায় গান গাই।\n\n",
+                "हिन्दी: क्षत्रिय, नमस्ते, संयुक्ताक्षर।\n\n",
+                "- عنصر أول في القائمة\n",
+                "- פריט שני ברשימה\n",
+                "- বাংলা তালিকার আইটেম\n\n",
+                "> اقتباس بالعربية يظهر في مكانه الصحيح\n\n",
+                "| Language | النص |\n",
+                "| --- | --- |\n",
+                "| Arabic | مرحبا بالعالم |\n",
+                "| Bengali | বাংলা ভাষা |\n",
+            )
+            .to_string();
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                title: "RTL and complex scripts".to_string(),
+                source,
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.left_open = false;
+            this.right_open = false;
+            this.ensure_open(note, cx);
+            this.pending_focus = this.note_id(note);
+            if let Some(open) = this.open.get(&note) {
+                let editor = open.editor.clone();
+                editor.update(cx, |editor, cx| {
+                    // Select "نص عربي فيه رقم 123" in the Arabic
+                    // paragraph (block 1): the rect has to cover
+                    // the number and the words around it, in
+                    // visual order.
+                    let text = "هذا نص عربي فيه رقم 123";
+                    editor.select(
+                        markdown::Selection::new(
+                            markdown::Cursor::new(1, markdown::Part::Body, "هذا ".len()),
+                            markdown::Cursor::new(1, markdown::Part::Body, text.len()),
+                        ),
+                        cx,
+                    );
+                });
+            }
+        }
         // Headless screenshot hook: SHOT_SPLIT=right|down splits the
         // editor and opens another note in the new pane (SHOT_SPLIT=dup
         // keeps the duplicated active note); SHOT_WORKSPACES=1 opens
