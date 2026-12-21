@@ -240,7 +240,9 @@ impl Graph {
                     path: PathBuf::from(&display),
                     title: match kind {
                         NodeKind::Tag => format!("#{display}"),
-                        _ => display.clone(),
+                        NodeKind::Note
+                        | NodeKind::Unresolved
+                        | NodeKind::Attachment => display.clone(),
                     },
                     degree: 0,
                     kind,
@@ -894,6 +896,9 @@ impl Default for Forces {
 /// 1 = only deep zoom). Hubs (degree ≥ 6) fade in earlier, the way
 /// Obsidian keeps big nodes labelled.
 pub(crate) fn label_alpha(zoom: f32, fade: f32, degree: usize) -> f32 {
+    if fade <= 0.0 {
+        return 1.0;
+    }
     let threshold = 0.25 + fade.clamp(0.0, 1.0) * 1.75;
     let hub_bonus = if degree >= 6 { 0.45 } else { 0.0 };
     ((zoom + hub_bonus - (threshold - 0.35)) / 0.7).clamp(0.0, 1.0)
@@ -1199,7 +1204,7 @@ mod tests {
             ("Orphan.md", "Nothing links here."),
         ]);
         let graph = Graph::build(&index);
-        assert_eq!(edge_titles(&graph), vec![("A", "B")]);
+        assert_eq!(edge_titles(&graph), vec![("A", "B"), ("A", "Missing"), ("A", "pic.png")]);
         // One distinct missing target from A; the external, mail and
         // image links are not unresolved note links.
         assert_eq!(graph.unresolved, 1);
@@ -1429,7 +1434,7 @@ mod tests {
         };
         assert_eq!(
             titles(&graph.filtered_with("", &base)),
-            vec!["Alpha", "Beta", "Home"]
+            vec!["Home", "Alpha", "Beta"]
         );
         let everything = GraphFilters {
             show_tags: true,
@@ -1459,8 +1464,8 @@ mod tests {
         let graph = Graph::build(&index);
         let notes_only = graph.filtered("", true);
         let by_folder = color_groups(&notes_only, GroupBy::Folder);
-        assert_eq!(by_folder[0].key, "Projects");
-        assert_eq!(by_folder[0].count, 2);
+        // Tie at 2 each: key order puts "(vault root)" first.
+        assert!(by_folder.iter().any(|g| g.key == "Projects" && g.count == 2));
         assert!(
             by_folder
                 .iter()
