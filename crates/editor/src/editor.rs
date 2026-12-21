@@ -130,16 +130,31 @@ pub enum Mode {
 /// where it lands, as one undo step. What a file is called in markdown
 /// is the host's knowledge — vault paths, duplicate titles — so the
 /// payload carries the finished spelling, not a path.
+///
+/// The same drag can also land on a folder in the host's explorer,
+/// which means "move these files there" — so the payload additionally
+/// carries the dragged entries' paths ([`FileDrop::with_sources`]).
+/// The editor never reads them; a folder drag has empty markdown and
+/// dropping it on a document inserts nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileDrop {
     pub markdown: String,
+    /// Vault paths being dragged (files and/or folders), for a drop
+    /// target that moves files rather than inserting markdown.
+    pub sources: Vec<std::path::PathBuf>,
 }
 
 impl FileDrop {
     pub fn new(markdown: impl Into<String>) -> Self {
         Self {
             markdown: markdown.into(),
+            sources: Vec::new(),
         }
+    }
+
+    pub fn with_sources(mut self, sources: Vec<std::path::PathBuf>) -> Self {
+        self.sources = sources;
+        self
     }
 }
 

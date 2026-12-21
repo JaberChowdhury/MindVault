@@ -13,6 +13,7 @@ mod dataview;
 mod embeds;
 mod excalidraw;
 mod explorer_drag;
+mod explorer_ops;
 mod find_replace;
 mod folding;
 mod fonts;

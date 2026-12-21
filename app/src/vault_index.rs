@@ -184,6 +184,10 @@ pub(crate) struct VaultIndex {
     /// backlinks, tags and the graph silently cover only part of the
     /// vault unless the UI says so — see `truncation_notice`.
     skipped_over_cap: usize,
+    /// This vault's excluded-file patterns (see
+    /// `explorer_ops::is_excluded`): matching notes are never
+    /// indexed, so search/backlinks/graph never see them.
+    excluded: Vec<String>,
     /// Bumped on every mutation, so a pane caching index-derived
     /// rows (the Links pane's mentions) can tell when they went stale
     /// without hashing the vault.
@@ -262,10 +266,18 @@ impl VaultIndex {
     /// and symlinked directories are not descended into, only `.md`
     /// files are indexed, at most [`MAX_INDEXED_NOTES`] of them.
     pub(crate) fn build(root: &Path) -> Self {
+        Self::build_with_excluded(root, &[])
+    }
+
+    /// [`Self::build`] honouring the vault's excluded-file patterns:
+    /// excluded folders are not descended into and excluded notes are
+    /// not indexed (nor counted against the cap).
+    pub(crate) fn build_with_excluded(root: &Path, excluded: &[String]) -> Self {
         let mut index = Self {
             root: Some(root.to_path_buf()),
             entries: HashMap::new(),
             skipped_over_cap: 0,
+            excluded: excluded.to_vec(),
             revision: 0,
         };
         let mut stack = vec![root.to_path_buf()];
@@ -297,10 +309,13 @@ impl VaultIndex {
                     continue;
                 };
                 if file_type.is_dir() {
-                    if !watcher::is_skipped_dir(name) {
+                    if !watcher::is_skipped_dir(name) && !index.is_excluded_path(&path) {
                         subdirs.push(path);
                     }
-                } else if file_type.is_file() && !watcher::is_ignored_path(root, &path) {
+                } else if file_type.is_file()
+                    && !watcher::is_ignored_path(root, &path)
+                    && !index.is_excluded_path(&path)
+                {
                     if index.entries.len() < MAX_INDEXED_NOTES {
                         index.index_file(&path);
                     } else {
@@ -316,11 +331,39 @@ impl VaultIndex {
         index
     }
 
+    /// Whether `path` is excluded by this vault's patterns.
+    pub(crate) fn is_excluded_path(&self, path: &Path) -> bool {
+        let Some(root) = self.root.as_deref() else {
+            return false;
+        };
+        crate::explorer_ops::rel_key(root, path)
+            .is_some_and(|rel| crate::explorer_ops::is_excluded(&self.excluded, &rel))
+    }
+
+    /// Adopt new excluded patterns, dropping entries they now cover.
+    /// (Entries they no longer cover come back via a rebuild.)
+    pub(crate) fn set_excluded(&mut self, excluded: Vec<String>) {
+        self.excluded = excluded;
+        self.revision += 1;
+        let root = self.root.clone();
+        if let Some(root) = root {
+            let excluded = self.excluded.clone();
+            self.entries.retain(|path, _| {
+                crate::explorer_ops::rel_key(&root, path)
+                    .is_none_or(|rel| !crate::explorer_ops::is_excluded(&excluded, &rel))
+            });
+        }
+    }
+
     /// Read and index one file from disk, replacing any existing entry.
     /// Returns false (and drops any stale entry) when the file cannot be
     /// read, so a vanished note never lingers in search results.
     pub(crate) fn index_file(&mut self, path: &Path) -> bool {
         self.revision += 1;
+        if self.is_excluded_path(path) {
+            self.entries.remove(path);
+            return false;
+        }
         match read_index_prefix(path) {
             Some((bytes, file_truncated)) => {
                 let contents = String::from_utf8_lossy(&bytes);
@@ -346,6 +389,11 @@ impl VaultIndex {
         frontmatter: Option<&str>,
         body: &str,
     ) {
+        if self.is_excluded_path(path) {
+            self.revision += 1;
+            self.entries.remove(path);
+            return;
+        }
         let entry = IndexedNote::from_parts(
             path.to_path_buf(),
             title.to_string(),
@@ -378,6 +426,11 @@ impl VaultIndex {
     /// path when there was no entry to move.
     pub(crate) fn rename(&mut self, from: &Path, to: &Path) {
         self.revision += 1;
+        if self.is_excluded_path(to) {
+            self.entries.remove(from);
+            self.entries.remove(to);
+            return;
+        }
         match self.entries.remove(from) {
             Some(mut entry) => {
                 entry.path = to.to_path_buf();
@@ -1236,6 +1289,27 @@ mod tests {
             index.backlinks("Alpha", Some(&vault.join("Alpha.md"))),
             [vault.join("sub/Beta.md")]
         );
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn build_honours_excluded_patterns() {
+        let vault = temp_vault("excluded");
+        write(&vault.join("Keep.md"), "findme keep\n");
+        write(&vault.join("archive/Old.md"), "findme old\n");
+        write(&vault.join("drafts/Secret.md"), "findme secret\n");
+        write(&vault.join("scratch.tmp.md"), "findme tmp\n");
+        let patterns = vec!["archive".to_string(), "drafts/**".to_string()];
+        let mut index = VaultIndex::build_with_excluded(&vault, &patterns);
+        assert_eq!(index.len(), 2);
+        assert_eq!(index.search("findme").len(), 2);
+        // Incremental indexing refuses excluded paths too.
+        assert!(!index.index_file(&vault.join("archive/Old.md")));
+        index.upsert_content(&vault.join("drafts/Secret.md"), "Secret", None, "findme");
+        assert_eq!(index.len(), 2);
+        // Adopting a wider pattern purges what it now covers.
+        index.set_excluded(vec!["*.tmp.md".to_string()]);
+        assert!(index.get(&vault.join("scratch.tmp.md")).is_none());
         let _ = std::fs::remove_dir_all(&vault);
     }
 
