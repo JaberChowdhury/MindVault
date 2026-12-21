@@ -583,6 +583,7 @@ impl NotesApp {
                     plugins: self.plugin_settings.clone(),
                     folds: self.note_folds.clone(),
                     spellcheck_ignored: self.spellcheck_ignored.clone(),
+                    recent_files: self.recent_files.iter().map(|p| relativize(p)).collect(),
                 },
             );
         }
@@ -1109,6 +1110,7 @@ impl NotesApp {
             self.linter = crate::linter::LinterConfig::default();
             // No vault: its ignore list never carries over.
             self.spellcheck_ignored.clear();
+            self.recent_files.clear();
             self.settings.git_auto_commit = crate::git::GitAutoCommitSettings::default();
             self.graph_settings = crate::graph::GraphSettings::default();
             self.restoring_state = false;
@@ -1152,6 +1154,25 @@ impl NotesApp {
         self.linter = state.linter.clone();
         self.linter.sanitize();
         self.spellcheck_ignored = crate::spellcheck::sanitize_ignored(&state.spellcheck_ignored);
+        // Quick-switcher recents, resolved against the vault; capped
+        // and deduplicated so a hand-edited state file cannot grow
+        // the list without bound.
+        self.recent_files = match self.vault_path.as_deref() {
+            Some(vault) => {
+                let mut recents: Vec<PathBuf> = Vec::new();
+                for stored in &state.recent_files {
+                    let path = crate::vault_config::resolve_stored_path(vault, stored);
+                    if !recents.contains(&path) {
+                        recents.push(path);
+                    }
+                    if recents.len() >= crate::switcher::MAX_RECENT_FILES {
+                        break;
+                    }
+                }
+                recents
+            }
+            None => Vec::new(),
+        };
         self.settings.git_auto_commit = state.git_auto_commit.clone().sanitized();
         self.plugin_settings = state.plugins.clone();
         self.left_open = state.left_open;
@@ -1609,7 +1630,7 @@ impl NotesApp {
 
     /// Obsidian's "Open to the right": the note opens in the right
     /// pane, splitting first when there is only one pane.
-    pub(super) fn open_note_to_right(&mut self, note: usize, cx: &mut Context<Self>) {
+    pub(crate) fn open_note_to_right(&mut self, note: usize, cx: &mut Context<Self>) {
         match &self.split {
             None => self.split_pane(crate::layout::SplitAxis::Right, cx),
             Some(split) if !split.focused_second => self.focus_pane(true, cx),

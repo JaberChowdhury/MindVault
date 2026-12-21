@@ -203,7 +203,7 @@ impl NotesApp {
     /// Create the note an unresolved wikilink names and open it. A
     /// destination with folders creates them; one that would leave the
     /// vault is refused with a notice rather than written.
-    pub(super) fn create_note_for_wikilink(&mut self, note: &str, cx: &mut Context<Self>) {
+    pub(crate) fn create_note_for_wikilink(&mut self, note: &str, cx: &mut Context<Self>) {
         let title = note
             .trim()
             .trim_end_matches(".md")
@@ -273,6 +273,33 @@ impl NotesApp {
         });
         self.refresh_git_status(cx);
         self.show(id, cx);
+    }
+
+    /// Scroll `note` (already shown) to the named heading — the quick
+    /// switcher's `note#heading` jump. A heading that names nothing
+    /// there (renamed since the snapshot) is a notice, not silence.
+    pub(crate) fn jump_to_heading(
+        &mut self,
+        note: usize,
+        heading: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self
+            .outline(note, cx)
+            .into_iter()
+            .find_map(|(block, _, text)| {
+                (text.eq_ignore_ascii_case(heading)
+                    || markdown::doc::slug(&text) == markdown::doc::slug(heading))
+                .then_some(block)
+            });
+        match found {
+            Some(block) => self.jump_to(block, window, cx),
+            None => self.show_notice(
+                format!("No heading \"{heading}\" in {}", self.note_title(note)),
+                cx,
+            ),
+        }
     }
 
     /// Scroll `note` (already shown) to the heading or `^block` a wikilink
