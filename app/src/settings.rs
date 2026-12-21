@@ -16,15 +16,17 @@ pub enum SettingsTab {
     General,
     Editor,
     Appearance,
+    Templates,
     Hotkeys,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::General,
         Self::Editor,
         Self::Appearance,
+        Self::Templates,
         Self::Hotkeys,
         Self::About,
     ];
@@ -34,6 +36,7 @@ impl SettingsTab {
             Self::General => "General",
             Self::Editor => "Editor",
             Self::Appearance => "Appearance",
+            Self::Templates => "Templates",
             Self::Hotkeys => "Hotkeys",
             Self::About => "About",
         }
@@ -44,6 +47,7 @@ impl SettingsTab {
             Self::General => glyph::Settings2,
             Self::Editor => glyph::SquarePen,
             Self::Appearance => glyph::Palette,
+            Self::Templates => glyph::CopyPlus,
             Self::Hotkeys => glyph::Command,
             Self::About => glyph::Info,
         }
@@ -54,6 +58,7 @@ impl SettingsTab {
             Self::General => "Configure vault behavior and basics.",
             Self::Editor => "Configure how notes are edited and displayed.",
             Self::Appearance => "Choose themes and visual preferences.",
+            Self::Templates => "Templates folder and periodic (daily/weekly/…) notes.",
             Self::Hotkeys => "Keyboard shortcuts.",
             Self::About => "Version and app information.",
         }
@@ -228,6 +233,7 @@ fn content_body(app: &NotesApp, theme: &Theme, tab: SettingsTab, window: &Window
         SettingsTab::Appearance => appearance_tab(app, theme, cx),
         SettingsTab::General => general_tab(app, theme, cx),
         SettingsTab::Editor => editor_tab(app, theme, cx),
+        SettingsTab::Templates => templates_tab(app, theme, cx),
         SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
         SettingsTab::About => about_tab(theme),
     };
@@ -686,3 +692,110 @@ fn info_row(theme: &Theme, title: &str, description: &str, value: &str) -> AnyEl
     )
 }
 
+/// Templates folder + per-period periodic-note configuration. The
+/// text fields live on the app (like the attachments field); editing
+/// one updates the vault-scoped config and persists it immediately.
+fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    use crate::periodic::{Period, PeriodField};
+
+    let template_count = app.template_list().len();
+    let mut col = stack::column()
+        .gap(px(6.0))
+        .child(group_title(theme, "Templates"))
+        .child(setting_row(
+            theme,
+            "Templates folder",
+            "Folder inside the vault holding template notes, relative to the vault root. \
+             Insert a template from the ribbon (or the editor menu); {{title}}, {{date}}, \
+             {{time}}, {{date:FORMAT}}, {{time:FORMAT}} and {{cursor}} are expanded.",
+            gpui::div()
+                .w(px(220.0))
+                .child(app.templates_field())
+                .into_any_element(),
+        ))
+        .child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(match template_count {
+                    0 => "No templates found in that folder yet.".to_string(),
+                    1 => "1 template found.".to_string(),
+                    n => format!("{n} templates found."),
+                }),
+        );
+
+    for period in Period::ALL {
+        let config = app.periodic_config().get(period);
+        let (toggle_id, open_id): (&'static str, &'static str) = match period {
+            Period::Daily => ("periodic-daily-toggle", "periodic-daily-open"),
+            Period::Weekly => ("periodic-weekly-toggle", "periodic-weekly-open"),
+            Period::Monthly => ("periodic-monthly-toggle", "periodic-monthly-open"),
+            Period::Quarterly => ("periodic-quarterly-toggle", "periodic-quarterly-open"),
+            Period::Yearly => ("periodic-yearly-toggle", "periodic-yearly-open"),
+        };
+        col = col
+            .child(group_title(theme, &format!("{} notes", period.label())))
+            .child(setting_row(
+                theme,
+                &format!("Enable {} notes", period.noun()),
+                "Disabled periods are hidden from the calendar shortcuts; daily notes \
+                 stay reachable from the ribbon and the calendar grid.",
+                toggle_switch(
+                    theme,
+                    config.enabled,
+                    toggle_id,
+                    cx.listener(move |this, _, _, cx| this.toggle_period_enabled(period, cx)),
+                ),
+            ))
+            .child(setting_row(
+                theme,
+                "Folder",
+                if period == Period::Daily {
+                    "Where daily notes live, relative to the vault root. Empty keeps the \
+                     classic rule: the Daily folder when the vault has one, else the root."
+                } else {
+                    "Where these notes live, relative to the vault root. Empty is the root."
+                },
+                gpui::div()
+                    .w(px(220.0))
+                    .child(app.periodic_field(period, PeriodField::Folder))
+                    .into_any_element(),
+            ))
+            .child(setting_row(
+                theme,
+                "Filename format",
+                &format!(
+                    "Moment-style format; empty uses {}. May contain / for subfolders.",
+                    period.default_format()
+                ),
+                gpui::div()
+                    .w(px(220.0))
+                    .child(app.periodic_field(period, PeriodField::Format))
+                    .into_any_element(),
+            ))
+            .child(setting_row(
+                theme,
+                "Template",
+                "Template used for new notes of this period, picked from the templates \
+                 folder. (none) starts from a plain heading.",
+                gpui::div()
+                    .w(px(220.0))
+                    .child(app.periodic_template_combobox(period))
+                    .into_any_element(),
+            ))
+            .child(setting_row(
+                theme,
+                &format!("Current {} note", period.noun()),
+                "Open (creating if needed) the current period's note.",
+                action_button(
+                    theme,
+                    open_id,
+                    "Open",
+                    cx.listener(move |this, _, _, cx| {
+                        this.open_period_note_current(period, cx)
+                    }),
+                ),
+            ));
+    }
+    col.into_any_element()
+}
