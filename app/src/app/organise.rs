@@ -1,0 +1,1327 @@
+//! `NotesApp` methods: organisation (Wave 9) — the vault-wide
+//! properties section, health reports, vault statistics, tag
+//! rename/merge, note composer (extract/split; merge already existed
+//! as `merge_note_with_picker`) and random note.
+//!
+//! All counting lives in `crate::organise` over the vault index, so
+//! the numbers are the index's ground truth for saved notes. Writes
+//! follow the link-rewrite policy: dirty buffers are rewritten in
+//! place and stay dirty (never silently saved or clobbered), clean
+//! notes are written atomically with a snapshot of the previous
+//! version, and a clean buffer whose file changed on disk is
+//! skipped and reported.
+
+use super::*;
+
+use crate::organise::{ReportKind, Reports, VaultStats};
+
+/// A truncating row label in the primary text tone (`shell::line`
+/// inherits the pane's dim default, which is too faint for rows).
+fn row_label(theme: &Theme, text: String) -> gpui::Div {
+    shell::text(TextStyle::Callout, theme.text, text)
+        .flex_1()
+        .min_w_0()
+        .truncate()
+}
+
+impl NotesApp {
+    // ---- shared data -----------------------------------------------------
+
+    fn attachment_paths(&self) -> Vec<PathBuf> {
+        self.attachments.iter().map(|a| a.path.clone()).collect()
+    }
+
+    /// Reports + statistics for the current index revision, cached:
+    /// computing them walks every link and stats every file, which
+    /// must not happen per frame while a panel is open.
+    fn organise_data(&self) -> (std::rc::Rc<Reports>, std::rc::Rc<VaultStats>) {
+        let revision = self.index.revision();
+        if let Some((cached_revision, reports, stats)) = self.organise_cache.borrow().as_ref()
+            && *cached_revision == revision
+        {
+            return (reports.clone(), stats.clone());
+        }
+        let notes: Vec<&crate::vault_index::IndexedNote> = self.index.entries().collect();
+        let attachments = self.attachment_paths();
+        let reports = crate::organise::reports(self.index.root(), &notes, &attachments);
+        let mut mtimes: HashMap<PathBuf, i64> = HashMap::new();
+        for note in &notes {
+            if let Ok(meta) = std::fs::metadata(&note.path)
+                && let Ok(modified) = meta.modified()
+                && let Ok(since) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                mtimes.insert(note.path.clone(), since.as_secs() as i64);
+            }
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let stats =
+            crate::organise::vault_stats(self.index.root(), &notes, &attachments, &mtimes, now);
+        let reports = std::rc::Rc::new(reports);
+        let stats = std::rc::Rc::new(stats);
+        *self.organise_cache.borrow_mut() = Some((revision, reports.clone(), stats.clone()));
+        (reports, stats)
+    }
+
+    /// Honest scope line for index-derived panels.
+    fn organise_scope_note(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if self.index_building {
+            parts.push("index still building — counts will grow".to_string());
+        }
+        if !self.dirty.is_empty() {
+            parts.push(format!(
+                "{} unsaved note{} not counted yet",
+                self.dirty.len(),
+                if self.dirty.len() == 1 { "" } else { "s" }
+            ));
+        }
+        if let Some(notice) = &self.vault_truncation {
+            parts.push(notice.clone());
+        }
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
+
+    fn open_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+        match self.note_index_for_path(path) {
+            Some(note) => self.show(note, cx),
+            None => self.show_notice(
+                format!(
+                    "{} is indexed but not loaded in the explorer",
+                    path.display()
+                ),
+                cx,
+            ),
+        }
+    }
+
+    // ---- properties: all-properties section --------------------------------
+
+    /// Vault-wide property summaries, cached on (index revision,
+    /// dirty-frontmatter fingerprint). Saved notes come from the
+    /// index; dirty/file-less notes override with their live
+    /// frontmatter so an unsaved property still shows.
+    fn property_summaries(&self) -> std::rc::Rc<Vec<crate::organise::PropertySummary>> {
+        let mut fingerprint = 0xcbf2_9ce4_8422_2325u64;
+        for (index, note) in self.notes.iter().enumerate() {
+            if self.dirty.contains(&index) || note.path.is_none() {
+                fingerprint = fingerprint_usize(fingerprint, index);
+                if let Some(raw) = &note.frontmatter {
+                    fingerprint = fingerprint_bytes(fingerprint, raw.as_bytes());
+                }
+            }
+        }
+        let key = (self.index.revision(), fingerprint);
+        if let Some((cached_key, summaries)) = self.prop_cache.borrow().as_ref()
+            && *cached_key == key
+        {
+            return summaries.clone();
+        }
+        let dirty_paths: HashSet<PathBuf> = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(index, note)| self.dirty.contains(index) || note.path.is_none())
+            .filter_map(|(_, note)| note.path.clone())
+            .collect();
+        let mut rows: Vec<(PathBuf, String, Vec<crate::properties::Property>)> = Vec::new();
+        for entry in self.index.entries() {
+            if dirty_paths.contains(&entry.path) {
+                continue;
+            }
+            rows.push((
+                entry.path.clone(),
+                entry.title.clone(),
+                crate::properties::parse(entry.frontmatter.as_deref()),
+            ));
+        }
+        for (index, note) in self.notes.iter().enumerate() {
+            if self.dirty.contains(&index) || note.path.is_none() {
+                rows.push((
+                    note.path.clone().unwrap_or_default(),
+                    note.title.clone(),
+                    crate::properties::parse(note.frontmatter.as_deref()),
+                ));
+            }
+        }
+        let summaries = std::rc::Rc::new(crate::organise::property_summaries(
+            rows.iter()
+                .map(|(path, title, props)| (path.as_path(), title.as_str(), props.clone())),
+        ));
+        *self.prop_cache.borrow_mut() = Some((key, summaries.clone()));
+        summaries
+    }
+
+    /// The "All properties in vault" section under the current
+    /// file's properties: every key with note count and types;
+    /// clicking a key filters to the notes carrying it, clicking a
+    /// note opens it.
+    pub(super) fn all_properties_section(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let summaries = self.property_summaries();
+        let mut column = stack::column().gap(px(2.0)).pt(px(10.0));
+        column = column.child(shell::text(
+            TextStyle::Caption,
+            theme.text_faint,
+            "ALL PROPERTIES IN VAULT",
+        ));
+        if let Some(scope) = self.organise_scope_note() {
+            column = column.child(shell::text(TextStyle::Caption, theme.text_faint, scope));
+        }
+
+        if let Some(selected) = self.selected_property.clone() {
+            let summary = summaries
+                .iter()
+                .find(|summary| summary.key.eq_ignore_ascii_case(&selected));
+            let header = stack::row()
+                .items_center()
+                .gap(px(4.0))
+                .child(
+                    shell::icon(theme, self.painter, "props-back", glyph::ChevronLeft, false)
+                        .id("props-back")
+                        .tooltip(|window, cx| Tooltip::text("All properties", window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.selected_property = None;
+                            cx.notify();
+                        })),
+                )
+                .child(shell::text(
+                    TextStyle::Callout,
+                    theme.text,
+                    selected.clone(),
+                ))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    summary.map_or_else(String::new, |s| format!("{} notes", s.count)),
+                ));
+            column = column.child(header);
+            match summary {
+                None => {
+                    column =
+                        column.child(shell::hint(theme, "No notes carry this property anymore."));
+                }
+                Some(summary) => {
+                    let total = summary.notes.len();
+                    for (row, (path, title, value)) in summary.notes.iter().take(500).enumerate() {
+                        let path = path.clone();
+                        column = column.child(
+                            shell::item(theme, ("prop-note", row))
+                                .h(px(shell::TREE_ROW))
+                                .gap(px(8.0))
+                                .px(px(8.0))
+                                .child(
+                                    theme
+                                        .icon(glyph::FileText)
+                                        .size(px(14.0))
+                                        .text_color(theme.text_muted),
+                                )
+                                .child(row_label(theme, title.clone()))
+                                .child(shell::text(
+                                    TextStyle::Caption,
+                                    theme.text_faint,
+                                    value.clone(),
+                                ))
+                                .tooltip(|window, cx| Tooltip::text("Open note", window, cx))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_path(&path, cx);
+                                })),
+                        );
+                    }
+                    if total > 500 {
+                        column = column
+                            .child(shell::hint(theme, format!("Showing 500 of {total} notes.")));
+                    }
+                }
+            }
+            return column.into_any_element();
+        }
+
+        if summaries.is_empty() {
+            column = column.child(shell::hint(
+                theme,
+                "No properties anywhere in the vault yet.",
+            ));
+            return column.into_any_element();
+        }
+        for (row, summary) in summaries.iter().take(500).enumerate() {
+            let key = summary.key.clone();
+            column = column.child(
+                shell::item(theme, ("prop-summary", row))
+                    .h(px(shell::TREE_ROW))
+                    .gap(px(8.0))
+                    .px(px(8.0))
+                    .child(row_label(theme, summary.key.clone()))
+                    .child(shell::text(
+                        TextStyle::Caption,
+                        theme.text_faint,
+                        summary.kinds.join(", "),
+                    ))
+                    .child(shell::text(
+                        TextStyle::Caption,
+                        theme.text_muted,
+                        format!("{}", summary.count),
+                    ))
+                    .tooltip(|window, cx| {
+                        Tooltip::text("Show notes with this property", window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_property = Some(key.clone());
+                        cx.notify();
+                    })),
+            );
+        }
+        if summaries.len() > 500 {
+            column = column.child(shell::hint(
+                theme,
+                format!("Showing 500 of {} properties.", summaries.len()),
+            ));
+        }
+        column.into_any_element()
+    }
+
+    // ---- reports panel -------------------------------------------------------
+
+    pub(super) fn reports_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if self.vault_path.is_none() {
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .child(shell::hint(theme, "Open a vault to see its reports."))
+                .into_any_element();
+        }
+        let (reports, _stats) = self.organise_data();
+        let kind = self.report_kind;
+
+        let mut tabs = stack::row()
+            .flex_none()
+            .flex_wrap()
+            .gap(px(4.0))
+            .px(px(8.0))
+            .py(px(6.0));
+        for tab in ReportKind::ALL {
+            let active = tab == kind;
+            tabs = tabs.child(
+                theme
+                    .button(
+                        format!("{} ({})", tab.label(), reports.count(tab)),
+                        if active {
+                            ButtonStyle::Prominent
+                        } else {
+                            ButtonStyle::Secondary
+                        },
+                        None,
+                    )
+                    .id(match tab {
+                        ReportKind::Orphans => "report-tab-orphans",
+                        ReportKind::DeadEnds => "report-tab-dead",
+                        ReportKind::BrokenLinks => "report-tab-broken",
+                        ReportKind::DuplicateTitles => "report-tab-dupes",
+                    })
+                    .tooltip(move |window, cx| Tooltip::text(tab.explanation(), window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.report_kind = tab;
+                        cx.notify();
+                    })),
+            );
+        }
+
+        let actions = stack::row()
+            .flex_none()
+            .gap(px(6.0))
+            .px(px(8.0))
+            .pb(px(6.0))
+            .child(
+                theme
+                    .button("Copy list", ButtonStyle::Secondary, None)
+                    .id("report-copy")
+                    .tooltip(|window, cx| {
+                        Tooltip::text("Copy this report as a markdown list", window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_report(cx))),
+            )
+            .child(
+                theme
+                    .button("Export as note", ButtonStyle::Secondary, None)
+                    .id("report-export")
+                    .tooltip(|window, cx| {
+                        Tooltip::text(
+                            "Create a note in the vault root with this report",
+                            window,
+                            cx,
+                        )
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.export_report(cx))),
+            );
+
+        let mut body = stack::column().gap(px(1.0));
+        body = body.child(shell::hint(theme, kind.explanation()));
+        if let Some(scope) = self.organise_scope_note() {
+            body = body.child(shell::text(TextStyle::Caption, theme.text_faint, scope));
+        }
+        body = body.child(shell::text(
+            TextStyle::Caption,
+            theme.text_faint,
+            format!("{} internal links checked", reports.links_checked),
+        ));
+
+        let note_row = |this: &Self,
+                        row: usize,
+                        path: PathBuf,
+                        title: String,
+                        detail: String,
+                        cx: &mut Context<Self>| {
+            let _ = this;
+            shell::item(theme, ("report-note", row))
+                .h(px(shell::TREE_ROW))
+                .gap(px(8.0))
+                .px(px(8.0))
+                .child(
+                    theme
+                        .icon(glyph::FileText)
+                        .size(px(14.0))
+                        .text_color(theme.text_muted),
+                )
+                .child(row_label(theme, title))
+                .child(shell::text(TextStyle::Caption, theme.text_faint, detail))
+                .tooltip(|window, cx| Tooltip::text("Open note", window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_path(&path, cx)))
+        };
+
+        match kind {
+            ReportKind::Orphans | ReportKind::DeadEnds => {
+                let rows = if kind == ReportKind::Orphans {
+                    &reports.orphans
+                } else {
+                    &reports.dead_ends
+                };
+                if rows.is_empty() {
+                    body = body.child(shell::hint(theme, "None — every note is connected."));
+                }
+                for (row, (path, title)) in rows.iter().take(500).enumerate() {
+                    let detail = self.relative_display(path);
+                    body = body.child(note_row(self, row, path.clone(), title.clone(), detail, cx));
+                }
+                if rows.len() > 500 {
+                    body = body.child(shell::hint(
+                        theme,
+                        format!(
+                            "Showing 500 of {} — copy or export for the full list.",
+                            rows.len()
+                        ),
+                    ));
+                }
+            }
+            ReportKind::BrokenLinks => {
+                if reports.broken.is_empty() {
+                    body = body.child(shell::hint(theme, "None — every link resolves."));
+                }
+                for (row, link) in reports.broken.iter().take(500).enumerate() {
+                    let path = link.source.clone();
+                    let target = link.target.clone();
+                    // Only note-like targets get a create button;
+                    // a missing attachment cannot be conjured.
+                    let creatable = !target.rsplit_once('.').is_some_and(|(_, ext)| {
+                        !ext.is_empty() && ext.len() <= 10 && !ext.eq_ignore_ascii_case("md")
+                    });
+                    let mut item = shell::item(theme, ("report-broken", row))
+                        .h(px(shell::TREE_ROW))
+                        .gap(px(8.0))
+                        .px(px(8.0))
+                        .child(
+                            theme
+                                .icon(glyph::Unlink)
+                                .size(px(14.0))
+                                .text_color(theme.text_muted),
+                        )
+                        .child(row_label(
+                            theme,
+                            format!(
+                                "{} → {}{}",
+                                link.source_title,
+                                if link.embed { "!" } else { "" },
+                                link.target
+                            ),
+                        ))
+                        .tooltip(|window, cx| {
+                            Tooltip::text("Open the note carrying this link", window, cx)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_path(&path, cx)));
+                    if creatable {
+                        item = item.child(
+                            shell::icon(
+                                theme,
+                                self.painter,
+                                format!("report-create-{row}"),
+                                glyph::Plus,
+                                false,
+                            )
+                            .id(("report-create", row))
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .tooltip(|window, cx| {
+                                Tooltip::text("Create the missing note", window, cx)
+                            })
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.create_note_for_wikilink(&target, cx);
+                                },
+                            )),
+                        );
+                    }
+                    body = body.child(item);
+                }
+                if reports.broken.len() > 500 {
+                    body = body.child(shell::hint(
+                        theme,
+                        format!(
+                            "Showing 500 of {} — copy or export for the full list.",
+                            reports.broken.len()
+                        ),
+                    ));
+                }
+            }
+            ReportKind::DuplicateTitles => {
+                if reports.duplicates.is_empty() {
+                    body = body.child(shell::hint(theme, "None — every title is unique."));
+                }
+                let mut row = 0usize;
+                for (title, notes) in reports.duplicates.iter().take(200) {
+                    body = body.child(shell::text(
+                        TextStyle::Callout,
+                        theme.text,
+                        format!("{title} ({})", notes.len()),
+                    ));
+                    for (path, _) in notes {
+                        let detail = self.relative_display(path);
+                        body = body.child(note_row(
+                            self,
+                            row,
+                            path.clone(),
+                            title.clone(),
+                            detail,
+                            cx,
+                        ));
+                        row += 1;
+                    }
+                }
+            }
+        }
+
+        stack::column()
+            .flex_1()
+            .min_h_0()
+            .child(tabs)
+            .child(actions)
+            .child(
+                scroll::pane("bezel-reports", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(6.0))
+                    .pb(px(6.0))
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    fn relative_display(&self, path: &Path) -> String {
+        match self
+            .vault_path
+            .as_deref()
+            .and_then(|root| path.strip_prefix(root).ok())
+        {
+            Some(relative) => relative.to_string_lossy().replace('\\', "/"),
+            None => path.display().to_string(),
+        }
+    }
+
+    fn copy_report(&mut self, cx: &mut Context<Self>) {
+        let (reports, _) = self.organise_data();
+        let markdown = reports.to_markdown(self.report_kind, &self.vault_name);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
+        self.show_notice(format!("{} report copied", self.report_kind.label()), cx);
+    }
+
+    fn export_report(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault first", cx);
+            return;
+        };
+        let (reports, _) = self.organise_data();
+        let markdown = reports.to_markdown(self.report_kind, &self.vault_name);
+        let date = chrono::Local::now().format("%Y-%m-%d");
+        let base = format!("Vault report - {} - {date}", self.report_kind.label());
+        match self.create_note_file(&vault, cx, |attempt| {
+            let stem = if attempt == 0 {
+                base.clone()
+            } else {
+                format!("{base} {attempt}")
+            };
+            (stem, markdown.clone())
+        }) {
+            Ok((note, stem)) => {
+                self.show(note, cx);
+                self.show_notice(format!("Exported report to {stem}"), cx);
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    // ---- statistics panel ------------------------------------------------------
+
+    pub(super) fn stats_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if self.vault_path.is_none() {
+            return stack::column()
+                .flex_1()
+                .min_h_0()
+                .child(shell::hint(theme, "Open a vault to see its statistics."))
+                .into_any_element();
+        }
+        let (_reports, stats) = self.organise_data();
+        let mut body = stack::column().gap(px(2.0)).p(px(8.0));
+        body = body.child(shell::text(
+            TextStyle::Subheadline,
+            theme.text,
+            format!("{} statistics", self.vault_name),
+        ));
+        if let Some(scope) = self.organise_scope_note() {
+            body = body.child(shell::text(TextStyle::Caption, theme.text_faint, scope));
+        }
+        let stat_row = |label: &'static str, value: String| {
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .px(px(6.0))
+                .py(px(3.0))
+                .child(row_label(theme, label.to_string()))
+                .child(shell::text(TextStyle::Callout, theme.text, value))
+        };
+        let thousands = |value: usize| {
+            let text = value.to_string();
+            let mut out = String::new();
+            for (index, c) in text.chars().enumerate() {
+                if index > 0 && (text.len() - index).is_multiple_of(3) {
+                    out.push(',');
+                }
+                out.push(c);
+            }
+            out
+        };
+        body = body
+            .child(stat_row("Notes", thousands(stats.notes)))
+            .child(stat_row("Words", thousands(stats.words)))
+            .child(stat_row("Characters", thousands(stats.characters)))
+            .child(stat_row(
+                "Average words per note",
+                thousands(stats.average_words),
+            ))
+            .child(stat_row("Internal links", thousands(stats.links)))
+            .child(stat_row("Broken links", thousands(stats.broken_links)))
+            .child(stat_row("Tags", thousands(stats.distinct_tags)))
+            .child(stat_row(
+                "Tag assignments",
+                thousands(stats.tag_assignments),
+            ))
+            .child(stat_row("Properties", thousands(stats.distinct_properties)))
+            .child(stat_row("Attachments", thousands(stats.attachments)))
+            .child(stat_row(
+                "Modified in last 7 days",
+                thousands(stats.modified_last_7_days),
+            ))
+            .child(stat_row(
+                "Modified in last 30 days",
+                thousands(stats.modified_last_30_days),
+            ));
+        if stats.truncated_notes > 0 {
+            body = body.child(shell::text(
+                TextStyle::Caption,
+                theme.text_faint,
+                format!(
+                    "{} very large note(s) are indexed truncated — word counts are a floor.",
+                    stats.truncated_notes
+                ),
+            ));
+        }
+
+        // Growth by file modification month.
+        body = body.child(shell::text(
+            TextStyle::Caption,
+            theme.text_faint,
+            "GROWTH — NOTES BY LAST-MODIFIED MONTH (CUMULATIVE BAR)",
+        ));
+        if stats.growth.is_empty() {
+            body = body.child(shell::hint(theme, "No modification times available."));
+        } else {
+            let max = stats
+                .growth
+                .iter()
+                .map(|bucket| bucket.cumulative)
+                .max()
+                .unwrap_or(1)
+                .max(1) as f32;
+            for bucket in &stats.growth {
+                let width = 150.0 * bucket.cumulative as f32 / max;
+                body = body.child(
+                    stack::row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .px(px(6.0))
+                        .child(gpui::div().w(px(58.0)).flex_none().child(shell::text(
+                            TextStyle::Caption,
+                            theme.text_muted,
+                            bucket.label.clone(),
+                        )))
+                        .child(
+                            gpui::div()
+                                .w(px(width.max(2.0)))
+                                .h(px(10.0))
+                                .flex_none()
+                                .rounded(px(3.0))
+                                .bg(theme.accent),
+                        )
+                        .child(shell::text(
+                            TextStyle::Caption,
+                            theme.text_faint,
+                            format!("{} (+{})", bucket.cumulative, bucket.modified),
+                        )),
+                );
+            }
+        }
+
+        if !stats.top_tags.is_empty() {
+            body = body.child(shell::text(
+                TextStyle::Caption,
+                theme.text_faint,
+                "TOP TAGS",
+            ));
+            for (row, (tag, count)) in stats.top_tags.iter().enumerate() {
+                let tag = tag.clone();
+                body = body.child(
+                    shell::item(theme, ("stats-tag", row))
+                        .h(px(shell::TREE_ROW))
+                        .gap(px(8.0))
+                        .px(px(8.0))
+                        .child(row_label(theme, format!("#{tag}")))
+                        .child(shell::text(
+                            TextStyle::Caption,
+                            theme.text_faint,
+                            format!("{count}"),
+                        ))
+                        .tooltip(|window, cx| Tooltip::text("Show notes with this tag", window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.selected_tag = Some(tag.clone());
+                            this.show_in_left(LeftView::Tags, cx);
+                        })),
+                );
+            }
+        }
+
+        if !stats.longest.is_empty() {
+            body = body.child(shell::text(
+                TextStyle::Caption,
+                theme.text_faint,
+                "LONGEST NOTES",
+            ));
+            for (row, (title, path, words)) in stats.longest.iter().enumerate() {
+                let path = path.clone();
+                body = body.child(
+                    shell::item(theme, ("stats-longest", row))
+                        .h(px(shell::TREE_ROW))
+                        .gap(px(8.0))
+                        .px(px(8.0))
+                        .child(row_label(theme, title.clone()))
+                        .child(shell::text(
+                            TextStyle::Caption,
+                            theme.text_faint,
+                            format!("{} words", thousands(*words)),
+                        ))
+                        .tooltip(|window, cx| Tooltip::text("Open note", window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_path(&path, cx))),
+                );
+            }
+        }
+
+        stack::column()
+            .flex_1()
+            .min_h_0()
+            .child(
+                scroll::pane("bezel-vault-stats", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    // ---- tag rename / merge ------------------------------------------------------
+
+    /// Open the rename dialog for `tag`. Candidate contents are
+    /// snapshotted now for the live preview; confirming re-reads
+    /// every note fresh, so edits made while the dialog is up are
+    /// rewritten as they stand, never from the stale snapshot.
+    pub(super) fn open_tag_rename(&mut self, tag: String, cx: &mut Context<Self>) {
+        let per_note = self.note_tags();
+        let mut candidates = Vec::new();
+        for (index, tags) in per_note.iter().enumerate() {
+            if !tags.iter().any(|t| crate::tags::matches(t, &tag)) {
+                continue;
+            }
+            self.commit(index, cx);
+            let contents = if self.dirty.contains(&index) || self.notes[index].path.is_none() {
+                self.notes[index].full_source()
+            } else if let Some(path) = self.notes[index].path.clone() {
+                std::fs::read_to_string(&path).unwrap_or_else(|_| self.notes[index].full_source())
+            } else {
+                self.notes[index].full_source()
+            };
+            candidates.push((index, self.notes[index].title.clone(), contents));
+        }
+        if candidates.is_empty() {
+            self.show_notice(format!("No notes carry #{tag}"), cx);
+            return;
+        }
+        let field = cx.new(|cx| {
+            let mut field = TextField::new(cx).with_placeholder("New tag name");
+            field.set_content(tag.clone(), cx);
+            field
+        });
+        cx.subscribe(&field, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
+        self.tag_rename = Some(TagRenameDialog {
+            old: tag,
+            field,
+            candidates,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn render_tag_rename(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let Some(dialog) = self.tag_rename.as_ref() else {
+            return gpui::div().into_any_element();
+        };
+        let typed = dialog.field.read(cx).content().to_string();
+        let validation = crate::organise::validate_tag(&typed);
+        let (preview, valid) = match &validation {
+            Ok(new_tag) if !new_tag.eq_ignore_ascii_case(&dialog.old) => {
+                let mut notes = 0usize;
+                let mut occurrences = 0usize;
+                let mut names: Vec<String> = Vec::new();
+                for (_, title, contents) in &dialog.candidates {
+                    let count =
+                        crate::organise::preview_tag_rewrite(contents, &dialog.old, new_tag);
+                    if count > 0 {
+                        notes += 1;
+                        occurrences += count;
+                        if names.len() < 6 {
+                            names.push(title.clone());
+                        }
+                    }
+                }
+                let merges = self
+                    .tags_data()
+                    .0
+                    .iter()
+                    .flatten()
+                    .any(|tag| tag.eq_ignore_ascii_case(new_tag));
+                let mut text = format!(
+                    "{occurrences} occurrence(s) in {notes} note(s) will change: {}",
+                    names.join(", ")
+                );
+                if notes > names.len() {
+                    text.push_str(&format!(" and {} more", notes - names.len()));
+                }
+                if merges {
+                    text.push_str(&format!(
+                        ". #{new_tag} already exists — this merges the two tags."
+                    ));
+                }
+                text.push_str(
+                    ". Nested tags move too; frontmatter and inline tags are rewritten, code is left alone. Unsaved notes stay unsaved.",
+                );
+                (text, occurrences > 0)
+            }
+            Ok(_) => ("Enter a different tag name.".to_string(), false),
+            Err(error) => (error.clone(), false),
+        };
+        let hover = theme.element_hover;
+        let card = gpui::div()
+            .id("tag-rename-card")
+            .w(px(460.0))
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface_dialog)
+            .p(px(20.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(
+                gpui::div()
+                    .text_size(px(15.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(format!("Rename #{} across the vault", dialog.old)),
+            )
+            .child(dialog.field.clone())
+            .child(
+                gpui::div()
+                    .text_size(px(13.0))
+                    .text_color(theme.text_muted)
+                    .child(preview),
+            )
+            .child(
+                stack::row()
+                    .justify_end()
+                    .gap(px(8.0))
+                    .child(
+                        gpui::div()
+                            .id("tag-rename-cancel")
+                            .px(px(14.0))
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(theme.border)
+                            .hover(move |style| style.bg(hover))
+                            .cursor_pointer()
+                            .text_size(px(13.0))
+                            .text_color(theme.text)
+                            .child("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.tag_rename = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        gpui::div()
+                            .id("tag-rename-confirm")
+                            .px(px(14.0))
+                            .py(px(7.0))
+                            .rounded(px(8.0))
+                            .bg(if valid {
+                                theme.accent
+                            } else {
+                                theme.element_hover
+                            })
+                            .cursor_pointer()
+                            .text_size(px(13.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if valid {
+                                theme.on_accent
+                            } else {
+                                theme.text_faint
+                            })
+                            .child("Rename tag")
+                            .tooltip(|window, cx| {
+                                Tooltip::text(
+                                    "Rewrite this tag in every note (preview above)",
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.confirm_tag_rename(cx))),
+                    ),
+            );
+        gpui::div()
+            .id("tag-rename-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.scrim())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.tag_rename = None;
+                    cx.notify();
+                }),
+            )
+            .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+            .child(card)
+            .into_any_element()
+    }
+
+    fn confirm_tag_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = self.tag_rename.take() else {
+            return;
+        };
+        let typed = dialog.field.read(cx).content().to_string();
+        let new_tag = match crate::organise::validate_tag(&typed) {
+            Ok(tag) if !tag.eq_ignore_ascii_case(&dialog.old) => tag,
+            Ok(_) => {
+                self.show_notice("Enter a different tag name", cx);
+                return;
+            }
+            Err(error) => {
+                self.show_notice(error, cx);
+                return;
+            }
+        };
+        // Fresh candidates: the vault may have moved while the
+        // dialog was up.
+        let per_note = self.note_tags();
+        let candidates: Vec<usize> = per_note
+            .iter()
+            .enumerate()
+            .filter(|(_, tags)| tags.iter().any(|t| crate::tags::matches(t, &dialog.old)))
+            .map(|(index, _)| index)
+            .collect();
+        let mut changed_notes = 0usize;
+        let mut changed_occurrences = 0usize;
+        let mut problems: Vec<String> = Vec::new();
+        for note in candidates {
+            match self.rewrite_tag_in_note(note, &dialog.old, &new_tag, cx) {
+                Ok(0) => {}
+                Ok(count) => {
+                    changed_notes += 1;
+                    changed_occurrences += count;
+                }
+                Err(problem) => problems.push(problem),
+            }
+        }
+        if let Some(selected) = &self.selected_tag
+            && crate::tags::matches(selected, &dialog.old)
+        {
+            let suffix = &selected[dialog.old.len().min(selected.len())..];
+            self.selected_tag = Some(format!("{new_tag}{suffix}"));
+        }
+        *self.tags_cache.borrow_mut() = None;
+        if problems.is_empty() {
+            self.show_notice(
+                format!(
+                    "Renamed #{} to #{new_tag}: {changed_occurrences} occurrence(s) in {changed_notes} note(s)",
+                    dialog.old
+                ),
+                cx,
+            );
+        } else {
+            self.set_status(
+                format!(
+                    "Renamed #{} in {changed_notes} note(s), but: {}",
+                    dialog.old,
+                    problems.join("; ")
+                ),
+                true,
+            );
+            cx.notify();
+        }
+        self.schedule_recovery_sync(cx);
+        self.refresh_git_status(cx);
+    }
+
+    /// Rewrite one note's tag. Dirty buffers change in memory only;
+    /// clean notes are snapshotted and written atomically; a clean
+    /// buffer whose file changed on disk is skipped.
+    fn rewrite_tag_in_note(
+        &mut self,
+        note: usize,
+        old: &str,
+        new_tag: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        self.commit(note, cx);
+        let dirty = self.dirty.contains(&note);
+        let path = self.notes.get(note).and_then(|n| n.path.clone());
+        let loaded = self.open.contains_key(&note)
+            || dirty
+            || self
+                .notes
+                .get(note)
+                .is_some_and(|n| !n.source.is_empty() || n.frontmatter.is_some());
+        let contents = if loaded || path.is_none() {
+            self.notes[note].full_source()
+        } else {
+            let path = path.clone().unwrap_or_default();
+            std::fs::read_to_string(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?
+        };
+        let Some((rewritten, count)) = crate::organise::rewrite_tag(&contents, old, new_tag) else {
+            return Ok(0);
+        };
+        if dirty || path.is_none() {
+            let (frontmatter, body) = frontmatter::split(&rewritten);
+            self.notes[note].frontmatter = frontmatter;
+            self.notes[note].source = body.clone();
+            self.reload_open_document(note, &body, cx);
+            if !dirty {
+                // File-less note: it is only in memory; mark dirty so
+                // recovery keeps the rewrite.
+                self.on_note_edited(note, cx);
+            }
+            return Ok(count);
+        }
+        let path = path.unwrap_or_default();
+        if loaded
+            && let Some(baseline) = self.disk_hashes.get(&path).copied()
+            && crate::watcher::disk_hash(&path) != Some(baseline)
+        {
+            return Err(format!(
+                "{} changed on disk; its tags were left alone",
+                path.display()
+            ));
+        }
+        self.snapshot_previous_version(&path, &contents);
+        self.write_rewritten_file(&path, &rewritten)?;
+        if loaded {
+            let (frontmatter, body) = frontmatter::split(&rewritten);
+            self.notes[note].frontmatter = frontmatter;
+            self.notes[note].source = body.clone();
+            self.index_note_content(note);
+            self.reload_open_document(note, &body, cx);
+        } else {
+            self.index_path_from_disk(&path);
+        }
+        Ok(count)
+    }
+
+    // ---- note composer -----------------------------------------------------------
+
+    /// Active note + body + selection byte range on the markdown
+    /// source (the `insert_text_at_caret` mapping).
+    fn selection_range(&self, cx: &Context<Self>) -> Option<(usize, String, usize, usize)> {
+        let note = self.active_note()?;
+        let open = self.open.get(&note)?;
+        let document = open.document.clone();
+        let editor = open.editor.clone();
+        let mode = editor.read(cx).mode();
+        let selection = editor.read(cx).selection();
+        let (source, start, end) = match mode {
+            Mode::Source => (
+                document.read(cx).source(),
+                selection.anchor.offset,
+                selection.head.offset,
+            ),
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                let (source, offsets) = markdown::serialize_at_many(
+                    document.read(cx).doc(),
+                    &[selection.anchor, selection.head],
+                    &marks,
+                );
+                let end_of_source = source.len();
+                (
+                    source,
+                    offsets.first().copied().flatten().unwrap_or(end_of_source),
+                    offsets.get(1).copied().flatten().unwrap_or(end_of_source),
+                )
+            }
+        };
+        let (low, high) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        Some((
+            note,
+            source.clone(),
+            low.min(source.len()),
+            high.min(source.len()),
+        ))
+    }
+
+    /// Extract the selection into a new note, leaving a wikilink
+    /// behind. The new note is created first; the source is only
+    /// touched once that succeeded, and its previous version is
+    /// snapshotted before the buffer changes.
+    pub(super) fn extract_selection_to_note(&mut self, cx: &mut Context<Self>) {
+        let Some((note, source, low, high)) = self.selection_range(cx) else {
+            self.show_notice("Open a note and select text to extract", cx);
+            return;
+        };
+        let selection = source[low..high].to_string();
+        if selection.trim().is_empty() {
+            self.show_notice("Select the text to extract first", cx);
+            return;
+        }
+        let title = crate::organise::extract_title(&selection, "Extracted note");
+        let dir = self.note_dir(note);
+        let created = match (self.vault_path.clone(), dir) {
+            (Some(_), Some(dir)) => {
+                let selection_for_file = &selection;
+                self.create_note_file(&dir, cx, |attempt| {
+                    let stem = if attempt == 0 {
+                        title.clone()
+                    } else {
+                        format!("{title} {attempt}")
+                    };
+                    let contents = crate::organise::extracted_note_body(&stem, selection_for_file);
+                    (stem, contents)
+                })
+            }
+            _ => {
+                // No vault: the extracted note lives in memory.
+                let id = self.notes.len();
+                self.notes.push(Note {
+                    id: NoteId::next(),
+                    title: title.clone(),
+                    source: crate::organise::extracted_note_body(&title, &selection),
+                    frontmatter: None,
+                    folder: None,
+                    path: None,
+                });
+                Ok((id, title.clone()))
+            }
+        };
+        let (new_note, stem) = match created {
+            Ok(created) => created,
+            Err(error) => {
+                self.show_notice(format!("Could not extract: {error}"), cx);
+                return;
+            }
+        };
+        self.commit(note, cx);
+        if let Some(path) = self.notes[note].path.clone() {
+            let previous = self.notes[note].full_source();
+            self.snapshot_previous_version(&path, &previous);
+        }
+        let new_body = crate::organise::body_with_link_left(&source, low, high, &stem);
+        self.notes[note].source = new_body.clone();
+        self.reload_open_document(note, &new_body, cx);
+        self.on_note_edited(note, cx);
+        self.show(new_note, cx);
+        self.show_notice(
+            format!("Extracted selection to [[{stem}]]; link left in the original"),
+            cx,
+        );
+    }
+
+    /// Split the active note at its headings into one note per
+    /// section; the original keeps its preamble plus links to the
+    /// new notes. Section notes are created first — on any failure
+    /// the original is untouched and the notice says what was made.
+    pub(super) fn split_note_by_headings(&mut self, cx: &mut Context<Self>) {
+        let Some(note) = self.active_note() else {
+            self.show_notice("Open a note to split", cx);
+            return;
+        };
+        self.commit(note, cx);
+        self.ensure_loaded(note);
+        let body = self.notes[note].source.clone();
+        let Some(plan) = crate::organise::plan_split(&body) else {
+            self.show_notice(
+                "Nothing to split: the note needs at least two headings at the same level (H2 or deeper)",
+                cx,
+            );
+            return;
+        };
+        let Some(dir) = self.note_dir(note) else {
+            self.show_notice("Open a vault before splitting a note", cx);
+            return;
+        };
+        if self.vault_path.is_none() {
+            self.show_notice("Open a vault before splitting a note", cx);
+            return;
+        }
+        let mut created_titles: Vec<String> = Vec::new();
+        for section in &plan.sections {
+            let section_body = section.body.clone();
+            let base = section.title.clone();
+            match self.create_note_file(&dir, cx, |attempt| {
+                let stem = if attempt == 0 {
+                    base.clone()
+                } else {
+                    format!("{base} {attempt}")
+                };
+                (stem, section_body.clone())
+            }) {
+                Ok((_, stem)) => created_titles.push(stem),
+                Err(error) => {
+                    self.show_notice(
+                        format!(
+                            "Split stopped after {} note(s); the original is untouched: {error}",
+                            created_titles.len()
+                        ),
+                        cx,
+                    );
+                    return;
+                }
+            }
+        }
+        if let Some(path) = self.notes[note].path.clone() {
+            let previous = self.notes[note].full_source();
+            self.snapshot_previous_version(&path, &previous);
+        }
+        let new_body = crate::organise::split_index_body(&plan.preamble, &created_titles);
+        self.notes[note].source = new_body.clone();
+        self.reload_open_document(note, &new_body, cx);
+        self.on_note_edited(note, cx);
+        self.show_notice(
+            format!(
+                "Split into {} notes at H{} headings; links left in the original",
+                created_titles.len(),
+                plan.level
+            ),
+            cx,
+        );
+    }
+
+    // ---- random note ---------------------------------------------------------------
+
+    fn random_seed(&self) -> u64 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        nanos ^ (self.notes.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    }
+
+    /// Open a random note from the vault (never the active one when
+    /// there is a choice).
+    pub(super) fn open_random_note(&mut self, cx: &mut Context<Self>) {
+        if self.notes.is_empty() {
+            self.show_notice("No notes in the vault yet", cx);
+            return;
+        }
+        let active = self.active_note();
+        let Some(pick) = crate::organise::pick_random(self.random_seed(), self.notes.len(), active)
+        else {
+            return;
+        };
+        self.show(pick, cx);
+    }
+
+    /// Open a random note from the current search results.
+    pub(super) fn open_random_from_search(&mut self, cx: &mut Context<Self>) {
+        if self.filter.trim().is_empty() {
+            self.show_notice("Search first, then pick a random result", cx);
+            return;
+        }
+        let candidates: Vec<usize> = match self.search_results() {
+            Ok(results) => results
+                .into_iter()
+                .filter_map(|(_, target)| match target {
+                    SearchTarget::Note(note) => Some(note),
+                    SearchTarget::Pdf(_) => None,
+                })
+                .collect(),
+            Err(error) => {
+                self.show_notice(error, cx);
+                return;
+            }
+        };
+        if candidates.is_empty() {
+            self.show_notice("No search results to pick from", cx);
+            return;
+        }
+        let active = self.active_note();
+        let exclude = active.and_then(|note| candidates.iter().position(|c| *c == note));
+        let Some(pick) =
+            crate::organise::pick_random(self.random_seed(), candidates.len(), exclude)
+        else {
+            return;
+        };
+        self.show(candidates[pick], cx);
+    }
+}

@@ -762,6 +762,7 @@ impl NotesApp {
                             .gap(px(1.0))
                             .children(rows.into_iter().take(500).enumerate().map(|(row, tag)| {
                                 let path = tag.path.clone();
+                                let rename_path = tag.path.clone();
                                 let toggle_path = tag.path.to_lowercase();
                                 let chevron: AnyElement = if tag.has_children {
                                     gpui::div()
@@ -811,6 +812,30 @@ impl NotesApp {
                                                 cx.notify();
                                             })),
                                     )
+                                    .child(
+                                        shell::icon(
+                                            theme,
+                                            self.painter,
+                                            format!("tag-rename-{row}"),
+                                            glyph::Pencil,
+                                            false,
+                                        )
+                                        .id(("tag-rename", row))
+                                        .w(px(24.0))
+                                        .h(px(24.0))
+                                        .tooltip(|window, cx| {
+                                            Tooltip::text(
+                                                "Rename or merge this tag across the vault",
+                                                window,
+                                                cx,
+                                            )
+                                        })
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.open_tag_rename(rename_path.clone(), cx);
+                                            }),
+                                        ),
+                                    )
                             }))
                             .when(total_tag_rows > 500, |col| {
                                 col.child(shell::hint(
@@ -836,7 +861,11 @@ impl NotesApp {
         };
         let props = crate::properties::parse(current.frontmatter.as_deref());
         let painter = self.painter;
-        let mut column = stack::column().gap(px(2.0));
+        let mut column = stack::column().gap(px(2.0)).child(shell::text(
+            TextStyle::Caption,
+            theme.text_faint,
+            "CURRENT FILE",
+        ));
 
         if props.is_empty() && self.prop_add.as_ref().is_none_or(|add| add.note != note) {
             column = column.child(shell::hint(
@@ -943,11 +972,16 @@ impl NotesApp {
                             .min_w_0()
                             .px(px(6.0))
                             .py(px(4.0))
-                            .child(shell::text(
-                                TextStyle::Callout,
-                                if empty { theme.text_faint } else { theme.text },
-                                if empty { "Empty".to_string() } else { display },
-                            ))
+                            .child(
+                                shell::text(
+                                    TextStyle::Callout,
+                                    if empty { theme.text_faint } else { theme.text },
+                                    if empty { "Empty".to_string() } else { display },
+                                )
+                                .flex_1()
+                                .min_w_0()
+                                .truncate(),
+                            )
                             .tooltip(|window, cx| Tooltip::text("Edit value", window, cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.start_edit_property(note, index, cx);
@@ -1081,6 +1115,7 @@ impl NotesApp {
             );
         }
 
+        column = column.child(self.all_properties_section(theme, cx));
         column.into_any_element()
     }
 
