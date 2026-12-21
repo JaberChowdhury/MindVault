@@ -1154,19 +1154,7 @@ impl NotesApp {
             this.terminal.open = true;
             this.ensure_terminal_tab(cx);
             if let Ok(command) = std::env::var("SHOT_TERMINAL_CMD") {
-                // Type after the shell has printed its prompt; input
-                // sent during startup is flushed by some shells.
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(900))
-                        .await;
-                    this.update(cx, |this, cx| {
-                        this.terminal_type(&format!("{command}\r"));
-                        cx.notify();
-                    })
-                    .ok();
-                })
-                .detach();
+                this.terminal_type(&format!("{command}\r"));
             }
         }
         this
