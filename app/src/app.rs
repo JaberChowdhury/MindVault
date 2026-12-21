@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use editor::{Document, DocumentEvent, Editor, Mode};
 use gpui::{
@@ -170,6 +171,19 @@ pub struct NotesApp {
     file_list_scroll: gpui::UniformListScrollHandle,
     readable_line_length: bool,
     git_status: crate::git::GitStatusMap,
+    /// External-change watcher for the open vault (see `watcher.rs`).
+    watcher: Option<crate::watcher::VaultWatcher>,
+    /// Bumped on every vault switch so a stale drain loop exits.
+    watcher_generation: u64,
+    own_writes: crate::watcher::OwnWrites,
+    /// Hash of each note file as last loaded or saved by the app, by path.
+    /// The baseline external changes and saves are checked against.
+    disk_hashes: HashMap<PathBuf, u64>,
+    /// Notes with unsaved edits whose file also changed on disk.
+    conflicts: HashSet<usize>,
+    /// Open/dirty notes whose file was deleted or moved on disk.
+    missing: HashSet<usize>,
+    watcher_status: Option<String>,
     version_history: Option<VersionHistoryState>,
     history_tab_active: bool,
 }
@@ -263,6 +277,13 @@ impl NotesApp {
             file_list_scroll: gpui::UniformListScrollHandle::default(),
             readable_line_length: false,
             git_status: crate::git::GitStatusMap::default(),
+            watcher: None,
+            watcher_generation: 0,
+            own_writes: crate::watcher::OwnWrites::default(),
+            disk_hashes: HashMap::new(),
+            conflicts: HashSet::new(),
+            missing: HashSet::new(),
+            watcher_status: None,
             version_history: None,
             history_tab_active: false,
         };
@@ -953,6 +974,10 @@ impl NotesApp {
         if self.notes[note].source.is_empty() {
             if let Some(path) = self.notes[note].path.clone() {
                 if let Ok(source) = std::fs::read_to_string(&path) {
+                    // Baseline for external-change detection: the raw file
+                    // as loaded, before frontmatter stripping.
+                    self.disk_hashes
+                        .insert(path, crate::watcher::content_hash(source.as_bytes()));
                     // Strip frontmatter so YAML blocks don't appear as markdown blocks.
                     self.notes[note].source = Self::strip_frontmatter(&source);
                 }
@@ -1106,7 +1131,7 @@ impl NotesApp {
             self.commit(note, cx);
         }
         self.vault_name = name;
-        self.vault_path = Some(path);
+        self.vault_path = Some(path.clone());
         self.window_title = self.vault_name.clone();
         self.notes = notes;
         self.folders = folders;
@@ -1114,6 +1139,10 @@ impl NotesApp {
         self.open.clear();
         self.tabs = Strip::new();
         self.dirty.clear();
+        self.conflicts.clear();
+        self.missing.clear();
+        self.disk_hashes.clear();
+        self.watcher_status = None;
         self.bookmarked.clear();
         self.history.clear();
         self.history_at = 0;
@@ -1133,9 +1162,374 @@ impl NotesApp {
                 self.ensure_open(active, cx);
             }
         }
+        // Replace any watcher for the previous vault; the generation bump
+        // stops its drain loop.
+        self.start_watcher(path, cx);
         self.refresh_git_status();
         self.persist_state(cx);
         cx.notify();
+    }
+
+    // ---- external changes ------------------------------------------------
+
+    /// Start (or replace) the filesystem watcher for `root` and spawn the
+    /// loop that drains its debounced batches into the GPUI update cycle.
+    fn start_watcher(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.watcher_generation += 1;
+        let generation = self.watcher_generation;
+        self.watcher = None;
+        match crate::watcher::VaultWatcher::start(&root, self.own_writes.clone()) {
+            Ok(watcher) => {
+                self.watcher = Some(watcher);
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(300))
+                            .await;
+                        let keep = this
+                            .update(cx, |this, cx| {
+                                if this.watcher_generation != generation {
+                                    return false;
+                                }
+                                this.drain_watcher(cx);
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !keep {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(error) => {
+                self.watcher_status = Some(format!("File watching unavailable: {error}"));
+            }
+        }
+    }
+
+    fn drain_watcher(&mut self, cx: &mut Context<Self>) {
+        let mut batches = Vec::new();
+        if let Some(watcher) = &self.watcher {
+            while let Some(batch) = watcher.try_recv_batch() {
+                batches.push(batch);
+            }
+        }
+        if batches.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for batch in batches {
+            for change in batch {
+                changed |= self.handle_external_change(change, cx);
+            }
+        }
+        if changed {
+            self.refresh_git_status();
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    fn note_index_for_path(&self, path: &Path) -> Option<usize> {
+        self.notes.iter().position(|n| n.path.as_deref() == Some(path))
+    }
+
+    /// Folder index for `path`'s parent, creating explorer folders for any
+    /// directories the vault scan has not seen (e.g. a new subfolder).
+    fn ensure_folder_for_path(&mut self, path: &Path) -> Option<usize> {
+        let vault = self.vault_path.clone()?;
+        let relative = path.parent()?.strip_prefix(&vault).ok()?.to_path_buf();
+        let mut current: Option<usize> = None;
+        let mut current_path = vault;
+        for component in relative.components() {
+            let std::path::Component::Normal(name) = component else {
+                return current;
+            };
+            current_path.push(name);
+            if let Some(index) = self
+                .folders
+                .iter()
+                .position(|f| f.path.as_deref() == Some(current_path.as_path()))
+            {
+                current = Some(index);
+            } else {
+                self.folders.push(Folder {
+                    name: name.to_string_lossy().to_string(),
+                    path: Some(current_path.clone()),
+                    parent: current,
+                });
+                current = Some(self.folders.len() - 1);
+                if let Some(index) = current {
+                    self.expanded.insert(index);
+                }
+            }
+        }
+        current
+    }
+
+    /// Apply one debounced external change. Returns whether anything the
+    /// user can see changed. A dirty note is never overwritten and its file
+    /// is never written here: that becomes a conflict for the user to
+    /// resolve from the banner.
+    fn handle_external_change(
+        &mut self,
+        change: crate::watcher::VaultChange,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::watcher::{ChangeAction, ChangeKind, NoteState, decide_action};
+
+        if let ChangeKind::Renamed { from } = &change.kind {
+            if let Some(note) = self.note_index_for_path(from) {
+                if let Some(hash) = self.disk_hashes.remove(from) {
+                    self.disk_hashes.insert(change.path.clone(), hash);
+                }
+                self.notes[note].title = change
+                    .path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or(&self.notes[note].title)
+                    .to_string();
+                self.notes[note].path = Some(change.path.clone());
+                self.notes[note].folder = self.ensure_folder_for_path(&change.path);
+                self.missing.remove(&note);
+                return true;
+            }
+        }
+
+        let note = self.note_index_for_path(&change.path);
+        let state = NoteState {
+            known: note.is_some(),
+            dirty: note.is_some_and(|n| self.dirty.contains(&n)),
+            open: note.is_some_and(|n| self.open.contains_key(&n)),
+        };
+        match decide_action(&change, state) {
+            ChangeAction::Reload => {
+                note.is_some_and(|n| self.reload_note_from_disk(n, cx, false))
+            }
+            ChangeAction::Conflict => {
+                let Some(note) = note else { return false };
+                // A touch that left the bytes identical is not a conflict.
+                if crate::watcher::disk_hash(&change.path)
+                    == self.disk_hashes.get(&change.path).copied()
+                {
+                    return false;
+                }
+                self.conflicts.insert(note);
+                self.watcher_status = Some(format!(
+                    "\u{201c}{}\u{201d} changed on disk; your unsaved edits are kept.",
+                    self.notes[note].title
+                ));
+                true
+            }
+            ChangeAction::MarkMissing => {
+                let Some(note) = note else { return false };
+                self.conflicts.remove(&note);
+                self.missing.insert(note);
+                self.watcher_status = Some(format!(
+                    "\u{201c}{}\u{201d} was deleted or moved on disk; your buffer is kept.",
+                    self.notes[note].title
+                ));
+                true
+            }
+            ChangeAction::RemoveFromExplorer => {
+                let Some(note) = note else { return false };
+                self.disk_hashes.remove(&change.path);
+                self.delete_note(note, cx);
+                true
+            }
+            ChangeAction::AddToExplorer => {
+                if !change.path.is_file() {
+                    return false;
+                }
+                let folder = self.ensure_folder_for_path(&change.path);
+                if let Some(hash) = crate::watcher::disk_hash(&change.path) {
+                    self.disk_hashes.insert(change.path.clone(), hash);
+                }
+                self.notes.push(Note {
+                    title: change
+                        .path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or("Untitled")
+                        .to_string(),
+                    source: String::new(),
+                    folder,
+                    path: Some(change.path),
+                });
+                true
+            }
+            ChangeAction::UpdatePath | ChangeAction::Ignore => false,
+        }
+    }
+
+    /// Reload a note from disk. With `discard_dirty` this is the conflict
+    /// banner's reload action; without it, a file whose bytes match the
+    /// baseline is left alone (a bare touch).
+    fn reload_note_from_disk(
+        &mut self,
+        note: usize,
+        cx: &mut Context<Self>,
+        discard_dirty: bool,
+    ) -> bool {
+        let Some(path) = self.notes.get(note).and_then(|n| n.path.clone()) else {
+            return false;
+        };
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            self.missing.insert(note);
+            return true;
+        };
+        let hash = crate::watcher::content_hash(raw.as_bytes());
+        if !discard_dirty && self.disk_hashes.get(&path) == Some(&hash) {
+            return self.missing.remove(&note);
+        }
+        self.disk_hashes.insert(path, hash);
+        self.notes[note].source = Self::strip_frontmatter(&raw);
+        self.dirty.remove(&note);
+        self.conflicts.remove(&note);
+        self.missing.remove(&note);
+        if self.open.remove(&note).is_some() {
+            self.ensure_open(note, cx);
+            if self.tabs.active() == Some(&note) {
+                self.pending_focus = Some(note);
+            }
+        }
+        true
+    }
+
+    /// Write a note to its file, refusing to silently overwrite an external
+    /// edit: if the bytes on disk differ from the baseline this note was
+    /// loaded/saved at, the save is refused and the note is flagged as a
+    /// conflict unless `force` (the banner's keep-mine action).
+    fn write_note_to_disk(&mut self, note: usize, force: bool, cx: &mut Context<Self>) -> bool {
+        use crate::watcher::{SaveDecision, save_decision};
+        self.commit(note, cx);
+        let Some(path) = self.notes.get(note).and_then(|n| n.path.clone()) else {
+            return false;
+        };
+        let baseline = self.disk_hashes.get(&path).copied();
+        let current = crate::watcher::disk_hash(&path);
+        if save_decision(baseline, current, force) == SaveDecision::RefuseChangedOnDisk {
+            self.conflicts.insert(note);
+            self.watcher_status = Some(format!(
+                "\u{201c}{}\u{201d} changed on disk \u{2014} save refused so neither version is lost.",
+                self.notes[note].title
+            ));
+            cx.notify();
+            return false;
+        }
+        let source = self.notes[note].source.clone();
+        let hash = crate::watcher::content_hash(source.as_bytes());
+        self.own_writes.record_write(&path, hash);
+        match std::fs::write(&path, &source) {
+            Ok(()) => {
+                self.disk_hashes.insert(path, hash);
+                self.dirty.remove(&note);
+                self.conflicts.remove(&note);
+                self.missing.remove(&note);
+                true
+            }
+            Err(error) => {
+                self.watcher_status =
+                    Some(format!("Could not save \u{201c}{}\u{201d}: {error}", self.notes[note].title));
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// Banner over the editor for a conflicted or missing active note, with
+    /// the two resolutions. Neither side is touched until one is picked.
+    fn conflict_banner(
+        &self,
+        theme: &Theme,
+        note: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let title = self.notes.get(note)?.title.clone();
+        let bar = stack::row()
+            .flex_none()
+            .w_full()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(12.0))
+            .py(px(8.0))
+            .bg(theme.surface_raised)
+            .border_b_1()
+            .border_color(theme.warning);
+        if self.conflicts.contains(&note) {
+            Some(
+                bar.child(
+                    shell::text(
+                        TextStyle::Callout,
+                        theme.warning,
+                        format!(
+                            "\u{201c}{title}\u{201d} changed on disk while you have unsaved edits. Neither version has been overwritten."
+                        ),
+                    )
+                    .flex_1(),
+                )
+                .child(
+                    theme
+                        .button("Reload from disk", ButtonStyle::Secondary, None)
+                        .id("conflict-reload")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.reload_note_from_disk(note, cx, true);
+                            this.watcher_status = None;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    theme
+                        .button("Keep mine (overwrite)", ButtonStyle::Prominent, None)
+                        .id("conflict-keep-mine")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.write_note_to_disk(note, true, cx) {
+                                this.watcher_status = None;
+                                this.refresh_git_status();
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+            )
+        } else if self.missing.contains(&note) {
+            Some(
+                bar.child(
+                    shell::text(
+                        TextStyle::Callout,
+                        theme.warning,
+                        format!(
+                            "\u{201c}{title}\u{201d} was deleted or moved on disk. Your buffer is kept."
+                        ),
+                    )
+                    .flex_1(),
+                )
+                .child(
+                    theme
+                        .button("Recreate file", ButtonStyle::Prominent, None)
+                        .id("missing-recreate")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.write_note_to_disk(note, true, cx) {
+                                this.watcher_status = None;
+                                this.refresh_git_status();
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    theme
+                        .button("Close tab", ButtonStyle::Secondary, None)
+                        .id("missing-close")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close(note, cx);
+                        })),
+                )
+                .into_any_element(),
+            )
+        } else {
+            None
+        }
     }
 
     fn reveal_in_file_manager(&self, path: &Path, cx: &App) {
@@ -1698,11 +2092,7 @@ impl NotesApp {
     fn publish_note(&mut self, note: usize, cx: &mut Context<Self>) {
         // "Publish" has no remote service configured. Perform a useful local publish action:
         // ensure latest content is committed/saved to disk when possible, then copy markdown to clipboard.
-        self.commit(note, cx);
-        if let Some(path) = self.note_path(note) {
-            let _ = std::fs::write(&path, &self.notes[note].source);
-            self.dirty.remove(&note);
-        }
+        self.write_note_to_disk(note, false, cx);
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.notes[note].source.clone()));
         self.persist_state(cx);
         cx.notify();
@@ -1737,6 +2127,9 @@ impl NotesApp {
                 .unwrap_or(&copy_stem)
                 .to_string();
             if std::fs::write(&new_path, &source).is_ok() {
+                let hash = crate::watcher::content_hash(source.as_bytes());
+                self.own_writes.record_write(&new_path, hash);
+                self.disk_hashes.insert(new_path.clone(), hash);
                 (new_title, Some(new_path))
             } else {
                 (format!("{title} copy"), None)
@@ -1781,6 +2174,11 @@ impl NotesApp {
             return;
         }
         self.commit(note, cx);
+        self.own_writes.record_rename(
+            &old_path,
+            &new_path,
+            self.disk_hashes.get(&old_path).copied(),
+        );
         if std::fs::rename(&old_path, &new_path).is_err() {
             // Cross-device fallback.
             if std::fs::copy(&old_path, &new_path).is_ok() {
@@ -1789,6 +2187,10 @@ impl NotesApp {
                 return;
             }
         }
+        if let Some(hash) = self.disk_hashes.remove(&old_path) {
+            self.disk_hashes.insert(new_path.clone(), hash);
+        }
+        self.missing.remove(&note);
         self.notes[note].path = Some(new_path.clone());
         self.notes[note].title = new_path
             .file_stem()
@@ -1834,9 +2236,14 @@ impl NotesApp {
                 }
                 merged.push_str("\n\n");
                 merged.push_str(&source);
+                let merged_hash = crate::watcher::content_hash(merged.as_bytes());
+                this.own_writes.record_write(&target, merged_hash);
                 if std::fs::write(&target, &merged).is_ok() {
+                    this.disk_hashes.insert(target.clone(), merged_hash);
                     // If target is an open/known note, refresh it.
                     if let Some((i, _)) = this.notes.iter().enumerate().find(|(_, n)| n.path.as_ref() == Some(&target)) {
+                        this.conflicts.remove(&i);
+                        this.missing.remove(&i);
                         this.notes[i].source = merged.clone();
                         if this.open.contains_key(&i) {
                             // Recreate the open document/editor to reflect merged content.
@@ -1892,6 +2299,11 @@ impl NotesApp {
         }
         self.commit(note, cx);
         let source = self.notes[note].source.clone();
+        self.own_writes.record_rename(
+            &old_path,
+            &new_path,
+            Some(crate::watcher::content_hash(source.as_bytes())),
+        );
         // Ensure content exists at destination.
         if std::fs::rename(&old_path, &new_path).is_err() {
             if std::fs::write(&new_path, &source).is_err() {
@@ -1899,6 +2311,11 @@ impl NotesApp {
             }
             let _ = std::fs::remove_file(&old_path);
         }
+        self.disk_hashes.remove(&old_path);
+        if let Some(hash) = crate::watcher::disk_hash(&new_path) {
+            self.disk_hashes.insert(new_path.clone(), hash);
+        }
+        self.missing.remove(&note);
         self.notes[note].path = Some(new_path.clone());
         self.notes[note].title = new_path
             .file_stem()
@@ -1918,6 +2335,8 @@ impl NotesApp {
         let path = self.note_path(note);
         self.commit(note, cx);
         if let Some(path) = path.as_ref() {
+            self.own_writes.record_removal(path);
+            self.disk_hashes.remove(path);
             let _ = std::fs::remove_file(path);
         }
         // Remove from tabs/open/history/bookmarks/dirty.
@@ -1978,6 +2397,20 @@ impl NotesApp {
             .collect();
         self.bookmarked = self
             .bookmarked
+            .iter()
+            .copied()
+            .filter(|n| *n != note)
+            .map(|n| if n > note { n - 1 } else { n })
+            .collect();
+        self.conflicts = self
+            .conflicts
+            .iter()
+            .copied()
+            .filter(|n| *n != note)
+            .map(|n| if n > note { n - 1 } else { n })
+            .collect();
+        self.missing = self
+            .missing
             .iter()
             .copied()
             .filter(|n| *n != note)
@@ -2488,11 +2921,9 @@ impl NotesApp {
 
     fn save(&mut self, _: &SaveNote, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(note) = self.tabs.active().copied() {
-            self.commit(note, cx);
-            if let Some(path) = self.notes.get(note).and_then(|n| n.path.clone()) {
-                let _ = std::fs::write(path, &self.notes[note].source);
-            }
-            self.dirty.remove(&note);
+            // Guarded: refuses (and flags a conflict) rather than silently
+            // overwriting an external edit made since the note was loaded.
+            self.write_note_to_disk(note, false, cx);
             self.refresh_git_status();
             cx.notify();
         }
@@ -2846,7 +3277,12 @@ impl NotesApp {
                 },
             )
             .on_click(cx.listener(move |this, _, _, cx| this.close(note, cx)));
-            let mut label = Label::new(self.notes[note].title.clone());
+            let title = if self.conflicts.contains(&note) || self.missing.contains(&note) {
+                format!("! {}", self.notes[note].title)
+            } else {
+                self.notes[note].title.clone()
+            };
+            let mut label = Label::new(title);
             if self.dirty.contains(&note) {
                 label = label.mark(Icon::glyph(glyph::Circle).solid());
             }
@@ -3173,6 +3609,13 @@ impl NotesApp {
                                     TreeKind::Note(note) => this.dirty.contains(&note),
                                     TreeKind::Folder(_) => false,
                                 };
+                                let flagged = match entry.kind {
+                                    TreeKind::Note(note) => {
+                                        this.conflicts.contains(&note)
+                                            || this.missing.contains(&note)
+                                    }
+                                    TreeKind::Folder(_) => false,
+                                };
                                 let bookmarked = match entry.kind {
                                     TreeKind::Note(note) => this.bookmarked.contains(&note),
                                     TreeKind::Folder(_) => false,
@@ -3241,6 +3684,15 @@ impl NotesApp {
                                 })
                                 .when(bookmarked, |row| {
                                     row.child(theme.icon(glyph::Bookmark).size(px(12.0)).text_color(theme.text_faint))
+                                })
+                                .when(flagged, |row| {
+                                    row.child(
+                                        gpui::div()
+                                            .text_size(px(11.0))
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(theme.warning)
+                                            .child("!"),
+                                    )
                                 })
                                 .when(dirty, |row| {
                                     row.child(
@@ -3465,8 +3917,12 @@ impl NotesApp {
         if self.history_tab_active && self.version_history.is_some() {
             return self.render_version_history(theme, window, cx);
         }
+        let banner = self
+            .active_note()
+            .and_then(|note| self.conflict_banner(theme, note, cx));
         shell::page(theme)
             .child(self.editor_nav(theme, window, cx))
+            .when_some(banner, |page, banner| page.child(banner))
             .child(match self.active_note().and_then(|note| self.open.get(&note)) {
                 Some(open) => self.document(theme, open, cx),
                 None => self.empty_state(theme, cx),
@@ -3721,6 +4177,9 @@ impl NotesApp {
                     .on_click(cx.listener(|this, _, _, cx| this.show(0, cx))),
             )
 
+            .when_some(self.watcher_status.clone(), |bar, message| {
+                bar.child(shell::text(TextStyle::Caption, theme.warning, message))
+            })
             .child(shell::spacer())
             .child(
                 shell::item(theme, "status-backlinks")

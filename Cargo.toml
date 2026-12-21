@@ -83,6 +83,7 @@ memchr = "2"
 rustybuzz = "0.20"
 image = { version = "0.25", default-features = false }
 tracing = "0.1"
+notify = "8"
 
 # Our zed fork, published from crabtalk/zed; the keys are what the source imports.
 gpui = { package = "bezel-gpui", version = "0.3.34" }
