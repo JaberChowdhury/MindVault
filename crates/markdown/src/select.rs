@@ -400,6 +400,27 @@ impl Selection {
         }
     }
 
+    /// Several selections as the disjoint, document-ordered set a
+    /// multi-cursor edit applies: sorted by their ordered start, with
+    /// overlapping or touching ranges folded into one. Two carets at the
+    /// same spot are one caret — typing there twice is never what adding
+    /// the second one meant.
+    pub fn merged(mut selections: Vec<Self>) -> Vec<Self> {
+        selections.sort_by_key(|selection| selection.ordered());
+        let mut merged: Vec<Self> = Vec::with_capacity(selections.len());
+        for selection in selections {
+            let (start, end) = selection.ordered();
+            match merged.last_mut() {
+                Some(last) if start <= last.ordered().1 => {
+                    let (kept, _) = last.ordered();
+                    *last = Self::new(kept, end.max(last.ordered().1));
+                }
+                _ => merged.push(Self::new(start, end)),
+            }
+        }
+        merged
+    }
+
     /// The whole document.
     pub fn all(doc: &Doc) -> Self {
         let start = Cursor::next_editable(doc, 0).unwrap_or_default();

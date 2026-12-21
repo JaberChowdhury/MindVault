@@ -240,6 +240,8 @@ impl Editor {
         self.lifted = None;
         self.table_drag = None;
         self.dropping = None;
+        self.dropping_at = None;
+        self.clear_extra();
     }
 }
 

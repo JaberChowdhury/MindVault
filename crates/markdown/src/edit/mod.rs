@@ -373,6 +373,41 @@ impl Doc {
         Some(to)
     }
 
+    /// Drag block `ix` (children and all) toward block `to`, stepping one
+    /// sibling at a time — what a gutter-handle drop asks for, where `to`
+    /// is the block under the pointer rather than a sibling count.
+    ///
+    /// Stepping rather than splicing straight to `to` is the point: each
+    /// step is a [`Self::move_block`], so the dragged subtree can only
+    /// ever land where a keyboard move could put it, and a target inside
+    /// another subtree or across a quote boundary stops at the last legal
+    /// sibling instead of corrupting the nesting. Answers the steps taken
+    /// as `(subtree before the step, index after it)` — one per hop, in
+    /// order, for a caller mapping anchors through them — and where the
+    /// block finally sits. No steps when `ix == to` or no step is legal.
+    pub fn move_block_to(&mut self, ix: usize, to: usize) -> (usize, Vec<(Range<usize>, usize)>) {
+        let mut steps = Vec::new();
+        if ix >= self.blocks.len() || to >= self.blocks.len() || ix == to {
+            return (ix, steps);
+        }
+        let delta = if to > ix { 1 } else { -1 };
+        let mut at = ix;
+        // Bounded by the block count, which no drag can exceed: every step
+        // moves `at` at least one block toward `to` or the loop breaks.
+        for _ in 0..self.blocks.len() {
+            let span = self.subtree(at);
+            let Some(next) = self.move_block(at, delta) else {
+                break;
+            };
+            steps.push((span, next));
+            at = next;
+            if (delta > 0 && at >= to) || (delta < 0 && at <= to) {
+                break;
+            }
+        }
+        (at, steps)
+    }
+
     /// Copy a block and its children in below themselves.
     pub fn duplicate(&mut self, ix: usize) -> Option<usize> {
         let span = self.subtree(ix);
@@ -1020,6 +1055,34 @@ impl Doc {
             caret,
             blocks: self.blocks.len() as isize - before as isize,
         }
+    }
+
+    /// [`Self::replace`] at every selection at once — one keystroke with
+    /// several carets. Overlapping selections merge first
+    /// ([`Selection::merged`]), then the rest apply from the end of the
+    /// document backwards, so no replacement can shift a position an
+    /// earlier one still names. Answers the caret each merged selection
+    /// lands on, in document order, and the splices in the order they
+    /// were applied (last selection first) for anchor mapping.
+    pub fn replace_all(
+        &mut self,
+        selections: Vec<Selection>,
+        text: &Text,
+    ) -> (Vec<Selection>, Vec<Splice>) {
+        let merged = Selection::merged(
+            selections
+                .into_iter()
+                .map(|selection| selection.clamp(self))
+                .collect(),
+        );
+        let mut carets = vec![Selection::default(); merged.len()];
+        let mut splices = Vec::with_capacity(merged.len());
+        for (ix, selection) in merged.into_iter().enumerate().rev() {
+            let splice = self.replace(selection, text.clone());
+            carets[ix] = Selection::at(splice.caret.clamp(self));
+            splices.push(splice);
+        }
+        (carets, splices)
     }
 
     /// Put the document into the form markdown can hold — the save step.

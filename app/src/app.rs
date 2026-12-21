@@ -1409,6 +1409,21 @@ impl NotesApp {
             }
             this.open_find(true, cx);
         }
+        // SHOT_BLOCKS=1: seed secondary carets down the active note
+        // (multi-cursor) and focus its editor, so the gutter handle
+        // and the extra caret bars photograph. In-memory only.
+        if std::env::var_os("SHOT_BLOCKS").is_some()
+            && let Some(open) = this.active_open().map(|open| open.editor.clone())
+        {
+            if let Some(note) = this.active_note() {
+                this.pending_focus = this.note_id(note);
+            }
+            open.update(cx, |editor, cx| {
+                for block in 1..=3 {
+                    editor.add_caret(markdown::Cursor::new(block, Part::Body, 4), cx);
+                }
+            });
+        }
         if std::env::var_os("MINDVAULT_OPEN_CREATE_TASK").is_some() {
             this.open_create_task(cx);
         }

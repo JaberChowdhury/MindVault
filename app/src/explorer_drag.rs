@@ -1,0 +1,67 @@
+//! What dragging a file out of the explorer into the editor writes.
+//!
+//! Obsidian's rule, as far as the vault model here can spell it: a note
+//! becomes a wikilink, a file that paints becomes an embed, and a file
+//! that does not becomes a wikilink to itself. The editor receives the
+//! finished markdown ([`editor::FileDrop`]) — resolving duplicate
+//! titles to a vault-relative path is this side's knowledge, the same
+//! disambiguation the `[[` menu inserts ([`crate::wikilinks::target_for`]).
+
+use crate::attachments::Kind;
+
+/// The markdown a dragged note inserts: `[[Title]]`, or
+/// `[[folder/Title]]` when `relative` disambiguates a shared title.
+pub(crate) fn note_markdown(title: &str, relative: Option<&str>) -> String {
+    format!("[[{}]]", relative.unwrap_or(title))
+}
+
+/// The markdown a dragged attachment inserts, by what it is: pictures,
+/// PDFs, audio, video, canvases and bases embed (`![[name]]` — the
+/// embed painter resolves by name, as Obsidian does); anything else
+/// links. Duplicate attachment names in different folders resolve to
+/// whichever the embed painter finds first — the same ambiguity a
+/// hand-typed `![[name]]` has here.
+pub(crate) fn attachment_markdown(name: &str, kind: Kind) -> String {
+    match kind {
+        Kind::Image | Kind::Pdf | Kind::Audio | Kind::Video | Kind::Canvas | Kind::Base => {
+            format!("![[{name}]]")
+        }
+        Kind::Archive | Kind::Other => format!("[[{name}]]"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_drag_writes_a_wikilink() {
+        assert_eq!(note_markdown("Ideas", None), "[[Ideas]]");
+        assert_eq!(
+            note_markdown("Ideas", Some("projects/Ideas")),
+            "[[projects/Ideas]]",
+            "a shared title carries its folder"
+        );
+    }
+
+    #[test]
+    fn a_paintable_attachment_drag_writes_an_embed() {
+        for kind in [
+            Kind::Image,
+            Kind::Pdf,
+            Kind::Audio,
+            Kind::Video,
+            Kind::Canvas,
+            Kind::Base,
+        ] {
+            assert_eq!(attachment_markdown("pic.png", kind), "![[pic.png]]");
+        }
+    }
+
+    #[test]
+    fn an_unpaintable_attachment_drag_writes_a_link() {
+        for kind in [Kind::Archive, Kind::Other] {
+            assert_eq!(attachment_markdown("backup.zip", kind), "[[backup.zip]]");
+        }
+    }
+}
