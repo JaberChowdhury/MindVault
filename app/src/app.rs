@@ -343,6 +343,8 @@ pub struct NotesApp {
     attachment_preview: Option<PathBuf>,
     /// Settings text field for the attachments folder.
     attachments_field: Entity<TextField>,
+    /// Settings text field for the drawings folder.
+    drawings_field: Entity<TextField>,
     pub(crate) vault_path: Option<PathBuf>,
     vault_name: String,
     /// Recently opened vaults, most recent first (global state; see
@@ -520,6 +522,16 @@ pub struct NotesApp {
     /// Replaces the editor area, like the canvas. View edits write
     /// through to the file at once, so it holds no dirty state.
     base_pane: Option<crate::bases::BasePane>,
+    /// The drawing pane, when a `.excalidraw.md` file is open (see
+    /// `excalidraw.rs`). Replaces the editor area, like the canvas.
+    drawing_pane: Option<crate::excalidraw::DrawingPane>,
+    /// The armed debounced drawing save; replacing it cancels the old.
+    drawing_autosave_task: Option<gpui::Task<()>>,
+    /// Focus the drawing board on the next frame.
+    focus_drawing_next: bool,
+    /// One-shot: the next `show` of a drawing note opens its markdown
+    /// face instead of the drawing pane (the pane's Markdown button).
+    drawing_markdown_bypass: bool,
     canvas_menu: ContextMenu<Self, CanvasMenuKey>,
     canvas_menu_key: Option<CanvasMenuKey>,
     pending_canvas_menu: Option<(Point<gpui::Pixels>, Point<f32>, Option<canvas::Item>)>,
@@ -750,6 +762,22 @@ impl NotesApp {
         })
         .detach();
 
+        // Drawings folder settings field, same write-through pattern.
+        let drawings_field = cx.new(|cx| {
+            TextField::new(cx).with_placeholder(crate::excalidraw::DEFAULT_FOLDER)
+        });
+        cx.subscribe(&drawings_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.drawings_folder {
+                    this.settings.drawings_folder = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+
         // Templates folder + periodic-note settings fields. Editing any
         // of them writes through to the per-vault config immediately
         // (persist_state); restore sets the config before the field
@@ -851,6 +879,7 @@ impl NotesApp {
             attachments: Vec::new(),
             attachment_preview: None,
             attachments_field,
+            drawings_field,
             vault_path: None,
             vault_name: "No vault opened".into(),
             recent_vaults: Vec::new(),
@@ -957,6 +986,10 @@ impl NotesApp {
             canvas_pane: None,
             canvas_autosave_task: None,
             focus_canvas_next: false,
+            drawing_pane: None,
+            drawing_autosave_task: None,
+            focus_drawing_next: false,
+            drawing_markdown_bypass: false,
             canvas_menu: ContextMenu::default(),
             canvas_menu_key: None,
             pending_canvas_menu: None,
@@ -1167,6 +1200,12 @@ impl NotesApp {
         // at startup so the shot example can photograph the pane.
         if let Some(path) = std::env::var_os("MINDVAULT_OPEN_CANVAS") {
             this.open_canvas_path(PathBuf::from(path), cx);
+        }
+        // Headless screenshot hook, like the above:
+        // MINDVAULT_OPEN_DRAWING=/path/to/Sketch.excalidraw.md opens
+        // that drawing at startup so the shot example can photograph it.
+        if let Some(path) = std::env::var_os("MINDVAULT_OPEN_DRAWING") {
+            this.open_drawing_path(PathBuf::from(path), cx);
         }
         // SHOT_GRAPH=global|local opens the graph pane (controls panel
         // shown, tag + attachment nodes on, labels forced visible) so
@@ -1709,6 +1748,10 @@ impl NotesApp {
             "graph-animate" => self.graph_animate(cx),
             "graph-fit" => self.graph_fit(cx),
             "new-canvas" => self.create_canvas(cx),
+            "new-drawing" => self.create_drawing(cx),
+            "open-drawing" => self.open_drawing_command(cx),
+            "export-drawing-svg" => self.drawing_export(false, cx),
+            "export-drawing-png" => self.drawing_export(true, cx),
             "new-kanban-board" => self.kanban_create_board(cx),
             "toggle-kanban-board" => self.kanban_toggle(cx),
             "open-canvas" => self.open_canvas_command(cx),
@@ -1833,7 +1876,7 @@ impl NotesApp {
     }
 
     fn cycle_tab(&mut self, step: isize, cx: &mut Context<Self>) {
-        if self.canvas_pane.is_some() && !self.leave_canvas(cx) {
+        if (self.canvas_pane.is_some() || self.drawing_pane.is_some()) && !self.leave_panes(cx) {
             return;
         }
         if self.tabs.cycle(step) {
@@ -2526,7 +2569,7 @@ impl NotesApp {
             self.show_notice("Open a vault to see its graph", cx);
             return;
         }
-        if !self.leave_canvas(cx) {
+        if !self.leave_panes(cx) {
             return;
         }
         let center = match mode {
@@ -3107,7 +3150,7 @@ impl NotesApp {
             self.show_notice("Open a vault to create a canvas", cx);
             return;
         };
-        if !self.leave_canvas(cx) {
+        if !self.leave_panes(cx) {
             return;
         }
         let dir = folder
@@ -3160,7 +3203,7 @@ impl NotesApp {
             cx.notify();
             return;
         }
-        if !self.leave_canvas(cx) {
+        if !self.leave_panes(cx) {
             return;
         }
         let name = path
@@ -3408,11 +3451,835 @@ impl NotesApp {
 
     /// The pane's close button: the guarded leave, reported.
     pub(crate) fn canvas_close(&mut self, cx: &mut Context<Self>) -> bool {
-        let left = self.leave_canvas(cx);
+        let left = self.leave_panes(cx);
         if left {
             cx.notify();
         }
         left
+    }
+
+    // ---- drawings (Excalidraw) -------------------------------------------
+    //
+    // A `.excalidraw.md` file open in the editor area (see
+    // `excalidraw.rs`). Same host contract as the canvas: replaces the
+    // editor, holds unsaved work, every way out goes through the dirty
+    // guard (`leave_panes` covers both boards).
+
+    pub(crate) fn drawing_pane(&self) -> Option<&crate::excalidraw::DrawingPane> {
+        self.drawing_pane.as_ref()
+    }
+
+    fn drawing_dirty(&self) -> bool {
+        self.drawing_pane.as_ref().is_some_and(|pane| pane.dirty)
+    }
+
+    /// May both editor-area boards go away? Each clears itself when
+    /// it may; a dirty one blocks (and arms its discard) as notes do.
+    fn leave_panes(&mut self, cx: &mut Context<Self>) -> bool {
+        self.leave_canvas(cx) && self.leave_drawing(cx)
+    }
+
+    /// Ribbon / palette "New drawing": a `Drawing.excalidraw.md` in
+    /// the drawings folder (Settings, per vault), opened for editing
+    /// — the Obsidian Excalidraw plugin's ribbon behaviour.
+    pub(crate) fn create_drawing(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault to create a drawing", cx);
+            return;
+        };
+        if !self.leave_panes(cx) {
+            return;
+        }
+        let folder = crate::attachments::sanitize_folder(&self.settings.drawings_folder)
+            .unwrap_or_else(|| PathBuf::from(crate::excalidraw::DEFAULT_FOLDER));
+        let dir = vault.join(&folder);
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            self.show_notice(format!("Could not create the drawings folder: {error}"), cx);
+            return;
+        }
+        let taken: Vec<String> = std::fs::read_dir(&dir)
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .filter_map(|entry| entry.file_name().into_string().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let name = crate::excalidraw::new_drawing_name(taken.iter().map(String::as_str));
+        let path = dir.join(&name);
+        let text = crate::excalidraw::new_drawing_text();
+        let hash = crate::watcher::content_hash(text.as_bytes());
+        self.own_writes.record_write(&path, hash);
+        if let Err(error) = crate::save::atomic_write(&path, &text) {
+            self.show_notice(format!("Could not create {name}: {error}"), cx);
+            return;
+        }
+        // The new file is a note in the vault list too; register it so
+        // the explorer and wikilinks see it without a rescan.
+        if self.note_index_for_path(&path).is_none() {
+            let folder = self.ensure_folder_for_path(&path);
+            let title = name
+                .strip_suffix(".md")
+                .unwrap_or(&name)
+                .to_string();
+            self.notes.push(Note {
+                title,
+                source: String::new(),
+                frontmatter: None,
+                folder,
+                path: Some(path.clone()),
+            });
+        }
+        self.refresh_git_status();
+        self.open_drawing_path(path, cx);
+    }
+
+    /// Palette "Open drawing": the first drawing in the vault (the
+    /// explorer opens any specific one), creating one when the vault
+    /// has none yet.
+    pub(crate) fn open_drawing_command(&mut self, cx: &mut Context<Self>) {
+        if self.drawing_pane.is_some() {
+            cx.notify();
+            return;
+        }
+        let mut drawings: Vec<PathBuf> = self
+            .notes
+            .iter()
+            .filter_map(|note| note.path.clone())
+            .filter(|path| crate::excalidraw::is_drawing_path(path))
+            .collect();
+        drawings.sort();
+        match drawings.into_iter().next() {
+            Some(path) => self.open_drawing_path(path, cx),
+            None => self.create_drawing(cx),
+        }
+    }
+
+    /// Open `path` as the drawing pane. A file that cannot be read or
+    /// parsed is refused with the reason, never opened blank over the
+    /// top of its contents.
+    pub(crate) fn open_drawing_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self
+            .drawing_pane
+            .as_ref()
+            .is_some_and(|pane| pane.path == path)
+        {
+            self.graph = None;
+            self.base_pane = None;
+            self.attachment_preview = None;
+            self.focus_drawing_next = true;
+            cx.notify();
+            return;
+        }
+        if !self.leave_panes(cx) {
+            return;
+        }
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("Drawing")
+            .to_string();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                self.show_notice(format!("Could not open {name}: {error}"), cx);
+                return;
+            }
+        };
+        let drawing = match crate::excalidraw::parse_drawing(&text) {
+            Ok(drawing) => drawing,
+            Err(error) => {
+                self.show_notice(
+                    format!("{name}: {error} — it was not opened, so nothing overwrites it"),
+                    cx,
+                );
+                return;
+            }
+        };
+        let saved_text = drawing.serialize();
+        let text_field = cx.new(|cx| TextField::new(cx).with_placeholder("Text"));
+        cx.subscribe(&text_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                this.drawing_text_changed(value, cx);
+            }
+        })
+        .detach();
+        self.drawing_pane = Some(crate::excalidraw::DrawingPane {
+            disk_hash: crate::watcher::disk_hash(&path),
+            path,
+            name,
+            drawing,
+            dirty: false,
+            saved_text,
+            close_guard_armed: false,
+            generation: 0,
+            tool: crate::excalidraw::Tool::Select,
+            selected: None,
+            pan: (0.0, 0.0),
+            zoom: 1.0,
+            drag: None,
+            bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            focus: cx.focus_handle(),
+            editing_text: None,
+            text_field,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            counter: 0,
+        });
+        self.graph = None;
+        self.base_pane = None;
+        self.attachment_preview = None;
+        self.history_tab_active = false;
+        self.focus_drawing_next = true;
+        // Fit once the board has a size; the first frame lays it out,
+        // the timer lands after. (A fit before layout would use a
+        // zero box and centre on nothing.)
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(60))
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(pane) = &mut this.drawing_pane {
+                    pane.fit();
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The scene changed: dirty is "no longer serializes to what was
+    /// saved", exactly the canvas rule.
+    fn on_drawing_edited(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.drawing_pane else {
+            return;
+        };
+        pane.generation = pane.generation.wrapping_add(1);
+        pane.close_guard_armed = false;
+        self.window_close_guard_armed = false;
+        self.discard_on_quit = false;
+        pane.dirty = pane.current_text() != pane.saved_text;
+        if pane.dirty {
+            self.schedule_drawing_autosave(cx);
+        }
+        cx.notify();
+    }
+
+    fn schedule_drawing_autosave(&mut self, cx: &mut Context<Self>) {
+        if !self.autosave.enabled() {
+            return;
+        }
+        let Some(generation) = self.drawing_pane.as_ref().map(|pane| pane.generation) else {
+            return;
+        };
+        self.drawing_autosave_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(crate::autosave::DEFAULT_DELAY)
+                .await;
+            this.update(cx, |this, cx| {
+                let current = this
+                    .drawing_pane
+                    .as_ref()
+                    .is_some_and(|pane| pane.generation == generation && pane.dirty);
+                if current {
+                    this.drawing_save_now(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    pub(crate) fn drawing_save_now(&mut self, cx: &mut Context<Self>) -> bool {
+        match self.save_drawing(cx) {
+            Ok(()) => {
+                self.save_status = None;
+                self.refresh_git_status();
+                cx.notify();
+                true
+            }
+            Err(error) => {
+                self.save_status = Some(error);
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    fn save_drawing(&mut self, _cx: &App) -> Result<(), String> {
+        let Some(pane) = &self.drawing_pane else {
+            return Ok(());
+        };
+        if !pane.dirty {
+            return Ok(());
+        }
+        let (path, name, text, baseline) = (
+            pane.path.clone(),
+            pane.name.clone(),
+            pane.current_text(),
+            pane.disk_hash,
+        );
+        let current = crate::watcher::disk_hash(&path);
+        if crate::watcher::save_decision(baseline, current, false)
+            == crate::watcher::SaveDecision::RefuseChangedOnDisk
+        {
+            return Err(format!(
+                "'{name}' changed on disk \u{2014} save refused so neither version is lost"
+            ));
+        }
+        let hash = crate::watcher::content_hash(text.as_bytes());
+        self.own_writes.record_write(&path, hash);
+        crate::save::atomic_write(&path, &text)
+            .map_err(|error| format!("Could not save '{name}': {error}"))?;
+        if let Some(pane) = &mut self.drawing_pane
+            && pane.path == path
+        {
+            pane.saved_text = text;
+            pane.disk_hash = Some(hash);
+            pane.dirty = false;
+            pane.close_guard_armed = false;
+        }
+        Ok(())
+    }
+
+    /// May the drawing pane go away? The canvas guard, for one scene.
+    fn leave_drawing(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(pane) = &self.drawing_pane else {
+            return true;
+        };
+        if !pane.dirty || pane.close_guard_armed {
+            self.drawing_pane = None;
+            self.drawing_autosave_task = None;
+            return true;
+        }
+        let name = pane.name.clone();
+        if self.autosave.enabled() {
+            match self.save_drawing(cx) {
+                Ok(()) => {
+                    self.refresh_git_status();
+                    self.drawing_pane = None;
+                    self.drawing_autosave_task = None;
+                    true
+                }
+                Err(error) => {
+                    if let Some(pane) = &mut self.drawing_pane {
+                        pane.close_guard_armed = true;
+                    }
+                    self.save_status = Some(format!(
+                        "{error}. Leave the drawing again to discard the unsaved changes."
+                    ));
+                    cx.notify();
+                    false
+                }
+            }
+        } else {
+            if let Some(pane) = &mut self.drawing_pane {
+                pane.close_guard_armed = true;
+            }
+            self.save_status = Some(format!(
+                "'{name}' has unsaved changes (autosave is off). Save first, or leave the drawing again to discard them."
+            ));
+            cx.notify();
+            false
+        }
+    }
+
+    pub(crate) fn drawing_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let left = self.leave_drawing(cx);
+        if left {
+            cx.notify();
+        }
+        left
+    }
+
+    /// The pane's Markdown button: the same file, markdown face.
+    pub(crate) fn drawing_open_markdown(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.drawing_pane.as_ref().map(|pane| pane.path.clone()) else {
+            return;
+        };
+        if !self.leave_drawing(cx) {
+            return;
+        }
+        match self.note_index_for_path(&path) {
+            Some(note) => {
+                self.drawing_markdown_bypass = true;
+                self.show(note, cx);
+            }
+            None => self.show_notice("This drawing is not in the vault note list", cx),
+        }
+    }
+
+    /// Export the open drawing beside itself: `Sketch.excalidraw.svg`
+    /// / `.png`, through excalidraw-render.
+    pub(crate) fn drawing_export(&mut self, png: bool, cx: &mut Context<Self>) {
+        let Some(pane) = &self.drawing_pane else {
+            self.show_notice("Open a drawing first", cx);
+            return;
+        };
+        let scene = pane.drawing.scene_json();
+        let stem = pane
+            .name
+            .strip_suffix(".md")
+            .unwrap_or(&pane.name)
+            .to_string();
+        let target = pane.path.with_file_name(format!(
+            "{stem}.{}",
+            if png { "png" } else { "svg" }
+        ));
+        let bytes = if png {
+            crate::excalidraw::export_png(&scene)
+        } else {
+            crate::excalidraw::export_svg(&scene)
+        };
+        match bytes.and_then(|bytes| {
+            std::fs::write(&target, bytes)
+                .map_err(|error| format!("Could not write {}: {error}", target.display()))
+        }) {
+            Ok(()) => {
+                self.refresh_git_status();
+                self.show_notice(
+                    format!(
+                        "Exported {}",
+                        target
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("drawing")
+                    ),
+                    cx,
+                );
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    pub(crate) fn drawing_set_tool(
+        &mut self,
+        tool: crate::excalidraw::Tool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pane) = &mut self.drawing_pane {
+            pane.tool = tool;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn drawing_fit(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = &mut self.drawing_pane {
+            pane.fit();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn drawing_undo(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = &mut self.drawing_pane
+            && pane.undo()
+        {
+            self.on_drawing_edited(cx);
+        }
+    }
+
+    pub(crate) fn drawing_redo(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = &mut self.drawing_pane
+            && pane.redo()
+        {
+            self.on_drawing_edited(cx);
+        }
+    }
+
+    pub(crate) fn drawing_delete_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.drawing_pane else {
+            return;
+        };
+        let Some(selected) = pane.selected.clone() else {
+            return;
+        };
+        pane.push_undo();
+        for element in pane.drawing.elements_mut() {
+            if crate::excalidraw::el_str(element, "id") == Some(selected.as_str())
+                && let Some(object) = element.as_object_mut()
+            {
+                object.insert("isDeleted".into(), serde_json::json!(true));
+                crate::excalidraw::bump_version(object);
+            }
+        }
+        pane.selected = None;
+        self.on_drawing_edited(cx);
+    }
+
+    /// Topmost live element under a scene point, if any.
+    fn drawing_hit(&self, point: (f32, f32)) -> Option<String> {
+        let pane = self.drawing_pane.as_ref()?;
+        let slack = 6.0 / pane.zoom;
+        pane.drawing
+            .elements()
+            .iter()
+            .rev()
+            .find(|element| crate::excalidraw::el_hit(element, point, slack))
+            .and_then(|element| crate::excalidraw::el_str(element, "id").map(str::to_string))
+    }
+
+    pub(crate) fn drawing_mouse_down(
+        &mut self,
+        event: &gpui::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::excalidraw::{Drag, Tool};
+        let Some(pane) = &mut self.drawing_pane else {
+            return;
+        };
+        window.focus(&pane.focus.clone(), cx);
+        cx.stop_propagation();
+        let point = pane.to_scene(event.position);
+        if event.button == gpui::MouseButton::Middle {
+            pane.drag = Some(Drag::Pan {
+                last: (f32::from(event.position.x), f32::from(event.position.y)),
+            });
+            return;
+        }
+        match pane.tool {
+            Tool::Select => {
+                if event.click_count >= 2 {
+                    // Double-click: text edits, anything else selects.
+                    if let Some(id) = self.drawing_hit(point) {
+                        let is_text = self.drawing_pane.as_ref().is_some_and(|pane| {
+                            pane.drawing.elements().iter().any(|element| {
+                                crate::excalidraw::el_str(element, "id") == Some(id.as_str())
+                                    && crate::excalidraw::el_kind(element) == "text"
+                            })
+                        });
+                        if is_text {
+                            self.drawing_begin_text(id, window, cx);
+                            return;
+                        }
+                    }
+                }
+                match self.drawing_hit(point) {
+                    Some(id) => {
+                        if let Some(pane) = &mut self.drawing_pane {
+                            pane.selected = Some(id.clone());
+                            pane.push_undo();
+                            pane.drag = Some(Drag::Move { id, last: point });
+                        }
+                    }
+                    None => {
+                        if let Some(pane) = &mut self.drawing_pane {
+                            pane.selected = None;
+                            pane.drag = Some(Drag::Pan {
+                                last: (
+                                    f32::from(event.position.x),
+                                    f32::from(event.position.y),
+                                ),
+                            });
+                        }
+                    }
+                }
+            }
+            Tool::Eraser => {
+                if let Some(pane) = &mut self.drawing_pane {
+                    pane.push_undo();
+                    pane.drag = Some(Drag::Erase);
+                }
+                self.drawing_erase_at(point, cx);
+            }
+            Tool::Text => {
+                let id = {
+                    let Some(pane) = &mut self.drawing_pane else {
+                        return;
+                    };
+                    pane.push_undo();
+                    pane.counter += 1;
+                    let id = crate::excalidraw::mint_id(pane.counter);
+                    if let Some(element) = crate::excalidraw::make_element(
+                        &pane.drawing.scene,
+                        Tool::Text,
+                        id.clone(),
+                        point,
+                        point,
+                        None,
+                        pane.counter,
+                    ) {
+                        pane.drawing.elements_mut().push(element);
+                    }
+                    pane.selected = Some(id.clone());
+                    id
+                };
+                self.on_drawing_edited(cx);
+                self.drawing_begin_text(id, window, cx);
+            }
+            tool => {
+                if let Some(pane) = &mut self.drawing_pane {
+                    pane.drag = Some(Drag::Draw {
+                        start: point,
+                        current: point,
+                        points: vec![point],
+                    });
+                    let _ = tool;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn drawing_erase_at(&mut self, point: (f32, f32), cx: &mut Context<Self>) {
+        let Some(id) = self.drawing_hit(point) else {
+            return;
+        };
+        if let Some(pane) = &mut self.drawing_pane {
+            for element in pane.drawing.elements_mut() {
+                if crate::excalidraw::el_str(element, "id") == Some(id.as_str())
+                    && let Some(object) = element.as_object_mut()
+                {
+                    object.insert("isDeleted".into(), serde_json::json!(true));
+                    crate::excalidraw::bump_version(object);
+                }
+            }
+            if pane.selected.as_deref() == Some(id.as_str()) {
+                pane.selected = None;
+            }
+        }
+        self.on_drawing_edited(cx);
+    }
+
+    pub(crate) fn drawing_mouse_move(
+        &mut self,
+        event: &gpui::MouseMoveEvent,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::excalidraw::Drag;
+        let Some(pane) = &mut self.drawing_pane else {
+            return;
+        };
+        let Some(drag) = pane.drag.clone() else {
+            return;
+        };
+        let point = pane.to_scene(event.position);
+        match drag {
+            Drag::Pan { last } => {
+                let now = (f32::from(event.position.x), f32::from(event.position.y));
+                pane.pan.0 -= (now.0 - last.0) / pane.zoom;
+                pane.pan.1 -= (now.1 - last.1) / pane.zoom;
+                pane.drag = Some(Drag::Pan { last: now });
+                cx.notify();
+            }
+            Drag::Move { id, last } => {
+                let (dx, dy) = (point.0 - last.0, point.1 - last.1);
+                if dx != 0.0 || dy != 0.0 {
+                    for element in pane.drawing.elements_mut() {
+                        if crate::excalidraw::el_str(element, "id") == Some(id.as_str()) {
+                            crate::excalidraw::move_element(element, dx, dy);
+                        }
+                    }
+                    pane.drag = Some(Drag::Move { id, last: point });
+                    self.on_drawing_edited(cx);
+                }
+            }
+            Drag::Draw {
+                start,
+                mut points,
+                ..
+            } => {
+                if pane.tool == crate::excalidraw::Tool::Freedraw {
+                    let far = points.last().is_none_or(|last| {
+                        (point.0 - last.0).powi(2) + (point.1 - last.1).powi(2) > 4.0
+                    });
+                    if far {
+                        points.push(point);
+                    }
+                }
+                pane.drag = Some(Drag::Draw {
+                    start,
+                    current: point,
+                    points,
+                });
+                cx.notify();
+            }
+            Drag::Erase => self.drawing_erase_at(point, cx),
+        }
+    }
+
+    pub(crate) fn drawing_mouse_up(
+        &mut self,
+        event: &gpui::MouseUpEvent,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::excalidraw::{Drag, Tool};
+        let Some(pane) = &mut self.drawing_pane else {
+            return;
+        };
+        let Some(drag) = pane.drag.take() else {
+            return;
+        };
+        if let Drag::Draw {
+            start,
+            current,
+            points,
+        } = drag
+        {
+            let tool = pane.tool;
+            let dragged = (current.0 - start.0).abs() > 2.0 || (current.1 - start.1).abs() > 2.0;
+            if dragged || tool == Tool::Freedraw && points.len() > 1 {
+                pane.push_undo();
+                pane.counter += 1;
+                let id = crate::excalidraw::mint_id(pane.counter);
+                let stroke = (tool == Tool::Freedraw).then_some(points.as_slice());
+                if let Some(element) = crate::excalidraw::make_element(
+                    &pane.drawing.scene,
+                    tool,
+                    id.clone(),
+                    start,
+                    current,
+                    stroke,
+                    pane.counter,
+                ) {
+                    pane.drawing.elements_mut().push(element);
+                    pane.selected = Some(id);
+                }
+                self.on_drawing_edited(cx);
+                return;
+            }
+        }
+        cx.notify();
+        let _ = event;
+    }
+
+    pub(crate) fn drawing_scroll(
+        &mut self,
+        event: &gpui::ScrollEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = &mut self.drawing_pane else {
+            return;
+        };
+        cx.stop_propagation();
+        let delta = event.delta.pixel_delta(px(16.0));
+        let y: f32 = delta.y.into();
+        if y == 0.0 {
+            return;
+        }
+        // Zoom about the pointer: the scene point under it stays put.
+        let before = pane.to_scene(event.position);
+        let factor = if y > 0.0 { 1.1 } else { 1.0 / 1.1 };
+        pane.zoom = (pane.zoom * factor).clamp(0.05, 8.0);
+        let after = pane.to_scene(event.position);
+        pane.pan.0 += before.0 - after.0;
+        pane.pan.1 += before.1 - after.1;
+        cx.notify();
+    }
+
+    pub(crate) fn drawing_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::excalidraw::Tool;
+        if self.drawing_pane.is_none() {
+            return;
+        }
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.platform {
+            match key {
+                "z" if modifiers.shift => self.drawing_redo(cx),
+                "z" => self.drawing_undo(cx),
+                "y" => self.drawing_redo(cx),
+                "s" => {
+                    self.drawing_save_now(cx);
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
+        match key {
+            "delete" | "backspace" => self.drawing_delete_selected(cx),
+            "escape" => {
+                if let Some(pane) = &mut self.drawing_pane {
+                    pane.selected = None;
+                    pane.tool = Tool::Select;
+                }
+                cx.notify();
+            }
+            "enter" => {
+                if let Some(id) = self
+                    .drawing_pane
+                    .as_ref()
+                    .and_then(|pane| pane.selected.clone())
+                {
+                    self.drawing_begin_text(id, window, cx);
+                }
+            }
+            _ => {
+                if let Some(tool) = Tool::from_key(key) {
+                    self.drawing_set_tool(tool, cx);
+                } else {
+                    return;
+                }
+            }
+        }
+        cx.stop_propagation();
+    }
+
+    fn drawing_begin_text(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.drawing_pane else {
+            return;
+        };
+        let text = pane
+            .drawing
+            .elements()
+            .iter()
+            .find(|element| crate::excalidraw::el_str(element, "id") == Some(id.as_str()))
+            .and_then(|element| crate::excalidraw::el_str(element, "text"))
+            .unwrap_or_default()
+            .to_string();
+        pane.editing_text = Some(id);
+        let field = pane.text_field.clone();
+        field.update(cx, |field, cx| {
+            field.set_content(text, cx);
+            let end = field.content().len();
+            field.select(0..end, cx);
+        });
+        let handle = field.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    fn drawing_text_changed(&mut self, value: String, cx: &mut Context<Self>) {
+        let Some(pane) = &mut self.drawing_pane else {
+            return;
+        };
+        let Some(id) = pane.editing_text.clone() else {
+            return;
+        };
+        for element in pane.drawing.elements_mut() {
+            if crate::excalidraw::el_str(element, "id") == Some(id.as_str())
+                && let Some(object) = element.as_object_mut()
+            {
+                object.insert("text".into(), serde_json::json!(value));
+                object.insert("originalText".into(), serde_json::json!(value));
+                // Rough auto-size: Excalidraw remeasures on load, and
+                // our painter wraps by lines, so an estimate suffices.
+                let lines = value.lines().count().max(1) as f32;
+                let widest = value.lines().map(|line| line.chars().count()).max().unwrap_or(0);
+                object.insert("width".into(), serde_json::json!((widest as f32 * 11.0).max(40.0)));
+                object.insert("height".into(), serde_json::json!(lines * 25.0));
+                crate::excalidraw::bump_version(object);
+            }
+        }
+        self.on_drawing_edited(cx);
+    }
+
+    pub(crate) fn drawing_finish_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = &mut self.drawing_pane {
+            pane.editing_text = None;
+            pane.tool = crate::excalidraw::Tool::Select;
+            let handle = pane.focus.clone();
+            window.focus(&handle, cx);
+        }
+        cx.notify();
     }
 
 
@@ -3458,7 +4325,7 @@ impl NotesApp {
             self.show_notice("Open a vault to create a base", cx);
             return;
         };
-        if !self.leave_canvas(cx) {
+        if !self.leave_panes(cx) {
             return;
         }
         let dir = folder
@@ -3509,7 +4376,7 @@ impl NotesApp {
             cx.notify();
             return;
         }
-        if !self.leave_canvas(cx) {
+        if !self.leave_panes(cx) {
             return;
         }
         let name = path
@@ -3875,7 +4742,7 @@ impl NotesApp {
         } else if crate::attachments::classify(&target) == crate::attachments::Kind::Image
             && target.is_file()
         {
-            if self.leave_canvas(cx) {
+            if self.leave_panes(cx) {
                 self.attachment_preview = Some(target);
                 cx.notify();
             }
@@ -4798,7 +5665,7 @@ impl NotesApp {
         } else if attachment.kind == crate::attachments::Kind::Base {
             self.open_base_path(path, cx);
         } else if attachment.kind == crate::attachments::Kind::Image {
-            if !self.leave_canvas(cx) {
+            if !self.leave_panes(cx) {
                 return;
             }
             self.base_pane = None;
@@ -4831,6 +5698,10 @@ impl NotesApp {
         self.attachments_field.clone()
     }
 
+    pub(crate) fn drawings_field(&self) -> Entity<TextField> {
+        self.drawings_field.clone()
+    }
+
     fn visit(&mut self, note: usize) {
         if self.history.get(self.history_at) == Some(&note) {
             return;
@@ -4848,7 +5719,19 @@ impl NotesApp {
     }
 
     fn show(&mut self, note: usize, cx: &mut Context<Self>) {
-        if !self.leave_canvas(cx) {
+        // A drawing note opens as a drawing, not as markdown, unless
+        // the pane's Markdown button asked for the markdown face.
+        if !std::mem::take(&mut self.drawing_markdown_bypass)
+            && let Some(path) = self
+                .notes
+                .get(note)
+                .and_then(|note| note.path.clone())
+                .filter(|path| crate::excalidraw::is_drawing_path(path))
+        {
+            self.open_drawing_path(path, cx);
+            return;
+        }
+        if !self.leave_panes(cx) {
             return;
         }
         self.base_pane = None;
@@ -4868,7 +5751,16 @@ impl NotesApp {
     }
 
     fn activate(&mut self, note: usize, cx: &mut Context<Self>) {
-        if !self.leave_canvas(cx) {
+        if let Some(path) = self
+            .notes
+            .get(note)
+            .and_then(|note| note.path.clone())
+            .filter(|path| crate::excalidraw::is_drawing_path(path))
+        {
+            self.open_drawing_path(path, cx);
+            return;
+        }
+        if !self.leave_panes(cx) {
             return;
         }
         self.base_pane = None;
@@ -5118,6 +6010,11 @@ impl NotesApp {
         } else {
             None
         };
+        let drawing_failure = if self.drawing_dirty() {
+            self.save_drawing(cx).err()
+        } else {
+            None
+        };
         self.autosave.cancel_all();
         self.autosave_task = None;
         let mut dirty: Vec<usize> = self.dirty.iter().copied().collect();
@@ -5131,6 +6028,9 @@ impl NotesApp {
             }
         }
         if let Some(failure) = canvas_failure {
+            failures.push(failure);
+        }
+        if let Some(failure) = drawing_failure {
             failures.push(failure);
         }
         if saved_any {
@@ -5774,7 +6674,7 @@ impl NotesApp {
     /// is blocked so the user can save manually. Either way, closing again
     /// discards. Returning `false` keeps the window open.
     fn guard_window_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.dirty.is_empty() && !self.canvas_dirty() {
+        if self.dirty.is_empty() && !self.canvas_dirty() && !self.drawing_dirty() {
             // Clean close: clear any recovery entries left by edits that
             // have since been saved, so the next launch does not offer
             // to "recover" work that was never lost.
@@ -5803,7 +6703,7 @@ impl NotesApp {
             self.save_status = Some(format!(
                 "{} note(s){} have unsaved changes (autosave is off). Save first, or close the window again to discard them.",
                 self.dirty.len(),
-                if self.canvas_dirty() { " and the canvas" } else { "" }
+                if self.canvas_dirty() || self.drawing_dirty() { " and the open board/drawing" } else { "" }
             ));
         }
         cx.notify();
@@ -5840,9 +6740,13 @@ impl NotesApp {
             if self.canvas_dirty() {
                 self.schedule_canvas_autosave(cx);
             }
+            if self.drawing_dirty() {
+                self.schedule_drawing_autosave(cx);
+            }
         } else {
             self.autosave_task = None;
             self.canvas_autosave_task = None;
+            self.drawing_autosave_task = None;
         }
         // Turning autosave off makes crash recovery the only protection
         // for the dirty backlog; make sure it is current either way.
@@ -6278,7 +7182,7 @@ impl NotesApp {
         // flushed first (like quit, regardless of the autosave setting).
         // If any cannot be saved the switch is aborted rather than
         // silently dropping the edits; the status bar says why.
-        if !self.dirty.is_empty() || self.canvas_dirty() {
+        if !self.dirty.is_empty() || self.canvas_dirty() || self.drawing_dirty() {
             let failures = self.save_all_dirty(cx);
             if !failures.is_empty() {
                 self.save_status = Some(format!(
@@ -6892,6 +7796,7 @@ impl NotesApp {
                     right_tab: Some(self.right_tab_name().into()),
                     sort_alpha: self.sort_alpha,
                     attachments_folder: Some(self.settings.attachments_folder.clone()),
+                    drawings_folder: Some(self.settings.drawings_folder.clone()),
                     templates_folder: Some(self.templates_folder.clone()),
                     periodic: self.periodic.clone(),
                     // Live layout auto-saved on every change, plus
@@ -7217,6 +8122,13 @@ impl NotesApp {
         self.settings.attachments_folder = attachments_folder.clone();
         self.attachments_field
             .update(cx, |field, cx| field.set_content(attachments_folder, cx));
+        let drawings_folder = state
+            .drawings_folder
+            .clone()
+            .unwrap_or_else(|| crate::excalidraw::DEFAULT_FOLDER.to_string());
+        self.settings.drawings_folder = drawings_folder.clone();
+        self.drawings_field
+            .update(cx, |field, cx| field.set_content(drawings_folder, cx));
         // Templates folder + periodic config, same echo-safe pattern:
         // config first, then the fields that mirror it.
         self.templates_folder = state
@@ -9271,6 +10183,32 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) {
         let note = target.note();
+        if crate::excalidraw::is_drawing_name(note) {
+            // `[[Sketch.excalidraw]]`: the note behind it, opened as
+            // a drawing. Resolve by title (Sketch.excalidraw) first,
+            // then by vault file name.
+            let candidates = self.wikilink_candidates();
+            if let Some(found) = crate::wikilinks::resolve(note, &candidates) {
+                self.show(found, cx);
+            } else if let Some(path) = self
+                .notes
+                .iter()
+                .filter_map(|entry| entry.path.clone())
+                .find(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| {
+                            name.eq_ignore_ascii_case(&format!("{note}.md"))
+                                || name.eq_ignore_ascii_case(note)
+                        })
+                })
+            {
+                self.open_drawing_path(path, cx);
+            } else {
+                self.show_notice(format!("No drawing in the vault matches [[{note}]]"), cx);
+            }
+            return;
+        }
         if crate::wikilinks::is_attachment(note) {
             self.open_wikilink_attachment(note, cx);
             return;
@@ -11744,6 +12682,15 @@ impl NotesApp {
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
             )
+            .child(
+                item(
+                    "ribbon-drawing",
+                    glyph::Pencil,
+                    self.drawing_pane.is_some(),
+                    "New drawing",
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.create_drawing(cx))),
+            )
             .child(item("ribbon-daily", glyph::CalendarDays, false, "Daily note").on_click(
                 cx.listener(|this, _, _, cx| this.open_daily_note(cx)),
             ))
@@ -12582,6 +13529,9 @@ impl NotesApp {
     ) -> AnyElement {
         if self.canvas_pane.is_some() {
             return crate::canvas_pane::render(self, theme, window, cx);
+        }
+        if self.drawing_pane.is_some() {
+            return crate::excalidraw::render(self, theme, window, cx);
         }
         if self.kanban_showing() {
             return crate::kanban::render(self, theme, window, cx);
@@ -14732,6 +15682,12 @@ impl Render for NotesApp {
             && let Some(pane) = &self.canvas_pane
         {
             let handle = pane.view.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        if std::mem::take(&mut self.focus_drawing_next)
+            && let Some(pane) = &self.drawing_pane
+        {
+            let handle = pane.focus.clone();
             window.focus(&handle, cx);
         }
         self.open_pending_canvas_menu(window, cx);
