@@ -185,6 +185,10 @@ pub struct NotesApp {
     tabs_menu: ContextMenu<Self, ()>,
     file_list_scroll: gpui::UniformListScrollHandle,
     readable_line_length: bool,
+    /// Honest status message shown in the status bar (e.g. for features
+    /// that are not implemented yet); click to dismiss.
+    notice: Option<String>,
+    help_open: bool,
     git_status: crate::git::GitStatusMap,
     version_history: Option<VersionHistoryState>,
     history_tab_active: bool,
@@ -278,6 +282,8 @@ impl NotesApp {
             tabs_menu: ContextMenu::default(),
             file_list_scroll: gpui::UniformListScrollHandle::default(),
             readable_line_length: false,
+            notice: None,
+            help_open: false,
             git_status: crate::git::GitStatusMap::default(),
             version_history: None,
             history_tab_active: false,
@@ -382,6 +388,48 @@ impl NotesApp {
         self.theme_name
     }
 
+    pub(crate) fn vault_name(&self) -> &str {
+        &self.vault_name
+    }
+
+    pub(crate) fn vault_path(&self) -> Option<&Path> {
+        self.vault_path.as_deref()
+    }
+
+    pub(crate) fn readable_line_length(&self) -> bool {
+        self.readable_line_length
+    }
+
+    pub(crate) fn toggle_readable_line_length(&mut self, cx: &mut Context<Self>) {
+        self.readable_line_length = !self.readable_line_length;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Show an honest status message in the status bar.
+    fn show_notice(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
+        self.notice = Some(message.into());
+        cx.notify();
+    }
+
+    /// A ribbon/menu entry whose feature does not exist yet says so,
+    /// instead of pretending to work by opening some unrelated note.
+    fn not_yet_implemented(&mut self, feature: &str, cx: &mut Context<Self>) {
+        self.show_notice(format!("{feature} is not yet implemented"), cx);
+    }
+
+    fn open_help(&mut self, cx: &mut Context<Self>) {
+        self.help_open = true;
+        cx.notify();
+    }
+
+    fn close_help(&mut self, cx: &mut Context<Self>) {
+        if self.help_open {
+            self.help_open = false;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.settings.open = true;
         cx.notify();
@@ -392,6 +440,7 @@ impl NotesApp {
             self.settings.open = false;
             cx.notify();
         }
+        self.close_help(cx);
     }
 
     pub(crate) fn pdf_export_state(&self) -> &crate::pdf_export::PdfExportState {
@@ -1224,8 +1273,6 @@ impl NotesApp {
     fn tabs_menu_items(&self) -> Vec<menu::Item> {
         let count = self.tabs.tabs().len();
         let mut items = vec![
-            menu::Item::action("Stack tabs"),
-            menu::Item::action(format!("Bookmark {} tabs", count)),
             menu::Item::action("Close all"),
             menu::Item::Separator,
         ];
@@ -1242,24 +1289,22 @@ impl NotesApp {
 
     fn handle_tabs_menu(&mut self, path: &[usize], cx: &mut Context<Self>) {
         let Some(index) = path.first().copied() else { return; };
-        let count = self.tabs.tabs().len();
         match index {
-            2 => {
+            0 => {
                 // Close all
                 let tabs: Vec<usize> = self.tabs.tabs().to_vec();
                 for note in tabs {
                     self.close(note, cx);
                 }
             }
-            i if i >= 4 => {
-                let tab_index = i - 4;
+            i if i >= 2 => {
+                let tab_index = i - 2;
                 if let Some(&note) = self.tabs.tabs().get(tab_index) {
                     self.show(note, cx);
                 }
             }
             _ => {}
         }
-        let _ = count;
     }
 
     fn editor_menu_items(&self, cx: &App) -> Vec<menu::Item> {
@@ -1275,30 +1320,24 @@ impl NotesApp {
             menu::Item::action("Reading view").with_icon(glyph::BookOpen).checked(!source_mode),
             menu::Item::action("Source mode").with_icon(glyph::Code).checked(source_mode),
             menu::Item::Separator,
-            menu::Item::action("Split right").with_icon(glyph::Columns2),
-            menu::Item::action("Split down").with_icon(glyph::Rows2),
             menu::Item::action("Open in new window").with_icon(glyph::ExternalLink),
             menu::Item::Separator,
             menu::Item::action("Rename...").with_icon(glyph::Pencil),
             menu::Item::action("Move file to...").with_icon(glyph::FolderInput),
             menu::Item::action("Bookmark").with_icon(glyph::Bookmark).checked(bookmarked),
             menu::Item::action("Merge entire file with...").with_icon(glyph::Merge),
-            menu::Item::action("Publish current file").with_icon(glyph::Upload),
-            menu::Item::action("Add file property").with_icon(glyph::ListPlus),
+            menu::Item::action("Copy markdown to clipboard").with_icon(glyph::Copy),
             menu::Item::action("Export to PDF...").with_icon(glyph::FileDown),
             menu::Item::Separator,
-            menu::Item::action("Find...").with_icon(glyph::Search),
-            menu::Item::action("Replace...").with_icon(glyph::Replace),
+            menu::Item::action("Search notes...").with_icon(glyph::Search),
             menu::Item::Separator,
             menu::Item::action("Copy path").with_icon(glyph::Copy),
             menu::Item::action("Open version history").with_icon(glyph::Clock),
-            menu::Item::action("Open linked view").with_icon(glyph::Link),
             menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
             menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
             menu::Item::action("Reveal file in navigation").with_icon(glyph::FolderSearch),
             menu::Item::Separator,
             menu::Item::action("Delete file").with_icon(glyph::Trash),
-            menu::Item::action("New drawing").with_icon(glyph::PenTool),
         ]
     }
 
@@ -1313,19 +1352,19 @@ impl NotesApp {
             2 => { self.right_open = true; self.right_tab = RightTab::Backlinks; cx.notify(); }
             3 => { self.set_editor_mode(Mode::Blocks, cx); }
             4 => { self.set_editor_mode(Mode::Source, cx); }
-            8 => { if let Some(note) = self.active_note() { self.open_note_in_new_window(note, window, cx); } }
-            10 => { if let Some(note) = self.active_note() { self.prompt_rename_note(note, window, cx); } }
-            11 => { if let Some(note) = self.active_note() { self.move_note_to_folder_picker(note, window, cx); } }
-            12 => { if let Some(note) = self.active_note() { self.toggle_bookmark(note, cx); } }
-            13 => { if let Some(note) = self.active_note() { self.merge_note_with_picker(note, window, cx); } }
-            14 => { if let Some(note) = self.active_note() { self.publish_note(note, cx); } }
-            16 => { self.open_pdf_export(cx); }
-            18 => { self.focus_search(window, cx); }
-            21 => { if let Some(note) = self.active_note() { self.copy_note_path(note, cx); } }
-            22 => { if let Some(note) = self.active_note() { self.open_version_history_for_note(note, cx); } }
-            24 => { if let Some(note) = self.active_note() { self.open_note_in_default_app(note, cx); } }
-            25 => { if let Some(note) = self.active_note() { self.reveal_note_in_system_explorer(note, cx); } }
-            26 => {
+            6 => { if let Some(note) = self.active_note() { self.open_note_in_new_window(note, window, cx); } }
+            8 => { if let Some(note) = self.active_note() { self.prompt_rename_note(note, window, cx); } }
+            9 => { if let Some(note) = self.active_note() { self.move_note_to_folder_picker(note, window, cx); } }
+            10 => { if let Some(note) = self.active_note() { self.toggle_bookmark(note, cx); } }
+            11 => { if let Some(note) = self.active_note() { self.merge_note_with_picker(note, window, cx); } }
+            12 => { if let Some(note) = self.active_note() { self.copy_markdown_to_clipboard(note, cx); } }
+            13 => { self.open_pdf_export(cx); }
+            15 => { self.focus_search(window, cx); }
+            17 => { if let Some(note) = self.active_note() { self.copy_note_path(note, cx); } }
+            18 => { if let Some(note) = self.active_note() { self.open_version_history_for_note(note, cx); } }
+            19 => { if let Some(note) = self.active_note() { self.open_note_in_default_app(note, cx); } }
+            20 => { if let Some(note) = self.active_note() { self.reveal_note_in_system_explorer(note, cx); } }
+            21 => {
                 self.left_open = true;
                 self.left_view = LeftView::Files;
                 if let Some(note) = self.active_note() {
@@ -1333,7 +1372,7 @@ impl NotesApp {
                 }
                 cx.notify();
             }
-            28 => { if let Some(note) = self.active_note() { self.delete_note(note, cx); } }
+            23 => { if let Some(note) = self.active_note() { self.delete_note(note, cx); } }
             _ => {}
         }
     }
@@ -1497,13 +1536,11 @@ impl NotesApp {
                     menu::Item::action("Open to the right").with_icon(glyph::PanelRight),
                     menu::Item::action("Open in new window").with_icon(glyph::ExternalLink),
                     menu::Item::Separator,
-                    menu::Item::action("New drawing").with_icon(glyph::PenTool),
-                    menu::Item::Separator,
                     menu::Item::action("Make a copy").with_icon(glyph::CopyPlus),
                     menu::Item::action("Move file to...").with_icon(glyph::FolderInput),
                     menu::Item::action("Bookmark").with_icon(glyph::Bookmark),
                     menu::Item::action("Merge entire file with...").with_icon(glyph::Merge),
-                    menu::Item::action("Publish current file").with_icon(glyph::Upload),
+                    menu::Item::action("Copy markdown to clipboard").with_icon(glyph::Copy),
                     menu::Item::Separator,
                     menu::Item::action("Copy path").with_icon(glyph::Copy),
                     menu::Item::action("Open version history").with_icon(glyph::Clock),
@@ -1548,27 +1585,26 @@ impl NotesApp {
             ExplorerMenu::Note(note) => {
                 // Menu order (see explorer_menu_items):
                 // 0 Open in new tab, 1 Open to the right, 2 Open in new window,
-                // 3 sep, 4 New drawing (no-op), 5 sep,
-                // 6 Make a copy, 7 Move file to..., 8 Bookmark, 9 Merge entire file with..., 10 Publish current file,
-                // 11 sep, 12 Copy path, 13 Open version history,
-                // 14 sep, 15 Open in default app, 16 Show in system explorer,
-                // 17 sep, 18 Rename..., 19 Delete
+                // 3 sep, 4 Make a copy, 5 Move file to..., 6 Bookmark,
+                // 7 Merge entire file with..., 8 Copy markdown to clipboard,
+                // 9 sep, 10 Copy path, 11 Open version history,
+                // 12 sep, 13 Open in default app, 14 Show in system explorer,
+                // 15 sep, 16 Rename..., 17 Delete
                 match index {
                     0 => self.show(note, cx),
                     1 => self.open_note_to_right(note, cx),
                     2 => self.open_note_in_new_window(note, window, cx),
-                    4 => {} // New drawing - intentionally not implemented.
-                    6 => self.duplicate_note(note, cx),
-                    7 => self.move_note_to_folder_picker(note, window, cx),
-                    8 => self.toggle_bookmark(note, cx),
-                    9 => self.merge_note_with_picker(note, window, cx),
-                    10 => self.publish_note(note, cx),
-                    12 => self.copy_note_path(note, cx),
-                    13 => self.open_version_history_for_note(note, cx),
-                    15 => self.open_note_in_default_app(note, cx),
-                    16 => self.reveal_note_in_system_explorer(note, cx),
-                    18 => self.prompt_rename_note(note, window, cx),
-                    19 => self.delete_note(note, cx),
+                    4 => self.duplicate_note(note, cx),
+                    5 => self.move_note_to_folder_picker(note, window, cx),
+                    6 => self.toggle_bookmark(note, cx),
+                    7 => self.merge_note_with_picker(note, window, cx),
+                    8 => self.copy_markdown_to_clipboard(note, cx),
+                    10 => self.copy_note_path(note, cx),
+                    11 => self.open_version_history_for_note(note, cx),
+                    13 => self.open_note_in_default_app(note, cx),
+                    14 => self.reveal_note_in_system_explorer(note, cx),
+                    16 => self.prompt_rename_note(note, window, cx),
+                    17 => self.delete_note(note, cx),
                     _ => {}
                 }
             }
@@ -1701,9 +1737,10 @@ impl NotesApp {
         }
     }
 
-    fn publish_note(&mut self, note: usize, cx: &mut Context<Self>) {
-        // "Publish" has no remote service configured. Perform a useful local publish action:
-        // ensure latest content is committed/saved to disk when possible, then copy markdown to clipboard.
+    fn copy_markdown_to_clipboard(&mut self, note: usize, cx: &mut Context<Self>) {
+        // There is no publish service; the menu item says what this does:
+        // save the latest content to disk when possible, then copy the
+        // markdown to the clipboard.
         self.commit(note, cx);
         self.ensure_loaded(note);
         let full_source = self.notes[note].full_source();
@@ -1713,7 +1750,7 @@ impl NotesApp {
         }
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(full_source));
         self.persist_state(cx);
-        cx.notify();
+        self.show_notice("Markdown copied to clipboard", cx);
     }
 
     fn unique_note_path(&self, dir: &Path, stem: &str) -> PathBuf {
@@ -2460,6 +2497,40 @@ impl NotesApp {
         self.notes.iter().position(|note| note.title == title)
     }
 
+    /// Open today's daily note (`YYYY-MM-DD.md`), creating it first if it
+    /// does not exist. It lives in the vault's `Daily/` folder when the
+    /// vault has one, otherwise at the vault root.
+    fn open_daily_note(&mut self, cx: &mut Context<Self>) {
+        let title = daily_note_title(chrono::Local::now().date_naive());
+        if let Some(note) = self.find_note(&title) {
+            self.show(note, cx);
+            return;
+        }
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault before creating a daily note", cx);
+            return;
+        };
+        let path = daily_note_path(&vault, vault.join("Daily").is_dir(), &title);
+        let source = format!("# {title}\n\n");
+        let exists = path.exists();
+        if !exists && let Err(error) = std::fs::write(&path, &source) {
+            self.show_notice(format!("Could not create daily note: {error}"), cx);
+            return;
+        }
+        let folder = self.folder_for_path(&path);
+        let id = self.notes.len();
+        self.notes.push(Note {
+            title,
+            // An existing file is read lazily by `ensure_open`.
+            source: if exists { String::new() } else { source },
+            folder,
+            path: Some(path),
+            frontmatter: None,
+        });
+        self.refresh_git_status();
+        self.show(id, cx);
+    }
+
     fn toggle_source(&mut self, cx: &mut Context<Self>) {
         let Some(note) = self.tabs.active().copied() else {
             return;
@@ -2580,7 +2651,7 @@ impl NotesApp {
     fn window_title_text(&self) -> String {
         match self.active_note() {
             Some(note) => format!("{} — {}", self.notes[note].title, self.vault_name),
-            None => "Bezel Notes".into(),
+            None => "MindVault".into(),
         }
     }
 
@@ -2971,23 +3042,25 @@ impl NotesApp {
                 ),
             )
             .child(
-                item("ribbon-graph", glyph::GitGraph, false, "Graph view")
-                    .on_click(cx.listener(|this, _, _, cx| this.show(0, cx))),
+                item("ribbon-graph", glyph::GitGraph, false, "Graph view (not yet implemented)")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.not_yet_implemented("Graph view", cx)
+                    })),
             )
             .child(
-                item("ribbon-canvas", glyph::SquareDashed, false, "Canvas")
-                    .on_click(cx.listener(|this, _, _, cx| this.show(2, cx))),
+                item("ribbon-canvas", glyph::SquareDashed, false, "Canvas (not yet implemented)")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.not_yet_implemented("Canvas", cx)
+                    })),
             )
             .child(item("ribbon-daily", glyph::CalendarDays, false, "Daily note").on_click(
-                cx.listener(|this, _, _, cx| {
-                    if let Some(note) = this.find_note("Daily note") {
-                        this.show(note, cx);
-                    }
-                }),
+                cx.listener(|this, _, _, cx| this.open_daily_note(cx)),
             ))
             .child(
-                item("ribbon-command", glyph::Command, false, "Command palette")
-                    .on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx))),
+                item("ribbon-command", glyph::Command, false, "Command palette (not yet implemented)")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.not_yet_implemented("Command palette", cx)
+                    })),
             )
             .child(item("ribbon-outline", glyph::ListTree, outline, "Outline").on_click(
                 cx.listener(|this, _, _, cx| {
@@ -3010,9 +3083,9 @@ impl NotesApp {
                 }),
             ))
             .child(
-                item("ribbon-tags", glyph::Tag, false, "Tags")
+                item("ribbon-tags", glyph::Tag, false, "Tags (not yet implemented)")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_in_right(RightTab::Backlinks, cx)
+                        this.not_yet_implemented("Tags", cx)
                     })),
             )
             .child(shell::spacer())
@@ -3022,7 +3095,7 @@ impl NotesApp {
             )
             .child(
                 item("ribbon-help", glyph::CircleQuestionMark, false, "Help")
-                    .on_click(cx.listener(|this, _, _, cx| this.show(0, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
             )
             .into_any_element()
     }
@@ -3699,6 +3772,93 @@ impl NotesApp {
             .into_any_element()
     }
 
+    /// The help dialog: the app's actual keyboard shortcuts, nothing else.
+    fn render_help(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let painter = self.painter;
+        let mut rows = stack::column().gap(px(2.0));
+        for (name, description, chord) in crate::settings::shortcuts() {
+            rows = rows.child(
+                stack::row()
+                    .w_full()
+                    .items_center()
+                    .gap(px(16.0))
+                    .py(px(8.0))
+                    .border_b_1()
+                    .border_color(theme.border_faint)
+                    .child(
+                        stack::column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.0))
+                            .child(gpui::div().text_size(px(13.0)).text_color(theme.text).child(name))
+                            .child(
+                                gpui::div()
+                                    .text_size(px(12.0))
+                                    .text_color(theme.text_muted)
+                                    .child(description),
+                            ),
+                    )
+                    .child(
+                        gpui::div()
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .bg(theme.surface_raised)
+                            .border_1()
+                            .border_color(theme.border_faint)
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(chord),
+                    ),
+            );
+        }
+        let card = stack::column()
+            .w(px(560.0))
+            .max_w(px(560.0))
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.surface_overlay)
+            .p(px(24.0))
+            .gap(px(8.0))
+            .child(
+                stack::row()
+                    .items_center()
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .text_size(px(20.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child("Keyboard shortcuts"),
+                    )
+                    .child(
+                        shell::icon(theme, painter, "help-close", glyph::X, false)
+                            .id("help-close")
+                            .on_click(cx.listener(|this, _, _, cx| this.close_help(cx))),
+                    ),
+            )
+            .child(rows);
+        gpui::div()
+            .id("help-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme.scrim())
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_help(cx)),
+            )
+            .child(
+                gpui::div()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(card),
+            )
+            .into_any_element()
+    }
+
     fn status_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let open = self.active_open();
         let source = open.map(|open| open.document.read(cx).source());
@@ -3745,9 +3905,21 @@ impl NotesApp {
                     .tooltip(|window, cx| Tooltip::text("Help", window, cx))
                     .h(px(22.0))
                     .w(px(22.0))
-                    .on_click(cx.listener(|this, _, _, cx| this.show(0, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
             )
-
+            .when_some(self.notice.clone(), |bar, notice| {
+                bar.child(
+                    shell::item(theme, "status-notice")
+                        .tooltip(|window, cx| Tooltip::text("Dismiss", window, cx))
+                        .px(px(6.0))
+                        .text_color(theme.accent)
+                        .child(notice)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.notice = None;
+                            cx.notify();
+                        })),
+                )
+            })
             .child(shell::spacer())
             .child(
                 shell::item(theme, "status-backlinks")
@@ -3842,6 +4014,9 @@ impl Render for NotesApp {
         }
         if self.mermaid_viewer.is_some() {
             frame = frame.child(self.render_mermaid_viewer(&theme, window, cx));
+        }
+        if self.help_open {
+            frame = frame.child(self.render_help(&theme, cx));
         }
         frame
     }
@@ -4074,5 +4249,51 @@ fn save_state_file(state: &PersistedState) {
     }
     if let Ok(json) = serde_json::to_vec_pretty(state) {
         let _ = std::fs::write(path, json);
+    }
+}
+
+/// The daily note's title (and file stem) for a date: `YYYY-MM-DD`.
+fn daily_note_title(date: chrono::NaiveDate) -> String {
+    date.format("%Y-%m-%d").to_string()
+}
+
+/// Where a daily note lives: in the vault's `Daily/` folder when the vault
+/// has one, otherwise at the vault root.
+fn daily_note_path(vault: &Path, has_daily_folder: bool, title: &str) -> PathBuf {
+    let dir = if has_daily_folder {
+        vault.join("Daily")
+    } else {
+        vault.to_path_buf()
+    };
+    dir.join(format!("{title}.md"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{daily_note_path, daily_note_title};
+    use std::path::{Path, PathBuf};
+
+    fn title(year: i32, month: u32, day: u32) -> Option<String> {
+        chrono::NaiveDate::from_ymd_opt(year, month, day).map(daily_note_title)
+    }
+
+    #[test]
+    fn daily_note_title_is_iso_date() {
+        assert_eq!(title(2026, 12, 21).as_deref(), Some("2026-12-21"));
+        assert_eq!(title(2026, 1, 5).as_deref(), Some("2026-01-05"));
+        assert_eq!(title(2024, 2, 29).as_deref(), Some("2024-02-29"));
+    }
+
+    #[test]
+    fn daily_note_path_prefers_daily_folder() {
+        let vault = Path::new("/vault");
+        assert_eq!(
+            daily_note_path(vault, true, "2026-12-21"),
+            PathBuf::from("/vault/Daily/2026-12-21.md")
+        );
+        assert_eq!(
+            daily_note_path(vault, false, "2026-12-21"),
+            PathBuf::from("/vault/2026-12-21.md")
+        );
     }
 }
