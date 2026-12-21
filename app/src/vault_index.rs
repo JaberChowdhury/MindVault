@@ -1007,13 +1007,13 @@ mod tests {
         let alpha = vault.join("Alpha.md");
         write(&alpha, "first version\n");
         let mut index = VaultIndex::build(&vault);
-        assert_eq!(index.search("first"), [alpha.clone()]);
+        assert_eq!(index.search("first"), std::slice::from_ref(&alpha));
 
         // Save path: upsert in-memory content.
         index.upsert_content(&alpha, "Alpha", None, "second version [[Beta]]\n");
         assert!(index.search("first").is_empty());
-        assert_eq!(index.search("second"), [alpha.clone()]);
-        assert_eq!(index.backlinks("Beta", None), [alpha.clone()]);
+        assert_eq!(index.search("second"), std::slice::from_ref(&alpha));
+        assert_eq!(index.backlinks("Beta", None), std::slice::from_ref(&alpha));
 
         // Rename re-keys and retitles.
         let renamed = vault.join("Renamed.md");
@@ -1027,7 +1027,7 @@ mod tests {
         // External edit re-read from disk; deletion drops the entry.
         write(&renamed, "third version\n");
         assert!(index.index_file(&renamed));
-        assert_eq!(index.search("third"), [renamed.clone()]);
+        assert_eq!(index.search("third"), std::slice::from_ref(&renamed));
         index.remove(&renamed);
         assert_eq!(index.len(), 0);
         assert!(!index.index_file(&vault.join("Missing.md")));

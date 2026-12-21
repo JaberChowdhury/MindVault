@@ -466,7 +466,7 @@ fn render_code_chunk(
 
     let mut options = usvg::Options::default();
     let fonts = ui::fonts::database();
-    options.fontdb = fonts.fonts.clone();
+    options.fontdb = fonts.fonts;
     options.font_family = font_family.to_string();
     let tree = usvg::Tree::from_data(svg.as_bytes(), &options).ok()?;
     let size = tree.size().to_int_size();
@@ -800,7 +800,7 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
     let mut default_name = if note_title.trim().is_empty() {
         "note".to_string()
     } else {
-        note_title.clone()
+        note_title
     };
     default_name = sanitize_filename(&default_name);
     if default_name.to_lowercase().ends_with(".pdf") {
@@ -1261,7 +1261,6 @@ fn number_row(
         .on_drag(SliderDrag(slider_id.clone()), |_, _, _, cx| cx.new(|_| gpui::Empty))
         .on_drag_move(cx.listener({
             let field = field.clone();
-            let slider_id = slider_id.clone();
             move |_this, event: &gpui::DragMoveEvent<SliderDrag>, _window, cx| {
                 let Some(f) = ui::widgets::slider_fraction(event, slider_id.clone(), cx) else { return; };
                 let v = (min + f * (max - min)).clamp(min, max);
@@ -1408,7 +1407,7 @@ pub fn render(app: &NotesApp, theme: &Theme, _window: &mut Window, cx: &mut Cont
         for name in fonts_filtered {
             let name_for_click = name.clone();
             let name_for_preview = name.clone();
-            let label = name.clone();
+            let label = name;
             list = list.child(
                 gpui::div().id(SharedString::from(format!("pdf-font-{}-{}", if picking_body { "body" } else { "code" }, label)))
                     .px(px(8.0)).py(px(6.0)).rounded(px(6.0))

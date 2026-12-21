@@ -9,6 +9,8 @@
 //! at, draws one frame, and writes what the window would present. Nothing here
 //! is shipped with the binary.
 
+#![allow(clippy::expect_used, clippy::print_stdout, clippy::print_stderr)] // example binary: fail loudly if rendering fails
+
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{AppContext as _, HeadlessAppContext, px, size};
@@ -52,7 +54,7 @@ fn main() {
 
     let handle = window.into();
     cx.update_window(handle, |_, window, cx| {
-        window.draw(cx);
+        let _ = window.draw(cx);
     })
     .expect("drawing a frame");
 

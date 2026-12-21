@@ -43,7 +43,7 @@ fn steady(source: ImageSource, window: &mut Window, cx: &mut App) -> ImageSource
 /// type, so a document being read is not a column of pictures each trailing a
 /// blank line. With no URL yet the picture is a dashed row instead — the shape
 /// the slash menu makes, waiting to be told what to show.
-#[expect(
+#[allow(
     clippy::too_many_arguments,
     reason = "a picture, its overlay, and what paints them"
 )]
