@@ -20,6 +20,7 @@ mod recovery;
 mod calendar_view;
 mod periodic;
 mod tags;
+mod tasks;
 mod templates;
 mod save;
 mod themes;

@@ -95,6 +95,8 @@ actions!(
         CmdOpenHelp,
         CmdToggleAutosave,
         CmdToggleGit,
+        CmdCreateTask,
+        CmdEditTask,
     ]
 );
 
@@ -564,6 +566,26 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Clock,
         CmdToggleAutosave
+    ),
+    command!(
+        "create-task",
+        "Create task",
+        "Tasks",
+        "Add a task with a due date to the active note",
+        "todo checkbox due",
+        None,
+        glyph::Check,
+        CmdCreateTask
+    ),
+    command!(
+        "edit-task",
+        "Edit task",
+        "Tasks",
+        "Edit the task under the caret (description, priority, due date)",
+        "todo checkbox due",
+        None,
+        glyph::SquarePen,
+        CmdEditTask
     ),
     command!(
         "toggle-git-integration",
@@ -1055,6 +1077,8 @@ where
     let root = on!(root, CmdOpenHotkeys, "open-hotkeys");
     let root = on!(root, CmdOpenHelp, "open-help");
     let root = on!(root, CmdToggleAutosave, "toggle-autosave");
+    let root = on!(root, CmdCreateTask, "create-task");
+    let root = on!(root, CmdEditTask, "edit-task");
     on!(root, CmdToggleGit, "toggle-git-integration")
 }
 
