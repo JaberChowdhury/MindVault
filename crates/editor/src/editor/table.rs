@@ -1,4 +1,7 @@
-//! Table movement shared by the handle drag and menu actions.
+//! Table movement shared by the handle drag and menu actions, and the
+//! Advanced Tables operations the menu offers: sort, alignment,
+//! duplicate, formulas, and CSV. The operations themselves are pure and
+//! live in `markdown::tables`; this is the undo-and-caret wrapping.
 
 use super::*;
 use gpui::AnyElement;
@@ -159,5 +162,144 @@ impl Editor {
             }
             .into_any_element(),
         )
+    }
+
+    /// Sort table `block`'s body rows by `column`, numeric-aware, blanks
+    /// last. The caret stays on its coordinates; the row under it changes.
+    pub fn sort_table_column(
+        &mut self,
+        block: usize,
+        column: usize,
+        direction: markdown::SortDirection,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.blocks() {
+            return;
+        }
+        self.edit(EditKind::Structure, cx, |this| {
+            this.doc.edit().sort_table(block, column, direction);
+            this.selection = this.selection.clamp(&this.doc);
+            vec![]
+        });
+    }
+
+    /// Set `column` of table `block` to `align`. The serializer pads the
+    /// column to match, so the source shows the alignment too.
+    pub fn set_table_alignment(
+        &mut self,
+        block: usize,
+        column: usize,
+        align: markdown::Align,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.blocks() {
+            return;
+        }
+        self.edit(EditKind::Structure, cx, |this| {
+            this.doc.edit().set_table_alignment(block, column, align);
+            vec![]
+        });
+    }
+
+    /// Copy body row `row` of table `block` in below itself, caret in the
+    /// copy's first cell.
+    pub fn duplicate_row(&mut self, block: usize, row: usize, cx: &mut Context<Self>) {
+        if !self.blocks() || row == 0 {
+            return;
+        }
+        self.edit(EditKind::Structure, cx, |this| {
+            if this.doc.edit().duplicate_row(block, row) {
+                this.selection = Selection::at(Cursor::new(
+                    block,
+                    Part::Cell {
+                        row: row + 1,
+                        column: 0,
+                    },
+                    0,
+                ));
+            }
+            vec![Delta::Cells {
+                block,
+                row: Some(row + 1),
+                column: None,
+            }]
+        });
+    }
+
+    /// Copy `column` of table `block` in to its right, caret in the copy on
+    /// the caret's row when the caret is in this table.
+    pub fn duplicate_column(&mut self, block: usize, column: usize, cx: &mut Context<Self>) {
+        if !self.blocks() {
+            return;
+        }
+        let row = match self.cursor() {
+            Cursor {
+                block: at,
+                part: Part::Cell { row, .. },
+                ..
+            } if at == block => row,
+            _ => 0,
+        };
+        self.edit(EditKind::Structure, cx, |this| {
+            if this.doc.edit().duplicate_column(block, column) {
+                this.selection = Selection::at(Cursor::new(
+                    block,
+                    Part::Cell {
+                        row,
+                        column: column + 1,
+                    },
+                    0,
+                ));
+            }
+            vec![Delta::Cells {
+                block,
+                row: None,
+                column: Some(column + 1),
+            }]
+        });
+    }
+
+    /// Replace every formula cell in table `block` (`=SUM(ABOVE)` and
+    /// friends) with its value. One undo step brings the formulas back.
+    pub fn evaluate_table_formulas(&mut self, block: usize, cx: &mut Context<Self>) {
+        if !self.blocks() {
+            return;
+        }
+        self.edit(EditKind::Structure, cx, |this| {
+            this.doc.edit().evaluate_table_formulas(block);
+            this.selection = this.selection.clamp(&this.doc);
+            vec![]
+        });
+    }
+
+    /// Put table `block` on the clipboard as CSV. Not an edit.
+    pub fn copy_table_as_csv(&mut self, block: usize, cx: &mut Context<Self>) {
+        if let Some(csv) = self.doc.table_csv(block) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(csv));
+        }
+    }
+
+    /// Replace table `block` with the CSV or TSV on the clipboard — the
+    /// explicit import, as opposed to a spreadsheet paste, which the paste
+    /// path recognises on its own. Does nothing when the clipboard holds
+    /// no grid.
+    pub fn replace_table_with_clipboard(&mut self, block: usize, cx: &mut Context<Self>) {
+        if !self.blocks() {
+            return;
+        }
+        let Some(grid) = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .and_then(|text| markdown::tables::parse_delimited(&text))
+        else {
+            return;
+        };
+        self.edit(EditKind::Structure, cx, |this| {
+            if this.doc.edit().set_table_grid(block, grid) {
+                this.selection =
+                    Selection::at(Cursor::new(block, Part::Cell { row: 0, column: 0 }, 0));
+            }
+            vec![]
+        });
     }
 }

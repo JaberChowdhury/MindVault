@@ -112,7 +112,7 @@ fn round_trip_preserves_the_spelling() {
 
 #[test]
 fn a_table_cell_escapes_the_alias_pipe() {
-    let source = "| a | b |\n| --- | --- |\n| [[Roadmap\\|plan]] | [[Notes]] |";
+    let source = "| a                 | b         |\n| ----------------- | --------- |\n| [[Roadmap\\|plan]] | [[Notes]] |";
     let doc = parse(source);
     assert_eq!(serialize(&doc), source);
     assert_eq!(parse(&serialize(&doc)), doc);
