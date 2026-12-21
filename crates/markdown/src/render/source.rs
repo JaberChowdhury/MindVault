@@ -284,6 +284,8 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         typography,
         keep,
         scroll,
+        focus_line,
+        line_numbers,
         ..
     } = editing;
     theme.font_mono = theme.font_body.clone();
@@ -326,7 +328,27 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         indent_guides: false,
         folded_root: false,
     };
-    let style = cx.source_style();
+    let mut style = cx.source_style();
+    if let Some(line_numbers) = line_numbers {
+        style.line_numbers = line_numbers;
+    }
+    // Typewriter/focus mode: the caret line's paragraph stays lit.
+    let focus_range = focus_line.map(|line| {
+        let blank: Vec<bool> = source
+            .ranges
+            .iter()
+            .map(|range| code[range.clone()].trim().is_empty())
+            .collect();
+        focus_paragraph(&blank, line)
+    });
+    let line_opacity = {
+        let focus_range = focus_range.clone();
+        move |index: usize| match &focus_range {
+            None => 1.0,
+            Some(range) if range.contains(&index) => 1.0,
+            Some(_) => FOCUS_DIM_OPACITY,
+        }
+    };
     let count = source.ranges.len();
     let gutter = Gutter::new(&style, count, &typography, &theme);
 
@@ -342,7 +364,12 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         let lines = lines
             .into_iter()
             .enumerate()
-            .map(|(index, line)| gutter.row(index, line))
+            .map(|(index, line)| {
+                div()
+                    .opacity(line_opacity(index))
+                    .child(gutter.row(index, line))
+                    .into_any_element()
+            })
             .collect();
         return div()
             .flex()
@@ -411,8 +438,14 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
             .absolute()
             .size_full();
             let text = div().relative().child(underlay).child(styled).child(over);
+            let opacity = match &focus_range {
+                None => 1.0,
+                Some(range) if range.contains(&index) => 1.0,
+                Some(_) => FOCUS_DIM_OPACITY,
+            };
             div()
                 .px(px(CODE_PADDING_X))
+                .opacity(opacity)
                 .child(gutter.row(index, text.into_any_element()))
                 .into_any_element()
         }),
@@ -480,5 +513,55 @@ impl Gutter {
             )
             .child(div().flex_1().min_w_0().child(line))
             .into_any_element()
+    }
+}
+
+/// The paragraph around `line`: the run of non-blank lines containing
+/// it, or just itself when it is blank (or past the end, clamped to
+/// the last line). What typewriter/focus mode keeps lit in source.
+pub fn focus_paragraph(blank: &[bool], line: usize) -> Range<usize> {
+    if blank.is_empty() {
+        return 0..0;
+    }
+    let line = line.min(blank.len() - 1);
+    if blank[line] {
+        return line..line + 1;
+    }
+    let mut start = line;
+    while start > 0 && !blank[start - 1] {
+        start -= 1;
+    }
+    let mut end = line + 1;
+    while end < blank.len() && !blank[end] {
+        end += 1;
+    }
+    start..end
+}
+
+#[cfg(test)]
+mod tests {
+    use super::focus_paragraph;
+
+    #[test]
+    fn focus_paragraph_spans_the_non_blank_run() {
+        // Lines: para, para, blank, para, para, para, blank.
+        let blank = [false, false, true, false, false, false, true];
+        assert_eq!(focus_paragraph(&blank, 0), 0..2);
+        assert_eq!(focus_paragraph(&blank, 1), 0..2);
+        assert_eq!(focus_paragraph(&blank, 4), 3..6);
+        assert_eq!(focus_paragraph(&blank, 5), 3..6);
+    }
+
+    #[test]
+    fn focus_paragraph_on_a_blank_line_is_itself() {
+        let blank = [false, true, false];
+        assert_eq!(focus_paragraph(&blank, 1), 1..2);
+    }
+
+    #[test]
+    fn focus_paragraph_clamps_past_the_end() {
+        let blank = [false, false];
+        assert_eq!(focus_paragraph(&blank, 99), 0..2);
+        assert_eq!(focus_paragraph(&[], 0), 0..0);
     }
 }

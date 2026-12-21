@@ -340,6 +340,9 @@ pub(crate) enum Reveal {
     /// The row at the box's top edge, or as near it as the document's end
     /// allows.
     Top,
+    /// The row centred in the box, or as near the centre as the
+    /// document's ends allow — typewriter/focus mode's reveal.
+    Center,
 }
 
 /// One view of a [`Document`].
@@ -375,6 +378,13 @@ pub struct Editor {
     /// history, not in the document. See `folding.rs`.
     folded: std::collections::BTreeSet<usize>,
     fold_settings: FoldSettings,
+    /// Typewriter/focus mode: the caret line stays centred in the
+    /// scroll box and unfocused blocks (source: paragraphs) dim.
+    /// View state like the folds — the host persists the preference.
+    focus_mode: bool,
+    /// Line numbers in the source view. On by default, matching
+    /// `markdown::SourceStyle`'s default; the host's setting drives it.
+    line_numbers: bool,
     placeholder: Option<SharedString>,
     /// In [`Mode::Source`] `doc` is one fenced block holding the markdown, so
     /// every operation below that is about *blocks* asks [`Editor::blocks`]
@@ -560,6 +570,8 @@ impl Editor {
             chrome: Chrome::default(),
             folded: std::collections::BTreeSet::new(),
             fold_settings: FoldSettings::default(),
+            focus_mode: false,
+            line_numbers: true,
             placeholder: None,
             focus_handle: cx.focus_handle(),
             marked: None,
@@ -730,6 +742,51 @@ impl Editor {
         self
     }
 
+    /// Whether typewriter/focus mode is on: centred caret line, dim
+    /// unfocused paragraphs.
+    pub fn focus_mode(&self) -> bool {
+        self.focus_mode
+    }
+
+    /// Turn typewriter/focus mode on or off. Turning it on centres
+    /// the caret line at once; turning it off leaves the scroll
+    /// where it stands and undims the document.
+    pub fn set_focus_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.focus_mode == enabled {
+            return;
+        }
+        self.focus_mode = enabled;
+        if enabled {
+            self.reveal = Some(Reveal::Center);
+        }
+        cx.notify();
+    }
+
+    /// Whether the source view shows line numbers.
+    pub fn line_numbers(&self) -> bool {
+        self.line_numbers
+    }
+
+    /// Show or hide source-view line numbers. Blocks mode never
+    /// paints them, whatever this says.
+    pub fn set_line_numbers(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.line_numbers != enabled {
+            self.line_numbers = enabled;
+            cx.notify();
+        }
+    }
+
+    /// The reveal an ordinary caret move owes the scroll box:
+    /// centred under typewriter/focus mode, the least scroll
+    /// otherwise.
+    pub(super) fn caret_reveal(&self) -> Reveal {
+        if self.focus_mode {
+            Reveal::Center
+        } else {
+            Reveal::Nearest
+        }
+    }
+
     pub fn doc(&self) -> &Doc {
         &self.doc
     }
@@ -744,7 +801,7 @@ impl Editor {
     /// Clamped, because the caller's range came from somewhere the document may
     /// have moved on from.
     pub fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
-        self.select_revealing(selection, Reveal::Nearest, cx);
+        self.select_revealing(selection, self.caret_reveal(), cx);
     }
 
     /// [`Self::select`], scrolling the caret's row to the top of the scroll

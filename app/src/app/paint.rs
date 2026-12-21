@@ -2281,10 +2281,18 @@ impl NotesApp {
         let Some(open) = open else {
             return self.empty_state(theme, cx);
         };
+        // Typewriter/focus mode pads both ends so even the first and
+        // last lines can sit at the centre of the pane; without it
+        // the scroll range runs out before they get there.
+        let (pad_top, pad_bottom) = if self.settings.focus_mode {
+            (420.0, 420.0)
+        } else {
+            (16.0, 120.0)
+        };
         let content = stack::column()
             .w_full()
-            .pt(px(16.0))
-            .pb(px(120.0))
+            .pt(px(pad_top))
+            .pb(px(pad_bottom))
             .child(open.editor.clone());
         let content = if self.readable_line_length {
             content

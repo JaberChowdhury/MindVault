@@ -401,6 +401,19 @@ pub struct Editing<'a> {
     /// link text again, ready to edit. `None` leaves a double press to
     /// whatever a press ordinarily does.
     pub activate: Option<OnJump>,
+    /// Typewriter/focus mode: the caret's block, painted at full
+    /// strength while every other block dims. `None` paints the whole
+    /// document evenly. Blocks the selection touches never dim, so a
+    /// swept-out selection stays readable end to end.
+    pub focus_block: Option<usize>,
+    /// Typewriter/focus mode in the source view: the caret's line.
+    /// Lines outside its paragraph (the run of non-blank lines around
+    /// it) dim. Only read by [`render_source`].
+    pub focus_line: Option<usize>,
+    /// Source-view line numbers, overriding the installed
+    /// [`crate::SourceStyle`]. `None` follows the style (which shows
+    /// them by default). Only read by [`render_source`].
+    pub line_numbers: Option<bool>,
 }
 
 impl Editing<'_> {
@@ -412,6 +425,24 @@ impl Editing<'_> {
         theme
     }
 }
+
+/// Opacity a block paints at under typewriter/focus mode: full for
+/// the caret's block and anything the selection touches, dimmed for
+/// the rest. Without a focus block everything is full strength.
+pub fn focus_opacity(
+    focus_block: Option<usize>,
+    block: usize,
+    selection: Option<Selection>,
+) -> f32 {
+    match focus_block {
+        None => 1.0,
+        Some(focus) if focus == block || selection_touches(selection, block) => 1.0,
+        Some(_) => FOCUS_DIM_OPACITY,
+    }
+}
+
+/// How far unfocused blocks/lines fade in typewriter/focus mode.
+pub const FOCUS_DIM_OPACITY: f32 = 0.32;
 
 impl Default for Editing<'_> {
     fn default() -> Self {
@@ -446,6 +477,9 @@ impl Default for Editing<'_> {
             folded: &NO_FOLDS,
             fold_options: FoldOptions::default(),
             indent_guides: false,
+            focus_block: None,
+            focus_line: None,
+            line_numbers: None,
         }
     }
 }
@@ -763,6 +797,9 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         folded,
         fold_options,
         indent_guides,
+        focus_block,
+        focus_line: _,
+        line_numbers: _,
     } = editing;
     let typography = typography.unwrap_or_else(|| cx.typography());
     let highlight = crate::paint::marks::highlight_paint_of(cx);
@@ -860,7 +897,9 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 folded: callout_folded[ix],
             };
             column = column.child(
-                block_box(block, quote, overlay, &typography, &theme, window, cx).mt(gaps[ix]),
+                block_box(block, quote, overlay, &typography, &theme, window, cx)
+                    .mt(gaps[ix])
+                    .opacity(focus_opacity(focus_block, ix, selection)),
             );
         }
         return column.into_any_element();
@@ -940,6 +979,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         activate,
         callout_toggle,
         folded: callout_folded.clone(),
+        focus_block,
         hidden: hidden.clone(),
         indent_guides,
         folded_roots: folded_roots.clone(),
@@ -1007,6 +1047,7 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
                 window,
                 cx,
             )
+            .opacity(focus_opacity(owned.focus_block, ix, owned.selection))
             .into_any_element()
         }),
     }
@@ -1045,6 +1086,7 @@ struct Owned {
     activate: Option<OnJump>,
     callout_toggle: Option<OnToggle>,
     folded: Rc<[bool]>,
+    focus_block: Option<usize>,
     hidden: Rc<[bool]>,
     indent_guides: bool,
     folded_roots: Rc<[bool]>,

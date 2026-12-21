@@ -1579,6 +1579,55 @@ impl NotesApp {
                 });
             }
         }
+        // SHOT_FOCUS=1 seeds an in-memory note of many paragraphs
+        // with typewriter/focus mode on (caret mid-document, centred,
+        // the rest dimmed) and readable line length on, for its
+        // screenshot. SHOT_FOCUS=source shows the same note in source
+        // mode, where the caret paragraph stays lit and line numbers
+        // paint. In-memory only: nothing here persists.
+        if let Ok(mode) = std::env::var("SHOT_FOCUS") {
+            let mut source = String::from("# Writing in focus mode\n");
+            for i in 1..=14 {
+                source.push_str(&format!(
+                    "\nParagraph {i} of the seeded note. It sits above or below the caret, so focus mode dims it while the paragraph being written stays at full strength in the middle of the pane.\n"
+                ));
+            }
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source,
+                title: "Writing in focus mode".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.left_open = false;
+            this.right_open = false;
+            this.readable_line_length = true;
+            this.settings.focus_mode = true;
+            this.settings.line_numbers = true;
+            this.ensure_open(note, cx);
+            this.apply_editor_view_settings(cx);
+            this.pending_focus = this.note_id(note);
+            if let Some(open) = this.open.get(&note) {
+                let editor = open.editor.clone();
+                let source_mode = mode == "source";
+                editor.update(cx, |editor, cx| {
+                    // Caret in a middle paragraph (heading is block 0).
+                    editor.select(
+                        markdown::Selection::at(markdown::Cursor::new(8, markdown::Part::Body, 12)),
+                        cx,
+                    );
+                    if source_mode {
+                        editor.set_mode(editor::Mode::Source, cx);
+                    }
+                });
+            }
+        }
         // Headless screenshot hook: SHOT_SPLIT=right|down splits the
         // editor and opens another note in the new pane (SHOT_SPLIT=dup
         // keeps the duplicated active note); SHOT_WORKSPACES=1 opens
