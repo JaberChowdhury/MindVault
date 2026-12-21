@@ -443,9 +443,48 @@ pub(crate) fn attachments_dir(vault: &Path, state: &VaultState) -> PathBuf {
 
 // ---- load / save ------------------------------------------------------------
 
+/// Largest state file that will be parsed. Real state is kilobytes;
+/// the cap keeps a hostile or runaway `state.json` (gigabytes of
+/// "JSON") from OOMing startup. Oversized counts as corrupt: the
+/// vault loader renames it aside, the global loader does too.
+pub(crate) const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
+
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+    if std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0) > MAX_STATE_BYTES {
+        return None;
+    }
     let bytes = std::fs::read(path).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    if let Ok(value) = serde_json::from_slice::<T>(&bytes) {
+        return Some(value);
+    }
+    // Salvage: one field with the wrong type (hand-edited state, a
+    // downgrade, partial corruption) must not reset every other
+    // setting. For an all-defaultable struct, test each top-level
+    // field on its own and drop only the ones that do not parse.
+    let mut object = match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(serde_json::Value::Object(object)) => object,
+        _ => return None,
+    };
+    // Only salvage shapes that deserialize from `{}` (every field
+    // defaultable); anything else keeps the strict behaviour.
+    serde_json::from_value::<T>(serde_json::Value::Object(Default::default())).ok()?;
+    let bad_keys: Vec<String> = object
+        .iter()
+        .filter(|(key, value)| {
+            let single = serde_json::Value::Object(
+                [(key.to_string(), (*value).clone())].into_iter().collect(),
+            );
+            serde_json::from_value::<T>(single).is_err()
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    if bad_keys.is_empty() {
+        return None;
+    }
+    for key in bad_keys {
+        object.remove(&key);
+    }
+    serde_json::from_value::<T>(serde_json::Value::Object(object)).ok()
 }
 
 fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
@@ -489,11 +528,39 @@ fn written_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBu
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-/// Load the global state; defaults when missing or unreadable.
+/// Load the global state; defaults when missing. A present but
+/// unparseable/oversized file is renamed aside first (like the vault
+/// file), so the next persist cannot silently overwrite the only
+/// copy of the user's settings — it stays recoverable as
+/// `state.json.bak*`.
 pub(crate) fn load_global() -> GlobalState {
-    global_state_file()
-        .and_then(|path| read_json(&path))
-        .unwrap_or_default()
+    match global_state_file() {
+        Some(path) => load_global_from(&path),
+        None => GlobalState::default(),
+    }
+}
+
+fn load_global_from(path: &Path) -> GlobalState {
+    if let Some(mut state) = read_json::<GlobalState>(path) {
+        // Bound hostile/runaway collections: a state file within the
+        // byte cap can still claim 500k recent vaults or pinned
+        // commands, and restore walks all of them.
+        state.recent_vaults.truncate(MAX_RECENT_VAULTS);
+        state.pinned_commands.truncate(256);
+        state.saved_themes.truncate(256);
+        if state.hotkey_overrides.len() > 1024 {
+            state.hotkey_overrides = state
+                .hotkey_overrides
+                .into_iter()
+                .take(1024)
+                .collect();
+        }
+        return state;
+    }
+    if path.exists() {
+        backup_corrupt_file(path);
+    }
+    GlobalState::default()
 }
 
 /// Persist the global state. Errors are swallowed like the old
@@ -554,27 +621,50 @@ pub(crate) fn load_vault_state(
     global_file: Option<&Path>,
 ) -> (VaultState, VaultStateSource) {
     let file = vault_state_file(vault);
-    if file.exists() {
-        if let Some(state) = read_json::<VaultState>(&file) {
-            return (state, VaultStateSource::VaultFile);
+    let (mut state, source) = if file.exists() {
+        match read_json::<VaultState>(&file) {
+            Some(state) => (state, VaultStateSource::VaultFile),
+            None => {
+                // Corrupt/unreadable: preserve it, then fall back.
+                backup_corrupt_file(&file);
+                match legacy_state_for(vault, global_file) {
+                    Some(state) => (state, VaultStateSource::GlobalFallback),
+                    None => (VaultState::default(), VaultStateSource::GlobalFallback),
+                }
+            }
         }
-        // Corrupt/unreadable: preserve it, then fall back.
-        backup_corrupt_file(&file);
-        return match legacy_state_for(vault, global_file) {
-            Some(state) => (state, VaultStateSource::GlobalFallback),
-            None => (VaultState::default(), VaultStateSource::GlobalFallback),
-        };
-    }
-    match legacy_state_for(vault, global_file) {
-        Some(mut state) => {
-            state.relativize_paths(vault);
-            // Write the copy now so the migration lands even if the app
-            // exits before the next persist. Global stays as backup.
-            let _ = write_json(&file, &state);
-            (state, VaultStateSource::MigratedFromGlobal)
+    } else {
+        match legacy_state_for(vault, global_file) {
+            Some(mut state) => {
+                state.relativize_paths(vault);
+                // Write the copy now so the migration lands even if the app
+                // exits before the next persist. Global stays as backup.
+                let _ = write_json(&file, &state);
+                (state, VaultStateSource::MigratedFromGlobal)
+            }
+            None => (VaultState::default(), VaultStateSource::Default),
         }
-        None => (VaultState::default(), VaultStateSource::Default),
+    };
+    // Bound hostile/runaway collections before restore walks them:
+    // a state file inside the byte cap can still claim 500k open
+    // tabs. Real workspaces are orders of magnitude below these.
+    state.open_tabs.truncate(1000);
+    state.bookmarked.truncate(20_000);
+    state.expanded.truncate(20_000);
+    state.workspaces.truncate(256);
+    let cap_layout = |layout: &mut crate::layout::Layout| {
+        layout.first.tabs.truncate(1000);
+        if let Some(second) = &mut layout.second {
+            second.tabs.truncate(1000);
+        }
+    };
+    if let Some(layout) = &mut state.layout {
+        cap_layout(layout);
     }
+    for workspace in &mut state.workspaces {
+        cap_layout(&mut workspace.layout);
+    }
+    (state, source)
 }
 
 /// The vault-scoped fields from a legacy global state file, but only
@@ -990,6 +1080,108 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         write_json(&file, &state).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), first);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn one_wrong_typed_field_does_not_reset_the_rest() {
+        let root = temp_dir("salvage");
+        let vault = root.join("vault");
+        // left_width is a string, open_tabs holds a number, the rest
+        // is fine: only the bad fields fall back to defaults.
+        write(
+            &vault_state_file(&vault),
+            r#"{"left_width": "wide", "open_tabs": [42],
+                "bookmarked": ["a.md"], "sort_alpha": true,
+                "active_note": "a.md"}"#,
+        );
+        let (state, source) = load_vault_state(&vault, None);
+        assert_eq!(source, VaultStateSource::VaultFile);
+        assert_eq!(state.bookmarked, vec!["a.md".to_string()]);
+        assert!(state.sort_alpha);
+        assert_eq!(state.active_note.as_deref(), Some("a.md"));
+        assert_eq!(state.left_width, default_left_width());
+        assert!(state.open_tabs.is_empty());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn corrupt_global_file_is_backed_up_not_overwritten() {
+        let root = temp_dir("global-corrupt");
+        let file = root.join("state.json");
+        write(&file, "{ not json at all");
+        let state = load_global_from(&file);
+        assert_eq!(state.glass_opacity, default_glass_opacity());
+        assert!(!file.exists());
+        let backup = file.with_extension("json.bak");
+        assert_eq!(
+            std::fs::read_to_string(&backup).unwrap(),
+            "{ not json at all"
+        );
+        // A missing file is just defaults, no backup churn.
+        let _ = load_global_from(&file);
+        assert!(!file.with_extension("json.bak.1").exists());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn oversized_state_file_is_treated_as_corrupt() {
+        let root = temp_dir("oversized");
+        let vault = root.join("vault");
+        let file = vault_state_file(&vault);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // Sparse: claims gigabytes without allocating them.
+        std::fs::File::create(&file)
+            .unwrap()
+            .set_len(MAX_STATE_BYTES + 1)
+            .unwrap();
+        let (state, source) = load_vault_state(&vault, None);
+        assert_eq!(source, VaultStateSource::GlobalFallback);
+        assert!(state.open_tabs.is_empty());
+        // Moved aside unread, preserved for salvage.
+        assert!(!file.exists());
+        assert_eq!(
+            std::fs::metadata(file.with_extension("json.bak"))
+                .unwrap()
+                .len(),
+            MAX_STATE_BYTES + 1
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn hostile_state_collections_are_capped_on_load() {
+        let root = temp_dir("caps");
+        let vault = root.join("vault");
+        let tabs: Vec<String> = (0..5000).map(|i| format!("n{i}.md")).collect();
+        let json = serde_json::json!({ "open_tabs": tabs }).to_string();
+        write(&vault_state_file(&vault), &json);
+        let (state, _) = load_vault_state(&vault, None);
+        assert_eq!(state.open_tabs.len(), 1000);
+
+        let global = root.join("state.json");
+        let recents: Vec<String> = (0..500).map(|i| format!("/v{i}")).collect();
+        write(
+            &global,
+            &serde_json::json!({ "recent_vaults": recents }).to_string(),
+        );
+        assert_eq!(load_global_from(&global).recent_vaults.len(), MAX_RECENT_VAULTS);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn unicode_paths_round_trip_through_vault_state() {
+        let root = temp_dir("unicode");
+        let vault = root.join("vault");
+        std::fs::create_dir_all(&vault).unwrap();
+        let name = "\u{645}\u{644}\u{627}\u{62d}\u{638}\u{627}\u{62a} \u{1f600}.md";
+        let mut state = VaultState::default();
+        state.open_tabs = vec![name.to_string()];
+        state.active_note = Some(name.to_string());
+        save_vault_state(&vault, &state);
+        let (loaded, _) = load_vault_state(&vault, None);
+        assert_eq!(loaded.open_tabs, vec![name.to_string()]);
+        assert_eq!(loaded.active_note.as_deref(), Some(name));
         std::fs::remove_dir_all(&root).ok();
     }
 

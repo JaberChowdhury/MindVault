@@ -21,6 +21,26 @@ use gpui::{App, Entity, EntityId, Global};
 /// or has never been touched, relative to the vault root.
 pub const DEFAULT_FOLDER: &str = "attachments";
 
+/// Largest attachment the store will copy/write. Generous (a vault is
+/// the user's own files), but bounded: an accidental drop of a disk
+/// image or a runaway paste must fail with a clear error instead of
+/// filling the vault's disk or OOMing on the in-memory bytes.
+pub const MAX_ATTACHMENT_BYTES: u64 = 512 * 1024 * 1024;
+
+fn check_attachment_size(bytes: u64) -> std::io::Result<()> {
+    if bytes > MAX_ATTACHMENT_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "attachment is {} MiB; the limit is {} MiB — link it instead of copying it into the vault",
+                bytes / (1024 * 1024),
+                MAX_ATTACHMENT_BYTES / (1024 * 1024),
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// What a non-markdown vault file is, by extension. This decides the
 /// explorer icon and whether a click previews it in-app (images) or hands
 /// it to the system's default application (everything else).
@@ -199,6 +219,7 @@ pub fn store_bytes(
     extension: &str,
     bytes: &[u8],
 ) -> std::io::Result<PathBuf> {
+    check_attachment_size(bytes.len() as u64)?;
     std::fs::create_dir_all(dir)?;
     let extension = extension.trim_start_matches('.').to_ascii_lowercase();
     let file_name = if extension.is_empty() {
@@ -220,6 +241,9 @@ pub fn store_file(dir: &Path, source: &Path) -> std::io::Result<PathBuf> {
     if source.parent() == Some(dir) {
         return Ok(source.to_path_buf());
     }
+    // Size-check before copying a single byte, so an oversized drop
+    // leaves neither a partial copy nor a filled disk behind.
+    check_attachment_size(std::fs::metadata(source)?.len())?;
     std::fs::create_dir_all(dir)?;
     let file_name = source
         .file_name()
@@ -531,6 +555,28 @@ mod tests {
         // Already in the attachments folder: linked in place, no copy.
         let in_place = store_file(&attachments, &stored)?;
         assert_eq!(in_place, stored);
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_attachment_is_refused_before_copying() -> io::Result<()> {
+        let dir = TempDir::new("oversized")?;
+        let outside = dir.0.join("disk-image.bin");
+        // Sparse: claims to be over the cap without allocating it.
+        std::fs::File::create(&outside)?.set_len(MAX_ATTACHMENT_BYTES + 1)?;
+        let attachments = dir.0.join("vault").join("attachments");
+        let err =
+            store_file(&attachments, &outside).expect_err("oversized attachment must be refused");
+        assert!(
+            err.to_string().contains("limit"),
+            "error should name the limit: {err}"
+        );
+        // Nothing was copied and the source is untouched.
+        assert!(!attachments.exists());
+        assert_eq!(std::fs::metadata(&outside)?.len(), MAX_ATTACHMENT_BYTES + 1);
+        // The byte-slice path shares the same guard.
+        assert!(check_attachment_size(MAX_ATTACHMENT_BYTES).is_ok());
+        assert!(check_attachment_size(MAX_ATTACHMENT_BYTES + 1).is_err());
         Ok(())
     }
 
