@@ -8679,6 +8679,18 @@ fn read_note(path: &Path, folder: Option<usize>) -> Option<Note> {
     })
 }
 
+/// A snapshot's taken-at time for the restore list, local time.
+fn snapshot_date_label(taken_at_ms: u64) -> String {
+    let millis = i64::try_from(taken_at_ms).unwrap_or(i64::MAX);
+    chrono::DateTime::from_timestamp_millis(millis)
+        .map(|utc| {
+            utc.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_else(|| format!("{taken_at_ms} ms"))
+}
+
 /// The daily note's title (and file stem) for a date: `YYYY-MM-DD`.
 fn daily_note_title(date: chrono::NaiveDate) -> String {
     date.format("%Y-%m-%d").to_string()
