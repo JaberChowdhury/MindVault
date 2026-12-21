@@ -182,6 +182,13 @@ actions!(
         CmdInsertDataviewQuery,
         CmdInsertTasksQuery,
         CmdShowWordCount,
+        CmdShowReports,
+        CmdShowVaultStats,
+        CmdRandomNote,
+        CmdRandomNoteFromSearch,
+        CmdRenameTag,
+        CmdExtractSelection,
+        CmdSplitNote,
     ]
 );
 
@@ -689,6 +696,76 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::SquarePen,
         CmdShowProperties
+    ),
+    command!(
+        "show-reports",
+        "Show vault reports",
+        "View",
+        "Orphan, dead-end, broken-link and duplicate-title reports",
+        "orphans dead ends broken links duplicates health",
+        None,
+        glyph::ClipboardList,
+        CmdShowReports
+    ),
+    command!(
+        "show-vault-statistics",
+        "Show vault statistics",
+        "View",
+        "Note, word, link and tag counts with a growth chart",
+        "stats counts growth words",
+        None,
+        glyph::ChartColumn,
+        CmdShowVaultStats
+    ),
+    command!(
+        "random-note",
+        "Open random note",
+        "Navigate",
+        "Open a random note from the vault",
+        "shuffle dice surprise",
+        None,
+        glyph::Shuffle,
+        CmdRandomNote
+    ),
+    command!(
+        "random-note-from-search",
+        "Open random note from search results",
+        "Navigate",
+        "Open a random note from the current search results",
+        "shuffle dice search results",
+        None,
+        glyph::Dices,
+        CmdRandomNoteFromSearch
+    ),
+    command!(
+        "rename-tag",
+        "Rename or merge tag…",
+        "Tags",
+        "Rename the selected tag across the vault, with preview",
+        "tag merge rename",
+        None,
+        glyph::Tag,
+        CmdRenameTag
+    ),
+    command!(
+        "extract-selection-to-note",
+        "Extract selection to new note",
+        "Editor",
+        "Move the selection into a new note, leaving a link behind",
+        "note composer extract selection",
+        None,
+        glyph::Scissors,
+        CmdExtractSelection
+    ),
+    command!(
+        "split-note-by-headings",
+        "Split note by headings",
+        "Editor",
+        "Split the active note into one note per heading section",
+        "note composer split headings sections",
+        None,
+        glyph::Split,
+        CmdSplitNote
     ),
     command!(
         "graph-global",
@@ -2185,6 +2262,13 @@ where
         "toggle-backlinks-in-document"
     );
     let root = on!(root, CmdShowProperties, "show-properties");
+    let root = on!(root, CmdShowReports, "show-reports");
+    let root = on!(root, CmdShowVaultStats, "show-vault-statistics");
+    let root = on!(root, CmdRandomNote, "random-note");
+    let root = on!(root, CmdRandomNoteFromSearch, "random-note-from-search");
+    let root = on!(root, CmdRenameTag, "rename-tag");
+    let root = on!(root, CmdExtractSelection, "extract-selection-to-note");
+    let root = on!(root, CmdSplitNote, "split-note-by-headings");
     let root = on!(root, CmdGraphGlobal, "graph-global");
     let root = on!(root, CmdGraphLocal, "graph-local");
     let root = on!(root, CmdGraphControls, "graph-controls");

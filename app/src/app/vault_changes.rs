@@ -1257,6 +1257,8 @@ impl NotesApp {
             Some("tags") => LeftView::Tags,
             Some("calendar") => LeftView::Calendar,
             Some("git") => LeftView::Git,
+            Some("reports") => LeftView::Reports,
+            Some("stats") => LeftView::Stats,
             _ => LeftView::Files,
         };
         self.right_tab = match state.right_tab.as_deref() {
