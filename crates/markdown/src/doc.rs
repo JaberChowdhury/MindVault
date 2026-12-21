@@ -581,8 +581,8 @@ pub struct Wikilink {
     pub destination: String,
     /// A `|alias` was written, even one that repeats the destination.
     pub piped: bool,
-    /// Written `![[…]]` rather than `[[…]]`. The embed is preserved and
-    /// painted as a link; transcluding the target is the app's business.
+    /// Written `![[…]]` rather than `[[…]]`. Alone in its block it
+    /// transcludes (see [`Text::sole_embed`]); among words it is a link.
     pub embed: bool,
 }
 
@@ -686,6 +686,215 @@ impl Wikilink {
             embed,
         })
     }
+}
+
+/// Whether `id` can be a block id: letters, digits, `-` and `_`, with at
+/// least one letter or digit — the spelling Obsidian writes after `^`.
+pub fn is_block_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.chars().any(char::is_alphanumeric)
+        && id
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+impl Text {
+    /// The block id this text ends with — `some words ^abc-1`, or a lone
+    /// `^abc-1` — without the `^`. The `^` must start its own token, so
+    /// `2^10` and `a ^id trailing words` name no block.
+    pub fn trailing_block_id(&self) -> Option<&str> {
+        let text = self.text.trim_end();
+        let (before, id) = text.rsplit_once('^')?;
+        if !before.is_empty() && !before.ends_with(char::is_whitespace) {
+            return None;
+        }
+        is_block_id(id).then_some(id)
+    }
+
+    /// Drop a trailing ` ^id` from the text and clip the marks to what
+    /// remains. A transclusion shows the block, not its anchor.
+    pub(crate) fn strip_trailing_block_id(&mut self) {
+        if self.trailing_block_id().is_none() {
+            return;
+        }
+        let text = self.text.trim_end();
+        let Some((before, _)) = text.rsplit_once('^') else {
+            return;
+        };
+        let keep = before.trim_end().len();
+        self.text.truncate(keep);
+        for span in &mut self.marks {
+            span.range.start = span.range.start.min(keep);
+            span.range.end = span.range.end.min(keep);
+        }
+        // A mark over nothing (an embed with an empty alias) before the
+        // anchor is still a mark; one the anchor swallowed is not.
+        self.marks
+            .retain(|span| span.range.start < span.range.end || span.range.end < keep);
+    }
+
+    /// The embed this text is, when it is nothing but one: `![[note]]`
+    /// alone in its block, which is the shape that transcludes. An embed
+    /// among words stays a link among words. Answers the link and the
+    /// display text written for it (an image's width, an alias).
+    pub fn sole_embed(&self) -> Option<(Wikilink, &str)> {
+        let trimmed = self.text.trim();
+        let start = self.text.len() - self.text.trim_start().len();
+        let range = start..start + trimmed.len();
+        let mut marks = self.marks.iter();
+        let span = marks.next()?;
+        if marks.next().is_some() || span.range != range {
+            return None;
+        }
+        match &span.mark {
+            Mark::Wikilink(link) if link.embed => Some((link.clone(), &self.text[range])),
+            _ => None,
+        }
+    }
+}
+
+impl Block {
+    /// The block id this block carries: a trailing `^id` on a paragraph,
+    /// heading or list item. A paragraph that is only `^id` answers too —
+    /// it anchors the block before it (see [`Doc::block_index_for_id`]).
+    pub fn block_id(&self) -> Option<&str> {
+        match &self.kind {
+            BlockKind::Paragraph(text)
+            | BlockKind::Heading { text, .. }
+            | BlockKind::Bullet(text)
+            | BlockKind::Ordered { text, .. }
+            | BlockKind::Task { text, .. } => text.trailing_block_id(),
+            BlockKind::Code { .. }
+            | BlockKind::Image { .. }
+            | BlockKind::Bookmark { .. }
+            | BlockKind::Table { .. }
+            | BlockKind::Rule => None,
+        }
+    }
+
+    /// Whether this block is a lone `^id` paragraph, anchoring the block
+    /// before it — how Obsidian anchors a table, a fence or a quote.
+    fn standalone_block_marker(&self) -> bool {
+        match &self.kind {
+            BlockKind::Paragraph(text) => {
+                let trimmed = text.text.trim();
+                trimmed
+                    .strip_prefix('^')
+                    .is_some_and(|id| is_block_id(id) && text.marks.is_empty())
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Doc {
+    /// The block `^id` anchors: the paragraph or list item carrying it, or
+    /// the block before a lone `^id` paragraph.
+    pub fn block_index_for_id(&self, id: &str) -> Option<usize> {
+        self.blocks.iter().enumerate().find_map(|(ix, block)| {
+            if block.block_id() != Some(id) {
+                return None;
+            }
+            if block.standalone_block_marker() {
+                ix.checked_sub(1)
+            } else {
+                Some(ix)
+            }
+        })
+    }
+
+    /// The section under the heading `heading` names — the heading itself
+    /// and everything up to the next heading of its level or above — as a
+    /// document of its own, block ids stripped. The heading is matched as
+    /// a wikilink matches it: case-insensitively, or by slug.
+    pub fn heading_section(&self, heading: &str) -> Option<Doc> {
+        let wanted = heading.trim();
+        let start = self.blocks.iter().position(|block| {
+            heading_text(block).is_some_and(|text| {
+                text.eq_ignore_ascii_case(wanted) || slug(&text) == slug(wanted)
+            })
+        })?;
+        let level = match &self.blocks[start].kind {
+            BlockKind::Heading { level, .. } => *level,
+            _ => return None,
+        };
+        let end = self.blocks[start + 1..]
+            .iter()
+            .position(|block| {
+                matches!(&block.kind, BlockKind::Heading { level: next, .. } if *next <= level)
+            })
+            .map_or(self.blocks.len(), |offset| start + 1 + offset);
+        Some(cleaned_doc(
+            &self.blocks[start..end],
+            self.blocks[start].indent,
+        ))
+    }
+
+    /// The block `^id` anchors, as a document of its own: a list item
+    /// brings the blocks nested under it, a heading its whole section.
+    /// Block ids are stripped — the reader is shown the block, not the
+    /// anchor that named it.
+    pub fn block_section(&self, id: &str) -> Option<Doc> {
+        let start = self.block_index_for_id(id)?;
+        let root = &self.blocks[start];
+        let end = match &root.kind {
+            BlockKind::Heading { level, .. } => self.blocks[start + 1..]
+                .iter()
+                .position(|block| {
+                    matches!(&block.kind, BlockKind::Heading { level: next, .. } if *next <= *level)
+                })
+                .map_or(self.blocks.len(), |offset| start + 1 + offset),
+            _ => {
+                let mut end = start + 1;
+                while end < self.blocks.len()
+                    && self.blocks[end].indent > root.indent
+                    && !self.blocks[end].standalone_block_marker()
+                {
+                    end += 1;
+                }
+                end
+            }
+        };
+        Some(cleaned_doc(&self.blocks[start..end], root.indent))
+    }
+
+    /// This document as a transclusion shows it: trailing block ids
+    /// stripped and lone `^id` marker paragraphs dropped.
+    pub fn without_block_ids(&self) -> Doc {
+        cleaned_doc(&self.blocks, 0)
+    }
+}
+
+/// A heading block's text with any trailing block id taken off, for
+/// matching a wikilink's heading against it.
+fn heading_text(block: &Block) -> Option<String> {
+    match &block.kind {
+        BlockKind::Heading { text, .. } => {
+            let mut text = text.clone();
+            text.strip_trailing_block_id();
+            Some(text.text.trim().to_string())
+        }
+        _ => None,
+    }
+}
+
+/// Blocks cloned for showing elsewhere: indents rebased on `base`, block
+/// ids stripped, and lone `^id` markers dropped where a block before them
+/// is what they anchored.
+fn cleaned_doc(blocks: &[Block], base: u8) -> Doc {
+    let mut out = Vec::new();
+    for (ix, block) in blocks.iter().enumerate() {
+        if block.standalone_block_marker() && ix > 0 {
+            continue;
+        }
+        let mut block = block.clone();
+        block.indent = block.indent.saturating_sub(base);
+        if let Some(text) = block.text_at_mut(Part::Body) {
+            text.strip_trailing_block_id();
+        }
+        out.push(block);
+    }
+    Doc { blocks: out }
 }
 
 /// `%XX` decoding, lossy where the bytes are not UTF-8.
