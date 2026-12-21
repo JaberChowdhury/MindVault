@@ -145,6 +145,19 @@ impl NotesApp {
             "show-outline" => self.show_in_right(RightTab::Outline, cx),
             "show-backlinks" => self.show_in_right(RightTab::Backlinks, cx),
             "show-properties" => self.show_in_right(RightTab::Properties, cx),
+            "show-reports" => self.show_in_left(LeftView::Reports, cx),
+            "show-vault-statistics" => self.show_in_left(LeftView::Stats, cx),
+            "random-note" => self.open_random_note(cx),
+            "random-note-from-search" => self.open_random_from_search(cx),
+            "rename-tag" => match self.selected_tag.clone() {
+                Some(tag) => self.open_tag_rename(tag, cx),
+                None => {
+                    self.show_in_left(LeftView::Tags, cx);
+                    self.show_notice("Pick a tag first, then rename it from its row", cx);
+                }
+            },
+            "extract-selection-to-note" => self.extract_selection_to_note(cx),
+            "split-note-by-headings" => self.split_note_by_headings(cx),
             "graph-global" => self.open_graph(crate::graph_view::GraphMode::Global, cx),
             "graph-local" => self.open_graph(crate::graph_view::GraphMode::Local, cx),
             "graph-controls" => self.graph_toggle_controls(cx),

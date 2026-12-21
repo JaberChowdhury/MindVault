@@ -107,7 +107,7 @@
 ### Properties, tags, structured data
 
 - [x] **Properties (frontmatter) editor** — parse YAML frontmatter (after P0 preservation fix), typed fields (text/number/date/checkbox/list/tags), "Add file property" menu item works. _(L)_
-- [ ] **Properties view** — sidebar pane listing all properties in vault / current file. _(M)_
+- [x] **Properties view** — sidebar pane listing all properties in vault / current file. _(M)_ (Wave 9: counts/types, click filters to notes, click opens)
 - [x] **Tags pane** — tag tree with counts, click to filter/search; nested tags `#a/b`. Ribbon button exists but is fake. _(M, needs index)_
 - [ ] **Inline tag parsing + autocomplete** — `#tag` in text recognised, coloured, clickable; `#` completion popup. _(M)_
 - [x] **Bases (database views)** — Obsidian's `.base` files: table/cards/list/kanban views over note properties with filters, sorts, formulas. Big but now core Obsidian. Start with table view + filters. _(L)_ (Wave 5)
@@ -118,8 +118,8 @@
 - [x] **Daily notes (real)** — open/create today's note from ribbon/hotkey, configurable folder + date format + template; prev/next day navigation. _(M)_
 - [x] **Templates** — insert template note with `{{title}}`, `{{date}}`, `{{time}}`, `{{date:FORMAT}}` variables; template folder setting; insert-command + hotkey. _(M)_
 - [x] **Unique note creator** — timestamped/Zettelkasten ID notes in a chosen folder. _(S)_
-- [ ] **Note composer** — extract selection to new note; merge notes (merge exists; add extract + heading-aware split). _(M)_
-- [ ] **Random note** — open a random note (command + ribbon). _(S)_
+- [x] **Note composer** — extract selection to new note; merge notes (merge exists; add extract + heading-aware split). _(M)_ (Wave 9)
+- [x] **Random note** — open a random note (command + ribbon). _(S)_ (Wave 9, incl. from search results)
 - [x] **Slash commands in editor** — slash menu exists in editor crate; ensure app exposes full set (callouts, templates, date/time, etc.) _(verify coverage)_. _(S)_ (Wave 8)
 
 ### Workspace & navigation
@@ -201,9 +201,9 @@
 - [x] **Kanban boards** — markdown-backed boards (or via Bases kanban view). _(M)_ (Wave 5)
 - [ ] **Outline upgrades** — click scrolls (verify), fold in outline, search outline, current-heading highlight. _(S)_
 - [ ] **Backlinks in document** — embedded backlinks section at note end (menu item currently just opens pane). _(M)_
-- [ ] **Tag rename/merge** across vault. _(M)_
-- [ ] **Orphan / dead-end reports** — notes with no links in/out, broken-link report, duplicate-title report. _(M, needs index)_
-- [ ] **Vault statistics** — note/word/link/tag counts, growth chart. _(S)_
+- [x] **Tag rename/merge** across vault. _(M)_ (Wave 9: preview+confirm, frontmatter+inline, nested, dirty-safe)
+- [x] **Orphan / dead-end reports** — notes with no links in/out, broken-link report, duplicate-title report. _(M, needs index)_ (Wave 9: copy/export as note, create-missing)
+- [x] **Vault statistics** — note/word/link/tag counts, growth chart. _(S)_ (Wave 9: growth by file mtime month)
 
 ### Settings completeness (Obsidian has deep settings; MindVault has ~3 real toggles)
 

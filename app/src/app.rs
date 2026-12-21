@@ -319,6 +319,8 @@ pub(crate) enum LeftView {
     Tags,
     Calendar,
     Git,
+    Reports,
+    Stats,
 }
 
 /// What a sidebar divider is being dragged by. Two markers, because the two
@@ -409,6 +411,17 @@ struct PropAdd {
     checked: bool,
     key_field: Entity<TextField>,
     value_field: Entity<TextField>,
+}
+
+/// The tag rename/merge dialog (see `app/organise.rs`): the tag
+/// being renamed, the new-name field, and candidate contents
+/// snapshotted at open for the live preview. Confirming re-reads
+/// every note fresh, so the snapshot can never overwrite an edit
+/// made while the dialog was up.
+struct TagRenameDialog {
+    old: String,
+    field: Entity<TextField>,
+    candidates: Vec<(usize, String, String)>,
 }
 
 pub struct NotesApp {
@@ -644,6 +657,30 @@ pub struct NotesApp {
     selected_tag: Option<String>,
     /// Collapsed tag-tree nodes, by lowercased tag path.
     collapsed_tags: HashSet<String>,
+    /// Property selected in the all-properties section; the section
+    /// then lists the notes carrying it.
+    selected_property: Option<String>,
+    /// Which vault-health report the Reports panel shows.
+    report_kind: crate::organise::ReportKind,
+    /// Tag rename/merge dialog, when open.
+    tag_rename: Option<TagRenameDialog>,
+    /// Reports + statistics as last computed, keyed by index
+    /// revision (see `organise_data`).
+    organise_cache: std::cell::RefCell<
+        Option<(
+            u64,
+            std::rc::Rc<crate::organise::Reports>,
+            std::rc::Rc<crate::organise::VaultStats>,
+        )>,
+    >,
+    /// All-properties summaries as last computed, keyed by (index
+    /// revision, dirty-frontmatter fingerprint).
+    prop_cache: std::cell::RefCell<
+        Option<(
+            (u64, u64),
+            std::rc::Rc<Vec<crate::organise::PropertySummary>>,
+        )>,
+    >,
     /// Property value being edited / add-property form, if open.
     prop_edit: Option<PropEdit>,
     prop_add: Option<PropAdd>,
@@ -1231,6 +1268,11 @@ impl NotesApp {
             recovery_task: None,
             selected_tag: None,
             collapsed_tags: HashSet::new(),
+            selected_property: None,
+            report_kind: crate::organise::ReportKind::Orphans,
+            tag_rename: None,
+            organise_cache: std::cell::RefCell::new(None),
+            prop_cache: std::cell::RefCell::new(None),
             prop_edit: None,
             prop_add: None,
             focus_prop_next: false,
@@ -1477,6 +1519,21 @@ impl NotesApp {
         // without flipping the persisted toggle.
         if std::env::var_os("SHOT_STATS").is_some() {
             this.settings.show_stats = true;
+        }
+        // SHOT_PROPERTIES=1 / SHOT_REPORTS=1 / SHOT_VAULT_STATS=1:
+        // the Wave 9 organisation panes (properties view, reports,
+        // vault statistics) for their screenshots.
+        if std::env::var_os("SHOT_PROPERTIES").is_some() {
+            this.right_open = true;
+            this.right_tab = RightTab::Properties;
+        }
+        if std::env::var_os("SHOT_REPORTS").is_some() {
+            this.left_open = true;
+            this.left_view = LeftView::Reports;
+        }
+        if std::env::var_os("SHOT_VAULT_STATS").is_some() {
+            this.left_open = true;
+            this.left_view = LeftView::Stats;
         }
         // SHOT_VIM=1 enables vim mode in memory (normal mode, status
         // indicator + block caret) for its screenshot; SHOT_VIM=visual
@@ -2154,6 +2211,7 @@ mod commands_pane;
 mod graph_kanban;
 mod inspector;
 mod links_tasks;
+mod organise;
 mod paint;
 mod panes;
 mod plugin_host;
@@ -2319,6 +2377,9 @@ impl Render for NotesApp {
         }
         if self.pending_delete.is_some() {
             frame = frame.child(self.render_delete_confirm(&theme, cx));
+        }
+        if self.tag_rename.is_some() {
+            frame = frame.child(self.render_tag_rename(&theme, cx));
         }
         frame = frame.child(self.render_git_overlays(&theme, cx));
         if self.snapshot_browser.is_some() {

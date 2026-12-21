@@ -1109,6 +1109,52 @@ impl NotesApp {
             )
             .on_click(cx.listener(|this, _, _, cx| this.toggle_git_panel(cx))),
         )
+        .child(
+            item(
+                "ribbon-random",
+                glyph::Shuffle,
+                false,
+                "Open random note",
+                Some("random-note"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_random_note(cx))),
+        )
+        .child(
+            item(
+                "ribbon-reports",
+                glyph::ClipboardList,
+                self.left_open && self.left_view == LeftView::Reports,
+                "Vault reports",
+                Some("show-reports"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.left_open && this.left_view == LeftView::Reports {
+                    this.left_open = false;
+                } else {
+                    this.show_in_left(LeftView::Reports, cx);
+                }
+                this.persist_state(cx);
+                cx.notify();
+            })),
+        )
+        .child(
+            item(
+                "ribbon-vault-stats",
+                glyph::ChartColumn,
+                self.left_open && self.left_view == LeftView::Stats,
+                "Vault statistics",
+                Some("show-vault-statistics"),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.left_open && this.left_view == LeftView::Stats {
+                    this.left_open = false;
+                } else {
+                    this.show_in_left(LeftView::Stats, cx);
+                }
+                this.persist_state(cx);
+                cx.notify();
+            })),
+        )
         .child(shell::spacer())
         .child(
             item(
@@ -1321,6 +1367,8 @@ impl NotesApp {
             LeftView::Tags => self.tags_panel(theme, cx),
             LeftView::Calendar => crate::calendar_view::render(self, theme, cx),
             LeftView::Git => self.render_git_panel(theme, cx),
+            LeftView::Reports => self.reports_panel(theme, cx),
+            LeftView::Stats => self.stats_panel(theme, cx),
         };
 
         shell::side_pane(theme)
@@ -1704,12 +1752,29 @@ impl NotesApp {
     /// context/sort toggles persisted in the global state. Query
     /// syntax is Obsidian's — see `search.rs`.
     pub(super) fn search_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let field = stack::column()
+        let field = stack::row()
             .flex_none()
+            .items_center()
+            .gap(px(4.0))
             .px(px(10.0))
             .pt(px(8.0))
             .pb(px(6.0))
-            .child(self.search.clone());
+            .child(
+                stack::column()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.search.clone()),
+            )
+            .child(
+                shell::icon(theme, self.painter, "search-random", glyph::Shuffle, false)
+                    .id("search-random")
+                    .tooltip(shell::command_tip(
+                        "Open random note from search results",
+                        "random-note-from-search",
+                        &self.hotkey_overrides,
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_random_from_search(cx))),
+            );
 
         if self.filter.trim().is_empty() {
             return stack::column()
@@ -2745,6 +2810,9 @@ impl NotesApp {
         );
 
         let body = match note {
+            None if self.right_tab == RightTab::Properties => {
+                self.all_properties_section(theme, cx)
+            }
             None => shell::hint(theme, "Open a note to see its outline.").into_any_element(),
             Some(note) => match self.right_tab {
                 RightTab::Outline => self.outline_panel(note, theme, cx),
