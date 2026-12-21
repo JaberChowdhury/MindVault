@@ -66,6 +66,8 @@ const SEARCH_CONTEXT: &str = "BezelNotesSearch";
 /// most. One second bounds crash loss to about a second of typing
 /// without writing the file on every keystroke.
 const RECOVERY_SYNC_INTERVAL: Duration = Duration::from_secs(1);
+/// Commits per history page (initial load + each load-more).
+const HISTORY_PAGE: usize = 200;
 /// The property edit fields' key context, so `enter` commits and
 /// `escape` cancels only while a property field holds the keyboard.
 const PROPERTY_CONTEXT: &str = "BezelNotesProperty";
@@ -542,6 +544,16 @@ pub struct NotesApp {
     notice: Option<String>,
     help_open: bool,
     git_status: crate::git::GitStatusMap,
+    /// Bumped per refresh request; a background load landing with a
+    /// stale generation (vault switched, newer request) is dropped.
+    git_status_generation: u64,
+    /// Background git-status load in flight / one more requested
+    /// while it ran. Coalesces save bursts into at most one running
+    /// + one trailing `git status`, never on the UI thread. (No
+    /// timer debounce: it also keeps working where timers are
+    /// fake-clock driven, e.g. the headless screenshot harness.)
+    git_status_loading: bool,
+    git_status_pending: bool,
     /// Source-control panel state (see `git_panel.rs`).
     pub(crate) git_panel: crate::git_panel::GitPanelState,
     /// External-change watcher for the open vault (see `watcher.rs`).
@@ -735,8 +747,14 @@ struct VersionHistoryState {
     path: std::path::PathBuf,
     commits: Vec<crate::git::FileCommit>,
     selected: Option<usize>,
-    diff: String,
+    /// No raw diff string is kept: parsed rows (Arc-shared with the
+    /// display rows) are the only copy.
     rows: Vec<DiffRow>,
+    /// A load-more page is in flight.
+    loading_more: bool,
+    /// `None` until the first background probe lands.
+    is_repo: Option<bool>,
+    commit_scroll: gpui::UniformListScrollHandle,
     display: Vec<DiffDisplayRow>,
     mode: DiffViewMode,
     loading: bool,
@@ -1053,6 +1071,9 @@ impl NotesApp {
             notice: None,
             help_open: false,
             git_status: crate::git::GitStatusMap::default(),
+            git_status_generation: 0,
+            git_status_loading: false,
+            git_status_pending: false,
             git_panel: crate::git_panel::GitPanelState::new(cx),
             watcher: None,
             watcher_generation: 0,
@@ -1913,7 +1934,7 @@ impl NotesApp {
                 let errors = self.save_all_dirty(cx);
                 if errors.is_empty() {
                     self.save_status = None;
-                    self.refresh_git_status();
+                    self.refresh_git_status(cx);
                     self.show_notice("All notes saved", cx);
                 } else {
                     self.save_status = Some(errors.join("; "));
@@ -2283,7 +2304,7 @@ impl NotesApp {
                     .filter_map(|note| self.save_note(*note, cx).err())
                     .collect();
                 if failures.is_empty() {
-                    self.refresh_git_status();
+                    self.refresh_git_status(cx);
                 } else {
                     self.pane_close_guard_armed = true;
                     self.save_status = Some(format!(
@@ -2634,7 +2655,7 @@ impl NotesApp {
                 Ok(()) => {
                     self.save_status = None;
                     self.save_error = None;
-                    self.refresh_git_status();
+                    self.refresh_git_status(cx);
                     self.maybe_git_auto_commit_on_save(cx);
                 }
                 Err(error) => self.save_status = Some(error),
@@ -3275,7 +3296,7 @@ impl NotesApp {
         let note = match self.vault_path.clone() {
             Some(vault) => {
                 let contents = contents.to_string();
-                let (note, _) = self.create_note_file(&vault, |attempt| {
+                let (note, _) = self.create_note_file(&vault, cx, |attempt| {
                     let stem = match attempt {
                         0 => "Untitled Board".to_string(),
                         n => format!("Untitled Board {n}"),
@@ -3430,7 +3451,7 @@ impl NotesApp {
                 kind: crate::attachments::Kind::Canvas,
             });
         }
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.open_canvas_path(path, cx);
     }
 
@@ -3595,7 +3616,7 @@ impl NotesApp {
         match self.save_canvas(cx) {
             Ok(()) => {
                 self.save_status = None;
-                self.refresh_git_status();
+                self.refresh_git_status(cx);
                 cx.notify();
                 true
             }
@@ -3662,7 +3683,7 @@ impl NotesApp {
         if self.autosave.enabled() {
             match self.save_canvas(cx) {
                 Ok(()) => {
-                    self.refresh_git_status();
+                    self.refresh_git_status(cx);
                     self.canvas_pane = None;
                     self.canvas_autosave_task = None;
                     self.canvas_menu_key = None;
@@ -3769,7 +3790,7 @@ impl NotesApp {
                 path: Some(path.clone()),
             });
         }
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.open_drawing_path(path, cx);
     }
 
@@ -3938,7 +3959,7 @@ impl NotesApp {
         match self.save_drawing(cx) {
             Ok(()) => {
                 self.save_status = None;
-                self.refresh_git_status();
+                self.refresh_git_status(cx);
                 cx.notify();
                 true
             }
@@ -4000,7 +4021,7 @@ impl NotesApp {
         if self.autosave.enabled() {
             match self.save_drawing(cx) {
                 Ok(()) => {
-                    self.refresh_git_status();
+                    self.refresh_git_status(cx);
                     self.drawing_pane = None;
                     self.drawing_autosave_task = None;
                     true
@@ -4079,7 +4100,7 @@ impl NotesApp {
                 .map_err(|error| format!("Could not write {}: {error}", target.display()))
         }) {
             Ok(()) => {
-                self.refresh_git_status();
+                self.refresh_git_status(cx);
                 self.show_notice(
                     format!(
                         "Exported {}",
@@ -4683,7 +4704,7 @@ impl NotesApp {
                 kind: crate::attachments::Kind::Base,
             });
         }
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.open_base_path(path, cx);
     }
 
@@ -4901,7 +4922,7 @@ impl NotesApp {
                 {
                     pane.disk_hash = Some(hash);
                 }
-                self.refresh_git_status();
+                self.refresh_git_status(cx);
             }
             Err(error) => {
                 self.show_notice(format!("Could not save '{name}': {error}"), cx);
@@ -5212,85 +5233,151 @@ impl NotesApp {
         state: &VersionHistoryState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut list = stack::column().gap(px(2.0)).p(px(8.0));
-        list = list.child(
-            gpui::div()
-                .px(px(8.0))
-                .py(px(6.0))
-                .text_size(px(11.0))
-                .text_color(if state.loading {
-                    theme.accent
-                } else {
-                    theme.text_muted
+        // Virtualised: only on-screen commit rows are built, so
+        // paging in thousands of commits stays flat. Rows are a
+        // fixed height (summary ellipsised) as uniform_list needs.
+        let header = gpui::div()
+            .px(px(16.0))
+            .py(px(8.0))
+            .text_size(px(11.0))
+            .text_color(if state.loading {
+                theme.accent
+            } else {
+                theme.text_muted
+            })
+            .child(state.progress_label.clone());
+        let view = cx.entity().downgrade();
+        let list = ui::list::virtual_list(
+            "vh-commits",
+            state.commits.len(),
+            px(56.0),
+            &state.commit_scroll,
+            move |range, _window, cx| {
+                let Some(view) = view.upgrade() else {
+                    return Vec::new();
+                };
+                view.update(cx, |this, cx| {
+                    let theme = Theme::of(cx).clone();
+                    let Some(state) = this.version_history.as_ref() else {
+                        return Vec::new();
+                    };
+                    range
+                        .filter_map(|i| {
+                            let commit = state.commits.get(i)?;
+                            let selected = state.selected == Some(i);
+                            Some(
+                                gpui::div()
+                                    .id(("vh-commit", i))
+                                    .mx(px(8.0))
+                                    .my(px(2.0))
+                                    .h(px(52.0))
+                                    .rounded(px(8.0))
+                                    .px(px(10.0))
+                                    .py(px(8.0))
+                                    .cursor_pointer()
+                                    .border_1()
+                                    .border_color(if selected {
+                                        theme.border
+                                    } else {
+                                        gpui::transparent_black()
+                                    })
+                                    .when(selected, |d| d.bg(theme.card_selected_bg()))
+                                    .when(!selected, |d| d.hover(|s| s.bg(theme.element_hover)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.select_version_history_commit(i, cx)
+                                    }))
+                                    .child(
+                                        stack::column()
+                                            .gap(px(3.0))
+                                            .child(
+                                                gpui::div()
+                                                    .text_color(theme.text)
+                                                    .text_size(px(13.0))
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .whitespace_nowrap()
+                                                    .overflow_hidden()
+                                                    .text_ellipsis()
+                                                    .child(commit.summary.clone()),
+                                            )
+                                            .child(
+                                                gpui::div()
+                                                    .flex()
+                                                    .gap(px(8.0))
+                                                    .text_color(theme.text_muted)
+                                                    .text_size(px(11.0))
+                                                    .whitespace_nowrap()
+                                                    .overflow_hidden()
+                                                    .child(commit.short_hash.clone())
+                                                    .child("•")
+                                                    .child(commit.author.clone())
+                                                    .child("•")
+                                                    .child(commit.date.clone()),
+                                            ),
+                                    ),
+                            )
+                        })
+                        .collect::<Vec<_>>()
                 })
-                .child(state.progress_label.clone()),
+            },
         );
-
-        for (i, commit) in state.commits.iter().enumerate() {
-            let selected = state.selected == Some(i);
-            let row = gpui::div()
-                .id(("vh-commit", i))
-                .rounded(px(8.0))
-                .px(px(10.0))
-                .py(px(8.0))
-                .cursor_pointer()
-                .border_1()
-                .border_color(if selected {
-                    theme.border
-                } else {
-                    gpui::transparent_black()
-                })
-                .when(selected, |d| d.bg(theme.card_selected_bg()))
-                .when(!selected, |d| d.hover(|s| s.bg(theme.element_hover)))
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.select_version_history_commit(i, cx)),
-                )
-                .child(
-                    stack::column()
-                        .gap(px(3.0))
-                        .child(
-                            gpui::div()
-                                .text_color(theme.text)
-                                .text_size(px(13.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .child(commit.summary.clone()),
-                        )
-                        .child(
-                            gpui::div()
-                                .flex()
-                                .gap(px(8.0))
-                                .text_color(theme.text_muted)
-                                .text_size(px(11.0))
-                                .child(commit.short_hash.clone())
-                                .child("•")
-                                .child(commit.author.clone())
-                                .child("•")
-                                .child(commit.date.clone()),
-                        ),
-                );
-            list = list.child(row);
+        let mut column = stack::column().h_full().min_h_0().child(header);
+        if state.commits.is_empty() && !state.loading {
+            column = column.child(
+                gpui::div()
+                    .px(px(16.0))
+                    .py(px(6.0))
+                    .text_size(px(12.0))
+                    .text_color(theme.text_muted)
+                    .child(if state.is_repo == Some(false) {
+                        "Not a git repository — initialise one from the Git panel to track versions."
+                    } else {
+                        "No commits for this file yet."
+                    }),
+            );
         }
-
+        column = column.child(gpui::div().relative().flex_1().min_h_0().child(list));
         if let Some(total) = state.total_commits
             && total > state.commits.len()
         {
-            list = list.child(
+            column = column.child(
                 gpui::div()
-                    .px(px(8.0))
-                    .py(px(6.0))
-                    .text_size(px(11.0))
-                    .text_color(theme.text_faint)
-                    .child(format!(
-                        "Showing newest {} of {total} commits — older history is not loaded yet.",
-                        state.commits.len()
-                    )),
+                    .px(px(16.0))
+                    .py(px(10.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        gpui::div()
+                            .text_size(px(11.0))
+                            .text_color(theme.text_faint)
+                            .child(format!(
+                                "Showing newest {} of {total} commits",
+                                state.commits.len()
+                            )),
+                    )
+                    .child(
+                        gpui::div()
+                            .id("vh-load-more")
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(6.0))
+                            .text_size(px(11.0))
+                            .cursor_pointer()
+                            .bg(theme.surface_raised)
+                            .text_color(theme.text_muted)
+                            .hover(|s| s.bg(theme.element_hover))
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.load_more_history_commits(cx)),
+                            )
+                            .child(if state.loading_more {
+                                "Loading…"
+                            } else {
+                                "Load older commits"
+                            }),
+                    ),
             );
         }
-        scroll::pane("vh-commits", Axes::Vertical)
-            .flex_1()
-            .min_h_0()
-            .child(list)
-            .into_any_element()
+        column.into_any_element()
     }
 
     fn render_version_history(
@@ -6093,7 +6180,7 @@ impl NotesApp {
             added = true;
         }
         if added {
-            self.refresh_git_status();
+            self.refresh_git_status(cx);
             cx.notify();
         }
     }
@@ -6243,7 +6330,7 @@ impl NotesApp {
         if self.dirty.contains(&note) && self.close_guard_armed != Some(note) {
             if self.autosave.enabled() {
                 match self.save_note(note, cx) {
-                    Ok(()) => self.refresh_git_status(),
+                    Ok(()) => self.refresh_git_status(cx),
                     Err(error) => {
                         self.close_guard_armed = Some(note);
                         self.save_status = Some(format!(
@@ -6369,7 +6456,7 @@ impl NotesApp {
             }
         }
         if saved_any {
-            self.refresh_git_status();
+            self.refresh_git_status(cx);
             self.maybe_git_auto_commit_on_save(cx);
             if failures.is_empty() {
                 self.save_status = None;
@@ -6490,7 +6577,7 @@ impl NotesApp {
             failures.push(failure);
         }
         if saved_any {
-            self.refresh_git_status();
+            self.invalidate_git_status();
         }
         if failures.is_empty() {
             if saved_any {
@@ -7426,7 +7513,7 @@ impl NotesApp {
             }
         }
 
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         let mut message = format!(
             "Linted {} notes: {changed} changed, {renamed} renamed, {skipped} boards skipped",
             notes.len()
@@ -8028,7 +8115,7 @@ impl NotesApp {
         self.load_quick_capture_config(&path, cx);
         self.start_watcher(path.clone(), cx);
         self.start_index_build(path, cx);
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.persist_state(cx);
         cx.notify();
     }
@@ -8088,7 +8175,7 @@ impl NotesApp {
             }
         }
         if changed {
-            self.refresh_git_status();
+            self.refresh_git_status(cx);
             self.persist_state(cx);
             cx.notify();
         }
@@ -8383,7 +8470,7 @@ impl NotesApp {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.write_note_to_disk(note, true, cx) {
                                 this.watcher_status = None;
-                                this.refresh_git_status();
+                                this.refresh_git_status(cx);
                             }
                             cx.notify();
                         })),
@@ -8409,7 +8496,7 @@ impl NotesApp {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.write_note_to_disk(note, true, cx) {
                                 this.watcher_status = None;
-                                this.refresh_git_status();
+                                this.refresh_git_status(cx);
                             }
                             cx.notify();
                         })),
@@ -8984,7 +9071,7 @@ impl NotesApp {
             // a previously open vault.
             self.plugin_settings = crate::plugins::PluginVaultSettings::default();
             self.reload_plugins(cx);
-            self.refresh_git_status();
+            self.refresh_git_status(cx);
             self.arm_git_auto_commit_timer(cx);
             return;
         };
@@ -9146,7 +9233,7 @@ impl NotesApp {
         // Plugins load last: onload sees the restored vault, and any
         // settings data it writes persists through the normal path.
         self.reload_plugins(cx);
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.arm_git_auto_commit_timer(cx);
         if self.left_view == LeftView::Git {
             self.refresh_git_panel(cx);
@@ -9700,7 +9787,7 @@ impl NotesApp {
         self.move_note_snapshots(&old_path, &new_path);
         self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);
         self.schedule_recovery_sync(cx);
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.persist_state(cx);
         cx.notify();
     }
@@ -9880,7 +9967,7 @@ impl NotesApp {
         self.move_note_snapshots(&old_path, &new_path);
         self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);
         self.schedule_recovery_sync(cx);
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.persist_state(cx);
         cx.notify();
     }
@@ -10160,7 +10247,7 @@ impl NotesApp {
         // now point at a different note. Its snapshots stay on disk.
         self.snapshot_browser = None;
         self.schedule_recovery_sync(cx);
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.persist_state(cx);
         cx.notify();
     }
@@ -10257,7 +10344,7 @@ impl NotesApp {
             },
             false,
         );
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.persist_state(cx);
         cx.notify();
     }
@@ -10664,7 +10751,7 @@ impl NotesApp {
             }
         }
         if !effects.written.is_empty() {
-            self.refresh_git_status();
+            self.refresh_git_status(cx);
             cx.notify();
         }
     }
@@ -10876,7 +10963,7 @@ impl NotesApp {
 
     pub(crate) fn toggle_git_integration(&mut self, cx: &mut Context<Self>) {
         self.settings.git_integration_enabled = !self.settings.git_integration_enabled;
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.arm_git_auto_commit_timer(cx);
         if self.left_view == LeftView::Git {
             self.refresh_git_panel(cx);
@@ -10885,40 +10972,89 @@ impl NotesApp {
         cx.notify();
     }
 
-    pub(crate) fn refresh_git_status(&mut self) {
-        if !self.settings.git_integration_enabled {
+    /// Drop any pending/in-flight badge result without starting a
+    /// load (quit/vault-switch flush has only `&mut App`, no entity
+    /// context to spawn on; the next vault open refreshes).
+    fn invalidate_git_status(&mut self) {
+        self.git_status_generation = self.git_status_generation.wrapping_add(1);
+        self.git_status_pending = false;
+    }
+
+    /// Request a git-badge refresh. Never runs git on the UI thread:
+    /// `git status` measured 124-258ms on a 10k-untracked repo, and
+    /// this is called on every save/rename/delete (~40 call sites).
+    /// Loads run on a background thread, coalesced to one in flight
+    /// plus one trailing reload; stale results (vault switched) are
+    /// dropped by generation. Badges keep showing the previous map
+    /// until the new one lands.
+    pub(crate) fn refresh_git_status(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.git_integration_enabled || self.vault_path.is_none() {
             self.git_status = crate::git::GitStatusMap::default();
+            self.invalidate_git_status();
+            return;
+        }
+        if self.git_status_loading {
+            self.git_status_pending = true;
             return;
         }
         let Some(vault) = self.vault_path.clone() else {
-            self.git_status = crate::git::GitStatusMap::default();
             return;
         };
-        self.git_status = crate::git::load_status(&vault);
+        self.git_status_generation = self.git_status_generation.wrapping_add(1);
+        let generation = self.git_status_generation;
+        self.git_status_loading = true;
+        cx.spawn(async move |this, cx| {
+            let map = cx
+                .background_spawn(async move { crate::git::load_status(&vault) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.git_status_loading = false;
+                if this.git_status_generation == generation {
+                    this.git_status = map;
+                }
+                if this.git_status_pending {
+                    this.git_status_pending = false;
+                    this.refresh_git_status(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
-    fn git_status_for_note(&self, note: usize) -> Option<crate::git::GitFileStatus> {
+    /// `(status, staged)` for the explorer badge.
+    fn git_status_for_note(&self, note: usize) -> Option<(crate::git::GitFileStatus, bool)> {
         if !self.settings.git_integration_enabled {
             return None;
         }
         let path = self.notes.get(note)?.path.as_ref()?;
-        self.git_status.status_for_path(path)
+        Some((
+            self.git_status.status_for_path(path)?,
+            self.git_status.is_staged(path),
+        ))
     }
 
-    fn git_status_for_folder(&self, folder: usize) -> Option<crate::git::GitFileStatus> {
+    fn git_status_for_folder(&self, folder: usize) -> Option<(crate::git::GitFileStatus, bool)> {
         if !self.settings.git_integration_enabled {
             return None;
         }
         let path = self.folders.get(folder)?.path.as_ref()?;
-        self.git_status.status_for_folder(path)
+        Some((
+            self.git_status.status_for_folder(path)?,
+            self.git_status.folder_has_staged(path),
+        ))
     }
 
-    fn git_status_for_attachment(&self, index: usize) -> Option<crate::git::GitFileStatus> {
+    fn git_status_for_attachment(&self, index: usize) -> Option<(crate::git::GitFileStatus, bool)> {
         if !self.settings.git_integration_enabled {
             return None;
         }
         let path = &self.attachments.get(index)?.path;
-        self.git_status.status_for_path(path)
+        Some((
+            self.git_status.status_for_path(path)?,
+            self.git_status.is_staged(path),
+        ))
     }
 
     fn git_status_color(&self, theme: &Theme, status: crate::git::GitFileStatus) -> gpui::Hsla {
@@ -10935,8 +11071,17 @@ impl NotesApp {
         }
     }
 
-    fn git_status_label(status: crate::git::GitFileStatus) -> &'static str {
-        status.label()
+    /// `M●` staged, `M○` worktree-only: staged and unstaged used to
+    /// paint the identical letter. Untracked/conflict/ignored have
+    /// no index state, so they stay bare.
+    fn git_status_label(status: crate::git::GitFileStatus, staged: bool) -> String {
+        use crate::git::GitFileStatus as S;
+        match status {
+            S::Modified | S::Added | S::Deleted | S::Renamed => {
+                format!("{}{}", status.label(), if staged { "●" } else { "○" })
+            }
+            S::Untracked | S::Conflict | S::Ignored => status.label().to_string(),
+        }
     }
 
     /// Parse `git show`'s unified diff into displayable rows, counting the
@@ -10966,8 +11111,10 @@ impl NotesApp {
             path: path.clone(),
             commits: Vec::new(),
             selected: None,
-            diff: String::new(),
             rows: Vec::new(),
+            loading_more: false,
+            is_repo: None,
+            commit_scroll: gpui::UniformListScrollHandle::default(),
             display: vec![DiffDisplayRow::Notice {
                 text: "Scanning git history…".to_string(),
                 tone: DiffNoticeTone::Loading,
@@ -10992,10 +11139,15 @@ impl NotesApp {
         cx.spawn(async move |this, cx| {
             let path_bg = path.clone();
             // Phase 1: count total commits for this file (quick indicator baseline).
-            let total = cx
+            let (total, is_repo) = cx
                 .background_spawn({
                     let path_bg = path_bg.clone();
-                    async move { crate::git::file_history_count(&path_bg) }
+                    async move {
+                        (
+                            crate::git::file_history_count(&path_bg),
+                            crate::git::is_repo(&path_bg),
+                        )
+                    }
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -11006,6 +11158,7 @@ impl NotesApp {
                     return;
                 }
                 state.total_commits = total;
+                state.is_repo = Some(is_repo);
                 state.progress_label = match total {
                     Some(t) => format!("Scanning git history… 0/{t} commits"),
                     None => "Scanning git history…".to_string(),
@@ -11025,7 +11178,7 @@ impl NotesApp {
             let path_bg2 = path.clone();
             let Ok(result) = this.update(cx, |_this, cx| {
                 cx.background_spawn(async move {
-                    let commits = crate::git::file_history(&path_bg2, 200);
+                    let commits = crate::git::file_history(&path_bg2, HISTORY_PAGE);
                     let diff = commits
                         .first()
                         .and_then(|c| crate::git::show_commit_diff(&path_bg2, &c.hash))
@@ -11042,13 +11195,13 @@ impl NotesApp {
                             },
                         );
                     }
-                    (commits, diff, parsed)
+                    (commits, parsed)
                 })
             }) else {
                 return;
             };
 
-            let (commits, diff, (rows, additions, deletions)) = result.await;
+            let (commits, (rows, additions, deletions)) = result.await;
 
             this.update(cx, |this, cx| {
                 {
@@ -11061,19 +11214,108 @@ impl NotesApp {
                     let scanned = commits.len();
                     state.scanned_commits = scanned;
                     state.total_commits = state.total_commits.or(Some(scanned));
-                    state.progress_label = match state.total_commits {
-                        Some(total) => format!("Scanned {scanned}/{total} commits"),
-                        None => format!("Scanned {scanned} commits"),
+                    state.progress_label = if state.is_repo == Some(false) {
+                        "Not a git repository".to_string()
+                    } else if commits.is_empty() {
+                        "No commits for this file yet".to_string()
+                    } else {
+                        match state.total_commits {
+                            Some(total) => format!("Scanned {scanned}/{total} commits"),
+                            None => format!("Scanned {scanned} commits"),
+                        }
                     };
                     state.selected = if commits.is_empty() { None } else { Some(0) };
                     state.commits = commits;
-                    state.diff = diff;
                     state.rows = rows;
+                    if state.commits.is_empty() {
+                        // Explain the empty pane (non-git vault vs
+                        // untracked/uncommitted file) instead of a
+                        // bare "no diff" notice.
+                        state.display = vec![DiffDisplayRow::Notice {
+                            text: if state.is_repo == Some(false) {
+                                "This vault is not a git repository, so there is no \
+                                 version history. Initialise one from the Git panel \
+                                 (source-control icon) to start tracking versions."
+                                    .to_string()
+                            } else {
+                                "No commits touch this file yet — it is untracked or \
+                                 its changes have not been committed. Commit it \
+                                 from the Git panel and its history will appear here."
+                                    .to_string()
+                            },
+                            tone: DiffNoticeTone::Info,
+                        }];
+                    }
                     state.additions = additions;
                     state.deletions = deletions;
                     state.loading = false;
                 }
-                this.refresh_diff_display();
+                if !this
+                    .version_history
+                    .as_ref()
+                    .is_some_and(|state| state.commits.is_empty())
+                {
+                    this.refresh_diff_display();
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Page in the next `HISTORY_PAGE` older commits. Background
+    /// load; appends deduped by hash (a commit landing between
+    /// pages shifts the window by one).
+    fn load_more_history_commits(&mut self, cx: &mut Context<Self>) {
+        let (path, skip) = {
+            let Some(state) = self.version_history.as_mut() else {
+                return;
+            };
+            if state.loading || state.loading_more {
+                return;
+            }
+            if state
+                .total_commits
+                .is_some_and(|total| state.commits.len() >= total)
+            {
+                return;
+            }
+            state.loading_more = true;
+            (state.path.clone(), state.commits.len())
+        };
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let path_bg = path.clone();
+            let page = cx
+                .background_spawn(async move {
+                    crate::git::file_history_page(&path_bg, skip, HISTORY_PAGE)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(state) = this.version_history.as_mut()
+                    && state.path == path
+                {
+                    state.loading_more = false;
+                    let known: std::collections::HashSet<&str> =
+                        state.commits.iter().map(|c| c.hash.as_str()).collect();
+                    let fresh: Vec<_> = page
+                        .into_iter()
+                        .filter(|c| !known.contains(c.hash.as_str()))
+                        .collect();
+                    let exhausted = fresh.is_empty();
+                    state.commits.extend(fresh);
+                    state.scanned_commits = state.commits.len();
+                    if exhausted {
+                        state.total_commits = Some(state.commits.len());
+                    }
+                    state.progress_label = match state.total_commits {
+                        Some(total) => {
+                            format!("Scanned {}/{total} commits", state.commits.len())
+                        }
+                        None => format!("Scanned {} commits", state.commits.len()),
+                    };
+                }
                 cx.notify();
             })
             .ok();
@@ -11098,7 +11340,6 @@ impl NotesApp {
             };
             state.selected = Some(index);
             state.loading = true;
-            state.diff.clear();
             state.rows.clear();
             state.additions = 0;
             state.deletions = 0;
@@ -11130,7 +11371,7 @@ impl NotesApp {
                             },
                         );
                     }
-                    (diff, parsed)
+                    parsed
                 })
                 .await;
             this.update(cx, |this, cx| {
@@ -11141,10 +11382,9 @@ impl NotesApp {
                     if state.path != path || state.selected != Some(index) {
                         return;
                     }
-                    state.diff = result.0;
-                    state.rows = result.1.0;
-                    state.additions = result.1.1;
-                    state.deletions = result.1.2;
+                    state.rows = result.0;
+                    state.additions = result.1;
+                    state.deletions = result.2;
                     state.loading = false;
                 }
                 this.refresh_diff_display();
@@ -11805,7 +12045,7 @@ impl NotesApp {
             path: Some(path),
             frontmatter: None,
         });
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.show(id, cx);
     }
 
@@ -12724,7 +12964,7 @@ impl NotesApp {
             folder,
             path: Some(path.to_path_buf()),
         });
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         self.show(id, cx);
         if let Some(caret) = caret {
             self.place_caret(id, &body, caret, cx);
@@ -13174,7 +13414,7 @@ impl NotesApp {
                 self.conflicts.remove(&note);
                 self.missing.remove(&note);
                 self.index_note_content(note);
-                self.refresh_git_status();
+                self.refresh_git_status(cx);
                 return Ok(format!("Captured to {title}"));
             }
         }
@@ -13212,7 +13452,7 @@ impl NotesApp {
                 self.index_path_from_disk(path);
             }
         }
-        self.refresh_git_status();
+        self.refresh_git_status(cx);
         Ok(format!("Captured to {title}"))
     }
 
@@ -13266,6 +13506,7 @@ impl NotesApp {
     fn create_note_file(
         &mut self,
         dir: &Path,
+        cx: &mut Context<Self>,
         mut candidate: impl FnMut(usize) -> (String, String),
     ) -> Result<(usize, String), String> {
         if let Err(error) = std::fs::create_dir_all(dir) {
@@ -13284,7 +13525,7 @@ impl NotesApp {
                     self.disk_hashes.insert(path.clone(), hash);
                     let note = self.register_note_at_path(&path, &stem, contents, None);
                     self.index_path_from_disk(&path);
-                    self.refresh_git_status();
+                    self.refresh_git_status(cx);
                     return Ok((note, stem));
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -13323,7 +13564,7 @@ impl NotesApp {
     fn create_unique_note(
         &mut self,
         text: Option<String>,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Result<usize, String> {
         use crate::quick_capture::{resolve_in_vault, unique_candidate, unique_stem};
         let Some(vault) = self.vault_path.clone() else {
@@ -13340,7 +13581,7 @@ impl NotesApp {
             &self.capture.config.unique.format,
             chrono::Local::now().naive_local(),
         );
-        let (note, _) = self.create_note_file(&dir, |attempt| {
+        let (note, _) = self.create_note_file(&dir, cx, |attempt| {
             let stem = unique_candidate(&base, attempt);
             let contents = match &text {
                 Some(text) => format!("# {stem}\n\n{text}\n"),
@@ -13360,7 +13601,7 @@ impl NotesApp {
         text: &str,
         entry: &str,
         now: chrono::NaiveDateTime,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Result<usize, String> {
         use crate::quick_capture::{resolve_in_vault, title_candidate, title_from_capture};
         let Some(vault) = self.vault_path.clone() else {
@@ -13386,7 +13627,7 @@ impl NotesApp {
         } else {
             entry.trim().to_string()
         };
-        let (note, _) = self.create_note_file(&dir, |attempt| {
+        let (note, _) = self.create_note_file(&dir, cx, |attempt| {
             let stem = title_candidate(&base, attempt);
             let contents = if rest.is_empty() {
                 format!("# {stem}\n\n")
@@ -15347,8 +15588,8 @@ impl NotesApp {
                                         this.git_status_for_attachment(index)
                                     }
                                 };
-                                let git_color =
-                                    git_status.map(|status| this.git_status_color(&theme, status));
+                                let git_color = git_status
+                                    .map(|(status, _)| this.git_status_color(&theme, status));
                                 let label_color = if let Some(color) = custom_color {
                                     color
                                 } else if selected {
@@ -15406,13 +15647,13 @@ impl NotesApp {
                                         .text_color(label_color)
                                         .child(entry.label.clone()),
                                 )
-                                .when_some(git_status, |row, status| {
+                                .when_some(git_status, |row, (status, staged)| {
                                     row.child(
                                         gpui::div()
                                             .text_size(px(10.0))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(git_color.unwrap_or(theme.text_faint))
-                                            .child(Self::git_status_label(status)),
+                                            .child(Self::git_status_label(status, staged)),
                                     )
                                 })
                                 .when(bookmarked, |row| {
@@ -17090,7 +17331,7 @@ impl NotesApp {
                         self.notes[source_note].source = new_body.clone();
                         self.index_note_content(source_note);
                         self.reload_open_document(source_note, &new_body, cx);
-                        self.refresh_git_status();
+                        self.refresh_git_status(cx);
                         self.show_notice(format!("Linked mention in {source_title}."), cx);
                     }
                     Err(error) => {
@@ -17123,7 +17364,7 @@ impl NotesApp {
                         self.snapshot_previous_version(&path, &raw);
                     }
                     self.index_path_from_disk(&path);
-                    self.refresh_git_status();
+                    self.refresh_git_status(cx);
                     self.show_notice(format!("Linked mention in {source_title}."), cx);
                 }
                 Err(error) => {
