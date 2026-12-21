@@ -554,7 +554,6 @@ impl Html {
             }
             // Written whole where its segment starts, like a picture.
             Mark::Image(_) | Mark::FootnoteRef(_) => {}
-            Mark::Image(_) => {}
             Mark::Math { display } => out.push_str(if *display {
                 "<span class=\"math display\">\\["
             } else {
