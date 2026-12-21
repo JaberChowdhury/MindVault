@@ -159,6 +159,8 @@ impl Graph {
         let mut directed: BTreeSet<(usize, usize)> = BTreeSet::new();
         let mut unresolved_targets: Vec<(String, String)> = Vec::new(); // (key, display)
         let mut attachment_targets: Vec<(String, String)> = Vec::new();
+        let mut seen_phantoms: std::collections::HashSet<(NodeKind, String)> =
+            std::collections::HashSet::new();
         let mut pending: Vec<(usize, NodeKind, String)> = Vec::new(); // (source, kind, key)
         for (source, entry) in entries.iter().enumerate() {
             for link in &entry.links {
@@ -175,12 +177,12 @@ impl Graph {
                         directed.insert((source, target));
                     }
                 } else if let Some((key, display)) = attachment_key(raw) {
-                    if !attachment_targets.iter().any(|(k, _)| *k == key) {
+                    if seen_phantoms.insert((NodeKind::Attachment, key.clone())) {
                         attachment_targets.push((key.clone(), display));
                     }
                     pending.push((source, NodeKind::Attachment, key));
                 } else if let Some(key) = unresolved_key(raw) {
-                    if !unresolved_targets.iter().any(|(k, _)| *k == key) {
+                    if seen_phantoms.insert((NodeKind::Unresolved, key.clone())) {
                         unresolved_targets.push((key.clone(), display_target(raw)));
                     }
                     pending.push((source, NodeKind::Unresolved, key));
@@ -214,12 +216,13 @@ impl Graph {
         // seeding stays deterministic. Tags are collected from the
         // pending list (display = the tag as first written).
         let mut tag_targets: Vec<(String, String)> = Vec::new();
+        let mut seen_tags: std::collections::HashSet<&str> = std::collections::HashSet::new();
         for (source, kind, key) in &pending {
-            if *kind == NodeKind::Tag && !tag_targets.iter().any(|(k, _)| k == key) {
+            if *kind == NodeKind::Tag && seen_tags.insert(key.as_str()) {
                 let display = entries[*source]
                     .tags
                     .iter()
-                    .find(|tag| tag.to_lowercase() == *key)
+                    .find(|tag| tag.eq_ignore_ascii_case(key))
                     .cloned()
                     .unwrap_or_else(|| key.clone());
                 tag_targets.push((key.clone(), display));
@@ -638,8 +641,7 @@ fn normalize_path(path: &Path) -> PathBuf {
 }
 
 fn strip_md_extension(value: &str) -> &str {
-    let lower = value.to_ascii_lowercase();
-    if lower.ends_with(".md") {
+    if value.len() >= 3 && value[value.len() - 3..].eq_ignore_ascii_case(".md") {
         &value[..value.len() - 3]
     } else {
         value
@@ -945,6 +947,9 @@ const GRAVITY: f32 = 0.012;
 /// layout units (see [`WORLD`]).
 pub(crate) struct Simulation {
     positions: Vec<(f32, f32)>,
+    /// Reused per-step displacement buffer (allocating it every
+    /// step churned 500 tuples x 300 steps per settle).
+    displacement: Vec<(f32, f32)>,
     pinned: Option<usize>,
     iteration: usize,
     max_iterations: usize,
@@ -976,6 +981,7 @@ impl Simulation {
             })
             .collect();
         Self {
+            displacement: vec![(0.0, 0.0); n],
             positions,
             pinned: pinned.filter(|&p| p < n),
             iteration: 0,
@@ -1033,21 +1039,37 @@ impl Simulation {
         let progress = self.iteration as f32 / self.max_iterations.max(1) as f32;
         let temperature = (WORLD / 8.0) * (1.0 - progress).max(0.0) + 0.05;
 
-        let mut displacement = vec![(0.0f32, 0.0f32); n];
+        if self.displacement.len() != n {
+            self.displacement = vec![(0.0, 0.0); n];
+        }
+        for slot in &mut self.displacement {
+            *slot = (0.0, 0.0);
+        }
+        // Split borrows: positions read, displacement written.
+        let positions = &self.positions;
+        let displacement = &mut self.displacement;
 
-        // Repulsion between every pair: k²/d.
+        // Repulsion between every pair: k²/d along the unit vector,
+        // i.e. delta * k²/d² — no sqrt or division by d per pair
+        // (125k pairs per step at the 500-node cap).
+        let repel = k * k * self.forces.repel;
         for i in 0..n {
             for j in (i + 1)..n {
-                let (dx, dy) = (
-                    self.positions[i].0 - self.positions[j].0,
-                    self.positions[i].1 - self.positions[j].1,
-                );
-                let (dx, dy, dist) = direction(dx, dy, i, j);
-                let force = (k * k) / dist * self.forces.repel;
-                displacement[i].0 += dx * force;
-                displacement[i].1 += dy * force;
-                displacement[j].0 -= dx * force;
-                displacement[j].1 -= dy * force;
+                let dx = positions[i].0 - positions[j].0;
+                let dy = positions[i].1 - positions[j].1;
+                let dist2 = dx * dx + dy * dy;
+                let (dx, dy, factor) = if dist2 > 0.0001 && dist2.is_finite() {
+                    (dx, dy, repel / dist2)
+                } else {
+                    // Coincident nodes: deterministic fallback
+                    // direction at the old minimum distance.
+                    let angle = ((i * 31 + j * 17) % 360) as f32 * std::f32::consts::PI / 180.0;
+                    (angle.cos(), angle.sin(), repel / 0.01)
+                };
+                displacement[i].0 += dx * factor;
+                displacement[i].1 += dy * factor;
+                displacement[j].0 -= dx * factor;
+                displacement[j].1 -= dy * factor;
             }
         }
 
@@ -1057,8 +1079,8 @@ impl Simulation {
                 continue;
             }
             let (dx, dy) = (
-                self.positions[a].0 - self.positions[b].0,
-                self.positions[a].1 - self.positions[b].1,
+                positions[a].0 - positions[b].0,
+                positions[a].1 - positions[b].1,
             );
             let (dx, dy, dist) = direction(dx, dy, a, b);
             let force = (dist * dist) / (k * self.forces.link_distance.max(0.05))
@@ -1069,28 +1091,31 @@ impl Simulation {
             displacement[b].1 += dy * force;
         }
 
+        // Gravity toward the centre, proportional to distance.
+        for i in 0..n {
+            displacement[i].0 -= positions[i].0 * GRAVITY * self.forces.center;
+            displacement[i].1 -= positions[i].1 * GRAVITY * self.forces.center;
+        }
+        let displacement = &self.displacement;
+        let positions = &mut self.positions;
         for i in 0..n {
             if Some(i) == self.pinned {
-                self.positions[i] = (0.0, 0.0);
+                positions[i] = (0.0, 0.0);
                 continue;
             }
-            // Gravity toward the centre, proportional to distance.
-            displacement[i].0 -= self.positions[i].0 * GRAVITY * self.forces.center;
-            displacement[i].1 -= self.positions[i].1 * GRAVITY * self.forces.center;
-
             let (dx, dy) = displacement[i];
             let length = (dx * dx + dy * dy).sqrt();
             if length > 0.0 && length.is_finite() {
                 let capped = length.min(temperature);
-                self.positions[i].0 += dx / length * capped;
-                self.positions[i].1 += dy / length * capped;
+                positions[i].0 += dx / length * capped;
+                positions[i].1 += dy / length * capped;
             }
             // Keep every node inside the world, whatever the forces did.
             let half = WORLD / 2.0;
-            self.positions[i].0 = self.positions[i].0.clamp(-half, half);
-            self.positions[i].1 = self.positions[i].1.clamp(-half, half);
-            if !self.positions[i].0.is_finite() || !self.positions[i].1.is_finite() {
-                self.positions[i] = (0.0, 0.0);
+            positions[i].0 = positions[i].0.clamp(-half, half);
+            positions[i].1 = positions[i].1.clamp(-half, half);
+            if !positions[i].0.is_finite() || !positions[i].1.is_finite() {
+                positions[i] = (0.0, 0.0);
             }
         }
     }
