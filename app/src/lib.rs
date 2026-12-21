@@ -20,6 +20,7 @@ mod graph;
 mod graph_view;
 mod iconize;
 mod kanban;
+mod large_note;
 mod layout;
 mod link_rewrite;
 mod links_pane;
