@@ -507,6 +507,7 @@ impl NotesApp {
                 .map(|p| p.to_string_lossy().to_string())
                 .collect(),
             readable_line_length: self.readable_line_length,
+            render_math: self.settings.render_math,
             show_stats: self.settings.show_stats,
             search_show_context: self.settings.search_show_context,
             search_sort_title: self.settings.search_sort_title,
@@ -862,6 +863,8 @@ impl NotesApp {
         self.restoring_state = true;
         // App-level preferences come from the global state file.
         self.readable_line_length = global.readable_line_length;
+        self.settings.render_math = global.render_math;
+        <App as markdown::AppExt>::set_math_rendering(cx, global.render_math);
         self.settings.show_stats = global.show_stats;
         self.settings.search_show_context = global.search_show_context;
         self.settings.search_sort_title = global.search_sort_title;

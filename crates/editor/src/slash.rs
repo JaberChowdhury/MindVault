@@ -70,6 +70,7 @@ pub fn items() -> Vec<(SharedString, BlockKind)> {
                 height: None,
             },
         ),
+        ("Math".into(), BlockKind::Math { tex: text() }),
         (
             "Table".into(),
             BlockKind::Table {
@@ -218,6 +219,7 @@ fn glyph_of(kind: &BlockKind) -> Icon {
         BlockKind::Ordered { .. } => glyph::ListOrdered.into(),
         BlockKind::Task { .. } => glyph::ListTodo.into(),
         BlockKind::Code { .. } => glyph::SquareCode.into(),
+        BlockKind::Math { .. } => glyph::Sigma.into(),
         BlockKind::Table { .. } => glyph::Table.into(),
         BlockKind::Image { .. } => glyph::Image.into(),
         _ => glyph::SeparatorHorizontal.into(),

@@ -42,6 +42,7 @@ mod caps;
 mod code;
 mod column;
 mod layouts;
+pub(crate) mod math;
 mod media;
 pub use media::{Bookmark, hover_bookmark};
 pub mod selectable;
@@ -1368,6 +1369,20 @@ fn guess(block: &Block, run: Option<Run>, typography: &Typography, selection_her
             label.len() + url.len() + title.as_ref().map_or(0, |title| title.len() + 3) + 4,
             body,
         ),
+        BlockKind::Math { tex } => {
+            // The typeset height, estimated from the tree; a formula
+            // that does not parse paints its source, a line per line.
+            let rows = match crate::math::parse(tex.text.trim()) {
+                Ok(node) => (math::height_ems(&node) * 1.18).ceil().max(1.0) as usize,
+                Err(_) => code_line_count(&tex.text) + 2,
+            };
+            Guess {
+                rows,
+                line: body,
+                extra: body,
+                ..prose(0, body)
+            }
+        }
         BlockKind::Rule => Guess {
             extra: body,
             ..prose(0, px(0.0))
@@ -1609,6 +1624,7 @@ fn block_element(
                 cx,
             ),
         },
+        BlockKind::Math { tex } => math_block(tex, overlay, typography, theme, window, cx),
         BlockKind::Table {
             align,
             header,
@@ -1621,6 +1637,107 @@ fn block_element(
             .into_any_element(),
         BlockKind::Html(raw) => html_block(raw, overlay, typography, theme, window, cx),
     }
+}
+
+/// Display math: typeset while the caret is elsewhere, its TeX source
+/// while the caret is inside — the painted fence's rule, for the same
+/// reason: typing into what you cannot see is how a formula gets ruined.
+/// A formula that does not parse paints its source in the danger colour
+/// with the error under it, never nothing. Rendering switched off in
+/// Settings paints the source plainly, still editable in place.
+fn math_block(
+    tex: &Text,
+    overlay: Overlay,
+    typography: &Typography,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let overlay = overlay.at(Part::Code);
+    let source = tex.text.trim();
+    let editing = overlay.caret().is_some();
+    if !editing && math::rendering(cx) {
+        if source.is_empty() {
+            return div()
+                .flex()
+                .justify_center()
+                .w_full()
+                .py(px(typography.body.size() * 0.45))
+                .text_size(px(typography.body.size()))
+                .text_color(theme.text_faint)
+                .italic()
+                .child("Empty math block — click to edit")
+                .into_any_element();
+        }
+        match crate::math::parse(source) {
+            Ok(node) => {
+                let element = math::display(&node, typography.body.size(), theme);
+                return div()
+                    .key_context(PAINTED_CONTEXT)
+                    .relative()
+                    .when_some(overlay.fence, |el, host| {
+                        let (leave, ix) = (host.leave.clone(), overlay.block);
+                        el.on_action(move |_: &LeaveBlock, window, cx| leave(ix, window, cx))
+                    })
+                    .when(overlay.covers_block(), |el| {
+                        el.rounded(px(4.0)).bg(theme.selection)
+                    })
+                    .group(painted_group(overlay.block))
+                    .child(element)
+                    .children(
+                        (overlay.copy == CopyButton::Shown)
+                            .then(|| copy_button(source, overlay.block, theme, window, cx)),
+                    )
+                    .into_any_element();
+            }
+            Err(error) => {
+                // Fall through to the source panel, with the error as
+                // its note: the reader sees what was written and why it
+                // did not typeset, and a click puts the caret in it.
+                return math_source(
+                    tex,
+                    Some(SharedString::from(format!("Math error: {error}"))),
+                    overlay,
+                    typography,
+                    theme,
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+    math_source(tex, None, overlay, typography, theme, window, cx)
+}
+
+/// The TeX itself, in the fence panel: the editing face of a math block,
+/// and its face while rendering is off. The band names it, so the source
+/// is never mistaken for a code fence that lost its language.
+fn math_source(
+    tex: &Text,
+    note: Option<SharedString>,
+    overlay: Overlay,
+    typography: &Typography,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let ix = overlay.block;
+    let limit = (!overlay.selection_touches_block()).then_some(MAX_PAINTED_CODE_LINES);
+    let (underlay, over, lines) = code_lines(&tex.text, None, overlay, typography, theme, limit);
+    let body = code_body(ix, underlay, over, lines, typography, None);
+    fence_panel(theme)
+        .child(
+            fence_band(theme)
+                .text_color(theme.text_muted)
+                .child(SharedString::from("Math $$")),
+        )
+        .child(body)
+        .children(note.map(|note| fence_note(note, theme)))
+        .children(
+            (overlay.copy == CopyButton::Shown)
+                .then(|| copy_button(tex.text.trim(), ix, theme, window, cx)),
+        )
+        .into_any_element()
 }
 
 /// A real 5px disc rather than the "•" glyph, which reads too small at body size.

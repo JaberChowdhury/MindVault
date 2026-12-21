@@ -25,6 +25,7 @@ mod layout;
 mod link_rewrite;
 mod links_pane;
 mod linter;
+mod math;
 pub mod mcp;
 mod note_id;
 pub mod pdf_export;

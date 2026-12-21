@@ -212,6 +212,94 @@ impl NotesApp {
     /// written immediately, like wikilink/daily-note creation;
     /// without one it is an in-memory note, like `add_note`. A
     /// template that prompts asks before anything is created, so
+    /// Insert math at the caret: a `$$…$$` block standing on its own
+    /// lines, or `$…$` around the selection (placeholder `x`). The
+    /// splice is on the markdown source — the caret's source offset
+    /// comes from the serializer, exact through marks — through the
+    /// document, so it is one undo step and the note goes dirty like
+    /// a typed edit. The caret lands inside the TeX, which reveals
+    /// the source for typing; clicking away typesets it.
+    pub(crate) fn insert_math(&mut self, display: bool, cx: &mut Context<Self>) {
+        let Some(note) = self.tabs.active().copied().and_then(|id| self.note_index(id)) else {
+            self.show_notice("Open a note before inserting math", cx);
+            return;
+        };
+        let Some(open) = self.open.get(&note) else {
+            self.show_notice("Open a note before inserting math", cx);
+            return;
+        };
+        let document = open.document.clone();
+        let editor = open.editor.clone();
+        let mode = editor.read(cx).mode();
+        let selection = editor.read(cx).selection();
+        let (source, start, end) = match mode {
+            Mode::Source => (
+                document.read(cx).source(),
+                selection.anchor.offset,
+                selection.head.offset,
+            ),
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                let (source, offsets) = markdown::serialize_at_many(
+                    document.read(cx).doc(),
+                    &[selection.anchor, selection.head],
+                    &marks,
+                );
+                let end_of_source = source.len();
+                (
+                    source,
+                    offsets.first().copied().flatten().unwrap_or(end_of_source),
+                    offsets.get(1).copied().flatten().unwrap_or(end_of_source),
+                )
+            }
+        };
+        let (low, high) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let (low, high) = (low.min(source.len()), high.min(source.len()));
+        let selected = source.get(low..high).unwrap_or_default();
+        let (inserted, select) = if display {
+            let (inserted, caret) = crate::math::block_insertion(&source, low..high);
+            (inserted, caret..caret)
+        } else {
+            crate::math::inline_insertion(selected)
+        };
+        let mut new_source = String::with_capacity(source.len() + inserted.len());
+        new_source.push_str(&source[..low]);
+        new_source.push_str(&inserted);
+        new_source.push_str(&source[high..]);
+        let revision = document.read(cx).revision();
+        let edit = editor::SourceEdit {
+            range: low..high,
+            text: inserted,
+        };
+        if document
+            .update(cx, |document, cx| document.apply(revision, &[edit], cx))
+            .is_err()
+        {
+            self.show_notice("Could not insert math", cx);
+            return;
+        }
+        // Land the caret/selection inside the TeX just spliced.
+        let (from, to) = (low + select.start, low + select.end);
+        let cursor_at = |offset: usize, cx: &App| match mode {
+            Mode::Source => Cursor::new(0, Part::Code, offset.min(new_source.len())),
+            Mode::Blocks => {
+                let marks = <App as markdown::AppExt>::marks(cx);
+                markdown::parse_at(&new_source, offset.min(new_source.len()), &marks).1
+            }
+        };
+        let anchor = cursor_at(from, cx);
+        let head = cursor_at(to, cx);
+        editor.update(cx, |editor, cx| {
+            editor.select(Selection::new(anchor, head), cx)
+        });
+        self.pending_focus = self.note_id(note);
+        cx.notify();
+    }
+
     /// abandoning the dialog creates nothing.
     pub(crate) fn create_note_from_template(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.template_picker_open = false;

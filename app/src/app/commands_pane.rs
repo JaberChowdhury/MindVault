@@ -232,6 +232,8 @@ impl NotesApp {
                 Err(error) => self.show_notice(error, cx),
             },
             "insert-template" => self.open_template_picker(cx),
+            "insert-math-block" => self.insert_math(true, cx),
+            "insert-inline-math" => self.insert_math(false, cx),
             "create-note-from-template" => self.open_template_picker(cx),
             "show-calendar" => self.show_in_left(LeftView::Calendar, cx),
             "weekly-note" => self.open_period_note_current(crate::periodic::Period::Weekly, cx),

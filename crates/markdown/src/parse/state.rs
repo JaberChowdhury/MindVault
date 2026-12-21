@@ -65,6 +65,12 @@ pub(super) struct ParseState {
     code: Option<(Option<String>, Option<u32>, String)>,
     /// A raw HTML block accumulating, exactly as written.
     html_block: Option<String>,
+    /// The raw TeX of a display formula that opened an otherwise empty
+    /// run: if the paragraph turns out to hold nothing else it becomes a
+    /// [`BlockKind::Math`], and its TeX is this, trimmed of the whitespace
+    /// around it — not the line-normalized text the builder would give,
+    /// which eats the indentation of an `aligned` environment.
+    sole_display: Option<String>,
     table: Option<TableBuild>,
     /// The event being handled. What a block that owns no inline run — an
     /// empty marker, a rule — is placed from.
@@ -189,6 +195,32 @@ impl ParseState {
             }
             return;
         }
+        // A paragraph that is nothing but display math is a math block —
+        // the `$$…$$` on its own lines shape. Among words it stays a mark.
+        if let [
+            MarkSpan {
+                range,
+                mark: Mark::Math { display: true },
+            },
+        ] = text.marks.as_slice()
+            && range.start == 0
+            && range.end == text.text.len()
+        {
+            let tex = self.sole_display.take().map_or_else(
+                || text.text.trim().to_string(),
+                |raw| raw.trim().to_string(),
+            );
+            self.flush_marker();
+            let indent = self.indent();
+            self.push(
+                BlockKind::Math {
+                    tex: Text::plain(tex),
+                },
+                indent,
+            );
+            return;
+        }
+        self.sole_display = None;
 
         // A paragraph that is nothing but one image is an image block — the
         // `![](media://…)`-on-its-own-line shape. Anything else keeps the image
@@ -306,10 +338,33 @@ impl ParseState {
                     } else {
                         &t
                     };
+                    self.sole_display = None;
                     self.builder.push_text(text);
                 }
             },
-            Event::Code(t) => self.builder.wrap(Mark::Code, &t),
+            Event::Code(t) => {
+                self.sole_display = None;
+                self.builder.wrap(Mark::Code, &t);
+            }
+            // Math: the marked text is the TeX itself (see `Mark::Math`).
+            // A display formula opening an empty run may yet become a
+            // block, so its raw spelling is kept aside for that.
+            Event::InlineMath(t) => {
+                self.sole_display = None;
+                self.builder.wrap(Mark::Math { display: false }, &t);
+            }
+            Event::DisplayMath(t) => {
+                if self.builder.is_empty()
+                    && self.heading.is_none()
+                    && self.table.is_none()
+                    && self.code.is_none()
+                {
+                    self.sole_display = Some(t.to_string());
+                } else {
+                    self.sole_display = None;
+                }
+                self.builder.wrap(Mark::Math { display: true }, &t);
+            }
             // Raw HTML: a block accumulates verbatim; inline, it is read
             // through the safe subset (see `TextBuilder::html`).
             Event::Html(t) => match &mut self.html_block {
@@ -339,7 +394,6 @@ impl ParseState {
                 let spelled = format!("[^{label}]");
                 self.builder.wrap(Mark::FootnoteRef(label), &spelled);
             }
-            _ => {}
         }
     }
 

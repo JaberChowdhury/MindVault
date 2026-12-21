@@ -38,6 +38,9 @@ pub fn spans(source: &str) -> Vec<(Range<usize>, HighlightKind)> {
             Event::Start(Tag::Heading { .. }) => paint(range, HighlightKind::Keyword),
             Event::Start(Tag::BlockQuote(_)) => paint(range, HighlightKind::Comment),
             Event::Start(Tag::CodeBlock(_)) | Event::Code(_) => paint(range, HighlightKind::String),
+            // Math is source too: the TeX between the dollars, coloured
+            // as the literal it is.
+            Event::InlineMath(_) | Event::DisplayMath(_) => paint(range, HighlightKind::String),
             Event::Start(Tag::Strong | Tag::Emphasis | Tag::Strikethrough) => {
                 paint(range, HighlightKind::Constant);
             }

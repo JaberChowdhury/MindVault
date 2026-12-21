@@ -438,7 +438,7 @@ gains items later, assign them here before starting that wave.
 
 ### Wave 7 (15 items)
 
-- [ ] W7: Math rendering _(roadmap L149)_
+- [x] W7: Math rendering _(roadmap L149)_
 - [ ] W7: Footnotes _(roadmap L150)_
 - [ ] W7: Reference-style links preserved _(roadmap L151)_
 - [ ] W7: Raw HTML handling _(roadmap L152)_

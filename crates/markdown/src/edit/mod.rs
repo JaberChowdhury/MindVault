@@ -151,6 +151,16 @@ impl Doc {
             BlockKind::Heading { text, .. } => Some(text.clone()),
             BlockKind::FootnoteDefinition { text, .. } => Some(text.clone()),
             BlockKind::Code { code, .. } => Some(code.clone()),
+            // Peeling a math block demotes it to inline math in a
+            // paragraph: `$tex$` is a spelling that reads back as itself,
+            // where `$$tex$$` alone would just become the block again.
+            BlockKind::Math { tex } => Some(Text {
+                marks: vec![MarkSpan {
+                    range: 0..tex.text.len(),
+                    mark: Mark::Math { display: false },
+                }],
+                text: tex.text.clone(),
+            }),
             _ => None,
         };
         if let Some(text) = unwrapped {
@@ -405,6 +415,14 @@ impl Doc {
                 Text::plain(format!("[{label}]: {url}"))
             }
             BlockKind::Image { alt, .. } => alt.clone(),
+            // As in `peel`: a math block turned to prose is inline math.
+            BlockKind::Math { tex } => Text {
+                marks: vec![MarkSpan {
+                    range: 0..tex.text.len(),
+                    mark: Mark::Math { display: false },
+                }],
+                text: tex.text.clone(),
+            },
             _ => block.text_at(Part::Body).cloned().unwrap_or_default(),
         };
         block.kind = kind;
@@ -414,6 +432,8 @@ impl Doc {
             // marks cannot come with.
             None => match &mut block.kind {
                 BlockKind::Code { code, .. } => *code = Text::plain(text.text),
+                // The body becomes the TeX, marks dropped as for code.
+                BlockKind::Math { tex } => *tex = Text::plain(text.text),
                 BlockKind::Image { alt, .. } => *alt = text,
                 _ => {}
             },
@@ -1198,6 +1218,10 @@ impl Block {
             // A caption lives between brackets, where a line break has no
             // spelling at all.
             BlockKind::Image { alt, .. } => crate::parse::collapse_to_one_line(alt),
+            BlockKind::Math { tex } => {
+                let trimmed = tex.text.trim().to_string();
+                *tex = Text::plain(trimmed);
+            }
             BlockKind::Code { .. }
             | BlockKind::Bookmark { .. }
             | BlockKind::LinkDefinition { .. }

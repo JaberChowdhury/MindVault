@@ -71,10 +71,42 @@ impl Rows {
     };
 }
 
+/// How inline math paints in this text: typeset, or its source where the
+/// caret/selection is (the reveal), or its source everywhere when the app
+/// has rendering off.
+#[derive(Clone, Default)]
+pub(super) struct InlineMath {
+    pub rendering: bool,
+    /// The caret (a point) or selection in this text, if it reaches here.
+    pub reveal: Option<Range<usize>>,
+}
+
+impl InlineMath {
+    pub(super) fn of(overlay: &Overlay, len: usize, cx: &App) -> Self {
+        Self {
+            rendering: super::math::rendering(cx),
+            reveal: overlay
+                .selected(len)
+                .or_else(|| overlay.caret().map(|at| at..at)),
+        }
+    }
+}
+
 /// Marks are ranges, gpui wants consecutive runs — so cut the text at every
 /// mark boundary and ask which marks cover each piece.
 pub fn flatten(text: &Text, base_weight: FontWeight, theme: &Theme) -> Flat {
-    flatten_with(text, base_weight, theme, |_| None, |_| None)
+    flatten_with_math(
+        text,
+        base_weight,
+        theme,
+        false,
+        |_| None,
+        |_| None,
+        InlineMath {
+            rendering: true,
+            reveal: None,
+        },
+    )
 }
 
 /// [`flatten_with`] with Obsidian comments revealed — where the caret
@@ -88,12 +120,24 @@ pub fn flatten_revealing(
     paint: impl Fn(&str) -> Option<crate::MarkPaint>,
     preview: impl Fn(&str) -> Option<preview::Preview>,
 ) -> Flat {
-    flatten_inner(text, base_weight, theme, reveal_comments, paint, preview)
+    flatten_with_math(
+        text,
+        base_weight,
+        theme,
+        reveal_comments,
+        paint,
+        preview,
+        InlineMath {
+            rendering: true,
+            reveal: None,
+        },
+    )
 }
 
 /// [`flatten`] with the app's own marks painted — see [`crate::MarkPaint`] —
 /// and each mention described by `preview`. A name the app does not paint
-/// reads as the text it wraps.
+/// reads as the text it wraps. Math typesets; the editor's own flattening
+/// goes through [`flatten_with_math`] for the reveal.
 pub fn flatten_with(
     text: &Text,
     base_weight: FontWeight,
@@ -101,16 +145,28 @@ pub fn flatten_with(
     paint: impl Fn(&str) -> Option<crate::MarkPaint>,
     preview: impl Fn(&str) -> Option<preview::Preview>,
 ) -> Flat {
-    flatten_inner(text, base_weight, theme, false, paint, preview)
+    flatten_with_math(
+        text,
+        base_weight,
+        theme,
+        false,
+        paint,
+        preview,
+        InlineMath {
+            rendering: true,
+            reveal: None,
+        },
+    )
 }
 
-fn flatten_inner(
+pub(super) fn flatten_with_math(
     text: &Text,
     base_weight: FontWeight,
     theme: &Theme,
     reveal_comments: bool,
     paint: impl Fn(&str) -> Option<crate::MarkPaint>,
     preview: impl Fn(&str) -> Option<preview::Preview>,
+    math: InlineMath,
 ) -> Flat {
     let mut cuts: Vec<usize> = text
         .marks
@@ -122,19 +178,36 @@ fn flatten_inner(
     cuts.sort_unstable();
     cuts.dedup();
 
-    // Mentions in order; one overlapping an earlier one is text.
-    let mut atoms: Vec<(Range<usize>, &str)> = text
+    // Atoms in order — mentions and math, whose shown text is not their
+    // own; one overlapping an earlier one is text. An empty formula has
+    // no segment to stand in, so it is kept apart and emitted at its
+    // position between segments.
+    enum Atom<'a> {
+        Mention(&'a str),
+        Math { display: bool },
+    }
+    let mut atoms: Vec<(Range<usize>, Atom)> = text
         .marks
         .iter()
         .filter_map(|span| match &span.mark {
             Mark::Mention { url, .. } if !span.range.is_empty() => {
-                Some((span.range.clone(), url.as_str()))
+                Some((span.range.clone(), Atom::Mention(url.as_str())))
+            }
+            Mark::Math { display } if !span.range.is_empty() => {
+                Some((span.range.clone(), Atom::Math { display: *display }))
             }
             _ => None,
         })
         .collect();
     atoms.sort_by_key(|(range, _)| range.start);
     atoms.dedup_by(|later, earlier| later.0.start < earlier.0.end);
+    let empty_math: Vec<Range<usize>> = text
+        .marks
+        .iter()
+        .filter(|span| matches!(span.mark, Mark::Math { .. }) && span.range.is_empty())
+        .map(|span| span.range.clone())
+        .collect();
+    let mut empty_at = 0usize;
 
     let mut shown = String::with_capacity(text.text.len());
     let mut runs = Vec::new();
@@ -156,6 +229,15 @@ fn flatten_inner(
         {
             map.push((start..end, shown.len()..shown.len()));
             continue;
+        }
+        while empty_at < empty_math.len() && empty_math[empty_at].start <= start {
+            let range = empty_math[empty_at].clone();
+            empty_at += 1;
+            let mut face = font(theme.font_body.clone());
+            face.weight = base_weight;
+            push_math(
+                &mut shown, &mut runs, &mut code, &mut map, "", &range, true, &math, face, theme,
+            );
         }
         let atom = atoms
             .iter()
@@ -191,6 +273,7 @@ fn flatten_inner(
                 Mark::Html(_) => {}
                 Mark::Mention { .. } => {}
                 Mark::Link(target) | Mark::Image(target) => link = Some(target.url.clone()),
+                Mark::Math { .. } => {}
                 // The click travels as a `wikilink:` URL — see
                 // [`crate::Wikilink::to_url`]. Resolving it is the app's.
                 Mark::Wikilink(target) => {
@@ -239,7 +322,22 @@ fn flatten_inner(
             wavy: false,
         };
 
-        if let Some((range, url)) = atom {
+        if let Some((range, Atom::Math { display })) = atom {
+            push_math(
+                &mut shown,
+                &mut runs,
+                &mut code,
+                &mut map,
+                &text.text[range.clone()],
+                range,
+                *display,
+                &math,
+                face,
+                theme,
+            );
+            continue;
+        }
+        if let Some((range, Atom::Mention(url))) = atom {
             let described = preview(url).unwrap_or_default();
             let host = preview::host(url);
             let own = &text.text[range.clone()];
@@ -344,6 +442,16 @@ fn flatten_inner(
         });
     }
 
+    while empty_at < empty_math.len() {
+        let range = empty_math[empty_at].clone();
+        empty_at += 1;
+        let mut face = font(theme.font_body.clone());
+        face.weight = base_weight;
+        push_math(
+            &mut shown, &mut runs, &mut code, &mut map, "", &range, true, &math, face, theme,
+        );
+    }
+
     Flat {
         text: shown.into(),
         runs,
@@ -352,6 +460,117 @@ fn flatten_inner(
         washes,
         mentions,
         shown: Shown::new(map),
+    }
+}
+
+/// One formula into the shown text. Typeset, it is the linear form
+/// ([`crate::math::linear`]) with letters italic as TeX sets them, and the
+/// whole span is one atom in the shown map — a click lands on the nearer
+/// end, which reveals the source. Revealed (caret or selection touching
+/// it, rendering off, or a parse error), it is `$tex$` itself in mono,
+/// the dollars muted — or danger-coloured when it failed to parse, the
+/// way KaTeX shows a broken formula. The map then has two empty pairs,
+/// one for each dollar, so offsets inside the TeX shift by exactly the
+/// opening delimiter and the caret edits the source it sees.
+#[allow(clippy::too_many_arguments)]
+fn push_math(
+    shown: &mut String,
+    runs: &mut Vec<TextRun>,
+    code: &mut Vec<Range<usize>>,
+    map: &mut Vec<(Range<usize>, Range<usize>)>,
+    tex: &str,
+    range: &Range<usize>,
+    display: bool,
+    math: &InlineMath,
+    face: gpui::Font,
+    theme: &Theme,
+) {
+    let revealed = math
+        .reveal
+        .as_ref()
+        .is_some_and(|reveal| reveal.start <= range.end && range.start <= reveal.end);
+    let typeset = if math.rendering && !revealed {
+        crate::math::linear(tex).ok()
+    } else {
+        None
+    };
+    let from = shown.len();
+    let mut run = |shown: &mut String, piece: &str, font: gpui::Font, color: Hsla| {
+        if piece.is_empty() {
+            return;
+        }
+        shown.push_str(piece);
+        runs.push(TextRun {
+            len: piece.len(),
+            font,
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        });
+    };
+    match typeset {
+        Some(linear) if !linear.is_empty() => {
+            // Letters italic, everything else upright: `sin θ` keeps its
+            // function name roman because the linear form's letters are
+            // the variables — close enough at line height, and the
+            // display painter does it properly.
+            let mut piece = String::new();
+            let mut piece_italic: Option<bool> = None;
+            for c in linear.chars() {
+                let italic = c.is_alphabetic();
+                if piece_italic.is_some_and(|held| held != italic) {
+                    let mut font = face.clone();
+                    font.style = if piece_italic == Some(true) {
+                        FontStyle::Italic
+                    } else {
+                        FontStyle::Normal
+                    };
+                    run(shown, &piece, font, theme.text);
+                    piece.clear();
+                }
+                piece_italic = Some(italic);
+                piece.push(c);
+            }
+            let mut font = face.clone();
+            font.style = if piece_italic == Some(true) {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            };
+            run(shown, &piece, font, theme.text);
+            if display {
+                // Display math among words keeps a wash, so it reads as
+                // the block it would be on its own line.
+                code.push(from..shown.len());
+            }
+            map.push((range.clone(), from..shown.len()));
+        }
+        Some(_) => {
+            // An empty formula, typeset: the dollars, faint, so there is
+            // something to click back into.
+            run(shown, "$$", face, theme.text_faint);
+            map.push((range.clone(), from..shown.len()));
+        }
+        None => {
+            let broken = math.rendering && !revealed;
+            let dollars = if display || tex.is_empty() { "$$" } else { "$" };
+            let mut mono = font(theme.font_mono.clone());
+            mono.weight = face.weight;
+            let (dollar_color, tex_color) = if broken {
+                (theme.danger, theme.danger)
+            } else {
+                (theme.text_faint, theme.code_text)
+            };
+            run(shown, dollars, mono.clone(), dollar_color);
+            run(shown, tex, mono.clone(), tex_color);
+            run(shown, dollars, mono, dollar_color);
+            map.push((range.start..range.start, from..from + dollars.len()));
+            map.push((
+                range.end..range.end,
+                shown.len() - dollars.len()..shown.len(),
+            ));
+        }
     }
 }
 
@@ -364,13 +583,14 @@ pub(super) fn text_element(
     theme: &Theme,
     cx: &App,
 ) -> AnyElement {
-    let flat = flatten_revealing(
+    let flat = flatten_with_math(
         text,
         weight,
         theme,
         overlay.selection_touches_block(),
         |name| crate::paint::marks::paint_of(cx, name, theme),
         |url| crate::app::link::preview(crate::Link::new(url, overlay.base), cx),
+        InlineMath::of(&overlay, text.text.len(), cx),
     );
     painted_text(flat, text.text.len(), size, line_height, overlay, theme)
 }

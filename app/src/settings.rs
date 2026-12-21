@@ -108,6 +108,10 @@ pub struct SettingsState {
     /// relative to the vault root (see `excalidraw.rs`). Per vault,
     /// written through on edit like the attachments folder.
     pub drawings_folder: String,
+    /// Render `$…$`/`$$…$$` math typeset (global, on by default,
+    /// written through on toggle; see `markdown::math`). Off paints
+    /// the TeX source instead, still editable in place.
+    pub render_math: bool,
 }
 
 impl Default for SettingsState {
@@ -128,6 +132,7 @@ impl Default for SettingsState {
             search_show_context: true,
             search_sort_title: false,
             drawings_folder: crate::excalidraw::DEFAULT_FOLDER.to_string(),
+            render_math: true,
         }
     }
 }
@@ -1475,6 +1480,17 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 app.readable_line_length(),
                 "readable-line-length-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_readable_line_length(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Render math",
+            "Typeset $inline$ and $$block$$ LaTeX. Off shows the TeX source instead.",
+            toggle_switch(
+                theme,
+                app.render_math(),
+                "render-math-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_render_math(cx)),
             ),
         ))
         .child(crate::quick_capture::settings_section(app, theme, cx))

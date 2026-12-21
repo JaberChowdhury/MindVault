@@ -58,6 +58,9 @@ pub(crate) struct GlobalState {
     pub(crate) recent_vaults: Vec<String>,
     #[serde(default)]
     pub(crate) readable_line_length: bool,
+    /// Typeset math instead of showing its TeX source. On by default.
+    #[serde(default = "default_true")]
+    pub(crate) render_math: bool,
     /// Developer performance overlay (FPS/CPU/GPU/MEM meter). Off by
     /// default; toggled from Settings or the command palette and
     /// written through immediately like every other preference.
@@ -111,6 +114,7 @@ impl Default for GlobalState {
             vault_path: None,
             recent_vaults: Vec::new(),
             readable_line_length: false,
+            render_math: true,
             show_stats: false,
             search_show_context: true,
             search_sort_title: false,
@@ -559,11 +563,7 @@ fn load_global_from(path: &Path) -> GlobalState {
         state.pinned_commands.truncate(256);
         state.saved_themes.truncate(256);
         if state.hotkey_overrides.len() > 1024 {
-            state.hotkey_overrides = state
-                .hotkey_overrides
-                .into_iter()
-                .take(1024)
-                .collect();
+            state.hotkey_overrides = state.hotkey_overrides.into_iter().take(1024).collect();
         }
         return state;
     }
@@ -969,6 +969,7 @@ mod tests {
             vault_path: Some("/vaults/notes".to_string()),
             recent_vaults: vec!["/vaults/notes".to_string()],
             readable_line_length: true,
+            render_math: false,
             glass_opacity: 42,
             theme_name: Some("DBDelve Light Glass".to_string()),
             autosave_enabled: false,
@@ -999,6 +1000,7 @@ mod tests {
         assert_eq!(loaded.theme_name.as_deref(), Some("DBDelve Light Glass"));
         assert_eq!(loaded.glass_opacity, 42);
         assert!(loaded.readable_line_length);
+        assert!(!loaded.render_math);
         assert!(!loaded.autosave_enabled);
         assert!(!loaded.git_integration_enabled);
         assert_eq!(loaded.diff_view_mode, "unified");
@@ -1191,7 +1193,10 @@ mod tests {
             &global,
             &serde_json::json!({ "recent_vaults": recents }).to_string(),
         );
-        assert_eq!(load_global_from(&global).recent_vaults.len(), MAX_RECENT_VAULTS);
+        assert_eq!(
+            load_global_from(&global).recent_vaults.len(),
+            MAX_RECENT_VAULTS
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 

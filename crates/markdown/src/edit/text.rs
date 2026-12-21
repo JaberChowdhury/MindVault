@@ -23,9 +23,11 @@ impl Text {
             } else if at < span.range.end
                 || (at == span.range.end
                     && match span.mark {
-                        // A mention is a chip, and a footnote reference is
-                        // its label's spelling: typing after either is prose.
-                        Mark::Mention { .. } | Mark::FootnoteRef(_) => false,
+                        // A mention is a chip, a footnote reference is
+                        // its label's spelling, and math is its TeX:
+                        // typing after any of them is prose. (Inside the
+                        // math span, typing edits the TeX — the reveal.)
+                        Mark::Mention { .. } | Mark::FootnoteRef(_) | Mark::Math { .. } => false,
                         // A wikilink's display is editable text, so a word
                         // character typed at its end with text still to come
                         // is the alias being edited (`[[Roadmap]] now` grows
@@ -150,6 +152,7 @@ impl Text {
     /// spans serialize to `**a****b**`, which is not one bold run.
     pub(crate) fn normalize_marks(&mut self) {
         // Emphasis cannot open or close against whitespace — `* t*` is two
+        // (and neither can math: `$ x$` is two literal dollars) —
         // literal asterisks, not italic — so a mark reaching over a space has
         // no spelling that survives a round trip. Shrinking it to the text it
         // can actually cover is also what a user means when a drag-selection
@@ -157,7 +160,7 @@ impl Text {
         for ix in 0..self.marks.len() {
             if !matches!(
                 self.marks[ix].mark,
-                Mark::Bold | Mark::Italic | Mark::Strike | Mark::Code
+                Mark::Bold | Mark::Italic | Mark::Strike | Mark::Code | Mark::Math { .. }
             ) {
                 continue;
             }
@@ -179,20 +182,23 @@ impl Text {
                         span.mark,
                         Mark::Image(_) | Mark::Wikilink(_) | Mark::Link(_) | Mark::FootnoteRef(_)
                         | Mark::Html(_) | Mark::Comment
+                        | Mark::Math { .. }
                     ))
         });
 
         // A code span is atomic: nothing can start or stop inside one. A mark
         // that only half covers it has no spelling, so it grows to take the
         // whole span — which is also what the markdown for it reads back as.
+        // Math is atomic the same way: `**$x$**` nests, `**$x**$` cannot
+        // be written.
         let code: Vec<Range<usize>> = self
             .marks
             .iter()
-            .filter(|span| span.mark == Mark::Code)
+            .filter(|span| matches!(span.mark, Mark::Code | Mark::Math { .. }))
             .map(|span| span.range.clone())
             .collect();
         for span in &mut self.marks {
-            if span.mark == Mark::Code {
+            if matches!(span.mark, Mark::Code | Mark::Math { .. }) {
                 continue;
             }
             for range in &code {
@@ -279,6 +285,7 @@ impl Text {
                             | Mark::FootnoteRef(_)
                             | Mark::Html(_)
                             | Mark::Comment
+                            | Mark::Math { .. }
                     )
                     && !matches!(&a.mark, Mark::Link(target) if target.reference.is_some())
                 {
