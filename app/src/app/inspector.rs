@@ -1420,7 +1420,8 @@ impl NotesApp {
                     }
                     _ => {
                         let source = open.document.read(cx).source();
-                        let counts = (source.split_whitespace().count(), source.chars().count());
+                        let counted = crate::writing::stats(&source);
+                        let counts = (counted.words, counted.chars);
                         *self.status_counts.borrow_mut() =
                             Some((note, revision, counts.0, counts.1));
                         counts
@@ -1455,6 +1456,44 @@ impl NotesApp {
         let source_mode = open
             .map(|open| open.editor.read(cx).mode() == Mode::Source)
             .unwrap_or(false);
+        // Selection stats, cached like the note counts: serializing
+        // the selection on every frame would tax a drag selection.
+        let selection_stats = match (self.active_note(), open) {
+            (Some(note), Some(open)) => {
+                let editor = open.editor.read(cx);
+                let selection = editor.selection();
+                if selection.is_collapsed() {
+                    None
+                } else {
+                    let revision = open.document.read(cx).revision();
+                    let cached = *self.status_selection_counts.borrow();
+                    match cached {
+                        Some((cached_note, cached_revision, cached_selection, words, chars))
+                            if cached_note == note
+                                && cached_revision == revision
+                                && cached_selection == selection =>
+                        {
+                            Some((words, chars))
+                        }
+                        _ => editor.selected_source().map(|selected| {
+                            let counted = crate::writing::stats(&selected);
+                            *self.status_selection_counts.borrow_mut() =
+                                Some((note, revision, selection, counted.words, counted.chars));
+                            (counted.words, counted.chars)
+                        }),
+                    }
+                }
+            }
+            _ => None,
+        };
+        let goal = self
+            .active_note()
+            .map_or(0, |note| self.word_goal_for(note));
+        let goal_from_frontmatter = self.active_note().is_some_and(|note| {
+            self.notes.get(note).is_some_and(|note| {
+                crate::writing::goal_from_frontmatter(note.frontmatter.as_deref()).is_some()
+            })
+        });
         let painter = self.painter;
 
         theme
@@ -1595,11 +1634,30 @@ impl NotesApp {
                         cx.listener(|this, _, _, cx| this.show_in_right(RightTab::Backlinks, cx)),
                     ),
             )
-            .child(shell::text(
-                TextStyle::Caption,
-                theme.text_muted,
-                format!("{words} words"),
-            ))
+            .when_some(selection_stats, |bar, (sel_words, sel_chars)| {
+                bar.child(
+                    shell::item(theme, "status-selection")
+                        .tooltip(|window, cx| {
+                            Tooltip::text("Selection word and character count", window, cx)
+                        })
+                        .px(px(3.0))
+                        .text_color(theme.accent)
+                        .child(format!("Sel: {sel_words} words · {sel_chars} chars")),
+                )
+            })
+            .child(
+                shell::item(theme, "status-words")
+                    .tooltip(|window, cx| {
+                        Tooltip::text("Word count (Settings → Editor for the goal)", window, cx)
+                    })
+                    .px(px(3.0))
+                    .child(format!("{words} words"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.open = true;
+                        this.settings.tab = crate::settings::SettingsTab::Editor;
+                        cx.notify();
+                    })),
+            )
             .child(shell::text(
                 TextStyle::Caption,
                 theme.text_muted,
@@ -1619,6 +1677,41 @@ impl NotesApp {
                         .text_color(theme.accent)
                         .child(format!("{}%", self.fonts.zoom_percent()))
                         .on_click(cx.listener(|this, _, _, cx| this.reset_zoom(cx))),
+            .when_some(crate::writing::reading_time(words), |bar, reading| {
+                bar.child(shell::text(TextStyle::Caption, theme.text_muted, reading))
+            })
+            .when(goal > 0, |bar| {
+                let (fraction, label) = crate::writing::goal_progress(words, goal);
+                let source = if goal_from_frontmatter {
+                    "Word goal from this note's word-goal frontmatter"
+                } else {
+                    "Word goal from Settings → Editor"
+                };
+                bar.child(
+                    shell::item(theme, "status-word-goal")
+                        .tooltip(move |window, cx| Tooltip::text(source, window, cx))
+                        .gap(px(5.0))
+                        .px(px(3.0))
+                        .child(
+                            gpui::div()
+                                .w(px(56.0))
+                                .h(px(5.0))
+                                .rounded(px(3.0))
+                                .bg(theme.border_faint)
+                                .child(
+                                    gpui::div()
+                                        .w(px(56.0 * fraction))
+                                        .h(px(5.0))
+                                        .rounded(px(3.0))
+                                        .bg(theme.accent),
+                                ),
+                        )
+                        .child(label)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.settings.open = true;
+                            this.settings.tab = crate::settings::SettingsTab::Editor;
+                            cx.notify();
+                        })),
                 )
             })
             .when(self.settings.vim_enabled, |bar| {

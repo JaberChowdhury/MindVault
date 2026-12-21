@@ -127,6 +127,12 @@ impl MentionMenu {
         self.cursor.step(&menu, delta);
     }
 
+    /// Whether the source has rows for the current query — an empty
+    /// menu paints nothing and must not swallow arrow keys.
+    pub fn has_rows(&self) -> bool {
+        !self.rows.is_empty()
+    }
+
     /// The row at `ix`, or the live one.
     pub fn row(&self, ix: Option<usize>) -> Option<&Mention> {
         self.rows.get(ix.or(self.cursor.row())?)

@@ -4,6 +4,14 @@ use super::*;
 use crate::{AppExt as _, MentionInsertion};
 
 impl Editor {
+    /// Insert `text` at the caret as if typed — markdown shortcuts
+    /// complete and the `/`, `:`, `[[`, and `#` menus open on their
+    /// triggers. For a host command that starts one of those menus
+    /// (insert emoji, insert wikilink) rather than splicing source.
+    pub fn insert_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.insert(text, cx);
+    }
+
     /// Replace whatever is selected with `text`, applying a markdown prefix if
     /// one completes.
     ///
@@ -114,10 +122,13 @@ impl Editor {
         let Some(menu) = &mut self.mention else {
             let opened = typed.and_then(|typed| {
                 let sign = at.offset.checked_sub(typed.0.len_utf8())?;
+                // Not inside a word: whitespace, punctuation, or the
+                // block's start. (`ready —:roc` opens the emoji menu;
+                // `12:30` and `a@b` stay prose.)
                 let starts_word = text[..sign]
                     .chars()
                     .next_back()
-                    .is_none_or(char::is_whitespace);
+                    .is_none_or(|c| !c.is_alphanumeric() && c != '_');
                 (starts_word && at.part == Part::Body).then_some((sign, typed))
             });
             if let Some((sign, source)) = opened {
@@ -141,12 +152,16 @@ impl Editor {
 
     /// Confirm the row at `ix`, or the highlighted row if no index was given.
     pub(super) fn confirm_mention(&mut self, ix: Option<usize>, cx: &mut Context<Self>) -> bool {
-        let Some(menu) = self.mention.take() else {
+        let Some(menu) = &self.mention else {
             return false;
         };
+        // No row for the query: Enter and Tab keep their ordinary
+        // meanings, as they do over the wikilink and tag menus.
         let Some(row) = menu.row(ix).cloned() else {
-            cx.notify();
-            return true;
+            return false;
+        };
+        let Some(menu) = self.mention.take() else {
+            return false;
         };
         let (at, caret) = (menu.at, self.cursor());
         let inserted = match row.insertion {
@@ -195,7 +210,12 @@ impl Editor {
                 let start = at.offset.checked_sub(2)?;
                 let completes = typed == "[" || typed.ends_with("[[");
                 let brackets = text.get(start..at.offset) == Some("[[");
-                let escaped = text[..start].ends_with('\\');
+                // `start` can sit inside a multi-byte character typed
+                // just before (`—x`): no brackets there, and slicing
+                // would panic.
+                let escaped = text
+                    .get(..start)
+                    .is_some_and(|before| before.ends_with('\\'));
                 // Only where a link can be spelled: a fence holds its
                 // brackets literally, and a caption belongs to its picture.
                 let spelled = matches!(at.part, Part::Body | Part::Cell { .. });

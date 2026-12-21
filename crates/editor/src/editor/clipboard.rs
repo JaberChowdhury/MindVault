@@ -12,7 +12,8 @@ impl Editor {
 
     /// The selection as markdown — what a copy puts on the clipboard, and what
     /// a paste elsewhere reads back. Inside one fence, the code as it stands.
-    pub(super) fn selected_source(&self) -> Option<String> {
+    /// Public for a host's status bar (selection word/character counts).
+    pub fn selected_source(&self) -> Option<String> {
         if self.selection.is_collapsed() {
             return None;
         }

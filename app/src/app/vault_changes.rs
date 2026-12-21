@@ -520,6 +520,11 @@ impl NotesApp {
             search_sort_title: self.settings.search_sort_title,
             spellcheck_enabled: self.settings.spellcheck_enabled,
             spellcheck_dictionary: self.settings.spellcheck_dictionary.id().to_string(),
+            word_goal: self.settings.word_goal,
+            date_format: self.settings.date_format.clone(),
+            time_format: self.settings.time_format.clone(),
+            datetime_format: self.settings.datetime_format.clone(),
+            emoji_picker_enabled: self.settings.emoji_picker_enabled,
             glass_opacity: self.settings.glass_opacity,
             theme_name: Some(self.theme_name.to_string()),
             autosave_enabled: self.settings.autosave_enabled,
@@ -896,6 +901,29 @@ impl NotesApp {
         self.settings.spellcheck_enabled = global.spellcheck_enabled;
         self.settings.spellcheck_dictionary =
             crate::spellcheck::DictionaryKind::from_id(&global.spellcheck_dictionary);
+        self.settings.word_goal = global.word_goal;
+        self.settings.date_format = global.date_format.clone();
+        self.settings.time_format = global.time_format.clone();
+        self.settings.datetime_format = global.datetime_format.clone();
+        self.settings.emoji_picker_enabled = global.emoji_picker_enabled;
+        // Writing settings fields mirror the restored values; setting
+        // the settings first makes each field-change echo a no-op.
+        let word_goal = if global.word_goal == 0 {
+            String::new()
+        } else {
+            global.word_goal.to_string()
+        };
+        self.word_goal_field
+            .update(cx, |field, cx| field.set_content(word_goal, cx));
+        let date_format = global.date_format.clone();
+        self.date_format_field
+            .update(cx, |field, cx| field.set_content(date_format, cx));
+        let time_format = global.time_format.clone();
+        self.time_format_field
+            .update(cx, |field, cx| field.set_content(time_format, cx));
+        let datetime_format = global.datetime_format.clone();
+        self.datetime_format_field
+            .update(cx, |field, cx| field.set_content(datetime_format, cx));
         self.spellcheck = None;
         self.settings.glass_opacity = global.glass_opacity.clamp(0, 100);
         self.settings.autosave_enabled = global.autosave_enabled;
