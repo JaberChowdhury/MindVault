@@ -572,6 +572,8 @@ pub struct NotesApp {
     /// `on_window_should_close` is registered once, on first render
     /// (`new` has no window).
     window_close_hook_installed: bool,
+    /// SHOT_MENU hook fired (first render; menus need a window).
+    shot_menu_done: bool,
     bookmarked: HashSet<NoteId>,
     /// Bookmarks++ store (files/headings/blocks/searches/folders in
     /// groups; see `crate::bookmarks`). `bookmarked` above is its
@@ -1519,6 +1521,7 @@ impl NotesApp {
             window_close_guard_armed: false,
             discard_on_quit: false,
             window_close_hook_installed: false,
+            shot_menu_done: false,
             bookmarked: HashSet::new(),
             bookmarks: crate::bookmarks::BookmarkStore::default(),
             bookmarks_menu: ContextMenu::default(),
@@ -3421,6 +3424,58 @@ impl Render for NotesApp {
         // adjustment directly; adopt + persist it here so zoom
         // survives restart however it was changed.
         self.sync_zoom_from_editor(cx);
+        // SHOT_MENU=file|export|editor|bottom: open that menu on
+        // first render for the headless shot example (menus need a
+        // window, which `new` does not have). In-memory only.
+        if !self.shot_menu_done
+            && let Ok(mode) = std::env::var("SHOT_MENU")
+        {
+            self.shot_menu_done = true;
+            let viewport = window.viewport_size();
+            match mode.as_str() {
+                "editor" => {
+                    let items = self.editor_menu_items(cx);
+                    self.editor_menu.open(
+                        (),
+                        Place::At(Point::new(viewport.width - px(320.0), px(48.0))),
+                        items,
+                        |this, path, window, cx| this.handle_editor_menu(path, window, cx),
+                        window,
+                        cx,
+                    );
+                }
+                "file" | "export" | "bottom" => {
+                    if let Some(note) =
+                        self.active_note()
+                            .or(if self.notes.is_empty() { None } else { Some(0) })
+                    {
+                        let key = ExplorerMenu::Note(note);
+                        let items = self.explorer_menu_items(key);
+                        let at = if mode == "bottom" {
+                            Point::new(px(120.0), viewport.height - px(40.0))
+                        } else {
+                            Point::new(px(120.0), px(120.0))
+                        };
+                        self.explorer_menu.open(
+                            key,
+                            Place::At(at),
+                            items,
+                            move |this, path, window, cx| {
+                                this.handle_explorer_menu(key, path, window, cx);
+                            },
+                            window,
+                            cx,
+                        );
+                        if mode == "export" {
+                            // Row 25 is the Export submenu; pointing
+                            // at it opens its panel.
+                            self.explorer_menu.point_at(&[25]);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         if !self.window_close_hook_installed {
             self.window_close_hook_installed = true;
             // OS-initiated close (compositor/window-manager close button,
@@ -3817,7 +3872,13 @@ fn shot_backdrop() -> Option<AnyElement> {
         std::sync::LazyLock::new(|| std::env::var("SHOT_BACKDROP").ok());
     let spec = BACKDROP.as_deref()?;
     if spec == "photo" {
-        let mut grid = gpui::div().absolute().top_0().left_0().size_full().flex().flex_col();
+        let mut grid = gpui::div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .flex_col();
         for row in 0..7 {
             let mut strip = gpui::div().flex().flex_1();
             for col in 0..12 {
@@ -3827,11 +3888,10 @@ fn shot_backdrop() -> Option<AnyElement> {
                     (_, 1) => "#e8c832",
                     _ => "#2040c0",
                 };
-                strip = strip.child(
-                    gpui::div()
-                        .flex_1()
-                        .bg(crate::themes::parse_hex(color).unwrap_or(gpui::hsla(0.0, 0.0, 0.5, 1.0))),
-                );
+                strip =
+                    strip.child(gpui::div().flex_1().bg(
+                        crate::themes::parse_hex(color).unwrap_or(gpui::hsla(0.0, 0.0, 0.5, 1.0)),
+                    ));
             }
             grid = grid.child(strip);
         }
