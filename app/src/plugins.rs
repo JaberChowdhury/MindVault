@@ -156,6 +156,32 @@ pub(crate) struct PluginVaultSettings {
     /// "api-key" are metadata, not credentials.
     #[serde(default)]
     pub(crate) secret_keys: BTreeMap<String, Vec<String>>,
+    /// Registry index URL for the plugin browser (Wave 12), per
+    /// vault, written through on every edit. Empty = no registry
+    /// configured; MindVault ships no default registry yet, so the
+    /// browser says so instead of phoning a made-up host.
+    #[serde(default)]
+    pub(crate) registry_url: String,
+    /// Plugin id -> where the installed copy came from (folder path,
+    /// zip path, or download URL) and its version at install time.
+    /// Drives "Update" (re-fetch the same source) and the source
+    /// line on each card. Manually copied folders have no entry.
+    #[serde(default)]
+    pub(crate) sources: BTreeMap<String, PluginSource>,
+}
+
+/// Provenance of one installed plugin (see `sources` above).
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PluginSource {
+    /// `folder`, `zip`, `url`, or `registry`.
+    #[serde(default)]
+    pub(crate) kind: String,
+    /// Path or URL the package came from.
+    #[serde(default)]
+    pub(crate) origin: String,
+    /// Version installed from that origin.
+    #[serde(default)]
+    pub(crate) version: String,
 }
 
 impl PluginVaultSettings {
@@ -196,6 +222,28 @@ impl PluginVaultSettings {
 
     /// Flip one grant. Only meaningful for a declared permission; the
     /// caller (Settings UI) only offers those.
+    /// After an update replaces a plugin: keep the enable decision,
+    /// but intersect grants with the *new* declared set, so an
+    /// update can never widen what the user granted (a newly
+    /// declared permission starts ungranted and is toggled on
+    /// explicitly in Settings).
+    pub(crate) fn reconcile_after_update(&mut self, plugin_id: &str, declared: &[Permission]) {
+        if let Some(grants) = self.granted.get_mut(plugin_id) {
+            grants.retain(|permission| declared.contains(permission));
+        }
+    }
+
+    /// Uninstall: forget every decision about this plugin. Secret
+    /// *values* are deleted from the keychain by the caller first;
+    /// this drops the name index with everything else.
+    pub(crate) fn forget(&mut self, plugin_id: &str) {
+        self.enabled.remove(plugin_id);
+        self.granted.remove(plugin_id);
+        self.data.remove(plugin_id);
+        self.secret_keys.remove(plugin_id);
+        self.sources.remove(plugin_id);
+    }
+
     pub(crate) fn toggle_grant(&mut self, plugin_id: &str, permission: Permission) {
         let grants = self.granted.entry(plugin_id.to_string()).or_default();
         if let Some(at) = grants.iter().position(|granted| *granted == permission) {
@@ -223,6 +271,12 @@ pub(crate) struct Manifest {
     pub(crate) main: String,
     #[serde(default)]
     pub(crate) permissions: Vec<Permission>,
+    /// Project page, shown in the browser; https (or loopback http).
+    #[serde(default)]
+    pub(crate) homepage: Option<String>,
+    /// Minimum MindVault version this plugin needs, if it declares one.
+    #[serde(default)]
+    pub(crate) min_app_version: Option<String>,
 }
 
 fn default_main() -> String {
@@ -276,6 +330,31 @@ pub(crate) fn discover(vault: &Path) -> Vec<DiscoveredPlugin> {
     found
 }
 
+/// Read + validate the manifest of an installed plugin folder
+/// (folder name must match the manifest id).
+pub(crate) fn read_manifest_dir(dir: &Path) -> Result<Manifest, String> {
+    let dir_name = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    read_manifest(dir, &dir_name)
+}
+
+/// Parse + validate manifest text from a package not yet installed:
+/// the folder will be created from the manifest id, so the id is
+/// validated against itself (slug shape still enforced).
+pub(crate) fn parse_manifest_text(text: &str) -> Result<Manifest, String> {
+    if text.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(format!(
+            "manifest.json is larger than {MAX_MANIFEST_BYTES} bytes"
+        ));
+    }
+    let manifest: Manifest =
+        serde_json::from_str(text).map_err(|error| format!("manifest.json: {error}"))?;
+    validate_manifest(&manifest, &manifest.id.clone())?;
+    Ok(manifest)
+}
+
 fn read_manifest(dir: &Path, dir_name: &str) -> Result<Manifest, String> {
     let path = dir.join("manifest.json");
     let size = std::fs::metadata(&path)
@@ -306,27 +385,57 @@ fn validate_manifest(manifest: &Manifest, dir_name: &str) -> Result<(), String> 
             manifest.id
         ));
     }
-    if manifest.name.trim().is_empty() {
-        return Err("manifest name is empty".to_string());
+    if manifest.name.trim().is_empty() || manifest.name.len() > 120 {
+        return Err("manifest name must be 1-120 characters".to_string());
     }
-    if manifest.version.trim().is_empty() {
-        return Err("manifest version is empty".to_string());
+    if !crate::plugin_registry::is_version(&manifest.version) {
+        return Err(format!(
+            "manifest version {:?} is not a version (x.y.z)",
+            manifest.version
+        ));
+    }
+    if manifest.description.len() > 500 {
+        return Err("manifest description is longer than 500 characters".to_string());
+    }
+    if manifest
+        .author
+        .as_ref()
+        .is_some_and(|author| author.len() > 120)
+    {
+        return Err("manifest author is longer than 120 characters".to_string());
+    }
+    if let Some(homepage) = &manifest.homepage {
+        crate::plugin_registry::validate_fetch_url(homepage)
+            .map_err(|error| format!("manifest homepage: {error}"))?;
+    }
+    if let Some(minimum) = &manifest.min_app_version
+        && !crate::plugin_registry::is_version(minimum)
+    {
+        return Err(format!(
+            "manifest min_app_version {minimum:?} is not a version (x.y.z)"
+        ));
+    }
+    let mut declared = manifest.permissions.clone();
+    declared.sort();
+    declared.dedup();
+    if declared.len() != manifest.permissions.len() {
+        return Err("manifest permissions contain duplicates".to_string());
     }
     // `main` is a plain file name inside the plugin folder in v1:
     // no subdirectories, no traversal, no absolute paths.
     let main = Path::new(&manifest.main);
     let plain = main.components().count() == 1
         && matches!(main.components().next(), Some(Component::Normal(_)));
-    if !plain {
+    if !plain || !manifest.main.to_ascii_lowercase().ends_with(".js") {
         return Err(format!(
-            "manifest main {:?} must be a plain file name in the plugin folder",
+            "manifest main {:?} must be a plain .js file name in the plugin folder",
             manifest.main
         ));
     }
     Ok(())
 }
 
-fn is_slug(text: &str) -> bool {
+pub(crate) fn is_slug(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 64
         && text
