@@ -2437,10 +2437,7 @@ impl NotesApp {
     ) -> AnyElement {
         let back = self.history_at > 0;
         let forward = self.history_at + 1 < self.history.len();
-        let source = self
-            .active_open()
-            .map(|open| open.editor.read(cx).mode() == Mode::Source)
-            .unwrap_or(false);
+        let view_mode = self.active_view_mode();
         let painter = self.painter;
 
         let more_button = ContextMenu::trigger(
@@ -2547,14 +2544,40 @@ impl NotesApp {
                 })),
             )
             .child(
-                shell::icon(theme, painter, "tab-source", glyph::Code, source)
-                    .id("tab-source")
-                    .tooltip(shell::command_tip(
-                        "Toggle source/reading view",
-                        "toggle-source-mode",
-                        &self.hotkey_overrides,
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx))),
+                shell::icon(
+                    theme,
+                    painter,
+                    "tab-reading",
+                    glyph::BookOpen,
+                    view_mode.is_reading(),
+                )
+                .id("tab-reading")
+                .tooltip(shell::command_tip(
+                    if view_mode.is_reading() {
+                        "Reading view — click to edit"
+                    } else {
+                        "Reading view"
+                    },
+                    "toggle-reading-view",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_reading(cx))),
+            )
+            .child(
+                shell::icon(
+                    theme,
+                    painter,
+                    "tab-source",
+                    glyph::Code,
+                    view_mode == crate::reading::ViewMode::Source,
+                )
+                .id("tab-source")
+                .tooltip(shell::command_tip(
+                    "Toggle source mode",
+                    "toggle-source-mode",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx))),
             )
             .children(kanban_toggle)
             .child(more)
@@ -2598,9 +2621,9 @@ impl NotesApp {
                 .active_note()
                 .and_then(|note| self.conflict_banner(theme, note, cx));
             let body = if self.tab_state.stacked {
-                self.stacked_area(theme, cx, &self.tabs.clone(), true, false)
+                self.stacked_area(theme, window, cx, &self.tabs.clone(), true, false)
             } else {
-                self.document(theme, self.active_note(), false, cx)
+                self.document(theme, window, self.active_note(), false, cx)
             };
             return shell::page(theme)
                 .child(self.editor_nav(theme, window, cx))
@@ -2723,9 +2746,9 @@ impl NotesApp {
             })
             .when_some(banner, |body, banner| body.child(banner))
             .child(if self.tab_state_for(visual_second).stacked {
-                self.stacked_area(theme, cx, strip, focused, visual_second)
+                self.stacked_area(theme, window, cx, strip, focused, visual_second)
             } else {
-                self.document(theme, note, !focused, cx)
+                self.document(theme, window, note, !focused, cx)
             });
         gpui::div()
             .size_full()
@@ -2744,12 +2767,14 @@ impl NotesApp {
     pub(super) fn document(
         &self,
         theme: &Theme,
+        window: &mut Window,
         note: Option<usize>,
         alt_editor: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.document_keyed(
             theme,
+            window,
             note,
             alt_editor,
             SharedString::from(if alt_editor {
@@ -2767,6 +2792,7 @@ impl NotesApp {
     pub(super) fn document_keyed(
         &self,
         theme: &Theme,
+        window: &mut Window,
         note: Option<usize>,
         alt_editor: bool,
         scroll_id: SharedString,
@@ -2789,7 +2815,8 @@ impl NotesApp {
         // Typewriter/focus mode pads both ends so even the first and
         // last lines can sit at the centre of the pane; without it
         // the scroll range runs out before they get there.
-        let (pad_top, pad_bottom) = if self.settings.focus_mode {
+        let reading = open.view.mode.is_reading();
+        let (pad_top, pad_bottom) = if self.settings.focus_mode && !reading {
             (420.0, 420.0)
         } else {
             (16.0, 120.0)
@@ -2799,17 +2826,24 @@ impl NotesApp {
         // as part of the page. Source mode keeps the page pure
         // source, as Obsidian does.
         let backlinks_section = if self.settings.backlinks_in_document
-            && open.editor.read(cx).mode() != editor::Mode::Source
+            && open.view.mode != crate::reading::ViewMode::Source
         {
             Some(self.backlinks_in_document_section(note, alt_editor, theme, cx))
         } else {
             None
         };
+        // Reading view paints the read-only render instead of
+        // the editor: no caret, no gutter handle, no input.
+        let body: AnyElement = if reading {
+            self.reading_document(note, open, alt_editor, window, cx)
+        } else {
+            open.editor.clone().into_any_element()
+        };
         let content = stack::column()
             .w_full()
             .pt(px(pad_top))
             .pb(px(pad_bottom))
-            .child(open.editor.clone())
+            .child(body)
             .children(backlinks_section);
         let content = if self.readable_line_length {
             content
@@ -2853,6 +2887,7 @@ impl NotesApp {
     pub(super) fn stacked_area(
         &self,
         theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
         strip: &Strip<NoteId>,
         focused_pane: bool,
@@ -3048,6 +3083,7 @@ impl NotesApp {
                         .child(header)
                         .child(self.document_keyed(
                             theme,
+                            window,
                             Some(note),
                             !focused_pane && active,
                             SharedString::from(format!("stacked-{pane}-{id}")),

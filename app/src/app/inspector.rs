@@ -1506,15 +1506,19 @@ impl NotesApp {
             *self.backlinks_count_cache.borrow_mut() = Some((key.0, key.1, key.2, key.3, count));
             count
         });
-        let source_mode = open
-            .map(|open| open.editor.read(cx).mode() == Mode::Source)
-            .unwrap_or(false);
+        let view_mode = open.map(|open| open.view.mode).unwrap_or_default();
         // Selection stats, cached like the note counts: serializing
         // the selection on every frame would tax a drag selection.
         let selection_stats = match (self.active_note(), open) {
             (Some(note), Some(open)) => {
                 let editor = open.editor.read(cx);
-                let selection = editor.selection();
+                // In reading view the selection is the read-only
+                // surface's, not the hidden editor's stale caret.
+                let selection = if open.view.mode.is_reading() {
+                    open.view.selection.unwrap_or_default()
+                } else {
+                    editor.selection()
+                };
                 if selection.is_collapsed() {
                     None
                 } else {
@@ -1528,12 +1532,22 @@ impl NotesApp {
                         {
                             Some((words, chars))
                         }
-                        _ => editor.selected_source().map(|selected| {
-                            let counted = crate::writing::stats(&selected);
-                            *self.status_selection_counts.borrow_mut() =
-                                Some((note, revision, selection, counted.words, counted.chars));
-                            (counted.words, counted.chars)
-                        }),
+                        _ => {
+                            let selected = if open.view.mode.is_reading() {
+                                Some(markdown::render::selectable::copied(
+                                    editor.doc(),
+                                    selection,
+                                ))
+                            } else {
+                                editor.selected_source()
+                            };
+                            selected.map(|selected| {
+                                let counted = crate::writing::stats(&selected);
+                                *self.status_selection_counts.borrow_mut() =
+                                    Some((note, revision, selection, counted.words, counted.chars));
+                                (counted.words, counted.chars)
+                            })
+                        }
                     }
                 }
             }
@@ -1796,16 +1810,13 @@ impl NotesApp {
             .child(
                 shell::item(theme, "status-mode")
                     .tooltip(shell::command_tip(
-                        "Toggle source/reading view",
-                        "toggle-source-mode",
+                        "View mode — click to cycle reading / live preview / source",
+                        "toggle-reading-view",
                         &self.hotkey_overrides,
                     ))
                     .px(px(3.0))
-                    .child(match source_mode {
-                        true => "Source mode",
-                        false => "Live preview",
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx))),
+                    .child(view_mode.label())
+                    .on_click(cx.listener(|this, _, _, cx| this.cycle_view_mode(cx))),
             )
             .into_any_element()
     }

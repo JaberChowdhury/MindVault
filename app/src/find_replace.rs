@@ -307,6 +307,13 @@ impl NotesApp {
     /// Replace the current match and move to the next one. One
     /// `Document::apply`, so one undo step.
     pub(crate) fn replace_current(&mut self, cx: &mut Context<Self>) {
+        if self.active_view_mode().is_reading() {
+            self.show_notice(
+                "Reading view is read-only — switch to editing to replace",
+                cx,
+            );
+            return;
+        }
         let Some((note, range, expanded)) = self.current_replacement(cx) else {
             return;
         };
@@ -322,6 +329,13 @@ impl NotesApp {
     /// back-to-front so each range still names the same text when
     /// `Document::apply` reaches it.
     pub(crate) fn replace_all(&mut self, cx: &mut Context<Self>) {
+        if self.active_view_mode().is_reading() {
+            self.show_notice(
+                "Reading view is read-only — switch to editing to replace",
+                cx,
+            );
+            return;
+        }
         let Some(note) = self.find.note else {
             return;
         };
@@ -512,6 +526,9 @@ impl NotesApp {
             .map(|anchor| anchor.range);
         if let Some(range) = range {
             editor.update(cx, |editor, cx| editor.select(range, cx));
+            // In reading view the editor is hidden: scroll the
+            // read-only surface to the match instead.
+            self.scroll_reading_to(note, range.head.block);
         }
     }
 

@@ -202,6 +202,7 @@ impl NotesApp {
                 document,
                 editor,
                 scroll,
+                view: crate::reading::TabView::new(cx),
             },
         );
         self.refresh_spellcheck(note, cx);

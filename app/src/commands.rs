@@ -113,6 +113,10 @@ actions!(
         CmdToggleLeftSidebar,
         CmdToggleRightSidebar,
         CmdToggleSource,
+        CmdToggleReading,
+        CmdReadingView,
+        CmdLivePreview,
+        CmdSourceMode,
         CmdToggleReadableLength,
         CmdToggleFocusMode,
         CmdToggleLineNumbers,
@@ -936,6 +940,46 @@ pub(crate) const COMMANDS: &[Command] = &[
         Some("primary-shift-r"),
         glyph::PanelRight,
         CmdToggleRightSidebar
+    ),
+    command!(
+        "toggle-reading-view",
+        "Toggle reading view",
+        "Editor",
+        "Switch between reading view and editing (live preview or source)",
+        "reading read preview edit view mode",
+        Some("primary-e"),
+        glyph::BookOpen,
+        CmdToggleReading
+    ),
+    command!(
+        "reading-view",
+        "Reading view",
+        "Editor",
+        "Show this tab rendered and read-only",
+        "reading read preview view mode",
+        None,
+        glyph::BookOpen,
+        CmdReadingView
+    ),
+    command!(
+        "live-preview",
+        "Live preview",
+        "Editor",
+        "Edit this tab rendered, as it reads",
+        "live preview edit view mode",
+        None,
+        glyph::SquarePen,
+        CmdLivePreview
+    ),
+    command!(
+        "source-mode",
+        "Source mode",
+        "Editor",
+        "Edit this tab as raw markdown",
+        "source markdown raw edit view mode",
+        None,
+        glyph::Code,
+        CmdSourceMode
     ),
     command!(
         "toggle-source-mode",
@@ -2286,6 +2330,10 @@ where
     let root = on!(root, CmdToggleKanbanBoard, "toggle-kanban-board");
     let root = on!(root, CmdToggleLeftSidebar, "toggle-left-sidebar");
     let root = on!(root, CmdToggleRightSidebar, "toggle-right-sidebar");
+    let root = on!(root, CmdToggleReading, "toggle-reading-view");
+    let root = on!(root, CmdReadingView, "reading-view");
+    let root = on!(root, CmdLivePreview, "live-preview");
+    let root = on!(root, CmdSourceMode, "source-mode");
     let root = on!(root, CmdToggleSource, "toggle-source-mode");
     let root = on!(root, CmdZoomIn, "zoom-in");
     let root = on!(root, CmdZoomOut, "zoom-out");
