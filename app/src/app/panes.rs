@@ -159,7 +159,12 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) -> Option<bool> {
         let id = drop.item;
-        let note = self.note_index(id)?;
+        // The statistics tab drags like any tab; group chips
+        // (also note-less) are rejected just below.
+        let note = self.note_index(id);
+        if note.is_none() && !self.is_stats_tab(id) {
+            return None;
+        }
         // Group chips ride the strip as pseudo-tabs; they are not
         // notes and do not move between panes.
         if self.tab_state.chip_group(id).is_some()
@@ -285,8 +290,10 @@ impl NotesApp {
 
     /// Shared tail of a tab drop: focus the landed tab, clear the
     /// surfaces a split change invalidates, persist write-through.
-    fn finish_tab_drop(&mut self, id: NoteId, note: usize, cx: &mut Context<Self>) {
-        self.ensure_open(note, cx);
+    fn finish_tab_drop(&mut self, id: NoteId, note: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(note) = note {
+            self.ensure_open(note, cx);
+        }
         self.graph = None;
         self.attachment_preview = None;
         self.history_tab_active = false;
@@ -525,7 +532,6 @@ impl NotesApp {
             LeftView::Calendar => "calendar",
             LeftView::Git => "git",
             LeftView::Reports => "reports",
-            LeftView::Stats => "stats",
         }
     }
 
@@ -544,6 +550,9 @@ impl NotesApp {
         relativize: &dyn Fn(&Path) -> String,
     ) -> crate::layout::Layout {
         let path_of = |id: NoteId| {
+            if self.is_stats_tab(id) {
+                return Some(crate::layout::STATS_TAB_PATH.to_string());
+            }
             self.note_index(id)
                 .and_then(|note| self.notes.get(note))
                 .and_then(|note| note.path.as_deref().map(relativize))
@@ -632,11 +641,18 @@ impl NotesApp {
             |this: &mut Self, pane: &crate::layout::PaneLayout, cx: &mut Context<Self>| {
                 let mut strip = Strip::new();
                 let id_for = |this: &Self, stored: &str| {
+                    if stored == crate::layout::STATS_TAB_PATH {
+                        return Some(this.stats_tab_id);
+                    }
                     let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
                     this.note_index_for_path(&resolved)
                         .and_then(|note| this.note_id(note))
                 };
                 for stored in &pane.tabs {
+                    if stored == crate::layout::STATS_TAB_PATH {
+                        strip.open(this.stats_tab_id);
+                        continue;
+                    }
                     let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
                     if let Some(note) = this.note_index_for_path(&resolved) {
                         this.ensure_open(note, cx);
@@ -727,7 +743,6 @@ impl NotesApp {
             Some("calendar") => LeftView::Calendar,
             Some("git") => LeftView::Git,
             Some("reports") => LeftView::Reports,
-            Some("stats") => LeftView::Stats,
             _ => LeftView::Files,
         };
         self.right_tab = match layout.right_tab.as_deref() {
@@ -868,33 +883,34 @@ impl NotesApp {
     // into the per-vault layout.
 
     /// Pin/unpin one tab in the focused pane.
-    pub(super) fn toggle_pin_tab(&mut self, note: usize, cx: &mut Context<Self>) {
-        let Some(id) = self.note_id(note) else {
-            return;
-        };
+    pub(super) fn toggle_pin_tab_id(&mut self, id: NoteId, cx: &mut Context<Self>) {
         if !self.tabs.contains(&id) {
-            self.show_notice("Open the note in a tab first", cx);
+            self.show_notice("Open the tab first", cx);
             return;
         }
+        let title = if self.is_stats_tab(id) {
+            "Vault statistics".to_string()
+        } else {
+            self.note_index(id)
+                .map(|note| self.note_title(note))
+                .unwrap_or_default()
+        };
         let pinned = self.tab_state.toggle_pin(id);
         self.persist_state(cx);
         self.show_notice(
             if pinned {
-                format!(
-                    "Pinned “{}” — it can't be closed until unpinned",
-                    self.note_title(note)
-                )
+                format!("Pinned \u{201c}{title}\u{201d} \u{2014} it can't be closed until unpinned")
             } else {
-                format!("Unpinned “{}”", self.note_title(note))
+                format!("Unpinned \u{201c}{title}\u{201d}")
             },
             cx,
         );
     }
 
     pub(super) fn toggle_pin_active_tab(&mut self, cx: &mut Context<Self>) {
-        match self.active_note() {
-            Some(note) => self.toggle_pin_tab(note, cx),
-            None => self.show_notice("Open a note first", cx),
+        match self.active_note_id() {
+            Some(id) => self.toggle_pin_tab_id(id, cx),
+            None => self.show_notice("Open a tab first", cx),
         }
     }
 
@@ -935,11 +951,27 @@ impl NotesApp {
     /// Close every tab that may close: pinned tabs (in either
     /// pane) survive, and the notice says how many were kept.
     pub(crate) fn close_all_tabs(&mut self, cx: &mut Context<Self>) {
+        let stats_pinned = (self.tabs.contains(&self.stats_tab_id)
+            && self.tab_state.is_pinned(self.stats_tab_id))
+            || self.split.as_ref().is_some_and(|split| {
+                split.other.contains(&self.stats_tab_id)
+                    && split.other_state.is_pinned(self.stats_tab_id)
+            });
         let pinned = self
             .all_tab_notes()
             .iter()
             .filter(|note| self.note_pinned_anywhere(**note))
-            .count();
+            .count()
+            + usize::from(stats_pinned);
+        // The statistics tab closes with the rest unless pinned.
+        let stats_open = self.tabs.contains(&self.stats_tab_id)
+            || self
+                .split
+                .as_ref()
+                .is_some_and(|split| split.other.contains(&self.stats_tab_id));
+        if stats_open && !stats_pinned {
+            self.close_stats_tab(cx);
+        }
         // A note tabbed in both panes needs one close per pane;
         // a note whose close was blocked (unsaved-changes guard)
         // must not be retried — the retry is the discard confirm.
@@ -991,49 +1023,50 @@ impl NotesApp {
     }
 
     /// Close every focused-pane tab except `keep` and pinned tabs.
-    pub(super) fn close_other_tabs(&mut self, keep: usize, cx: &mut Context<Self>) {
-        let keep_id = self.note_id(keep);
-        let notes: Vec<usize> = self
+    pub(super) fn close_other_tabs_id(&mut self, keep: NoteId, cx: &mut Context<Self>) {
+        let ids: Vec<NoteId> = self
             .tab_state
             .closable(self.tabs.tabs())
-            .filter(|id| Some(*id) != keep_id)
-            .filter_map(|id| self.note_index(id))
+            .filter(|id| *id != keep)
             .collect();
-        for note in notes {
-            self.close(note, cx);
-        }
+        self.close_tab_ids(ids, cx);
     }
 
     /// Close focused-pane tabs right of `note`, except pinned.
-    pub(super) fn close_tabs_to_right(&mut self, note: usize, cx: &mut Context<Self>) {
-        let Some(id) = self.note_id(note) else {
-            return;
-        };
+    pub(super) fn close_tabs_to_right_id(&mut self, id: NoteId, cx: &mut Context<Self>) {
         let Some(at) = self.tabs.index_of(&id) else {
             return;
         };
-        let notes: Vec<usize> = self
+        let ids: Vec<NoteId> = self
             .tab_state
             .closable(&self.tabs.tabs()[at + 1..])
-            .filter_map(|id| self.note_index(id))
             .collect();
-        for note in notes {
-            self.close(note, cx);
+        self.close_tab_ids(ids, cx);
+    }
+
+    /// Close tabs by id: notes through the unsaved-changes
+    /// guard, the statistics tab through its own close.
+    fn close_tab_ids(&mut self, ids: Vec<NoteId>, cx: &mut Context<Self>) {
+        for id in ids {
+            if self.is_stats_tab(id) {
+                self.close_stats_tab(cx);
+            } else if self.is_stats_tab(id) {
+                self.close_stats_tab(cx);
+            } else if let Some(note) = self.note_index(id) {
+                self.close(note, cx);
+            }
         }
     }
 
     /// Put a tab in a group (or out, with `None`), sliding it
     /// next to the group's existing members so the chip and its
     /// tabs read as one block.
-    pub(super) fn assign_tab_to_group(
+    pub(super) fn assign_tab_to_group_id(
         &mut self,
-        note: usize,
+        id: NoteId,
         group_id: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let Some(id) = self.note_id(note) else {
-            return;
-        };
         if !self.tab_state.assign(id, group_id) && group_id.is_some() {
             self.show_notice("That tab group no longer exists", cx);
             return;
@@ -1062,12 +1095,12 @@ impl NotesApp {
 
     /// Create a group around one tab and open its editor so the
     /// auto-name/colour can be made the user's own immediately.
-    pub(super) fn new_group_for_tab(&mut self, note: usize, cx: &mut Context<Self>) {
+    pub(super) fn new_group_for_tab_id(&mut self, id: NoteId, cx: &mut Context<Self>) {
         let Some(group_id) = self.tab_state.create_group() else {
             self.show_notice("This pane already has the maximum number of tab groups", cx);
             return;
         };
-        self.assign_tab_to_group(note, Some(&group_id), cx);
+        self.assign_tab_to_group_id(id, Some(&group_id), cx);
         self.open_tab_group_editor(&group_id, cx);
     }
 
@@ -1245,18 +1278,19 @@ impl NotesApp {
     ) {
         // Act in the pane the menu was opened in.
         self.focus_pane(key.visual_second, cx);
-        let Some(note) = self.note_index(key.id) else {
+        let id = key.id;
+        if self.note_index(id).is_none() && !self.is_stats_tab(id) {
             return;
-        };
+        }
         let has_groups = !self.tab_state.groups().is_empty();
         let group = self.tab_state.group_of(key.id).cloned();
         // Index map must mirror tab_menu_items: the "Add to
         // group" submenu row exists only when groups do.
         let base = if has_groups { 1 } else { 0 };
         match path {
-            [0] => self.toggle_pin_tab(note, cx),
+            [0] => self.toggle_pin_tab_id(id, cx),
             [1] => self.toggle_stacked_tabs(cx),
-            [3] => self.new_group_for_tab(note, cx),
+            [3] => self.new_group_for_tab_id(id, cx),
             [4, sub] if has_groups => {
                 let groups: Vec<String> = self
                     .tab_state
@@ -1266,9 +1300,9 @@ impl NotesApp {
                     .collect();
                 if let Some(group_id) = groups.get(*sub) {
                     let group_id = group_id.clone();
-                    self.assign_tab_to_group(note, Some(&group_id), cx);
+                    self.assign_tab_to_group_id(id, Some(&group_id), cx);
                 } else if group.is_some() && *sub == groups.len() + 1 {
-                    self.assign_tab_to_group(note, None, cx);
+                    self.assign_tab_to_group_id(id, None, cx);
                 }
             }
             [i] if *i == 4 + base => {
@@ -1281,9 +1315,15 @@ impl NotesApp {
                     self.toggle_group_collapsed(&group.id, cx);
                 }
             }
-            [i] if *i == 7 + base => self.close(note, cx),
-            [i] if *i == 8 + base => self.close_other_tabs(note, cx),
-            [i] if *i == 9 + base => self.close_tabs_to_right(note, cx),
+            [i] if *i == 7 + base => {
+                if self.is_stats_tab(id) {
+                    self.close_stats_tab(cx);
+                } else if let Some(note) = self.note_index(id) {
+                    self.close(note, cx);
+                }
+            }
+            [i] if *i == 8 + base => self.close_other_tabs_id(id, cx),
+            [i] if *i == 9 + base => self.close_tabs_to_right_id(id, cx),
             [i] if *i == 10 + base => self.close_all_tabs(cx),
             [i] if *i == 12 + base => self.split_pane(crate::layout::SplitAxis::Right, cx),
             [i] if *i == 13 + base => self.split_pane(crate::layout::SplitAxis::Down, cx),
