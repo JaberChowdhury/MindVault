@@ -70,6 +70,7 @@ mod templates;
 mod terminal_panel;
 pub mod themes;
 mod trash;
+pub mod user_themes;
 mod vault_config;
 mod vault_index;
 mod vault_replace;

@@ -946,6 +946,11 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
             mode_control(theme, cx),
         ));
 
+    // User theme files + snippets sit with the other theme
+    // choices, before the glass slider that modifies them.
+    col = col.child(user_themes_section(app, theme, cx));
+    col = col.child(snippets_section(app, theme, cx));
+
     // Glass opacity slider
     let selected_is_glass = themes::find_def(app.theme_name()).is_some_and(|def| def.glass);
     let opacity = app.settings().glass_opacity as f32 / 100.0;
@@ -1415,6 +1420,327 @@ fn font_picker_row(
         row = row.font_family(SharedString::from(name.clone()));
     }
     row.into_any_element()
+}
+
+// ---- user themes + CSS snippets ---------------------------------------------
+//
+// Theme browser over the files in `<vault>/.mindvault/themes` and
+// `~/.config/mindvault/themes` (vault shadows global), plus the
+// snippet list from the sibling `snippets/` folders. Preview
+// swatches are built from each theme itself (base family + its
+// overrides + its tokens), so the card shows what enabling paints.
+// See `user_themes.rs` / `docs/themes.md` for the formats.
+
+fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let catalog = app.style_catalog();
+    let mut col = stack::column().gap(px(4.0));
+    col = col
+        .child(group_title_scoped(theme, "User themes", Scope::Vault))
+        .child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(
+                    "Theme files (JSON) from this vault's .mindvault/themes and the global \
+                     themes folder. Vault themes shadow global ones of the same name; \
+                     editing a file reloads it live.",
+                ),
+        )
+        .child(
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .child(action_button(
+                    theme,
+                    "user-theme-install",
+                    "Install from file\u{2026}",
+                    cx.listener(|this, _, _, cx| this.install_user_theme_from_file(cx)),
+                ))
+                .child(action_button(
+                    theme,
+                    "user-theme-folder",
+                    "Themes folder",
+                    cx.listener(|this, _, _, cx| this.open_style_folder("themes", cx)),
+                ))
+                .child(action_button(
+                    theme,
+                    "style-reload",
+                    "Reload",
+                    cx.listener(|this, _, _, cx| this.reload_styles_now(cx)),
+                ))
+                .when(app.active_user_theme().is_some(), |row| {
+                    row.child(action_button(
+                        theme,
+                        "user-theme-disable",
+                        "Disable file theme",
+                        cx.listener(|this, _, _, cx| this.disable_user_theme(cx)),
+                    ))
+                }),
+        );
+    if catalog.themes.is_empty() {
+        col = col.child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child(
+                    "No user themes yet. Install one from a file, or drop a theme JSON \
+                     into the themes folder.",
+                ),
+        );
+    }
+    for user_theme in &catalog.themes {
+        let active = app.active_user_theme() == Some(user_theme.id.as_str());
+        let id = user_theme.id.clone();
+        let def = themes::find_def(&user_theme.custom.base_theme)
+            .or_else(|| themes::find_def(app.theme_name()));
+        // Preview as installed (Brand ink/glass, then file tokens),
+        // and paint the card in the preview's own colours so a light
+        // theme's card stays readable in a dark UI (and vice versa).
+        let preview = def.map(|def| {
+            let mut preview =
+                themes::build_custom(&def, user_theme.custom.glass_opacity, &user_theme.custom);
+            themes::brand_for(&preview, &def, &user_theme.custom).apply(&mut preview);
+            themes::apply_token_overrides(&mut preview, &user_theme.tokens, def.appearance);
+            preview
+        });
+        let (bg, surface, accent, text, muted, faint) = match &preview {
+            Some(preview) => (
+                preview.bg,
+                preview.surface,
+                preview.accent,
+                preview.text,
+                preview.text_muted,
+                preview.text_faint,
+            ),
+            None => (
+                theme.bg,
+                theme.surface,
+                theme.accent,
+                theme.text,
+                theme.text_muted,
+                theme.text_faint,
+            ),
+        };
+        let swatch = |color: gpui::Hsla| {
+            gpui::div()
+                .w(px(22.0))
+                .h(px(22.0))
+                .rounded(px(6.0))
+                .bg(color)
+                .border_1()
+                .border_color(theme.border_faint)
+        };
+        let mut meta = user_theme.scope.label().to_string();
+        if !user_theme.author.is_empty() {
+            meta.push_str(&format!(" \u{b7} by {}", user_theme.author));
+        }
+        if !user_theme.version.is_empty() {
+            meta.push_str(&format!(" \u{b7} v{}", user_theme.version));
+        }
+        if !user_theme.custom.base_theme.is_empty() {
+            meta.push_str(&format!(" \u{b7} on {}", user_theme.custom.base_theme));
+        }
+        if user_theme.shadowed {
+            meta.push_str(" \u{b7} shadowed by the vault theme of this name");
+        }
+        let mut info = stack::column()
+            .flex_1()
+            .min_w_0()
+            .child(
+                gpui::div()
+                    .text_size(px(13.0))
+                    .when(active, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .text_color(text)
+                    .child(user_theme.name.clone()),
+            )
+            .child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(faint)
+                    .child(meta),
+            );
+        if !user_theme.description.is_empty() {
+            info = info.child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(muted)
+                    .child(user_theme.description.clone()),
+            );
+        }
+        for warning in &user_theme.warnings {
+            info = info.child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(theme.warning)
+                    .child(warning.clone()),
+            );
+        }
+        col = col.child(
+            stack::row()
+                .items_center()
+                .gap(px(10.0))
+                .py(px(8.0))
+                .px(px(12.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(if active {
+                    theme.accent
+                } else {
+                    theme.border_faint
+                })
+                .bg(bg)
+                .child(swatch(bg))
+                .child(swatch(surface))
+                .child(swatch(accent))
+                .child(swatch(text))
+                .child(info)
+                .child(small_button(
+                    theme,
+                    SharedString::from(format!("user-theme-reveal-{}", user_theme.id)),
+                    "Reveal",
+                    false,
+                    cx.listener({
+                        let path = user_theme.path.clone();
+                        move |this, _, _, cx| this.reveal_style_file(&path, cx)
+                    }),
+                ))
+                .child(small_button(
+                    theme,
+                    SharedString::from(format!("user-theme-enable-{}", user_theme.id)),
+                    if active {
+                        "Active"
+                    } else if user_theme.shadowed {
+                        "Shadowed"
+                    } else {
+                        "Enable"
+                    },
+                    active,
+                    cx.listener(move |this, _, _, cx| {
+                        if !active {
+                            this.enable_user_theme(&id, cx);
+                        }
+                    }),
+                )),
+        );
+    }
+    for error in &catalog.errors {
+        col = col.child(
+            gpui::div()
+                .text_size(px(11.0))
+                .text_color(theme.danger)
+                .child(format!("{}: {}", error.path.display(), error.message)),
+        );
+    }
+    col.into_any_element()
+}
+
+fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let catalog = app.style_catalog();
+    let mut col = stack::column().gap(px(4.0));
+    col = col
+        .child(group_title_scoped(theme, "CSS snippets", Scope::Vault))
+        .child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(
+                    "Snippet files (.css) from .mindvault/snippets and the global snippets \
+                     folder. A documented subset maps onto theme tokens (variables, \
+                     semantic selectors, radius/font/line-width); unsupported pieces are \
+                     listed per snippet. Edits reload live; toggles save immediately.",
+                ),
+        )
+        .child(
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .child(action_button(
+                    theme,
+                    "snippet-folder",
+                    "Snippets folder",
+                    cx.listener(|this, _, _, cx| this.open_style_folder("snippets", cx)),
+                )),
+        );
+    if catalog.snippets.is_empty() {
+        col = col.child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child("No snippets yet. Drop a .css file into the snippets folder."),
+        );
+    }
+    for snippet in &catalog.snippets {
+        let enabled = app.snippet_enabled(&snippet.id) && !snippet.shadowed;
+        let id = snippet.id.clone();
+        let mut meta = snippet.scope.label().to_string();
+        if snippet.shadowed {
+            meta.push_str(" \u{b7} shadowed by the vault snippet of this name");
+        }
+        if snippet.warning_count > 0 {
+            meta.push_str(&format!(
+                " \u{b7} {} unsupported piece{}",
+                snippet.warning_count,
+                if snippet.warning_count == 1 { "" } else { "s" }
+            ));
+        }
+        let mut info = stack::column()
+            .flex_1()
+            .min_w_0()
+            .child(
+                gpui::div()
+                    .text_size(px(13.0))
+                    .text_color(theme.text)
+                    .child(snippet.name.clone()),
+            )
+            .child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_faint)
+                    .child(meta),
+            );
+        for warning in &snippet.warnings {
+            info = info.child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(theme.warning)
+                    .child(warning.clone()),
+            );
+        }
+        col = col.child(
+            stack::row()
+                .items_center()
+                .gap(px(10.0))
+                .py(px(6.0))
+                .px(px(12.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(if enabled {
+                    theme.accent
+                } else {
+                    theme.border_faint
+                })
+                .child(info)
+                .child(small_button(
+                    theme,
+                    SharedString::from(format!("snippet-reveal-{}", snippet.id)),
+                    "Reveal",
+                    false,
+                    cx.listener({
+                        let path = snippet.path.clone();
+                        move |this, _, _, cx| this.reveal_style_file(&path, cx)
+                    }),
+                ))
+                .child(toggle_switch(
+                    theme,
+                    enabled,
+                    SharedString::from(format!("snippet-{}-toggle", snippet.id)),
+                    cx.listener(move |this, _, _, cx| this.toggle_snippet(&id, cx)),
+                )),
+        );
+    }
+    col.into_any_element()
 }
 
 // ---- custom theme editor ----------------------------------------------------
@@ -1952,7 +2278,7 @@ fn theme_card(
         .hover(move |s| s.border_color(hover_border))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, window, cx| {
-            this.apply_theme(name, window, cx);
+            this.apply_family_theme(name, window, cx);
         }))
         .child(
             gpui::div()
@@ -5003,6 +5329,18 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Glass opacity",
         "Glass intensity",
         "glass translucent opacity blur",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "User themes",
+        "User themes",
+        "theme file install browser json",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "CSS snippets",
+        "CSS snippets",
+        "css snippet style override",
     ),
     entry(SettingsTab::Appearance, "Themes", "Themes", "theme family"),
     entry(
