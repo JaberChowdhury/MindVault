@@ -780,9 +780,7 @@ impl NotesApp {
                 )
                 .child(caption(theme, self.sync_panel.status.label()))
                 .child(
-                    theme
-                        .button("Close", ButtonStyle::Secondary, None)
-                        .id("sync-close")
+                    crate::modal::close_button(theme, self.painter(), "sync-close", "Close (Esc)")
                         .on_click(cx.listener(|this, _, _, cx| this.close_sync_dialog(cx))),
                 ),
         );
@@ -1150,7 +1148,7 @@ impl NotesApp {
             .border_1()
             .border_color(theme.border)
             .overflow_hidden()
-            .bg(theme.surface_overlay)
+            .bg(theme.modal_bg())
             .child(
                 scroll::pane("sync-dialog-content", Axes::Vertical)
                     .flex_1()

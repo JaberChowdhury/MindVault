@@ -1563,7 +1563,7 @@ impl NotesApp {
             .rounded(gpui::px(14.0))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.surface_overlay)
+            .bg(theme.modal_bg())
             .overflow_hidden()
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())

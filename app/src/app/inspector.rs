@@ -1764,7 +1764,7 @@ impl NotesApp {
             .rounded(px(12.0))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.surface_overlay)
+            .bg(theme.modal_bg())
             .p(px(24.0))
             .gap(px(8.0))
             .child(
