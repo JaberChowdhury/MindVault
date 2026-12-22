@@ -166,11 +166,16 @@ pub fn text(role: TextStyle, tint: Hsla, value: impl Into<SharedString>) -> Div 
 
 /// A line that takes the room left and truncates — a label in a row whose
 /// trailing content must keep its place.
-pub fn line(value: impl Into<SharedString>) -> Div {
+pub fn line(theme: &Theme, value: impl Into<SharedString>) -> Div {
+    // Primary tone explicitly: a bare div inherits GPUI's default
+    // (near-black) ink, which made tag/related/backlink row titles
+    // unreadable on dark side panes (MD bug 2026-12-22).
     gpui::div()
         .flex_1()
         .min_w_0()
         .truncate()
+        .text_style(TextStyle::Callout)
+        .text_color(theme.text)
         .child(value.into())
 }
 
@@ -184,7 +189,7 @@ pub fn hint(theme: &Theme, copy: impl Into<SharedString>) -> Div {
         .child(text(TextStyle::Callout, theme.text_muted, copy))
 }
 
-/// The stretch that pushes a bar's clusters to its ends. `min_w_0`
+/// placeholder a bar's clusters to its ends. `min_w_0`
 /// matters: a flex child's automatic minimum is its content, and
 /// without it the spacer refuses to shrink, pushing the trailing
 /// cluster off a narrow bar instead of giving way (the status bar

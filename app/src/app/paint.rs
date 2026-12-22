@@ -5733,7 +5733,7 @@ impl NotesApp {
                             .size(px(14.0))
                             .text_color(theme.text_muted),
                     )
-                    .child(shell::line(self.notes[source].title.clone()))
+                    .child(shell::line(theme, self.notes[source].title.clone()))
                     .child(shell::text(
                         TextStyle::Caption,
                         theme.text_faint,
@@ -5759,7 +5759,7 @@ impl NotesApp {
                         .h(px(shell::TREE_ROW))
                         .pl(px(26.0))
                         .pr(px(6.0))
-                        .child(shell::line(context.context.clone()))
+                        .child(shell::line(theme, context.context.clone()))
                         .tooltip(move |window, cx| {
                             Tooltip::text(format!("Line {line} in {source_title}"), window, cx)
                         })
@@ -5817,7 +5817,7 @@ impl NotesApp {
                                 .size(px(14.0))
                                 .text_color(theme.text_muted),
                         )
-                        .child(shell::line(self.notes[source].title.clone()))
+                        .child(shell::line(theme, self.notes[source].title.clone()))
                         .child(shell::text(
                             TextStyle::Caption,
                             theme.text_faint,
@@ -5848,7 +5848,7 @@ impl NotesApp {
                             .min_w_0()
                             .h(px(shell::TREE_ROW))
                             .px(px(6.0))
-                            .child(shell::line(mention.context.clone()))
+                            .child(shell::line(theme, mention.context.clone()))
                             .tooltip(move |window, cx| {
                                 Tooltip::text(
                                     format!("Line {} in {source_title}", mention.line),
