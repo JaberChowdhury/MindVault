@@ -51,6 +51,10 @@ actions!(
         SwitcherConfirmSplit,
         SwitcherCreate,
         SwitcherDismiss,
+        SwitcherPageNext,
+        SwitcherPagePrevious,
+        SwitcherFirst,
+        SwitcherLast,
     ]
 );
 
@@ -556,6 +560,14 @@ pub(crate) fn bind(cx: &mut App) {
         KeyBinding::new("escape", SwitcherDismiss, ctx),
         KeyBinding::new("ctrl-n", SwitcherNext, ctx),
         KeyBinding::new("ctrl-p", SwitcherPrevious, ctx),
+        KeyBinding::new("pagedown", SwitcherPageNext, ctx),
+        KeyBinding::new("pageup", SwitcherPagePrevious, ctx),
+        KeyBinding::new("home", SwitcherFirst, ctx),
+        KeyBinding::new("end", SwitcherLast, ctx),
+        // Tab stays in the switcher instead of walking focus out
+        // from under the modal.
+        KeyBinding::new("tab", SwitcherNext, ctx),
+        KeyBinding::new("shift-tab", SwitcherPrevious, ctx),
     ]);
 }
 
@@ -590,6 +602,9 @@ impl NotesApp {
     pub(crate) fn close_switcher(&mut self, cx: &mut Context<Self>) {
         if self.switcher_open {
             self.switcher_open = false;
+            // Focus was in the query field; hand it back or typing
+            // goes nowhere after Esc.
+            self.refocus_editor();
             cx.notify();
         }
     }
@@ -722,6 +737,22 @@ impl NotesApp {
         }
         self.switcher.active =
             (self.switcher.active as isize + delta).rem_euclid(len as isize) as usize;
+        cx.notify();
+    }
+
+    /// PageUp/PageDown/Home/End: clamped jump, no wrap.
+    pub(crate) fn switcher_jump(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let len = self.switcher_rows(cx).len();
+        if len == 0 {
+            return;
+        }
+        self.switcher.active = if delta == isize::MAX {
+            len - 1
+        } else if delta == isize::MIN {
+            0
+        } else {
+            (self.switcher.active as isize + delta).clamp(0, len as isize - 1) as usize
+        };
         cx.notify();
     }
 

@@ -156,7 +156,12 @@ pub fn bindings(cx: &App) -> Vec<KeyBinding> {
             KeyBinding::new("cmd-shift-z", Redo, ctx),
             KeyBinding::new("cmd-b", ToggleBold, ctx),
             KeyBinding::new("cmd-i", ToggleItalic, ctx),
-            KeyBinding::new("cmd-e", ToggleCode, ctx),
+            // No cmd-e ToggleCode: Obsidian's cmd-e toggles reading
+            // view at app level, and an editor-scoped binding here
+            // shadowed it exactly where it is used most. ToggleCode
+            // stays an action (menus / app command, rebindable there).
+            KeyBinding::new("cmd-]", Indent, ctx),
+            KeyBinding::new("cmd-[", Outdent, ctx),
             KeyBinding::new("cmd-shift-x", ToggleStrike, ctx),
             KeyBinding::new("cmd-shift-h", ToggleHighlight, ctx),
             // Three chords for one key: `cmd-+` is `cmd-shift-=` on the keyboards
@@ -211,7 +216,10 @@ pub fn bindings(cx: &App) -> Vec<KeyBinding> {
             KeyBinding::new("ctrl-y", Redo, ctx),
             KeyBinding::new("ctrl-b", ToggleBold, ctx),
             KeyBinding::new("ctrl-i", ToggleItalic, ctx),
-            KeyBinding::new("ctrl-e", ToggleCode, ctx),
+            // No ctrl-e ToggleCode: see the macOS arm (Obsidian's
+            // ctrl-e is the app-level reading-view toggle).
+            KeyBinding::new("ctrl-]", Indent, ctx),
+            KeyBinding::new("ctrl-[", Outdent, ctx),
             KeyBinding::new("ctrl-shift-x", ToggleStrike, ctx),
             KeyBinding::new("ctrl-shift-h", ToggleHighlight, ctx),
             KeyBinding::new("ctrl-=", IncreaseTextSize, ctx),

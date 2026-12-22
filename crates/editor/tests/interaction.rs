@@ -2414,3 +2414,59 @@ fn dragging_the_handle_reorders_blocks(cx: &mut TestAppContext) {
         "the reorder is one undo step"
     );
 }
+
+/// Wave 11 keyboard audit: Obsidian's toggle-checkbox (Ctrl/Cmd+L at
+/// app level) flips a task and turns plain/list lines into tasks;
+/// delete-line removes the caret's line but keeps its children.
+#[gpui::test]
+fn toggle_checkbox_and_delete_line_at_caret(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) =
+        open_with("- [ ] task\n- bullet\n\nplain\n- parent\n    - child", cx);
+    go_to_block(&editor, &mut cx, 0);
+    cx.update(|_, cx| editor.update(cx, |editor, cx| editor.toggle_checkbox_at_caret(cx)));
+    assert!(
+        source(&editor, &mut cx).contains("- [x] task"),
+        "task checks: {:?}",
+        source(&editor, &mut cx)
+    );
+    go_to_block(&editor, &mut cx, 1);
+    cx.update(|_, cx| editor.update(cx, |editor, cx| editor.toggle_checkbox_at_caret(cx)));
+    assert!(
+        source(&editor, &mut cx).contains("- [ ] bullet"),
+        "bullet becomes a task: {:?}",
+        source(&editor, &mut cx)
+    );
+    // Delete the parent line (block 3); the child line survives.
+    go_to_block(&editor, &mut cx, 3);
+    cx.update(|_, cx| editor.update(cx, |editor, cx| editor.delete_line_at_caret(cx)));
+    let after = source(&editor, &mut cx);
+    assert!(!after.contains("parent"), "parent line deleted: {after:?}");
+    assert!(after.contains("child"), "child line kept: {after:?}");
+    cx.simulate_keystrokes(&format!("{PRIMARY}-z"));
+    assert!(
+        source(&editor, &mut cx).contains("parent"),
+        "delete-line is one undo step"
+    );
+}
+
+/// Ctrl/Cmd+E belongs to the app (Obsidian reading toggle); the
+/// editor must not claim it for ToggleCode. Ctrl/Cmd+] indents.
+#[gpui::test]
+fn primary_e_is_not_toggle_code_and_bracket_indents(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) = open_with("- first\n- second", cx);
+    go_to_block(&editor, &mut cx, 1);
+    cx.simulate_keystrokes(&format!("{PRIMARY}-e"));
+    assert_eq!(
+        source(&editor, &mut cx),
+        "- first\n- second",
+        "primary-e leaves the document alone"
+    );
+    cx.simulate_keystrokes(&format!("{PRIMARY}-]"));
+    assert!(
+        source(&editor, &mut cx).contains("- first\n    - second"),
+        "primary-] indents: {:?}",
+        source(&editor, &mut cx)
+    );
+    cx.simulate_keystrokes(&format!("{PRIMARY}-["));
+    assert_eq!(source(&editor, &mut cx), "- first\n- second");
+}

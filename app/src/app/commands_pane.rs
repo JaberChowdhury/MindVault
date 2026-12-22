@@ -142,6 +142,140 @@ impl NotesApp {
         self.hotkey_message.as_deref()
     }
 
+    pub(crate) fn hotkey_filter(&self) -> crate::commands::HotkeyFilter {
+        self.settings.hotkey_filter
+    }
+
+    pub(crate) fn set_hotkey_filter(
+        &mut self,
+        filter: crate::commands::HotkeyFilter,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.hotkey_filter = filter;
+        cx.notify();
+    }
+
+    /// The stable focus handle for a stateless control (settings nav,
+    /// hotkey rows, dialog buttons), created on first paint and kept
+    /// for the session so focus survives re-renders. Painting takes
+    /// `&self`, hence the `RefCell` registry on the app.
+    pub(crate) fn key_focus_handle(&self, key: &str, cx: &mut Context<Self>) -> FocusHandle {
+        if let Some(handle) = self.key_focus.borrow().get(key) {
+            return handle.clone();
+        }
+        let handle = cx.focus_handle();
+        self.key_focus
+            .borrow_mut()
+            .insert(key.to_string(), handle.clone());
+        handle
+    }
+
+    /// Tab/Shift+Tab inside a modal: cycle `keys` (the modal's own
+    /// controls, in paint order) instead of walking focus out from
+    /// under the scrim. Bound per modal key context in `init`.
+    pub(super) fn focus_step_in(
+        &mut self,
+        keys: &[String],
+        delta: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if keys.is_empty() {
+            return;
+        }
+        let handles: Vec<FocusHandle> = keys
+            .iter()
+            .map(|key| self.key_focus_handle(key, cx))
+            .collect();
+        let current = handles.iter().position(|handle| handle.is_focused(window));
+        let next = match current {
+            Some(at) => (at as isize + delta).rem_euclid(handles.len() as isize) as usize,
+            None if delta < 0 => handles.len() - 1,
+            None => 0,
+        };
+        window.focus(&handles[next], cx);
+    }
+
+    /// The settings modal's Tab stops, in paint order: nav, close,
+    /// and (on the Hotkeys tab) the filter chips and each visible
+    /// row's chord/pin controls.
+    pub(super) fn settings_focus_keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = crate::settings::SettingsTab::ALL
+            .iter()
+            .map(|tab| format!("settings-nav-{}", tab.name()))
+            .collect();
+        keys.push("settings-close".to_string());
+        if self.settings.tab == crate::settings::SettingsTab::Hotkeys {
+            keys.push("button-Name(\"hotkeys-reset-all\")".to_string());
+            for filter in crate::commands::HotkeyFilter::ALL {
+                keys.push(format!("hotkey-filter-{}", filter.id()));
+            }
+            for command in
+                crate::commands::visible_hotkey_commands(self.settings.hotkey_filter, &self.hotkey_overrides)
+            {
+                keys.push(format!("hotkey-chord-{}", command.id));
+                for surface in crate::commands::PinSurface::ALL {
+                    keys.push(format!("hotkey-pin-{}-{}", surface.letter(), command.id));
+                }
+                keys.push(format!("hotkey-macro-add-{}", command.id));
+            }
+        }
+        keys
+    }
+
+    /// Tab stops for whichever modal owns the keyboard, topmost
+    /// first (the delete/help dialogs paint above Settings).
+    pub(super) fn modal_focus_keys(&self) -> Vec<String> {
+        if self.pending_delete.is_some() {
+            return vec!["delete-cancel".to_string(), "delete-confirm".to_string()];
+        }
+        if self.help_open {
+            return vec!["help-close".to_string()];
+        }
+        if self.settings.open {
+            return self.settings_focus_keys();
+        }
+        Vec::new()
+    }
+
+    /// Hold-the-modifier which-key: primary alone for a beat shows
+    /// the hint panel; any change (release, another modifier) hides
+    /// it and invalidates the pending show.
+    pub(super) fn on_modifiers_changed(
+        &mut self,
+        event: &gpui::ModifiersChangedEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.modifiers;
+        let primary_alone = if cfg!(target_os = "macos") {
+            modifiers.platform && !modifiers.control
+        } else {
+            modifiers.control && !modifiers.platform
+        } && !modifiers.alt
+            && !modifiers.shift
+            && !modifiers.function;
+        self.whichkey_generation = self.whichkey_generation.wrapping_add(1);
+        let generation = self.whichkey_generation;
+        if primary_alone && !self.whichkey_visible {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(450))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.whichkey_generation == generation {
+                        this.whichkey_visible = true;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        } else if !primary_alone && self.whichkey_visible {
+            self.whichkey_visible = false;
+            cx.notify();
+        }
+    }
+
     /// Open the palette with a fresh query, keyboard in the field.
     pub(super) fn open_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_open = true;
@@ -157,6 +291,9 @@ impl NotesApp {
     pub(crate) fn close_palette(&mut self, cx: &mut Context<Self>) {
         if self.palette_open {
             self.palette_open = false;
+            // Focus was in the query field; hand it back or typing
+            // goes nowhere after Esc.
+            self.refocus_editor();
             cx.notify();
         }
     }
@@ -437,6 +574,27 @@ impl NotesApp {
             "toggle-terminal" => self.toggle_terminal(cx),
             "new-terminal" => self.new_terminal_tab(cx),
             "new-tab" => self.add_note(cx),
+            "new-note-new-tab" => self.add_note(cx),
+            "new-window" => self.open_new_window(window, cx),
+            "go-to-tab-1" => self.activate_tab_at(0, cx),
+            "go-to-tab-2" => self.activate_tab_at(1, cx),
+            "go-to-tab-3" => self.activate_tab_at(2, cx),
+            "go-to-tab-4" => self.activate_tab_at(3, cx),
+            "go-to-tab-5" => self.activate_tab_at(4, cx),
+            "go-to-tab-6" => self.activate_tab_at(5, cx),
+            "go-to-tab-7" => self.activate_tab_at(6, cx),
+            "go-to-tab-8" => self.activate_tab_at(7, cx),
+            "go-to-last-tab" => self.activate_tab_at(usize::MAX, cx),
+            "insert-link" => self.wrap_selection(crate::commands::link_wrap, cx),
+            "toggle-comment" => self.wrap_selection(crate::commands::comment_wrap, cx),
+            "add-property" => self.start_add_property(cx),
+            "toggle-checkbox" => {
+                self.editor_at_caret(cx, |editor, cx| editor.toggle_checkbox_at_caret(cx))
+            }
+            "delete-line" => self.editor_at_caret(cx, |editor, cx| editor.delete_line_at_caret(cx)),
+            "toggle-code" => self.editor_at_caret(cx, |editor, cx| {
+                editor.toggle_mark(markdown::Mark::Code, cx)
+            }),
             "reopen-closed-tab" => self.reopen_closed_tab(cx),
             "set-icon" => {
                 if let Some(note) = self.active_note() {
@@ -884,6 +1042,68 @@ impl NotesApp {
             Some(note) => action(self, note, cx),
             None => self.show_notice("Open a note first", cx),
         }
+    }
+
+    /// Ctrl/Cmd+1..8 / +9: activate a tab by strip position
+    /// (`usize::MAX` = last). Out of range is a quiet no-op, like
+    /// Obsidian's.
+    pub(super) fn activate_tab_at(&mut self, index: usize, cx: &mut Context<Self>) {
+        if (self.canvas_pane.is_some() || self.drawing_pane.is_some()) && !self.leave_panes(cx) {
+            return;
+        }
+        let tabs = self.tabs.tabs();
+        let at = if index == usize::MAX {
+            tabs.len().saturating_sub(1)
+        } else {
+            index
+        };
+        let Some(id) = tabs.get(at).copied() else {
+            return;
+        };
+        if self.tabs.activate(&id) {
+            if self.tab_state.stacked {
+                self.stacked_reveal.set(true);
+            }
+            self.graph = None;
+            self.kanban_sync(cx);
+            self.base_pane = None;
+            self.pending_focus = Some(id);
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    /// Run an editor-at-caret operation on the active note.
+    pub(super) fn editor_at_caret(
+        &mut self,
+        cx: &mut Context<Self>,
+        op: impl FnOnce(&mut editor::Editor, &mut Context<editor::Editor>),
+    ) {
+        let Some(open) = self.active_open() else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let editor = open.editor.clone();
+        editor.update(cx, op);
+        if let Some(note) = self.active_note() {
+            self.pending_focus = self.note_id(note);
+        }
+        cx.notify();
+    }
+
+    /// Splice a wrap (`[sel](url)`, `%%sel%%`) over the selection.
+    pub(super) fn wrap_selection(
+        &mut self,
+        wrap: fn(&str) -> (String, std::ops::Range<usize>),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.active_open() else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let selected = open.editor.read(cx).selected_source().unwrap_or_default();
+        let (text, select) = wrap(&selected);
+        self.insert_text_at_caret(&text, select, cx);
     }
 
     pub(super) fn cycle_tab(&mut self, step: isize, cx: &mut Context<Self>) {
