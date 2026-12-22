@@ -249,7 +249,6 @@
 - [x] **Docs site + help** — Wave 14: `docs/` is the help site (GitHub-rendered) with help index (`docs/README.md`), user guide, keyboard-shortcut reference generated from the command registry (50 bound / 224 commands), and expanded migration-from-Obsidian guide; ribbon Help + F1 dialog links to all four. Original: — user docs, keyboard shortcut reference, migration-from-Obsidian guide; ribbon Help button points here. _(M)_
 - [x] **README refresh** — layout, features, license note, screenshots are stale. _(S)_ Done pre-v0.0.1: examples + one compressed hero image, install one-liners. Wave 14: deduplicated Install section, 224/242 + v0.0.2-upcoming status, docs links, CLI example fixed to real `--format` syntax.
 - [x] **Internationalisation** — Wave 14: string-extraction framework (`app/src/i18n.rs` + `app/locales/{en,bn,es,de}.toml`, 158 strings, English fallback, placeholders/plurals, coverage test), language setting (System/en/bn/es/de, persisted, live repaint) wired into settings nav/headers, About, ribbon + window tooltips; locale date/time/number/percent formats (bn lakh grouping + Bengali digits). Long-tail surfaces extract key-by-key from here; see `docs/i18n.md`. Original: — string extraction + translations; date/number formats. _(L)_
-- [x] **README refresh** — layout, features, license note, screenshots are stale. _(S)_ Done pre-v0.0.1: examples + one compressed hero image, install one-liners.
 
 ### Engineering health
 
