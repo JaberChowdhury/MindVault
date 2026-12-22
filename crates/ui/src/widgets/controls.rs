@@ -259,7 +259,7 @@ pub trait Controls: ThemeExt {
     /// [`crate::popover::anchored_menu_below`] over
     /// [`crate::popover::menu_row`]s, with the open state and the selection
     /// the caller's.
-    fn select_trigger(&self, label: impl Into<SharedString>) -> Div {
+    fn select_trigger(&self, label: impl Into<SharedString>) -> Stateful<Div> {
         self.select_trigger_with(None::<Div>, label)
     }
 
@@ -269,10 +269,11 @@ pub trait Controls: ThemeExt {
         &self,
         leading: Option<impl IntoElement>,
         label: impl Into<SharedString>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let theme = self.theme();
         let label: SharedString = label.into();
         stack::row()
+            .id(label.clone())
             .role(gpui::Role::Button)
             .aria_label(label.clone())
             .justify_between()

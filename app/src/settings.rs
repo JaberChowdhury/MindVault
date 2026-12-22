@@ -2057,9 +2057,10 @@ fn toggle_switch(
     let id: gpui::ElementId = id.into();
     // Switch role + name + state for the a11y tree (Wave 11): the id
     // is a descriptive slug ("readable-line-length-toggle").
-    let name = match &id {
-        gpui::ElementId::Name(name) => crate::shell::a11y_name(name.trim_end_matches("-toggle")),
-        _ => "Toggle".to_string(),
+    let name = if let gpui::ElementId::Name(name) = &id {
+        crate::shell::a11y_name(name.trim_end_matches("-toggle"))
+    } else {
+        "Toggle".to_string()
     };
     gpui::div()
         .id(id)

@@ -67,11 +67,12 @@ pub fn icon(
     key: impl Into<SharedString>,
     icon: impl Into<Icon>,
     active: bool,
-) -> Div {
+) -> Stateful<Div> {
     let key: SharedString = key.into();
     let fade = Fade::new(painter, key.clone());
     theme
         .icon_button(icon, ButtonStyle::Ghost, Some(fade))
+        .id(key.clone())
         .role(gpui::Role::Button)
         .aria_label(a11y_name(&key))
         .when(active, |button| button.aria_selected(true))

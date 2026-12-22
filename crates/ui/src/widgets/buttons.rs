@@ -61,17 +61,18 @@ pub trait Buttons: ThemeExt {
     /// A labeled button in one of the shipped styles. `fade` matters only for
     /// [`ButtonStyle::Ghost`]: `Some` animates the hover wash per instance,
     /// `None` is the plain ghost with the hover left to the caller.
+    /// Stateful so it can carry its accessible role + name: the id
+    /// defaults to the label, callers chaining `.id(..)` replace it.
     fn button(
         &self,
         label: impl Into<SharedString>,
         style: ButtonStyle,
         fade: Option<Fade>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let label: SharedString = label.into();
         let (button, _) = appearance(self.theme(), frame(), style, None, fade, true);
-        // Named for assistive technology / ui::automation: the caller
-        // adds the id + click, this carries role + name (Wave 11 a11y).
         button
+            .id(label.clone())
             .role(gpui::Role::Button)
             .aria_label(label.clone())
             .child(label)

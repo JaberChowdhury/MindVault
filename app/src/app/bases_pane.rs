@@ -807,6 +807,7 @@ impl NotesApp {
         let path = state.path.display().to_string();
         let selected_commit = state.selected.and_then(|i| state.commits.get(i));
 
+        let wrap_chip = shell::diff_wrap_chip(theme, self.settings.diff_wrap, cx);
         let mode_btn = |label: &'static str, m: DiffViewMode, theme: &Theme| {
             let active = mode == m;
             gpui::div()
@@ -958,7 +959,7 @@ impl NotesApp {
                     .child("Restore this version"),
             )
             .child(commits_toggle)
-            .child(shell::diff_wrap_chip(theme, self.settings.diff_wrap, cx))
+            .child(wrap_chip)
             .child(
                 gpui::div()
                     .flex()

@@ -245,7 +245,7 @@
 - [ ] **Release builds** — Linux AppImage/deb/rpm/Flatpak, macOS dmg (signed+notarized), Windows installer; auto-update. _(L)_
 - [ ] **macOS/Windows QA** — app enables Wayland+X11; verify window chrome, menus, shortcuts, file dialogs on macOS/Windows. _(M)_
 - [ ] **Crash reporting (opt-in, local-first)** — panic hook writing local crash log + "copy diagnostics" button; no telemetry by default. _(M)_
-- [ ] **Accessibility audit** — screen reader tree (a11y requested in new-window code), keyboard-only flows, focus visibility, contrast in all 29 themes. _(M)_
+- [x] **Accessibility audit** — screen reader tree (a11y requested in new-window code), keyboard-only flows, focus visibility, contrast in all 29 themes. _(M)_ Wave 11 (muse/wave-11-a11y): catalog controls/settings switches/diff-history named in ui::automation tree (+test), focus traversal installed, Reduce motion setting, ACCESSIBLE ink shipped (muted ≥4.5:1, faint ≥3:1); audit in context/wave11-a11y-motion-diff-audit.md. Deferred: per-control tab stops for all div-buttons, OS reduced-motion detection.
 - [ ] **Internationalisation** — string extraction + translations; date/number formats. _(L)_
 - [ ] **Docs site + help** — user docs, keyboard shortcut reference, migration-from-Obsidian guide; ribbon Help button points here. _(M)_
 - [ ] **README refresh** — layout, features, license note, screenshots are stale. _(S)_

@@ -1226,6 +1226,8 @@ mod tests {
             git_integration_enabled: false,
             diff_view_mode: "unified".to_string(),
             diff_show_commits: false,
+            diff_wrap: true,
+            reduce_motion: true,
             pdf: PersistedPdfState {
                 theme: Some("github".to_string()),
                 page_size: Some("A3".to_string()),
@@ -1290,6 +1292,8 @@ mod tests {
         assert!(!loaded.git_integration_enabled);
         assert_eq!(loaded.diff_view_mode, "unified");
         assert!(!loaded.diff_show_commits);
+        assert!(loaded.diff_wrap);
+        assert!(loaded.reduce_motion);
         assert_eq!(loaded.pdf.theme.as_deref(), Some("github"));
         assert_eq!(loaded.pdf.page_size.as_deref(), Some("A3"));
         assert!(loaded.pdf.toc);
