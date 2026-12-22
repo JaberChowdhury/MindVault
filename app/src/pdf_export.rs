@@ -98,6 +98,7 @@ pub enum PdfTab {
     Style,
     Document,
     Layout,
+    Batch,
 }
 
 impl PdfTab {
@@ -106,6 +107,7 @@ impl PdfTab {
             PdfTab::Style => "Style",
             PdfTab::Document => "Document",
             PdfTab::Layout => "Layout",
+            PdfTab::Batch => "Batch / Book",
         }
     }
     fn index(self) -> usize {
@@ -113,6 +115,7 @@ impl PdfTab {
             PdfTab::Style => 0,
             PdfTab::Document => 1,
             PdfTab::Layout => 2,
+            PdfTab::Batch => 3,
         }
     }
 }
@@ -133,6 +136,7 @@ pub struct PdfExportState {
     pub progress: u8,
     pub progress_label: String,
     pub font_filter: String,
+    pub batch: crate::pdf_batch::BatchState,
     pub picking_body_font: bool,
     pub picking_code_font: bool,
     pub system_fonts: Vec<String>,
@@ -201,6 +205,7 @@ impl PdfExportState {
             progress: 0,
             progress_label: String::new(),
             font_filter: String::new(),
+            batch: crate::pdf_batch::BatchState::default(),
             picking_body_font: false,
             picking_code_font: false,
             system_fonts,
@@ -2744,6 +2749,7 @@ pub fn render(
 
     // --- Style tab ---
     let mut style_tab = stack::column().gap(px(12.0));
+    style_tab = style_tab.child(crate::pdf_batch::preset_row(app, theme, cx));
 
     let mut font_block = card_block(theme, "Fonts");
     font_block = font_block.child(
@@ -3076,6 +3082,10 @@ pub fn render(
         ),
         PdfTab::Document => ("Document", "Set document metadata and table of contents."),
         PdfTab::Layout => ("Layout", "Adjust typography and page margins."),
+        PdfTab::Batch => (
+            "Batch / Book",
+            "Export a folder or the whole vault — separate PDFs, or one book with a contents page.",
+        ),
     };
 
     let mut status_block = stack::column().gap(px(8.0)).w_full();
@@ -3106,7 +3116,11 @@ pub fn render(
                 .w_full()
                 .text_size(px(11.0))
                 .text_color(theme.text_muted)
-                .child("Export the active note to PDF."),
+                .child(if active_tab == PdfTab::Batch {
+                    "Export a folder or the whole vault to PDF."
+                } else {
+                    "Export the active note to PDF."
+                }),
         );
     }
     if st.exporting {
@@ -3138,11 +3152,17 @@ pub fn render(
                 .text_center()
                 .child(if st.exporting {
                     "Exporting…"
+                } else if active_tab == PdfTab::Batch {
+                    "Export batch…"
                 } else {
                     "Export PDF"
                 })
                 .on_click(cx.listener(|this, _, window, cx| {
                     if this.pdf_export_state().exporting {
+                        return;
+                    }
+                    if this.pdf_export_state().tab == PdfTab::Batch {
+                        crate::pdf_batch::run_batch(this, cx);
                         return;
                     }
                     let st = this.pdf_export_state_mut();
@@ -3228,6 +3248,13 @@ pub fn render(
             ui::icons::glyph::Settings2,
             cx,
         ))
+        .child(nav_item(
+            theme,
+            PdfTab::Batch,
+            active_tab == PdfTab::Batch,
+            ui::icons::glyph::BookOpen,
+            cx,
+        ))
         .child(gpui::div().flex_1())
         .child(
             gpui::div()
@@ -3248,6 +3275,7 @@ pub fn render(
             PdfTab::Style => style_tab.into_any_element(),
             PdfTab::Document => doc_tab.into_any_element(),
             PdfTab::Layout => layout_tab.into_any_element(),
+            PdfTab::Batch => crate::pdf_batch::render_batch_tab(app, theme, cx),
         })
         .with_animation(
             ElementId::Name(SharedString::from(format!(

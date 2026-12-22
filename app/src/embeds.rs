@@ -610,9 +610,8 @@ fn header(
         .into_any_element()
 }
 
-/// An attachment embed: the picture itself for an image, a card that opens
-/// the file for everything else (a PDF has no viewer to embed yet, and
-/// saying so beats painting a broken frame).
+/// An attachment embed: the picture itself for an image, the named
+/// page rendered for a PDF, a card that opens the file for the rest.
 fn attachment_element(
     host: &WeakEntity<NotesApp>,
     target: &markdown::Wikilink,
@@ -627,18 +626,76 @@ fn attachment_element(
         .and_then(|name| name.to_str())
         .unwrap_or_default()
         .to_string();
-    if kind != crate::attachments::Kind::Image {
-        let page = target
-            .fragment()
-            .and_then(|fragment| fragment.strip_prefix("page="))
-            .map(|page| format!(" · page {page}"))
-            .unwrap_or_default();
+    if kind == crate::attachments::Kind::Pdf {
+        // `![[file.pdf#page=3]]` paints that page (hayro raster,
+        // cached); clicking opens the viewer at the same page.
+        let page = crate::pdf_viewer::page_from_fragment(target.fragment()).unwrap_or(0);
+        if let Some((image, (natural_w, natural_h))) = crate::pdf_viewer::embed_preview(path, page)
+        {
+            let width = image_width(display)
+                .map(|width| width as f32)
+                .unwrap_or_else(|| natural_w.min(720.0));
+            let height = if natural_w > 0.0 {
+                width * natural_h / natural_w
+            } else {
+                width * 1.414
+            };
+            let host = host.clone();
+            let target = target.clone();
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .id(gpui::ElementId::Name(
+                            format!("embed-pdf-{block}-{}", target.destination).into(),
+                        ))
+                        .self_start()
+                        .max_w_full()
+                        .cursor(CursorStyle::PointingHand)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(move |_, window, cx| {
+                            host.update(cx, |app, cx| app.open_wikilink(&target, window, cx))
+                                .ok();
+                        })
+                        .child(
+                            img(gpui::ImageSource::Render(image))
+                                .w(px(width))
+                                .h(px(height))
+                                .max_w_full()
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(theme.border),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_color(theme.text_muted)
+                        .child(format!(
+                            "{name} · page {} — click to open in viewer",
+                            page + 1
+                        )),
+                )
+                .into_any_element();
+        }
         return placeholder(
             host,
             target,
             block,
             theme,
-            format!("{} · {name}{page}", kind.label()),
+            format!("PDF · {name} · page {}", page + 1),
+            "Click to open it in the PDF viewer",
+        );
+    }
+    if kind != crate::attachments::Kind::Image {
+        return placeholder(
+            host,
+            target,
+            block,
+            theme,
+            format!("{} · {name}", kind.label()),
             "Click to open it in its app",
         );
     }

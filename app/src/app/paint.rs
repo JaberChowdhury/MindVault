@@ -2310,6 +2310,13 @@ impl NotesApp {
             .unwrap_or("attachment")
             .to_string();
         let kind = crate::attachments::classify(&path);
+        if kind == crate::attachments::Kind::Pdf
+            && self
+                .pdf_viewer_state()
+                .is_some_and(|state| state.path == path)
+        {
+            return crate::pdf_viewer::render(self, theme, cx);
+        }
         let exists = path.is_file();
         let open_path = path.clone();
         let body: AnyElement = if exists && kind == crate::attachments::Kind::Pdf {
