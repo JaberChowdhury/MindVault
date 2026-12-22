@@ -307,15 +307,21 @@ impl NotesApp {
         }
         self.ensure_loaded(note);
         let source = self.notes[note].full_source();
-        // Snapshot the version being overwritten (on the keep-mine /
-        // recreate paths this is the external edit or the last copy).
-        let previous = std::fs::read_to_string(&path).ok();
         let hash = crate::watcher::content_hash(source.as_bytes());
         self.own_writes.record_write(&path, hash);
-        match crate::save::atomic_write(&path, &source) {
-            Ok(()) => {
-                if let Some(previous) = previous.filter(|old| *old != source) {
-                    self.snapshot_previous_version(&path, &previous);
+        // Snapshot-before-overwrite + atomic write (data-safety
+        // guarantee): on the keep-mine path the external edit is
+        // snapshotted before it is overwritten.
+        match crate::data_safety::save_preserving_previous(
+            self.vault_path.as_deref(),
+            &path,
+            &source,
+        ) {
+            Ok(saved) => {
+                if let Some(error) = saved.snapshot_error {
+                    self.notice = Some(format!(
+                        "Saved, but the previous version could not be snapshotted: {error}"
+                    ));
                 }
                 self.disk_hashes.insert(path, hash);
                 self.dirty.remove(&note);

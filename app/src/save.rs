@@ -246,6 +246,49 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_saves_never_leave_a_torn_file() -> io::Result<()> {
+        // Many writers racing on one note (two app instances, a sync
+        // client, autosave vs manual save): every read must observe
+        // one writer's complete payload, never a torn mix, and no
+        // temp files may be left behind.
+        let dir = TempDir::new("concurrent")?;
+        let path = dir.0.join("note.md");
+        let payloads: Vec<String> = (0..8)
+            .map(|i| format!("writer-{i}\n").repeat(4096))
+            .collect();
+        atomic_write(&path, &payloads[0])?;
+        let mut handles = Vec::new();
+        for payload in &payloads {
+            let path = path.clone();
+            let payload = payload.clone();
+            handles.push(std::thread::spawn(move || -> io::Result<()> {
+                for _ in 0..25 {
+                    atomic_write(&path, &payload)?;
+                }
+                Ok(())
+            }));
+        }
+        // Read while the writers race.
+        for _ in 0..200 {
+            let seen = fs::read_to_string(&path)?;
+            assert!(
+                payloads.contains(&seen),
+                "torn read: {} bytes matching no writer",
+                seen.len()
+            );
+        }
+        for handle in handles {
+            match handle.join() {
+                Ok(result) => result?,
+                Err(_) => panic!("writer thread panicked"),
+            }
+        }
+        assert!(payloads.contains(&fs::read_to_string(&path)?));
+        assert_eq!(dir.entries()?, vec!["note.md".to_string()]);
+        Ok(())
+    }
+
+    #[test]
     fn errors_when_the_directory_does_not_exist() -> io::Result<()> {
         let dir = TempDir::new("missing")?;
         let path = dir.0.join("no-such-dir").join("note.md");

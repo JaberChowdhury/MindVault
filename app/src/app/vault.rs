@@ -741,12 +741,16 @@ impl NotesApp {
             self.lint_note_in_memory(note, cx, true);
         }
         let full_source = self.notes[note].full_source();
-        // The version this save is about to destroy, for the snapshot
-        // store. Read before the write; `None` for a brand-new file.
-        let previous = std::fs::read_to_string(&path).ok();
         let hash = crate::watcher::content_hash(full_source.as_bytes());
         self.own_writes.record_write(&path, hash);
-        crate::save::atomic_write(&path, &full_source).map_err(|error| {
+        // Snapshot-before-overwrite + atomic write, in that order
+        // (data-safety guarantee, `crate::data_safety`).
+        let saved = crate::data_safety::save_preserving_previous(
+            self.vault_path.as_deref(),
+            &path,
+            &full_source,
+        );
+        let saved = saved.map_err(|error| {
             if error.kind() == std::io::ErrorKind::PermissionDenied {
                 format!(
                     "Could not save '{title}': {error} \u{2014} the vault may be \
@@ -762,8 +766,10 @@ impl NotesApp {
                 format!("Could not save '{title}': {error}")
             }
         })?;
-        if let Some(previous) = previous.filter(|old| *old != full_source) {
-            self.snapshot_previous_version(&path, &previous);
+        if let Some(error) = saved.snapshot_error {
+            self.notice = Some(format!(
+                "Saved, but the previous version could not be snapshotted: {error}"
+            ));
         }
         self.disk_hashes.insert(path, hash);
         self.conflicts.remove(&note);
@@ -840,10 +846,12 @@ impl NotesApp {
     // `crate::recovery`; this is only the wiring. See that module for
     // the storage layout and retention bounds.
 
-    /// Snapshot the version a save just overwrote. Best effort: the save
-    /// already landed, so a snapshot failure is reported in the status
-    /// bar rather than failing the save retroactively. Throttle/dedupe
-    /// skips are the policy working, not failures, and stay silent.
+    /// Snapshot the version a save is about to overwrite. Callers run
+    /// this *before* the write lands (data-safety guarantee: no crash
+    /// window where the previous version exists only in memory).
+    /// Best effort: a snapshot failure is reported in the status bar
+    /// rather than blocking the save. Throttle/dedupe skips are the
+    /// policy working, not failures, and stay silent.
     pub(super) fn snapshot_previous_version(&mut self, path: &Path, previous: &str) {
         match self.take_snapshot_for(path, previous, crate::recovery::SnapshotKind::Save, false) {
             Ok(_) => {}
@@ -1734,9 +1742,10 @@ impl NotesApp {
             if outcome.text != original {
                 let hash = crate::watcher::content_hash(outcome.text.as_bytes());
                 self.own_writes.record_write(&path, hash);
+                // Snapshot before the overwrite lands (data safety).
+                self.snapshot_previous_version(&path, &original);
                 match crate::save::atomic_write(&path, &outcome.text) {
                     Ok(()) => {
-                        self.snapshot_previous_version(&path, &original);
                         self.disk_hashes.insert(path.clone(), hash);
                         self.index_path_from_disk(&path);
                         changed += 1;

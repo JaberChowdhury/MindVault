@@ -928,16 +928,18 @@ pub fn unstage_all(root: &Path, vault_prefix: &str) -> Result<String, String> {
 }
 
 /// Discard one file's changes. The caller confirms first: for an
-/// untracked file this deletes it, for a tracked file it restores the
+/// untracked file this moves it to the OS trash, for a tracked file it restores the
 /// committed/index version over the working copy. Single-file only —
 /// there is deliberately no discard-everything.
 pub fn discard(root: &Path, section: ChangeSection, entry: &ChangeEntry) -> Result<String, String> {
     match section {
         ChangeSection::Untracked => {
+            // Data-safety guarantee: deletes go to the OS trash,
+            // never a permanent delete (see context/data-safety.md).
             let file = root.join(&entry.path);
-            std::fs::remove_file(&file)
-                .map_err(|error| format!("Could not delete {}: {error}", entry.display))?;
-            Ok(format!("Deleted untracked {}", entry.display))
+            crate::trash::move_to_trash(&file)
+                .map_err(|error| format!("Could not trash {}: {error}", entry.display))?;
+            Ok(format!("Moved untracked {} to the trash", entry.display))
         }
         ChangeSection::Staged => run_git(
             root,
