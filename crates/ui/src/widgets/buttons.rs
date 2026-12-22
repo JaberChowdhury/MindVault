@@ -67,8 +67,14 @@ pub trait Buttons: ThemeExt {
         style: ButtonStyle,
         fade: Option<Fade>,
     ) -> Div {
+        let label: SharedString = label.into();
         let (button, _) = appearance(self.theme(), frame(), style, None, fade, true);
-        button.child(label.into())
+        // Named for assistive technology / ui::automation: the caller
+        // adds the id + click, this carries role + name (Wave 11 a11y).
+        button
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
+            .child(label)
     }
 
     /// A button that is only a glyph — SwiftUI's toolbar `Button` over an icon
@@ -79,8 +85,9 @@ pub trait Buttons: ThemeExt {
     /// off that element's own style and paints **nothing** when it is unset, so
     /// a colour set on this button would silently not reach it.
     ///
-    /// An icon carries no accessible name — reach for
-    /// [`crate::tooltip`] on the way past.
+    /// An icon carries no accessible name — the caller must add
+    /// `.aria_label(..)` (and usually a [`crate::tooltip`]) on the way
+    /// past; the role alone would announce an unnamed button.
     fn icon_button(&self, icon: impl Into<Icon>, style: ButtonStyle, fade: Option<Fade>) -> Div {
         self.icon_button_at(icon, ICON_GLYPH, style, fade)
     }
@@ -153,8 +160,11 @@ pub trait Buttons: ThemeExt {
     ) -> SplitButton {
         let theme = self.theme();
         let pad = size.pad_x();
+        let label: SharedString = label.into();
         let main = div()
             .id(main)
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
             .flex()
             .items_center()
             .gap(px(pad / 2.0 + 1.0))
@@ -163,9 +173,11 @@ pub trait Buttons: ThemeExt {
             .cursor_pointer()
             .hover(|el| el.bg(theme.element_hover))
             .child(icon)
-            .child(label.into());
+            .child(label);
         let more = div()
             .id(more)
+            .role(gpui::Role::Button)
+            .aria_label("More actions")
             .flex()
             .items_center()
             .px(px(pad / 2.0))

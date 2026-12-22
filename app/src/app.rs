@@ -3364,10 +3364,16 @@ impl Render for NotesApp {
                 .child(self.status_bar(&theme, cx));
         let root = crate::commands::register_handlers(root, cx);
 
-        let mut frame = gpui::div()
-            .relative()
-            .size_full()
-            .child(ui::window::frame(root, window, cx));
+        // Tab/Shift-Tab between tab stops (text fields, focusable
+        // controls): ui::focus binds the keys, this installs the
+        // handler. Editor/canvas claim Tab, so indent still wins
+        // there (Wave 11 a11y: traversal was never installed).
+        let mut frame = ui::focus::traversal(
+            gpui::div()
+                .relative()
+                .size_full()
+                .child(ui::window::frame(root, window, cx)),
+        );
         if self.settings.open {
             frame = frame.child(crate::settings::render(self, &theme, window, cx));
         }

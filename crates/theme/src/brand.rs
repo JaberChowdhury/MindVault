@@ -211,7 +211,8 @@ pub struct Brand {
     pub glass: bool,
     /// What a selected row or tab on window chrome is drawn with.
     pub selection_material: SelectionMaterial,
-    /// The text roles' alphas. [`Ink::APPKIT`] is what the palettes ship.
+    /// The text roles' alphas. [`Ink::ACCESSIBLE`] is what the palettes ship
+    /// (Wave 11 a11y: APPKIT faint was ~2:1, muted under AA in light).
     pub ink: Ink,
 }
 
@@ -229,7 +230,7 @@ impl Default for Brand {
             vibrancy: Vibrancy::Auto,
             glass: crate::LENSED,
             selection_material: SelectionMaterial::Glass,
-            ink: Ink::APPKIT,
+            ink: Ink::ACCESSIBLE,
         }
     }
 }

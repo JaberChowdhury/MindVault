@@ -11,7 +11,7 @@ use ui::{
     focus,
     input::{self, TextField},
     tabs,
-    widgets::{Button, Controls as _},
+    widgets::{Button, ButtonStyle, Buttons as _, Controls as _},
 };
 
 struct Page {
@@ -221,4 +221,50 @@ fn a_missing_shared_or_unsupported_name_acts_on_nothing(cx: &mut TestAppContext)
     });
     cx.run_until_parked();
     cx.update(|_, cx| assert_eq!(page.read(cx).saves, 0));
+}
+
+/// Wave 11 a11y: the catalog controls the app actually paints with
+/// (`theme.button`, `theme.segmented`) carry role + name + selected
+/// state, so a tree walk finds them — they used to be unnamed divs.
+struct Catalog;
+
+impl Render for Catalog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(cx);
+        div()
+            .child(
+                theme
+                    .button("Restore this version", ButtonStyle::Secondary, None)
+                    .id("restore")
+                    .on_click(|_, _, _| {}),
+            )
+            .child(theme.segmented("diff-mode", ["Split", "Unified"], 1, |_, _, _| {}))
+            .child(
+                div()
+                    .id("reduce-motion")
+                    .role(Role::Switch)
+                    .aria_label("Reduce motion")
+                    .aria_toggled(Toggled::False)
+                    .on_click(|_, _, _| {})
+                    .child(theme.toggle(false)),
+            )
+    }
+}
+
+#[gpui::test]
+fn catalog_controls_are_named_in_the_tree(cx: &mut TestAppContext) {
+    let (_, mut cx) = show(cx, |_| Catalog);
+    let snapshot = cx.update(|window, _| Snapshot::of(window));
+    assert_eq!(snapshot.problems(), Vec::new(), "{:?}", snapshot.controls);
+    assert_eq!(
+        snapshot.named("Restore this version").unwrap().role,
+        Role::Button
+    );
+    let unified = snapshot.named("Unified").unwrap();
+    assert_eq!(unified.role, Role::RadioButton);
+    assert_eq!(unified.selected, Some(true));
+    assert_eq!(snapshot.named("Split").unwrap().selected, Some(false));
+    let switch = snapshot.named("Reduce motion").unwrap();
+    assert_eq!(switch.role, Role::Switch);
+    assert_eq!(switch.toggled, Some(Toggled::False));
 }

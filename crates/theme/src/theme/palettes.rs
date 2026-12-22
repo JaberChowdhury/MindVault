@@ -31,9 +31,9 @@ impl Theme {
             border: paint::hairline_for(Appearance::Dark, 0.08),
             border_strong: paint::hairline_for(Appearance::Dark, 0.14),
             canvas_grid: paint::hairline_for(Appearance::Dark, 0.08),
-            text: TextInk::color(Appearance::Dark, Ink::APPKIT.dark.text),
-            text_muted: TextInk::color(Appearance::Dark, Ink::APPKIT.dark.muted),
-            text_faint: TextInk::color(Appearance::Dark, Ink::APPKIT.dark.faint),
+            text: TextInk::color(Appearance::Dark, Ink::ACCESSIBLE.dark.text),
+            text_muted: TextInk::color(Appearance::Dark, Ink::ACCESSIBLE.dark.muted),
+            text_faint: TextInk::color(Appearance::Dark, Ink::ACCESSIBLE.dark.faint),
             text_dim: color::grey(0x98),
             solid: color::neutral(0.922),         // near-white plate
             on_solid: color::grey(0x0e),          // near-black label
@@ -196,9 +196,9 @@ impl Theme {
             border: paint::hairline_for(Appearance::Light, 0.08),
             border_strong: paint::hairline_for(Appearance::Light, 0.14),
             canvas_grid: paint::hairline_for(Appearance::Light, 0.08),
-            text: TextInk::color(Appearance::Light, Ink::APPKIT.light.text),
-            text_muted: TextInk::color(Appearance::Light, Ink::APPKIT.light.muted),
-            text_faint: TextInk::color(Appearance::Light, Ink::APPKIT.light.faint),
+            text: TextInk::color(Appearance::Light, Ink::ACCESSIBLE.light.text),
+            text_muted: TextInk::color(Appearance::Light, Ink::ACCESSIBLE.light.muted),
+            text_faint: TextInk::color(Appearance::Light, Ink::ACCESSIBLE.light.faint),
             text_dim: color::neutral(0.50),
             solid: color::neutral(0.205), // near-black plate, deeper than body text
             on_solid: color::neutral(0.985), // near-white label
