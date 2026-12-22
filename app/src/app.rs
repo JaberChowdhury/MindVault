@@ -473,6 +473,10 @@ pub struct NotesApp {
     pub(crate) attachments: Vec<AttachmentFile>,
     /// The image attachment being previewed in the editor area, if any.
     attachment_preview: Option<PathBuf>,
+    /// In-app PDF viewer state when the previewed attachment is a
+    /// PDF (see `pdf_viewer.rs`); `attachment_preview` stays the
+    /// pane-open marker so rename/delete/close logic is shared.
+    pdf_viewer: Option<crate::pdf_viewer::PdfViewerState>,
     /// Settings text field for the attachments folder.
     attachments_field: Entity<TextField>,
     /// Settings text field for the drawings folder.
@@ -1312,6 +1316,7 @@ impl NotesApp {
             folders: Vec::new(),
             attachments: Vec::new(),
             attachment_preview: None,
+            pdf_viewer: None,
             attachments_field,
             drawings_field,
             word_goal_field,
@@ -2463,6 +2468,39 @@ impl NotesApp {
         // MINDVAULT_OPEN_BASE=/path/to/Books.base opens that base.
         if let Some(path) = std::env::var_os("MINDVAULT_OPEN_BASE") {
             this.open_base_path(PathBuf::from(path), cx);
+        }
+        // MINDVAULT_OPEN_PDF=/path/to/file.pdf[#page=N] opens the PDF
+        // viewer at startup (shot hook + deep-link shape).
+        // SHOT_PDF_SEARCH=<query> additionally runs an in-PDF search.
+        if let Ok(spec) = std::env::var("MINDVAULT_OPEN_PDF") {
+            let (path, page) = match spec.split_once('#') {
+                Some((path, fragment)) => (
+                    PathBuf::from(path),
+                    crate::pdf_viewer::page_from_fragment(Some(fragment)).unwrap_or(0),
+                ),
+                None => (PathBuf::from(spec), 0),
+            };
+            this.open_pdf_viewer(path, page, cx);
+            if let Ok(query) = std::env::var("SHOT_PDF_SEARCH") {
+                if let Some(state) = &mut this.pdf_viewer {
+                    state
+                        .search_field
+                        .update(cx, |field, cx| field.set_content(query.clone(), cx));
+                    state.run_search(query);
+                }
+            }
+        }
+        // SHOT_PDF_BATCH=1 opens Export PDF on the Batch / Book tab
+        // with the Book preset applied, for the shot example.
+        if std::env::var_os("SHOT_PDF_BATCH").is_some() {
+            crate::pdf_batch::apply_preset(
+                &mut this.pdf_export,
+                crate::pdf_batch::Preset::Book,
+                cx,
+            );
+            this.pdf_export.batch.scope = crate::pdf_batch::BatchScope::Vault;
+            this.pdf_export.batch.mode = crate::pdf_batch::BatchMode::Book;
+            this.open_pdf_export_batch(cx);
         }
         // SHOT_EXPLORER=1 seeds an in-memory explorer (Wave 9):
         // folders with a folder note, a multi-selection, manual sort

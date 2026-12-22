@@ -992,6 +992,169 @@ impl NotesApp {
         }
     }
 
+    /// Open the export dialog on the Batch / Book tab.
+    pub(crate) fn open_pdf_export_batch(&mut self, cx: &mut Context<Self>) {
+        self.pdf_export.tab = crate::pdf_export::PdfTab::Batch;
+        self.open_pdf_export(cx);
+    }
+
+    pub(crate) fn pdf_viewer_state(&self) -> Option<&crate::pdf_viewer::PdfViewerState> {
+        self.pdf_viewer.as_ref()
+    }
+
+    /// Open a PDF in the in-app viewer pane at `page` (0-based).
+    pub(crate) fn open_pdf_viewer(&mut self, path: PathBuf, page: usize, cx: &mut Context<Self>) {
+        if !self.leave_panes(cx) {
+            return;
+        }
+        self.base_pane = None;
+        self.history_tab_active = false;
+        self.pdf_viewer = Some(crate::pdf_viewer::PdfViewerState::open(
+            path.clone(),
+            page,
+            cx,
+        ));
+        self.attachment_preview = Some(path);
+        cx.notify();
+    }
+
+    pub(crate) fn pdf_viewer_go(&mut self, page: usize, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.pdf_viewer {
+            state.go_to(page);
+            let label = (state.page + 1).to_string();
+            state
+                .jump_field
+                .update(cx, |field, cx| field.set_content(label, cx));
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pdf_viewer_jump(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = &self.pdf_viewer else {
+            return;
+        };
+        let raw = state.jump_field.read(cx).content().to_string();
+        match raw.trim().parse::<usize>() {
+            Ok(page) if page >= 1 => self.pdf_viewer_go(page - 1, cx),
+            _ => {
+                if let Some(state) = &mut self.pdf_viewer {
+                    state.notice =
+                        Some(format!("Enter a page between 1 and {}.", state.page_count));
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn pdf_viewer_set_zoom(
+        &mut self,
+        zoom: crate::pdf_viewer::Zoom,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(state) = &mut self.pdf_viewer {
+            state.set_zoom(zoom);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pdf_viewer_zoom_step(&mut self, up: bool, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.pdf_viewer {
+            state.zoom_step(up);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pdf_viewer_toggle_thumbs(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.pdf_viewer {
+            state.show_thumbs = !state.show_thumbs;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pdf_viewer_toggle_text(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.pdf_viewer {
+            state.show_text = !state.show_text;
+            if state.show_text {
+                state.ensure_texts_public();
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pdf_viewer_copy_page(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = &mut self.pdf_viewer else {
+            return;
+        };
+        let text = state.current_page_text();
+        if text.trim().is_empty() {
+            state.notice = Some("This page has no text layer to copy.".to_string());
+        } else {
+            let chars = text.chars().count();
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            state.notice = Some(format!("Copied page text ({chars} characters)."));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn pdf_viewer_search(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = &mut self.pdf_viewer else {
+            return;
+        };
+        let query = state.search_field.read(cx).content().to_string();
+        state.run_search(query);
+        cx.notify();
+    }
+
+    /// Notes for batch/book PDF export, sorted by vault-relative
+    /// path. Folder scope is the active note's folder, subfolders
+    /// included; vault scope is every note with a path.
+    pub(crate) fn pdf_batch_notes(
+        &self,
+        scope: crate::pdf_batch::BatchScope,
+    ) -> Vec<crate::pdf_batch::BatchNote> {
+        let vault = self.vault_path.clone();
+        let folder = match scope {
+            crate::pdf_batch::BatchScope::Vault => None,
+            crate::pdf_batch::BatchScope::Folder => self
+                .active_note()
+                .and_then(|note| self.notes.get(note))
+                .and_then(|note| note.path.as_ref())
+                .and_then(|path| path.parent().map(Path::to_path_buf)),
+        };
+        if matches!(scope, crate::pdf_batch::BatchScope::Folder) && folder.is_none() {
+            return Vec::new();
+        }
+        let mut notes: Vec<crate::pdf_batch::BatchNote> = self
+            .notes
+            .iter()
+            .filter_map(|note| {
+                let path = note.path.as_ref()?;
+                if let Some(folder) = &folder
+                    && !path.starts_with(folder)
+                {
+                    return None;
+                }
+                let rel_path = vault
+                    .as_deref()
+                    .and_then(|root| path.strip_prefix(root).ok())
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| {
+                        path.file_name()
+                            .map(PathBuf::from)
+                            .unwrap_or_else(|| PathBuf::from(&note.title))
+                    });
+                Some(crate::pdf_batch::BatchNote {
+                    title: note.title.clone(),
+                    rel_path,
+                    markdown: note.full_source(),
+                    base_dir: path.parent().map(Path::to_path_buf),
+                })
+            })
+            .collect();
+        notes.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+        notes
+    }
+
     pub(super) fn close_mermaid_viewer(&mut self, cx: &mut Context<Self>) {
         if self.mermaid_viewer.take().is_some() {
             self.mermaid_viewer_zoom = 1.0;

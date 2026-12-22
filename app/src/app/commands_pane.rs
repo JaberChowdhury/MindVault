@@ -183,6 +183,7 @@ impl NotesApp {
                 }
             }
             "export-pdf" => self.open_pdf_export(cx),
+            "export-pdf-batch" => self.open_pdf_export_batch(cx),
             "version-history" => self.with_active_note(cx, |this, note, cx| {
                 this.open_version_history_for_note(note, cx)
             }),

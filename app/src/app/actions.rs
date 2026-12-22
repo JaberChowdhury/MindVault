@@ -115,15 +115,7 @@ impl NotesApp {
     pub(super) fn open_search_target(&mut self, target: SearchTarget, cx: &mut Context<Self>) {
         match target {
             SearchTarget::Note(note) => self.show(note, cx),
-            SearchTarget::Pdf(path) => {
-                if !self.leave_panes(cx) {
-                    return;
-                }
-                self.base_pane = None;
-                self.history_tab_active = false;
-                self.attachment_preview = Some(path);
-                cx.notify();
-            }
+            SearchTarget::Pdf(path) => self.open_pdf_viewer(path, 0, cx),
         }
     }
 
