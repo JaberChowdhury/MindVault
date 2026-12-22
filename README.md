@@ -210,7 +210,7 @@ cargo run -p markdown-editor --example shot -- /tmp/mindvault.png
 ## Roadmap & contributing
 
 Progress lives in [`context/obsidian-parity-roadmap.md`](context/obsidian-parity-roadmap.md)
-(224/242 at the Wave 13 close; v0.0.2 upcoming) with the wave plan in
+(235/242 Wave 14 close) with the wave plan in
 [`context/waves-plan.md`](context/waves-plan.md). User documentation lives in
 [`docs/`](docs/README.md).
 `main` is the stable branch; releases are cut from `main` only.
