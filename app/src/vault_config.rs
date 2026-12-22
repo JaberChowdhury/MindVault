@@ -490,6 +490,13 @@ pub(crate) struct PersistedPdfState {
     pub(crate) margin_bottom: Option<String>,
     #[serde(default)]
     pub(crate) margin_left: Option<String>,
+    /// Last template preset applied (label), batch scope and mode.
+    #[serde(default)]
+    pub(crate) preset: Option<String>,
+    #[serde(default)]
+    pub(crate) batch_scope: Option<String>,
+    #[serde(default)]
+    pub(crate) batch_mode: Option<String>,
 }
 
 /// MCP server capability toggles for one vault (see `mcp.rs` and

@@ -396,7 +396,7 @@ impl NotesApp {
                 }
             }
             OutgoingKind::Unresolved => self.create_note_for_wikilink(&group.target, cx),
-            OutgoingKind::Attachment => self.open_wikilink_attachment(&group.target, cx),
+            OutgoingKind::Attachment => self.open_wikilink_attachment(&group.target, 0, cx),
             OutgoingKind::External => {
                 cx.open_url(group.destination.as_deref().unwrap_or(&group.target))
             }

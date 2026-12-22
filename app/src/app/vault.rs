@@ -307,14 +307,15 @@ impl NotesApp {
             self.open_canvas_path(path, cx);
         } else if attachment.kind == crate::attachments::Kind::Base {
             self.open_base_path(path, cx);
-        } else if attachment.kind == crate::attachments::Kind::Image
-            || attachment.kind == crate::attachments::Kind::Pdf
-        {
+        } else if attachment.kind == crate::attachments::Kind::Pdf {
+            self.open_pdf_viewer(path, 0, cx);
+        } else if attachment.kind == crate::attachments::Kind::Image {
             if !self.leave_panes(cx) {
                 return;
             }
             self.base_pane = None;
             self.history_tab_active = false;
+            self.pdf_viewer = None;
             self.attachment_preview = Some(path);
             cx.notify();
         } else {
@@ -322,7 +323,7 @@ impl NotesApp {
         }
     }
 
-    pub(super) fn open_path_in_default_app(&mut self, path: &Path, cx: &mut Context<Self>) {
+    pub(crate) fn open_path_in_default_app(&mut self, path: &Path, cx: &mut Context<Self>) {
         // `open_with_system` reports nothing back, so say what was asked
         // for rather than claiming it opened.
         cx.open_with_system(path);
@@ -333,7 +334,8 @@ impl NotesApp {
         self.show_notice(format!("Opening {name} in the default app"), cx);
     }
 
-    pub(super) fn close_attachment_preview(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_attachment_preview(&mut self, cx: &mut Context<Self>) {
+        self.pdf_viewer = None;
         if self.attachment_preview.take().is_some() {
             cx.notify();
         }

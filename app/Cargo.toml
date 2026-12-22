@@ -64,6 +64,10 @@ syntax = { workspace = true, features = [
 ] }
 svg2pdf = "0.13"
 lopdf = "0.44"
+# In-app PDF viewer: pure-Rust PDF rasterizer (no pdfium/native lib).
+# Default features embed the standard-14 fonts + predefined CMaps so
+# unembedded-font PDFs still paint offline.
+hayro = "0.10"
 
 [dev-dependencies]
 # The shell renders offscreen for `examples/shot.rs`: a test platform, a real
