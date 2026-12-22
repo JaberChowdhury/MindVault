@@ -287,6 +287,12 @@ pub struct SettingsState {
     pub search_show_context: bool,
     /// Search panel: sort by title instead of BM25 relevance.
     pub search_sort_title: bool,
+    /// Local-first AI (global, write-through; on by default):
+    /// on-device hashing TF-IDF embeddings power the Related
+    /// notes pane. No cloud, no account, no network — see
+    /// `local_ai.rs` / `docs/local-ai.md`. Off stops indexing
+    /// and empties the pane; the cached index file is left alone.
+    pub local_ai_enabled: bool,
     /// Folder inside the vault where new drawings are created,
     /// relative to the vault root (see `excalidraw.rs`). Per vault,
     /// written through on edit like the attachments folder.
@@ -451,6 +457,7 @@ impl Default for SettingsState {
             mcp_allow_write: false,
             search_show_context: true,
             search_sort_title: false,
+            local_ai_enabled: true,
             drawings_folder: crate::excalidraw::DEFAULT_FOLDER.to_string(),
             render_math: true,
             fold_heading: true,
@@ -2566,6 +2573,18 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 app.settings().search_sort_title,
                 "search-sort-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_search_sort(cx)),
+            ),
+        ))
+        .child(group_title_scoped(theme, "Local AI", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Related notes (on-device)",
+            "Embed every note on this device (hashing TF-IDF vectors, 384 dimensions) and show the Related tab in the right sidebar: notes sharing vocabulary and phrasing with the open note. Fully offline \u{2014} no cloud, no account, nothing leaves the machine; the index (hashes and term counts, never note text) is cached in the vault's .mindvault folder. It matches shared words, not meaning: synonyms with no shared stems will not meet. Off stops indexing and empties the pane.",
+            toggle_switch(
+                theme,
+                app.settings().local_ai_enabled,
+                "local-ai-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_local_ai(cx)),
             ),
         ))
         .child(group_title_scoped(theme, "File explorer", Scope::Global))
@@ -5513,6 +5532,12 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Search",
         "Sort search results by title",
         "search sort",
+    ),
+    entry(
+        SettingsTab::General,
+        "Local AI",
+        "Related notes (on-device)",
+        "ai embeddings related semantic offline local",
     ),
     entry(
         SettingsTab::General,

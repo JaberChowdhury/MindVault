@@ -1543,6 +1543,7 @@ impl NotesApp {
         let outline = right_visible && self.right_tab == RightTab::Outline;
         let backlinks = right_visible && self.right_tab == RightTab::Backlinks;
         let links = right_visible && self.right_tab == RightTab::Links;
+        let related = right_visible && self.right_tab == RightTab::Related;
         let painter = self.painter;
 
         // Every ribbon button names itself and, where its command is
@@ -1837,6 +1838,24 @@ impl NotesApp {
                         this.right_open = false;
                     } else {
                         this.show_in_right(RightTab::Links, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                item(
+                    "ribbon-related",
+                    glyph::Sparkles,
+                    related,
+                    "Related notes (on-device local AI)",
+                    Some("show-related-notes"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.right_open && this.right_tab == RightTab::Related {
+                        this.right_open = false;
+                    } else {
+                        this.show_in_right(RightTab::Related, cx);
                     }
                     this.persist_state(cx);
                     cx.notify();
@@ -4986,7 +5005,7 @@ impl NotesApp {
             &'static str,
             &'static [u8],
             Option<&'static str>,
-        ); 4] = [
+        ); 5] = [
             (
                 RightTab::Outline,
                 "Outline",
@@ -5007,6 +5026,13 @@ impl NotesApp {
                 "inspector-links",
                 glyph::ArrowRight,
                 None,
+            ),
+            (
+                RightTab::Related,
+                "Related",
+                "inspector-related",
+                glyph::Sparkles,
+                Some("show-related-notes"),
             ),
             (
                 RightTab::Properties,
@@ -5096,6 +5122,7 @@ impl NotesApp {
                     RightTab::Outline => "Open a note to see its outline.",
                     RightTab::Backlinks => "Open a note to see its backlinks.",
                     RightTab::Links => "Open a note to see its links.",
+                    RightTab::Related => "Open a note to see related notes.",
                     RightTab::Properties => "Open a note to see its properties.",
                 },
             )
@@ -5104,6 +5131,7 @@ impl NotesApp {
                 RightTab::Outline => self.outline_panel(note, theme, cx),
                 RightTab::Backlinks => self.backlinks_panel(note, theme, cx),
                 RightTab::Links => self.links_panel(note, theme, cx),
+                RightTab::Related => self.related_panel(note, theme, cx),
                 RightTab::Properties => self.properties_panel(note, theme, cx),
             },
         };

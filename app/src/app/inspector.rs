@@ -175,6 +175,263 @@ impl NotesApp {
         }
     }
 
+    // ---- related notes (local-first AI) ---------------------------------
+    //
+    // On-device hashing TF-IDF embeddings (`crate::local_ai`): the
+    // index syncs incrementally when this pane paints — only notes
+    // whose content hash moved are re-embedded, bodies of unchanged
+    // notes are never cloned — and persists to
+    // `<vault>/.mindvault/local-ai-index.json` when it changes.
+    // The fingerprint gates the whole sync so repaints are free.
+
+    /// Stable index key for a note: vault-relative path when it has
+    /// one (survives the vault moving), else a session key.
+    fn local_ai_key(&self, note: usize) -> String {
+        match self.notes.get(note).and_then(|note| note.path.as_deref()) {
+            Some(path) => match self
+                .vault_path
+                .as_deref()
+                .and_then(|vault| path.strip_prefix(vault).ok())
+            {
+                Some(relative) => relative.to_string_lossy().replace('\\', "/"),
+                None => path.to_string_lossy().to_string(),
+            },
+            None => format!(
+                "untitled:{note}:{}",
+                self.notes.get(note).map_or("", |note| note.title.as_str())
+            ),
+        }
+    }
+
+    /// Related rows for `note` plus `(indexed notes, persist error)`.
+    /// Syncs/persists the embedding index first when anything it
+    /// depends on moved since the last paint.
+    pub(super) fn related_data(
+        &self,
+        note: usize,
+    ) -> (
+        Vec<(usize, crate::local_ai::Related)>,
+        usize,
+        Option<String>,
+    ) {
+        use crate::local_ai;
+
+        // Fingerprint: index revision (saved notes), note identity,
+        // and the exact live buffers the index has not seen — the
+        // same contract as the Links/Tags caches.
+        let mut fingerprint =
+            fingerprint_usize(0xcbf2_9ce4_8422_2325, self.index.revision() as usize);
+        fingerprint = fingerprint_bytes(
+            fingerprint,
+            self.vault_path
+                .as_deref()
+                .map_or(&[][..], |path| path.as_os_str().as_encoded_bytes()),
+        );
+        for (at, entry) in self.notes.iter().enumerate() {
+            fingerprint = fingerprint_bytes(fingerprint, entry.title.as_bytes());
+            if let Some(path) = &entry.path {
+                fingerprint = fingerprint_bytes(fingerprint, path.as_os_str().as_encoded_bytes());
+            }
+            let live =
+                self.open.contains_key(&at) || self.dirty.contains(&at) || entry.path.is_none();
+            if live {
+                fingerprint = fingerprint_usize(
+                    fingerprint,
+                    crate::watcher::content_hash(entry.source.as_bytes()) as usize,
+                );
+            }
+        }
+
+        let mut cache = self.local_ai.borrow_mut();
+        if cache.fingerprint != fingerprint {
+            // First paint for this vault: seed from the persisted
+            // index so unchanged notes are not re-embedded.
+            if cache.loaded_for != self.vault_path {
+                cache.index = match self.vault_path.as_deref() {
+                    Some(vault) => {
+                        local_ai::EmbeddingIndex::load(&local_ai::EmbeddingIndex::index_path(vault))
+                    }
+                    None => local_ai::EmbeddingIndex::new(),
+                };
+                cache.loaded_for.clone_from(&self.vault_path);
+            }
+            let mut inputs: Vec<local_ai::SyncDoc> = Vec::with_capacity(self.notes.len());
+            let mut key_to_note = HashMap::new();
+            for (at, entry) in self.notes.iter().enumerate() {
+                let key = self.local_ai_key(at);
+                key_to_note.insert(key.clone(), at);
+                let live =
+                    self.open.contains_key(&at) || self.dirty.contains(&at) || entry.path.is_none();
+                let body: &str = if live {
+                    &entry.source
+                } else if let Some(indexed) =
+                    entry.path.as_deref().and_then(|path| self.index.get(path))
+                {
+                    &indexed.body
+                } else {
+                    &entry.source
+                };
+                let hash = local_ai::input_hash(&entry.title, body);
+                // Clone the body only when it actually changed.
+                let changed = cache.index.hash_of(&key) != Some(hash);
+                inputs.push(local_ai::SyncDoc {
+                    key,
+                    title: entry.title.clone(),
+                    hash,
+                    body: changed.then(|| body.to_string()),
+                });
+            }
+            let stats = cache.index.sync_hashed(&inputs);
+            cache.key_to_note = key_to_note;
+            cache.fingerprint = fingerprint;
+            cache.rows = None;
+            if stats.added + stats.updated + stats.removed > 0
+                && let Some(vault) = self.vault_path.as_deref()
+            {
+                let path = local_ai::EmbeddingIndex::index_path(vault);
+                cache.persist_error = cache
+                    .index
+                    .save(&path)
+                    .err()
+                    .map(|error| format!("Could not cache the local AI index: {error}"));
+            }
+        }
+        let indexed = cache.index.len();
+        let persist_error = cache.persist_error.clone();
+        if let Some((cached_note, cached_fingerprint, rows)) = &cache.rows
+            && *cached_note == note
+            && *cached_fingerprint == fingerprint
+        {
+            return (rows.clone(), indexed, persist_error);
+        }
+        let key = self.local_ai_key(note);
+        let rows: Vec<(usize, local_ai::Related)> = cache
+            .index
+            .related(&key, 12, 0.05)
+            .into_iter()
+            .filter_map(|row| {
+                cache
+                    .key_to_note
+                    .get(&row.key)
+                    .copied()
+                    .filter(|at| *at != note)
+                    .map(|at| (at, row))
+            })
+            .collect();
+        cache.rows = Some((note, fingerprint, rows.clone()));
+        (rows, indexed, persist_error)
+    }
+
+    pub(super) fn related_panel(
+        &self,
+        note: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut column = stack::column().gap(px(1.0));
+        column = column.child(
+            stack::row()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(6.0))
+                .pt(px(8.0))
+                .pb(px(2.0))
+                .child(
+                    theme
+                        .icon(glyph::Sparkles)
+                        .size(px(14.0))
+                        .text_color(theme.accent),
+                )
+                .child(shell::text(
+                    TextStyle::Callout,
+                    theme.text,
+                    "Related notes".to_string(),
+                )),
+        );
+        if !self.settings.local_ai_enabled {
+            return column
+                .child(shell::hint(
+                    theme,
+                    "Local AI is off. Turn it on to embed this vault on-device \
+                     and find notes related to the open one — no cloud, no account.",
+                ))
+                .child(
+                    stack::row().px(px(10.0)).child(
+                        theme
+                            .button("Enable local AI", ButtonStyle::Secondary, None)
+                            .id("related-enable")
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_local_ai(cx))),
+                    ),
+                )
+                .into_any_element();
+        }
+        let (rows, indexed, persist_error) = self.related_data(note);
+        column = column.child(shell::hint(
+            theme,
+            format!(
+                "On-device TF-IDF embeddings · {indexed} notes indexed · \
+                 nothing leaves this machine. Matches shared words, not meaning."
+            ),
+        ));
+        if self.index_building {
+            column = column.child(shell::hint(
+                theme,
+                "Indexing the vault — related notes may be incomplete.",
+            ));
+        }
+        if let Some(error) = persist_error {
+            column = column.child(shell::hint(theme, error));
+        }
+        if rows.is_empty() {
+            column = column.child(shell::hint(
+                theme,
+                if indexed <= 1 {
+                    "Add more notes to the vault and related ones will appear here."
+                } else {
+                    "No notes share enough vocabulary with this one yet."
+                },
+            ));
+        }
+        for (row, (at, related)) in rows.iter().enumerate() {
+            let at = *at;
+            let percent = (related.score * 100.0).round() as i32;
+            let mut item = shell::item(theme, ("related", row))
+                .h(px(shell::TREE_ROW))
+                .gap(px(6.0))
+                .px(px(6.0))
+                .child(
+                    theme
+                        .icon(glyph::FileText)
+                        .size(px(14.0))
+                        .text_color(theme.text_muted),
+                )
+                .child(shell::line(related.title.clone()))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.accent,
+                    format!("{percent}%"),
+                ));
+            if !related.shared_terms.is_empty() {
+                item = item.tooltip({
+                    let terms = related.shared_terms.join(", ");
+                    move |window, cx| Tooltip::text(format!("Shared terms: {terms}"), window, cx)
+                });
+            }
+            column =
+                column.child(item.on_click(cx.listener(move |this, _, _, cx| this.show(at, cx))));
+            if !related.shared_terms.is_empty() {
+                column = column.child(stack::row().pl(px(26.0)).pr(px(6.0)).pb(px(3.0)).child(
+                    shell::text(
+                        TextStyle::Caption,
+                        theme.text_faint,
+                        related.shared_terms.join(" · "),
+                    ),
+                ));
+            }
+        }
+        column.into_any_element()
+    }
+
     pub(super) fn links_panel(
         &self,
         note: usize,
