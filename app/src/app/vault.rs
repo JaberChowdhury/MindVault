@@ -620,6 +620,9 @@ impl NotesApp {
         // A paste/drop edit is how a stored attachment announces itself.
         self.drain_created_attachments(cx);
         self.dirty.insert(note);
+        // Mirror the unsaved text into sibling windows live
+        // (shared vault model, Wave 13).
+        self.publish_shared_buffer(note, cx);
         // Editing after a blocked close means the discard confirmation no
         // longer refers to the content the user was warned about.
         if self.close_guard_armed.is_some() && self.close_guard_armed == self.note_id(note) {
@@ -741,12 +744,16 @@ impl NotesApp {
             self.lint_note_in_memory(note, cx, true);
         }
         let full_source = self.notes[note].full_source();
-        // The version this save is about to destroy, for the snapshot
-        // store. Read before the write; `None` for a brand-new file.
-        let previous = std::fs::read_to_string(&path).ok();
         let hash = crate::watcher::content_hash(full_source.as_bytes());
         self.own_writes.record_write(&path, hash);
-        crate::save::atomic_write(&path, &full_source).map_err(|error| {
+        // Snapshot-before-overwrite + atomic write, in that order
+        // (data-safety guarantee, `crate::data_safety`).
+        let saved = crate::data_safety::save_preserving_previous(
+            self.vault_path.as_deref(),
+            &path,
+            &full_source,
+        );
+        let saved = saved.map_err(|error| {
             if error.kind() == std::io::ErrorKind::PermissionDenied {
                 format!(
                     "Could not save '{title}': {error} \u{2014} the vault may be \
@@ -762,10 +769,20 @@ impl NotesApp {
                 format!("Could not save '{title}': {error}")
             }
         })?;
-        if let Some(previous) = previous.filter(|old| *old != full_source) {
-            self.snapshot_previous_version(&path, &previous);
+        if let Some(error) = saved.snapshot_error {
+            self.notice = Some(format!(
+                "Saved, but the previous version could not be snapshotted: {error}"
+            ));
         }
-        self.disk_hashes.insert(path, hash);
+        self.disk_hashes.insert(path.clone(), hash);
+        self.clear_shared_buffer(&path);
+        self.broadcast_shared_change(
+            crate::watcher::VaultChange {
+                path,
+                kind: crate::watcher::ChangeKind::Modified,
+            },
+            cx,
+        );
         self.conflicts.remove(&note);
         self.missing.remove(&note);
         self.dirty.remove(&note);
@@ -840,10 +857,12 @@ impl NotesApp {
     // `crate::recovery`; this is only the wiring. See that module for
     // the storage layout and retention bounds.
 
-    /// Snapshot the version a save just overwrote. Best effort: the save
-    /// already landed, so a snapshot failure is reported in the status
-    /// bar rather than failing the save retroactively. Throttle/dedupe
-    /// skips are the policy working, not failures, and stay silent.
+    /// Snapshot the version a save is about to overwrite. Callers run
+    /// this *before* the write lands (data-safety guarantee: no crash
+    /// window where the previous version exists only in memory).
+    /// Best effort: a snapshot failure is reported in the status bar
+    /// rather than blocking the save. Throttle/dedupe skips are the
+    /// policy working, not failures, and stay silent.
     pub(super) fn snapshot_previous_version(&mut self, path: &Path, previous: &str) {
         match self.take_snapshot_for(path, previous, crate::recovery::SnapshotKind::Save, false) {
             Ok(_) => {}
@@ -1455,18 +1474,23 @@ impl NotesApp {
             // have since been saved, so the next launch does not offer
             // to "recover" work that was never lost.
             self.sync_recovery_now(cx);
+            self.unregister_from_registry(cx);
             return true;
         }
         if self.window_close_guard_armed {
             // Confirmed discard: stop the quit flush resurrecting these,
-            // in the recovery file as well as on disk.
+            // in the recovery file as well as on disk. Sibling
+            // mirrors of the discarded buffers reload from disk
+            // via the unregister broadcast.
             self.discard_on_quit = true;
             self.sync_recovery_now(cx);
+            self.unregister_from_registry(cx);
             return true;
         }
         if self.autosave.enabled() {
             let failures = self.save_all_dirty(cx);
             if failures.is_empty() {
+                self.unregister_from_registry(cx);
                 return true;
             }
             self.window_close_guard_armed = true;
@@ -1734,9 +1758,10 @@ impl NotesApp {
             if outcome.text != original {
                 let hash = crate::watcher::content_hash(outcome.text.as_bytes());
                 self.own_writes.record_write(&path, hash);
+                // Snapshot before the overwrite lands (data safety).
+                self.snapshot_previous_version(&path, &original);
                 match crate::save::atomic_write(&path, &outcome.text) {
                     Ok(()) => {
-                        self.snapshot_previous_version(&path, &original);
                         self.disk_hashes.insert(path.clone(), hash);
                         self.index_path_from_disk(&path);
                         changed += 1;
@@ -1975,6 +2000,17 @@ impl NotesApp {
     /// behaviour); incremental updates made meanwhile are recorded in
     /// `index_pending` and reconciled from disk on install.
     pub(super) fn start_index_build(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        // Shared index (Wave 13): a sibling window already built
+        // it; adopt the snapshot + replay deltas instead of
+        // re-scanning and re-parsing the whole vault per window.
+        if self.adopt_shared_index() {
+            self.index_generation += 1;
+            if self.graph.is_some() {
+                self.rebuild_graph(false, cx);
+            }
+            cx.notify();
+            return;
+        }
         self.index_generation += 1;
         let generation = self.index_generation;
         self.index = crate::vault_index::VaultIndex::default();
@@ -2011,6 +2047,7 @@ impl NotesApp {
                 for path in pending {
                     this.index.index_file(&path);
                 }
+                this.publish_shared_index();
                 if this.graph.is_some() {
                     this.rebuild_graph(false, cx);
                 }
@@ -2346,6 +2383,12 @@ impl NotesApp {
         crate::save::atomic_write(path, contents)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         self.disk_hashes.insert(path.to_path_buf(), hash);
+        // Siblings no longer have their own watcher to notice
+        // this rewrite; queue it for the next flush.
+        self.queue_shared_broadcast(crate::watcher::VaultChange {
+            path: path.to_path_buf(),
+            kind: crate::watcher::ChangeKind::Modified,
+        });
         Ok(())
     }
 
@@ -2496,6 +2539,10 @@ impl NotesApp {
         crate::vault_config::record_recent(&mut recents, &path);
         self.recent_vaults = recents.iter().map(PathBuf::from).collect();
         self.load_quick_capture_config(&path, cx);
+        // Join the vault's shared model before watcher/index so
+        // ownership and snapshot adoption see this window.
+        self.attach_shared_vault(&path, cx);
+        self.seed_shared_buffers(cx);
         self.start_watcher(path.clone(), cx);
         self.start_index_build(path.clone(), cx);
         self.refresh_git_status(cx);

@@ -175,7 +175,10 @@ impl IndexedNote {
 /// The whole vault index, keyed by file path. Paths (not note indices)
 /// are the key because note indices shift as notes are added/removed,
 /// while paths are what the watcher and save paths already speak.
-#[derive(Default)]
+/// `Clone` so a new window can adopt the shared snapshot (see
+/// `multi_window`) instead of re-parsing the vault; the clone is
+/// a memory copy of already-parsed entries, no disk IO.
+#[derive(Clone, Default)]
 pub(crate) struct VaultIndex {
     root: Option<PathBuf>,
     entries: HashMap<PathBuf, IndexedNote>,
@@ -1451,5 +1454,53 @@ mod tests {
         assert_eq!(entry.tags, ["alpha"]);
         assert_eq!(entry.search_rank("quixotic"), Some(2));
         assert_eq!(entry.search_rank("alpha"), Some(1));
+    }
+
+    #[test]
+    fn backlinks_follow_rename_and_delete_lifecycle() {
+        let vault = temp_vault("backlink-lifecycle");
+        write(&vault.join("Old.md"), "# Old\n");
+        write(&vault.join("Linker.md"), "See [[Old]]\n");
+        let mut index = VaultIndex::build(&vault);
+        assert_eq!(
+            index.backlinks("Old", Some(&vault.join("Old.md"))),
+            [vault.join("Linker.md")]
+        );
+        // Rename the target and rewrite the link (what the app does);
+        // backlinks must now answer under the new name only.
+        std::fs::rename(vault.join("Old.md"), vault.join("New.md")).expect("rename");
+        index.rename(&vault.join("Old.md"), &vault.join("New.md"));
+        index.upsert_content(&vault.join("Linker.md"), "Linker", None, "See [[New]]\n");
+        assert!(index.backlinks("Old", None).is_empty());
+        assert_eq!(
+            index.backlinks("New", Some(&vault.join("New.md"))),
+            [vault.join("Linker.md")]
+        );
+        // Deleting the linking note removes the backlink.
+        index.remove(&vault.join("Linker.md"));
+        assert!(
+            index
+                .backlinks("New", Some(&vault.join("New.md")))
+                .is_empty()
+        );
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn self_link_is_not_its_own_backlink() {
+        let vault = temp_vault("self-link");
+        write(&vault.join("Loop.md"), "See [[Loop]] and [[Other]]\n");
+        write(&vault.join("Other.md"), "plain\n");
+        let index = VaultIndex::build(&vault);
+        assert!(
+            index
+                .backlinks("Loop", Some(&vault.join("Loop.md")))
+                .is_empty()
+        );
+        assert_eq!(
+            index.backlinks("Other", Some(&vault.join("Other.md"))),
+            [vault.join("Loop.md")]
+        );
+        let _ = std::fs::remove_dir_all(&vault);
     }
 }

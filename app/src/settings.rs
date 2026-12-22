@@ -23,12 +23,13 @@ pub enum SettingsTab {
     Templates,
     Canvas,
     Linter,
+    Ai,
     Plugins,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::General,
         Self::Appearance,
         Self::Editor,
@@ -39,6 +40,7 @@ impl SettingsTab {
         Self::Templates,
         Self::Canvas,
         Self::Linter,
+        Self::Ai,
         Self::Plugins,
         Self::About,
     ];
@@ -65,6 +67,7 @@ impl SettingsTab {
                 Self::Templates,
                 Self::Canvas,
                 Self::Linter,
+                Self::Ai,
             ],
         ),
         ("Community plugins", &[Self::Plugins]),
@@ -83,6 +86,7 @@ impl SettingsTab {
             Self::Templates => "templates",
             Self::Canvas => "canvas",
             Self::Linter => "linter",
+            Self::Ai => "ai",
             Self::Plugins => "plugins",
             Self::About => "about",
         }
@@ -104,6 +108,7 @@ impl SettingsTab {
             Self::Templates => "Templates",
             Self::Canvas => "Canvas",
             Self::Linter => "Linter",
+            Self::Ai => "AI",
             Self::Plugins => "Community plugins",
             Self::About => "About",
         }
@@ -121,6 +126,7 @@ impl SettingsTab {
             Self::Templates => glyph::CopyPlus,
             Self::Canvas => glyph::Frame,
             Self::Linter => glyph::Sparkles,
+            Self::Ai => glyph::Sparkles,
             Self::Plugins => glyph::Gem,
             Self::About => glyph::Info,
         }
@@ -146,6 +152,9 @@ impl SettingsTab {
             Self::Templates => "Templates folder and periodic (daily/weekly/…) notes.",
             Self::Canvas => "Canvas behaviour: snapping, card names and where new canvases go.",
             Self::Linter => "Format-on-save and per-rule formatting for this vault.",
+            Self::Ai => {
+                "Semantic search is local and offline. AI chat is optional, bring-your-own-key, and off until you enable it."
+            }
             Self::Plugins => "Sandboxed JavaScript plugins for this vault, capability-gated.",
             Self::About => "Version, config locations and app information.",
         }
@@ -287,6 +296,12 @@ pub struct SettingsState {
     pub search_show_context: bool,
     /// Search panel: sort by title instead of BM25 relevance.
     pub search_sort_title: bool,
+    /// Local-first AI (global, write-through; on by default):
+    /// on-device hashing TF-IDF embeddings power the Related
+    /// notes pane. No cloud, no account, no network — see
+    /// `local_ai.rs` / `docs/local-ai.md`. Off stops indexing
+    /// and empties the pane; the cached index file is left alone.
+    pub local_ai_enabled: bool,
     /// Folder inside the vault where new drawings are created,
     /// relative to the vault root (see `excalidraw.rs`). Per vault,
     /// written through on edit like the attachments folder.
@@ -429,6 +444,13 @@ pub struct SettingsState {
     /// Checking never installs: the banner asks first (see
     /// `update.rs`).
     pub auto_update_check: bool,
+    /// AI panel (global, write-through; see `ai.rs`). Endpoint/model
+    /// only — the API key lives in the OS keychain, never here.
+    pub ai: crate::ai::AiSettings,
+    /// Opt-in local crash log (global, write-through; OFF by
+    /// default). While on, a panic appends to the local crash file;
+    /// nothing is ever uploaded (see `diagnostics.rs`).
+    pub crash_reporting: bool,
 }
 
 impl Default for SettingsState {
@@ -451,6 +473,7 @@ impl Default for SettingsState {
             mcp_allow_write: false,
             search_show_context: true,
             search_sort_title: false,
+            local_ai_enabled: true,
             drawings_folder: crate::excalidraw::DEFAULT_FOLDER.to_string(),
             render_math: true,
             fold_heading: true,
@@ -507,6 +530,8 @@ impl Default for SettingsState {
             hotkey_filter: crate::commands::HotkeyFilter::default(),
             startup_ms: 0,
             auto_update_check: true,
+            ai: crate::ai::AiSettings::default(),
+            crash_reporting: false,
         }
     }
 }
@@ -925,6 +950,7 @@ fn content_body(
         SettingsTab::Canvas => canvas_tab(app, theme, cx),
         SettingsTab::CorePlugins => core_plugins_tab(app, theme, cx),
         SettingsTab::Linter => crate::linter::settings_section(app, theme, cx),
+        SettingsTab::Ai => crate::app::render_ai_settings(app, theme, cx),
         SettingsTab::Plugins => plugins_tab(app, theme, cx),
         SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
         SettingsTab::Migration => crate::app::render_migration(app, theme, cx),
@@ -2568,6 +2594,18 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_search_sort(cx)),
             ),
         ))
+        .child(group_title_scoped(theme, "Local AI", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Related notes (on-device)",
+            "Embed every note on this device (hashing TF-IDF vectors, 384 dimensions) and show the Related tab in the right sidebar: notes sharing vocabulary and phrasing with the open note. Fully offline \u{2014} no cloud, no account, nothing leaves the machine; the index (hashes and term counts, never note text) is cached in the vault's .mindvault folder. It matches shared words, not meaning: synonyms with no shared stems will not meet. Off stops indexing and empties the pane.",
+            toggle_switch(
+                theme,
+                app.settings().local_ai_enabled,
+                "local-ai-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_local_ai(cx)),
+            ),
+        ))
         .child(group_title_scoped(theme, "File explorer", Scope::Global))
         .child(setting_row(
             theme,
@@ -2709,6 +2747,17 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 app.settings().auto_update_check,
                 "auto-update-check-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_auto_update_check(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Crash reporting (local only)",
+            "Off by default. While on, a crash appends the panic message and backtrace to a local crash log next to the app log. Nothing is uploaded or sent anywhere; use About \u{2192} Diagnostics to open the folder or copy a diagnostics summary.",
+            toggle_switch(
+                theme,
+                app.settings().crash_reporting,
+                "crash-reporting-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_crash_reporting(cx)),
             ),
         ))
         .child(group_title_scoped(theme, "Developer", Scope::Global))
@@ -3709,6 +3758,54 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 format!("{startup} ms")
             },
         ))
+        .child(data_safety_section(app, theme))
+        .child(group_title(theme, "Diagnostics"))
+        .child(info_row(
+            theme,
+            "Log file",
+            "Errors and warnings are logged here (tracing, rotated at 2 MB). Open the folder to read or attach it to a bug report.",
+            &crate::diagnostics::log_file()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "Unavailable (no config directory)".to_string()),
+        ))
+        .child(info_row(
+            theme,
+            "Crash log",
+            "Written only while crash reporting is on (General \u{2192} Advanced, off by default). Local only \u{2014} MindVault never uploads it.",
+            &crate::diagnostics::crash_file()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "Unavailable (no config directory)".to_string()),
+        ))
+        .child(info_row(
+            theme,
+            "Windows",
+            "Open windows sharing this vault model/index (multi-window hub).",
+            &format!(
+                "{} open",
+                crate::multi_window::window_infos().len()
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Diagnostics actions",
+            "Open the log folder, or copy a short summary (version, platform, log locations, last error, recent log lines \u{2014} no note names or contents) to paste into a bug report.",
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .child(action_button(
+                    theme,
+                    "about-open-log-folder",
+                    "Open log folder\u{2026}",
+                    cx.listener(|this, _, _, cx| this.open_log_folder(cx)),
+                ))
+                .child(action_button(
+                    theme,
+                    "about-copy-diagnostics",
+                    "Copy diagnostics",
+                    cx.listener(|this, _, _, cx| this.copy_diagnostics(cx)),
+                ))
+                .into_any_element(),
+        ))
         .child(group_title(theme, "Config locations"))
         .child(info_row(
             theme,
@@ -3753,6 +3850,65 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 ),
         )
         .into_any_element()
+}
+
+/// Settings -> About -> Data safety: the guarantees from
+/// `crate::data_safety` (the same list `context/data-safety.md`
+/// documents, each backed by named tests) plus the live snapshot /
+/// crash-recovery status for the open vault.
+fn data_safety_section(app: &NotesApp, theme: &Theme) -> AnyElement {
+    let status = crate::data_safety::safety_status(app.vault_path());
+    let snapshot_value = if app.vault_path().is_none() {
+        "No vault opened".to_string()
+    } else if status.snapshot_count == 0 {
+        "No snapshots yet".to_string()
+    } else {
+        let newest = status
+            .newest_snapshot_ms
+            .map(|ms| {
+                format!(
+                    ", newest {}",
+                    crate::data_safety::format_age(ms, crate::recovery::now_ms())
+                )
+            })
+            .unwrap_or_default();
+        format!(
+            "{} snapshots \u{b7} {} notes \u{b7} {}{}",
+            status.snapshot_count,
+            status.notes_with_snapshots,
+            crate::data_safety::format_bytes(status.snapshot_bytes),
+            newest
+        )
+    };
+    let recovery_value = if status.recovery_entries == 0 {
+        "Nothing held".to_string()
+    } else {
+        format!("{} unsaved buffer(s) held", status.recovery_entries)
+    };
+    let mut column = stack::column()
+        .gap(px(6.0))
+        .child(group_title(theme, "Data safety"))
+        .child(info_row(
+            theme,
+            "Snapshot status",
+            "Previous versions kept in this vault's .mindvault/snapshots/              (plain markdown, at most 50 per note / 30 days). Restore from              a note's file-recovery dialog.",
+            &snapshot_value,
+        ))
+        .child(info_row(
+            theme,
+            "Crash recovery",
+            "Unsaved buffers held for this vault so a crash cannot lose              them. Empty is normal: a clean shutdown clears recovery.",
+            &recovery_value,
+        ));
+    for guarantee in crate::data_safety::GUARANTEES {
+        column = column.child(info_row(
+            theme,
+            guarantee.title,
+            guarantee.detail,
+            "Guaranteed \u{b7} test-backed",
+        ));
+    }
+    column.into_any_element()
 }
 
 fn group_title(theme: &Theme, title: &str) -> AnyElement {
@@ -5404,6 +5560,32 @@ const fn entry(
 }
 
 pub const SEARCH_ENTRIES: &[SettingEntry] = &[
+    // AI
+    entry(
+        SettingsTab::Ai,
+        "AI chat",
+        "Enable AI chat",
+        "ai chat llm enable byo key",
+    ),
+    entry(
+        SettingsTab::Ai,
+        "AI chat",
+        "Endpoint",
+        "ai endpoint openai ollama url base",
+    ),
+    entry(SettingsTab::Ai, "AI chat", "Model", "ai model gpt llama"),
+    entry(
+        SettingsTab::Ai,
+        "AI chat",
+        "API key",
+        "ai api key keychain secret token",
+    ),
+    entry(
+        SettingsTab::Ai,
+        "Semantic search",
+        "Semantic search",
+        "semantic search embeddings related offline local",
+    ),
     // General
     entry(SettingsTab::General, "Vault", "Vault name", "vault"),
     entry(
@@ -5453,6 +5635,12 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Search",
         "Sort search results by title",
         "search sort",
+    ),
+    entry(
+        SettingsTab::General,
+        "Local AI",
+        "Related notes (on-device)",
+        "ai embeddings related semantic offline local",
     ),
     entry(
         SettingsTab::General,
@@ -6115,6 +6303,36 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "App",
         "Config locations",
         "config path state.json",
+    ),
+    entry(
+        SettingsTab::About,
+        "Data safety",
+        "Data safety guarantees",
+        "data safety atomic save snapshot recovery trash conflict frontmatter backup guarantees",
+    ),
+    entry(
+        SettingsTab::About,
+        "Data safety",
+        "Snapshot status",
+        "snapshot status recovery file history versions",
+    ),
+    entry(
+        SettingsTab::About,
+        "Diagnostics",
+        "Log file",
+        "log diagnostics error tracing folder",
+    ),
+    entry(
+        SettingsTab::About,
+        "Diagnostics",
+        "Copy diagnostics",
+        "diagnostics bug report copy support",
+    ),
+    entry(
+        SettingsTab::General,
+        "Advanced",
+        "Crash reporting (local only)",
+        "crash panic report diagnostics log opt-in",
     ),
 ];
 

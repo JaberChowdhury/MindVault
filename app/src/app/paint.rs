@@ -1543,6 +1543,7 @@ impl NotesApp {
         let outline = right_visible && self.right_tab == RightTab::Outline;
         let backlinks = right_visible && self.right_tab == RightTab::Backlinks;
         let links = right_visible && self.right_tab == RightTab::Links;
+        let related = right_visible && self.right_tab == RightTab::Related;
         let painter = self.painter;
 
         // Every ribbon button names itself and, where its command is
@@ -1843,6 +1844,24 @@ impl NotesApp {
                 })),
             )
             .child(
+                item(
+                    "ribbon-related",
+                    glyph::Sparkles,
+                    related,
+                    "Related notes (on-device local AI)",
+                    Some("show-related-notes"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.right_open && this.right_tab == RightTab::Related {
+                        this.right_open = false;
+                    } else {
+                        this.show_in_right(RightTab::Related, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
+            )
+            .child(
                 item("ribbon-tags", glyph::Tag, tags, "Tags", Some("show-tags")).on_click(
                     cx.listener(|this, _, _, cx| {
                         if this.left_open && this.left_view == LeftView::Tags {
@@ -1888,6 +1907,24 @@ impl NotesApp {
                         this.left_open = false;
                     } else {
                         this.show_in_left(LeftView::Reports, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                item(
+                    "ribbon-ai",
+                    glyph::Sparkles,
+                    left_visible && self.left_view == LeftView::Ai,
+                    "AI panel: semantic search, chat, tag suggestions",
+                    Some("show-ai-panel"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.left_open && this.left_view == LeftView::Ai {
+                        this.left_open = false;
+                    } else {
+                        this.show_in_left(LeftView::Ai, cx);
                     }
                     this.persist_state(cx);
                     cx.notify();
@@ -2266,6 +2303,7 @@ impl NotesApp {
             LeftView::Calendar => crate::calendar_view::render(self, theme, cx),
             LeftView::Git => self.render_git_panel(theme, cx),
             LeftView::Reports => self.reports_panel(theme, cx),
+            LeftView::Ai => self.ai_panel(theme, cx),
         };
 
         shell::side_pane(theme)
@@ -4986,7 +5024,7 @@ impl NotesApp {
             &'static str,
             &'static [u8],
             Option<&'static str>,
-        ); 4] = [
+        ); 5] = [
             (
                 RightTab::Outline,
                 "Outline",
@@ -5007,6 +5045,13 @@ impl NotesApp {
                 "inspector-links",
                 glyph::ArrowRight,
                 None,
+            ),
+            (
+                RightTab::Related,
+                "Related",
+                "inspector-related",
+                glyph::Sparkles,
+                Some("show-related-notes"),
             ),
             (
                 RightTab::Properties,
@@ -5096,6 +5141,7 @@ impl NotesApp {
                     RightTab::Outline => "Open a note to see its outline.",
                     RightTab::Backlinks => "Open a note to see its backlinks.",
                     RightTab::Links => "Open a note to see its links.",
+                    RightTab::Related => "Open a note to see related notes.",
                     RightTab::Properties => "Open a note to see its properties.",
                 },
             )
@@ -5104,6 +5150,7 @@ impl NotesApp {
                 RightTab::Outline => self.outline_panel(note, theme, cx),
                 RightTab::Backlinks => self.backlinks_panel(note, theme, cx),
                 RightTab::Links => self.links_panel(note, theme, cx),
+                RightTab::Related => self.related_panel(note, theme, cx),
                 RightTab::Properties => self.properties_panel(note, theme, cx),
             },
         };

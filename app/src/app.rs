@@ -55,6 +55,7 @@ actions!(
         CommitProperty,
         CancelProperty,
         SubmitCapture,
+        AiChatSend,
         SubmitTemplatePrompt,
         CommitBookmarkRename,
         CancelBookmarkRename,
@@ -87,11 +88,11 @@ const PROPERTY_CONTEXT: &str = "BezelNotesProperty";
 
 const SIDEBAR_MIN: f32 = 190.0;
 const SIDEBAR_MAX: f32 = 460.0;
-/// Below this inspector width the four text tabs (Outline / Backlinks /
-/// Links / Properties + close) no longer fit — at the 250px default
-/// they squeezed/overflowed — so the tab bar goes icon-only with
-/// tooltips. Above it, labels return.
-const INSPECTOR_LABEL_MIN_WIDTH: f32 = 340.0;
+/// Below this inspector width the five text tabs (Outline / Backlinks /
+/// Links / Related / Properties + close) no longer fit — at the 250px
+/// default they squeezed/overflowed — so the tab bar goes icon-only
+/// with tooltips. Above it, labels return.
+const INSPECTOR_LABEL_MIN_WIDTH: f32 = 430.0;
 
 fn inspector_icon_only(right_width: f32) -> bool {
     right_width < INSPECTOR_LABEL_MIN_WIDTH
@@ -251,6 +252,8 @@ enum RightTab {
     Outline,
     Backlinks,
     Links,
+    /// Local-first AI related notes (see `local_ai.rs`).
+    Related,
     Properties,
 }
 
@@ -350,6 +353,7 @@ pub(crate) enum LeftView {
     Calendar,
     Git,
     Reports,
+    Ai,
 }
 
 /// What a sidebar divider is being dragged by. Two markers, because the two
@@ -619,6 +623,15 @@ pub struct NotesApp {
     search_engine: std::cell::RefCell<crate::search::SearchEngine>,
     /// Keyboard cursor into the current search results (↑/↓ + Enter).
     search_cursor: usize,
+    /// AI panel (Wave 13, see `app/ai_pane.rs`): semantic query, chat
+    /// input, and the Settings → AI fields. The key field is secure
+    /// and write-only; it is cleared on save and never repopulated.
+    ai_panel: ai_pane::AiPanelState,
+    semantic_query: Entity<TextField>,
+    ai_chat_input: Entity<TextField>,
+    ai_endpoint_field: Entity<TextField>,
+    ai_model_field: Entity<TextField>,
+    ai_key_field: Entity<TextField>,
     /// Explorer sort mode + manual order (per vault, write-through;
     /// see `explorer_ops`).
     explorer_sort: crate::explorer_ops::SortMode,
@@ -1033,6 +1046,11 @@ pub struct NotesApp {
     /// The Links pane's rows as last computed (see [`LinksCacheKey`]).
     /// Interior mutability because painting takes `&self`.
     links_cache: std::cell::RefCell<Option<LinksCache>>,
+    /// Local AI embedding index + related-rows cache (see
+    /// `local_ai.rs` / `app/inspector.rs`). Interior mutability
+    /// because painting takes `&self` yet a paint may sync the
+    /// index (incrementally) and persist it.
+    local_ai: std::cell::RefCell<crate::local_ai::LocalAiCache>,
     /// Developer performance overlay (see `perf.rs`); mounted only
     /// while `settings.show_stats` is on.
     perf: crate::perf::PerfOverlay,
@@ -1091,9 +1109,45 @@ pub struct NotesApp {
     /// Auto-update state (see `update.rs` / `app/update_pane.rs`):
     /// the banner, download progress and the dismissed version.
     updater: crate::update::Updater,
+    /// This window's id in the multi-window registry (Wave 13;
+    /// see `crate::multi_window`).
+    pub(crate) window_id: crate::multi_window::AppWindowId,
+    /// The shared vault hub for the open vault, if any: one
+    /// watcher/index-snapshot/dirty-buffer set per vault, shared
+    /// by every window on it.
+    pub(crate) shared_vault: Option<std::sync::Arc<crate::multi_window::SharedVault>>,
+    /// True while applying a sibling window's broadcast change:
+    /// suppresses re-broadcast (echo) and the link rewriting the
+    /// originating window already did.
+    applying_shared_change: bool,
+    /// Broadcasts queued by paths with no `cx` at hand (link
+    /// rewrites write files from `&mut self` helpers); flushed
+    /// on the next render / watcher drain.
+    pending_shared_broadcasts: Vec<crate::watcher::VaultChange>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
+
+/// Which face of a note's git history is showing: the per-commit
+/// diff, the time-machine scrub (read-only preview of the note at
+/// each commit), or blame (who last touched each line).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum HistoryPane {
+    #[default]
+    Diff,
+    TimeMachine,
+    Blame,
+}
+
+impl HistoryPane {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Diff => "Diff",
+            Self::TimeMachine => "Time machine",
+            Self::Blame => "Blame",
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 struct VersionHistoryState {
@@ -1119,6 +1173,18 @@ struct VersionHistoryState {
     progress_label: String,
     additions: usize,
     deletions: usize,
+    pane: HistoryPane,
+    /// Time-machine read-only preview of the note at the selected
+    /// commit (display-capped; restore re-reads the full version).
+    preview: Option<String>,
+    /// Hash `preview` belongs to, so scrubbing back is instant and
+    /// a stale background load cannot paint over a newer scrub.
+    preview_for: Option<String>,
+    preview_loading: bool,
+    blame: Vec<crate::git::BlameLine>,
+    blame_loading: bool,
+    blame_error: Option<String>,
+    blame_scroll: gpui::UniformListScrollHandle,
 }
 
 impl NotesApp {
@@ -1147,6 +1213,49 @@ impl NotesApp {
             }
         })
         .detach();
+        let semantic_query =
+            cx.new(|cx| TextField::new(cx).with_placeholder("Describe it in plain words…"));
+        cx.subscribe(&semantic_query, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
+        let ai_chat_input = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Ask about your vault…")
+                .with_key_context(ai_pane::AI_CHAT_CONTEXT)
+        });
+        let ai_endpoint_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder("https://api.openai.com/v1"));
+        cx.subscribe(&ai_endpoint_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.ai.endpoint {
+                    this.settings.ai.endpoint = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let ai_model_field = cx.new(|cx| TextField::new(cx).with_placeholder("gpt-4o-mini"));
+        cx.subscribe(&ai_model_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.ai.model {
+                    this.settings.ai.model = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let ai_key_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("sk-…")
+                .with_secure(true)
+        });
         let workspace_name_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Workspace name…"));
         let tab_group_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Group name…"));
@@ -1621,6 +1730,12 @@ impl NotesApp {
             filter: String::new(),
             search_engine: std::cell::RefCell::new(crate::search::SearchEngine::default()),
             search_cursor: 0,
+            ai_panel: ai_pane::AiPanelState::default(),
+            semantic_query,
+            ai_chat_input,
+            ai_endpoint_field,
+            ai_model_field,
+            ai_key_field,
             explorer_sort: crate::explorer_ops::SortMode::default(),
             explorer_manual_order: Vec::new(),
             explorer_mode: crate::explorer_ops::ExplorerMode::default(),
@@ -1797,6 +1912,7 @@ impl NotesApp {
             restoring_state: false,
             task_dialog: None,
             links_cache: std::cell::RefCell::new(None),
+            local_ai: std::cell::RefCell::new(crate::local_ai::LocalAiCache::default()),
             perf: crate::perf::PerfOverlay::new(cx),
             tree_cache: std::cell::RefCell::new(None),
             tags_cache: std::cell::RefCell::new(None),
@@ -1820,7 +1936,19 @@ impl NotesApp {
             plugin_pending_uninstall: None,
             closed_tabs: Vec::new(),
             updater: crate::update::Updater::default(),
+            // Placeholder, replaced by registration below before
+            // `new` returns; the registry is the only minter.
+            window_id: crate::multi_window::AppWindowId(0),
+            shared_vault: None,
+            applying_shared_change: false,
+            pending_shared_broadcasts: Vec::new(),
         };
+        this.window_id = crate::multi_window::register_window(cx.entity().downgrade());
+        // Release = window gone (close guard already ran, or the
+        // entity was dropped headless): unregister + promote a
+        // sibling to watcher owner. Idempotent with the guard.
+        cx.on_release(|this, cx| this.unregister_from_registry(cx))
+            .detach();
         // PDF export numeric fields write through on every change,
         // like every other setting; the restore echo is swallowed by
         // the `restoring_state` guard in `persist_state`.
@@ -1839,29 +1967,12 @@ impl NotesApp {
             })
             .detach();
         }
-        let handle = cx.entity().downgrade();
-        let wikilink_handle = handle.clone();
-        markdown::fence::mermaid::set_viewer(cx, move |code, _, cx| {
-            if let Some(app) = handle.upgrade() {
-                app.update(cx, |this, cx| {
-                    this.mermaid_viewer = Some(code);
-                    this.mermaid_viewer_zoom = 1.0;
-                    this.mermaid_viewer_pan = gpui::Point::default();
-                    this.mermaid_viewer_drag = None;
-                    cx.notify();
-                });
-            }
-        });
-        // Wikilink clicks and the `[[` popup reach this app through here.
-        // The ```tasks fence renderer, which claims the one
-        // block-renderer slot and chains dataview to dataview.rs;
-        // other languages paint as code.
-        crate::tasks::install(wikilink_handle.clone(), cx);
-        crate::wikilinks::install(wikilink_handle.clone(), cx);
-        // The `:` emoji picker and the app's slash rows.
-        crate::writing::install(wikilink_handle.clone(), cx);
-        // Spellcheck suggestions/ignore reach this app through here.
-        crate::spellcheck::install(wikilink_handle, cx);
+        // Process-global host slots (wikilinks, tasks fence,
+        // mermaid viewer, writing, spellcheck): single slots, so
+        // the active window owns them and re-claims on activation
+        // (see `install_global_hosts` / `multi_window`).
+        crate::multi_window::claim_global_host(this.window_id);
+        this.install_global_hosts(cx);
         // While Settings → Hotkeys is capturing a chord, keystrokes are
         // intercepted before any binding can fire them (rebinding Ctrl+S
         // must not save). Inert the rest of the time.
@@ -1952,6 +2063,41 @@ impl NotesApp {
             this.filter = query.clone();
             this.search
                 .update(cx, |field, cx| field.set_content(query, cx));
+        }
+        // SHOT_SEMANTIC=<query>: AI panel on the Semantic tab seeded
+        // with the query (Wave 13). SHOT_AI=semantic|chat|tags picks
+        // the tab; =chat also seeds a ready status + a mock exchange
+        // in memory (no keychain, no network, nothing persists).
+        if let Ok(query) = std::env::var("SHOT_SEMANTIC") {
+            this.left_open = true;
+            this.left_view = LeftView::Ai;
+            this.ai_panel.tab = ai_pane::AiTab::Semantic;
+            this.semantic_query
+                .update(cx, |field, cx| field.set_content(query, cx));
+        }
+        if let Ok(tab) = std::env::var("SHOT_AI") {
+            this.left_open = true;
+            this.left_view = LeftView::Ai;
+            this.ai_panel.tab = match tab.as_str() {
+                "chat" => ai_pane::AiTab::Chat,
+                "tags" => ai_pane::AiTab::Tags,
+                _ => ai_pane::AiTab::Semantic,
+            };
+            if tab == "chat" {
+                this.settings.ai.enabled = true;
+                *this.ai_panel.key_state.borrow_mut() = Some(Ok(true));
+                this.ai_panel.context_titles = vec!["Watering plants while travelling".to_string()];
+                this.ai_panel.messages = vec![
+                    crate::ai::ChatMessage::new(
+                        "user",
+                        "How do I keep my plants alive on a long trip?",
+                    ),
+                    crate::ai::ChatMessage::new(
+                        "assistant",
+                        "From “Watering plants while travelling”: self-watering pots keep houseplants alive on a long trip, and a neighbour can top up the reservoir every week.",
+                    ),
+                ];
+            }
         }
         if std::env::var_os("SHOT_PALETTE").is_some() {
             this.palette_open = true;
@@ -2045,6 +2191,29 @@ impl NotesApp {
         // screenshot. Nothing persists, no network/keychain.
         if std::env::var_os("SHOT_SYNC").is_some() {
             this.seed_sync_shot(cx);
+        }
+        // SHOT_GIT=panel|commit|time-machine|blame: Wave 13 git-native
+        // surfaces against a seeded git vault (real snapshot/history/
+        // blame from the vault on disk; nothing is committed/stashed).
+        if let Ok(mode) = std::env::var("SHOT_GIT") {
+            match mode.as_str() {
+                "panel" => this.show_git_panel(cx),
+                "commit" => this.open_git_commit_dialog(cx),
+                "time-machine" | "blame" => {
+                    if let Some(note) = this
+                        .active_note()
+                        .or_else(|| (0..this.notes.len()).find(|&n| this.note_path(n).is_some()))
+                    {
+                        let pane = if mode == "blame" {
+                            HistoryPane::Blame
+                        } else {
+                            HistoryPane::TimeMachine
+                        };
+                        this.open_history_pane_for_note(note, pane, cx);
+                    }
+                }
+                _ => {}
+            }
         }
         if std::env::var_os("SHOT_MCP").is_some() {
             this.settings.open = true;
@@ -2651,6 +2820,58 @@ impl NotesApp {
                     this.right_open = false;
                 }
             }
+        }
+        // SHOT_RELATED=1 seeds a small in-memory vault with two
+        // vocabulary clusters and opens the Related (local AI)
+        // tab, for its screenshot. In-memory only.
+        if std::env::var_os("SHOT_RELATED").is_some() {
+            let seeds: [(&str, &str); 6] = [
+                (
+                    "Growing tomatoes",
+                    "# Growing tomatoes\n\nTomatoes need full sun, deep watering and rich soil. Prune the suckers, stake the vines, and feed with compost. Blight spreads in wet weather, so water at the base and mulch the soil.\n",
+                ),
+                (
+                    "Pepper care",
+                    "# Pepper care\n\nPeppers love sun and warm soil like tomatoes. Water deeply, mulch the soil with compost, and stake tall plants. Wet leaves invite blight and mildew in humid weather.\n",
+                ),
+                (
+                    "Compost basics",
+                    "# Compost basics\n\nGood compost feeds garden soil: greens, browns, water and air. Turn the pile, keep it moist, and mulch beds with the finished compost before planting tomatoes and peppers.\n",
+                ),
+                (
+                    "Rust borrow checker",
+                    "# Rust borrow checker\n\nThe borrow checker enforces ownership and lifetimes at compile time. References must not outlive the data they point to, and mutable borrows are exclusive.\n",
+                ),
+                (
+                    "Cargo workspaces",
+                    "# Cargo workspaces\n\nCargo builds Rust crates; a workspace shares one lockfile and target directory. Ownership and lifetimes still apply to every crate in the workspace.\n",
+                ),
+                (
+                    "Sourdough starter",
+                    "# Sourdough starter\n\nFeed the starter flour and water daily. A ripe starter doubles in hours and smells fruity; bake when it peaks for the best loaf.\n",
+                ),
+            ];
+            let first = this.notes.len();
+            for (title, source) in seeds {
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    source: source.to_string(),
+                    title: title.to_string(),
+                    frontmatter: None,
+                    folder: None,
+                    path: None,
+                });
+            }
+            this.tabs = Strip::from_iter(this.note_id(first));
+            if let Some(id) = this.note_id(first) {
+                this.tabs.activate(&id);
+            }
+            this.settings.local_ai_enabled = true;
+            this.right_open = true;
+            this.right_tab = RightTab::Related;
+            this.right_width = 340.0;
+            this.ensure_open(first, cx);
+            this.pending_focus = this.note_id(first);
         }
         // SHOT_FOCUS=1 seeds an in-memory note of many paragraphs
         // with typewriter/focus mode on (caret mid-document, centred,
@@ -3266,15 +3487,14 @@ impl NotesApp {
         if std::env::var_os("SHOT_UPDATE_BANNER").is_some()
             && let Ok(version) = crate::update::Version::parse("0.2.0")
         {
-            let platform = crate::update::Platform::current()
-                .unwrap_or(crate::update::Platform::LinuxX86_64);
-            this.updater.state = crate::update::UpdateState::Available(Box::new(
-                crate::update::AvailableUpdate {
+            let platform =
+                crate::update::Platform::current().unwrap_or(crate::update::Platform::LinuxX86_64);
+            this.updater.state =
+                crate::update::UpdateState::Available(Box::new(crate::update::AvailableUpdate {
                     version: version.clone(),
                     tag: format!("v{version}"),
                     release_name: format!("MindVault v{version}"),
-                    html_url:
-                        "https://github.com/JaberChowdhury/MindVault/releases".to_string(),
+                    html_url: "https://github.com/JaberChowdhury/MindVault/releases".to_string(),
                     asset: crate::update::Asset {
                         name: platform.asset_name(&version),
                         url: "https://example.invalid/update".to_string(),
@@ -3282,8 +3502,7 @@ impl NotesApp {
                     },
                     sums: None,
                     allow_local_urls: false,
-                },
-            ));
+                }));
         }
         // Auto-update: startup check (when the setting is on) plus
         // the 6-hour re-check loop. Never installs without a click.
@@ -3364,6 +3583,7 @@ impl NotesApp {
         cx.bind_keys([
             KeyBinding::new("enter", OpenSearchResult, Some(SEARCH_CONTEXT)),
             KeyBinding::new("down", SearchNextResult, Some(SEARCH_CONTEXT)),
+            KeyBinding::new("enter", AiChatSend, Some(ai_pane::AI_CHAT_CONTEXT)),
             KeyBinding::new("up", SearchPreviousResult, Some(SEARCH_CONTEXT)),
             KeyBinding::new("enter", CommitProperty, Some(PROPERTY_CONTEXT)),
             KeyBinding::new("escape", CancelProperty, Some(PROPERTY_CONTEXT)),
@@ -3551,6 +3771,8 @@ impl NotesApp {
 // private methods widened to `pub(super)`. Types, state and
 // construction stay here; behaviour is unchanged.
 mod actions;
+mod ai_pane;
+pub(crate) use ai_pane::render_ai_settings;
 mod bases_pane;
 mod bookmarks_pane;
 mod canvas_drawings;
@@ -3562,6 +3784,7 @@ mod import_pane;
 mod inspector;
 mod links_tasks;
 mod media_pane;
+mod multi_window;
 mod obsidian_pane;
 pub(crate) use obsidian_pane::render_migration;
 mod organise;
@@ -3587,6 +3810,10 @@ impl Render for NotesApp {
         // adjustment directly; adopt + persist it here so zoom
         // survives restart however it was changed.
         self.sync_zoom_from_editor(cx);
+        self.flush_shared_broadcasts(cx);
+        if window.is_window_active() && crate::multi_window::claim_global_host(self.window_id) {
+            self.install_global_hosts(cx);
+        }
         self.apply_pending_uri(window, cx);
         // SHOT_MENU=file|export|editor|bottom: open that menu on
         // first render for the headless shot example (menus need a
@@ -3815,6 +4042,7 @@ impl Render for NotesApp {
                 .on_action(cx.listener(Self::cancel_bookmark_rename_action))
                 .on_action(cx.listener(Self::cancel_property_action))
                 .on_action(cx.listener(Self::on_submit_capture))
+                .on_action(cx.listener(Self::on_ai_chat_send))
                 .on_action(cx.listener(Self::on_submit_template_prompt))
                 .on_action(cx.listener(|this, _: &web_pane::WebAddressConfirm, _, cx| {
                     this.web_address_confirm(cx)
@@ -4513,11 +4741,11 @@ mod tests {
 
     #[test]
     fn inspector_tabs_go_icon_only_when_narrow() {
-        // The 250px default (and the 190px minimum) cannot fit four
+        // The 250px default (and the 190px minimum) cannot fit five
         // labelled tabs + close; a widened pane gets labels back.
         assert!(inspector_icon_only(190.0));
         assert!(inspector_icon_only(250.0));
-        assert!(!inspector_icon_only(340.0));
+        assert!(inspector_icon_only(340.0));
         assert!(!inspector_icon_only(460.0));
     }
     use std::path::{Path, PathBuf};

@@ -463,6 +463,18 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// Flip local-first AI and write it through immediately.
+    /// Turning it off also drops the in-memory index so no stale
+    /// rows linger; the on-disk cache stays for a later re-enable.
+    pub(crate) fn toggle_local_ai(&mut self, cx: &mut Context<Self>) {
+        self.settings.local_ai_enabled = !self.settings.local_ai_enabled;
+        if !self.settings.local_ai_enabled {
+            *self.local_ai.borrow_mut() = crate::local_ai::LocalAiCache::default();
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     pub(crate) fn word_goal_field(&self) -> Entity<TextField> {
         self.word_goal_field.clone()
     }
@@ -884,6 +896,45 @@ impl NotesApp {
         cx.notify();
     }
 
+    pub(crate) fn toggle_crash_reporting(&mut self, cx: &mut Context<Self>) {
+        self.settings.crash_reporting = !self.settings.crash_reporting;
+        crate::diagnostics::set_crash_reporting(self.settings.crash_reporting);
+        self.persist_state(cx);
+        self.show_notice(
+            if self.settings.crash_reporting {
+                "Crash reporting on: crashes append to the local crash log. Nothing is uploaded."
+            } else {
+                "Crash reporting off: no crash log will be written."
+            },
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Open the log folder in the system file manager (About ->
+    /// Diagnostics), creating it first so the folder always exists.
+    pub(crate) fn open_log_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = crate::diagnostics::log_dir() else {
+            self.show_notice("No config directory, so there is no log folder", cx);
+            return;
+        };
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            crate::diagnostics::error(&format!("creating log folder {}", dir.display()), &error);
+            self.show_notice(format!("Could not create {}: {error}", dir.display()), cx);
+            return;
+        }
+        cx.open_with_system(&dir);
+    }
+
+    /// Copy the diagnostics summary (no note names/contents) for a
+    /// bug report the user chooses to file.
+    pub(crate) fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let note_count = self.vault_path.as_ref().map(|_| self.notes.len());
+        let report = crate::diagnostics::diagnostics_report(note_count);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(report));
+        self.show_notice("Diagnostics copied to the clipboard", cx);
+    }
+
     pub(crate) fn toggle_canvas_snap_objects(&mut self, cx: &mut Context<Self>) {
         self.settings.canvas_snap_objects = !self.settings.canvas_snap_objects;
         self.persist_state(cx);
@@ -1196,6 +1247,20 @@ impl NotesApp {
     /// Show an honest status message in the status bar.
     pub(crate) fn show_notice(&mut self, message: impl Into<String>, cx: &mut Context<Self>) {
         self.notice = Some(message.into());
+        cx.notify();
+    }
+
+    /// Surface a failure the user can act on: status bar (error
+    /// styling, click to dismiss) plus the log file. The one path
+    /// IO errors should take instead of a silent `let _ =`.
+    pub(crate) fn show_error(
+        &mut self,
+        context: &str,
+        error: &dyn std::fmt::Display,
+        cx: &mut Context<Self>,
+    ) {
+        crate::diagnostics::error(context, error);
+        self.status_message = Some((format!("{context}: {error}"), true));
         cx.notify();
     }
 

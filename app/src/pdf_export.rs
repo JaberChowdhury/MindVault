@@ -2073,7 +2073,10 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
             .map_err(|e| e.to_string())
     })();
     for temp in temps {
-        let _ = std::fs::remove_file(temp);
+        crate::diagnostics::warn_on_err(
+            "removing PDF export temp file",
+            std::fs::remove_file(temp),
+        );
     }
     result.map(|bytes| post_process_pdf(bytes, &replacements))
 }
@@ -2316,7 +2319,10 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                 })();
                 // Temp diagram files are no longer needed after parsing.
                 for temp in temps {
-                    let _ = std::fs::remove_file(temp);
+                    crate::diagnostics::warn_on_err(
+                        "removing PDF export temp file",
+                        std::fs::remove_file(temp),
+                    );
                 }
                 result
             }
@@ -2335,7 +2341,9 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
             Ok(bytes) => {
                 let path_for_save = path.clone();
                 let save_job = cx.background_executor().spawn(async move {
-                    std::fs::write(&path_for_save, bytes)
+                    // Atomic: overwriting an existing PDF export must
+                    // not truncate it on failure (data-safety guarantee).
+                    crate::save::atomic_write_bytes(&path_for_save, &bytes)
                         .map_err(|e| e.to_string())
                         .map(|_| path_for_save)
                 });

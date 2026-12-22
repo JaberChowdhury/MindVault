@@ -322,18 +322,33 @@ pub(crate) fn cache_load(dir: &Path, url: &str) -> Option<CacheEntry> {
 }
 
 pub(crate) fn cache_store(dir: &Path, entry: &CacheEntry) {
-    if std::fs::create_dir_all(dir).is_err() {
+    if let Err(error) = std::fs::create_dir_all(dir) {
+        crate::diagnostics::warn(
+            &format!("creating link-preview cache folder {}", dir.display()),
+            &error,
+        );
         return;
     }
-    let Ok(text) = serde_json::to_string(entry) else {
-        return;
+    let text = match serde_json::to_string(entry) {
+        Ok(text) => text,
+        Err(error) => {
+            crate::diagnostics::warn("serialising link-preview cache entry", &error);
+            return;
+        }
     };
     // Write-then-rename so a crash mid-write leaves the old entry,
     // not a torn file the next load would have to guess at.
     let file = cache_file(dir, &entry.url);
     let tmp = file.with_extension("json.tmp");
-    if std::fs::write(&tmp, text).is_ok() {
-        let _ = std::fs::rename(&tmp, &file);
+    match std::fs::write(&tmp, text) {
+        Ok(()) => crate::diagnostics::warn_on_err(
+            &format!("storing link-preview cache {}", file.display()),
+            std::fs::rename(&tmp, &file),
+        ),
+        Err(error) => crate::diagnostics::warn(
+            &format!("writing link-preview cache {}", tmp.display()),
+            &error,
+        ),
     }
 }
 

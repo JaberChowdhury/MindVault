@@ -585,6 +585,8 @@ pub struct RepoSnapshot {
     pub untracked: Vec<ChangeEntry>,
     pub branches: Vec<String>,
     pub remotes: Vec<String>,
+    /// Stash stack, newest first (`stash@{0}` first).
+    pub stashes: Vec<StashEntry>,
     pub operation: Option<GitOperation>,
     /// `"<short hash> <summary>"` of HEAD, `None` before the first commit.
     pub head_summary: Option<String>,
@@ -713,6 +715,7 @@ pub fn snapshot(vault: &Path) -> Result<Option<RepoSnapshot>, String> {
         .ok()
         .filter(|text| !text.is_empty());
     snap.operation = detect_operation(&root);
+    snap.stashes = stash_list(&root).unwrap_or_default();
     Ok(Some(snap))
 }
 
@@ -760,6 +763,7 @@ fn parse_panel_status_z(raw: &str, vault_prefix: &str) -> RepoSnapshot {
         untracked: Vec::new(),
         branches: Vec::new(),
         remotes: Vec::new(),
+        stashes: Vec::new(),
         operation: None,
         head_summary: None,
     };
@@ -928,16 +932,18 @@ pub fn unstage_all(root: &Path, vault_prefix: &str) -> Result<String, String> {
 }
 
 /// Discard one file's changes. The caller confirms first: for an
-/// untracked file this deletes it, for a tracked file it restores the
+/// untracked file this moves it to the OS trash, for a tracked file it restores the
 /// committed/index version over the working copy. Single-file only —
 /// there is deliberately no discard-everything.
 pub fn discard(root: &Path, section: ChangeSection, entry: &ChangeEntry) -> Result<String, String> {
     match section {
         ChangeSection::Untracked => {
+            // Data-safety guarantee: deletes go to the OS trash,
+            // never a permanent delete (see context/data-safety.md).
             let file = root.join(&entry.path);
-            std::fs::remove_file(&file)
-                .map_err(|error| format!("Could not delete {}: {error}", entry.display))?;
-            Ok(format!("Deleted untracked {}", entry.display))
+            crate::trash::move_to_trash(&file)
+                .map_err(|error| format!("Could not trash {}: {error}", entry.display))?;
+            Ok(format!("Moved untracked {} to the trash", entry.display))
         }
         ChangeSection::Staged => run_git(
             root,
@@ -955,6 +961,334 @@ pub fn commit(root: &Path, message: &str) -> Result<String, String> {
         return Err("Write a commit message first.".to_string());
     }
     run_git(root, &["commit", "-m", message])
+}
+
+/// What the commit dialog includes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommitScope {
+    /// Only what is already staged (the index), as `git commit` does.
+    #[default]
+    Staged,
+    /// Stage every vault change first (modified, deleted, untracked),
+    /// then commit the vault subtree — never files outside the vault,
+    /// never the app-internal `.mindvault/` state.
+    All,
+}
+
+impl CommitScope {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Staged => "Staged only",
+            Self::All => "All vault changes",
+        }
+    }
+}
+
+/// Commit with an explicit scope. `All` is the manual twin of
+/// auto-commit's staging, with the user's own message; it refuses
+/// during conflicts / an in-progress operation rather than sweeping
+/// conflict markers into a commit.
+pub fn commit_scoped(
+    snap: &RepoSnapshot,
+    message: &str,
+    scope: CommitScope,
+) -> Result<String, String> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err("Write a commit message first.".to_string());
+    }
+    match scope {
+        CommitScope::Staged => {
+            if snap.staged.is_empty() {
+                return Err(
+                    "Nothing is staged. Stage files first, or choose \u{201c}All vault changes\u{201d}."
+                        .to_string(),
+                );
+            }
+            commit(&snap.root, message)
+        }
+        CommitScope::All => {
+            if let Some(operation) = snap.operation {
+                return Err(format!(
+                    "A {} is in progress. Finish or abort it before committing everything.",
+                    operation.label()
+                ));
+            }
+            if !snap.conflicted.is_empty() {
+                return Err(
+                    "Unresolved conflicts: resolve and stage them before committing everything."
+                        .to_string(),
+                );
+            }
+            if snap.is_clean() {
+                return Err("Nothing to commit: the vault is clean.".to_string());
+            }
+            stage_all(&snap.root, &snap.vault_prefix)?;
+            let scope_path = if snap.vault_prefix.is_empty() {
+                ".".to_string()
+            } else {
+                snap.vault_prefix.clone()
+            };
+            let exclude = mindvault_exclude(&snap.vault_prefix);
+            if run_git(
+                &snap.root,
+                &["diff", "--cached", "--quiet", "--", &scope_path, &exclude],
+            )
+            .is_ok()
+            {
+                return Err("Nothing to commit: no vault changes staged.".to_string());
+            }
+            run_git(
+                &snap.root,
+                &["commit", "-m", message, "--", &scope_path, &exclude],
+            )
+        }
+    }
+}
+
+// ---- stash ------------------------------------------------------------------
+
+/// One entry on the stash stack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StashEntry {
+    /// `stash@{0}` — the selector pop/apply/drop take.
+    pub selector: String,
+    /// The stash message (`WIP on main: …` or the user's own).
+    pub message: String,
+    /// Committer date, short (`2026-12-22`).
+    pub date: String,
+}
+
+/// The stash stack, newest first. Empty when there is none (or no
+/// stash ref yet — `git stash list` exits 0 with no output then).
+pub fn stash_list(root: &Path) -> Result<Vec<StashEntry>, String> {
+    // No --date=short: it rewrites %gd to a date selector
+    // (stash@{2026-12-22}); %cs is already the short date.
+    let text = run_git(root, &["stash", "list", "--format=%gd%x1f%gs%x1f%cs"])?;
+    Ok(parse_stash_list(&text))
+}
+
+fn parse_stash_list(text: &str) -> Vec<StashEntry> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.splitn(3, '\x1f');
+            let selector = parts.next()?.trim().to_string();
+            if !valid_stash_selector(&selector) {
+                return None;
+            }
+            Some(StashEntry {
+                selector,
+                message: parts.next().unwrap_or_default().trim().to_string(),
+                date: parts.next().unwrap_or_default().trim().to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Only `stash@{<n>}` selectors are ever passed back to git, so a
+/// stale/foreign string can never become an arbitrary rev argument.
+fn valid_stash_selector(selector: &str) -> bool {
+    selector
+        .strip_prefix("stash@{")
+        .and_then(|rest| rest.strip_suffix('}'))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Stash the vault's changes (tracked + untracked, vault subtree
+/// only, `.mindvault/` excluded) so the tree is clean — e.g. before
+/// switching branches. A clean vault is an honest message, not an
+/// error. The caller confirms nothing: a stash is recoverable by
+/// design (pop/apply from the panel list).
+pub fn stash_push(snap: &RepoSnapshot, message: Option<&str>) -> Result<String, String> {
+    if let Some(operation) = snap.operation {
+        return Err(format!(
+            "A {} is in progress; finish or abort it before stashing.",
+            operation.label()
+        ));
+    }
+    if snap.is_clean() {
+        return Ok("Nothing to stash: the vault is clean.".to_string());
+    }
+    let scope_path = if snap.vault_prefix.is_empty() {
+        ".".to_string()
+    } else {
+        snap.vault_prefix.clone()
+    };
+    let exclude = mindvault_exclude(&snap.vault_prefix);
+    let message = message.map(str::trim).filter(|m| !m.is_empty());
+    let mut args: Vec<&str> = vec!["stash", "push", "--include-untracked"];
+    if let Some(message) = message {
+        args.push("-m");
+        args.push(message);
+    }
+    args.push("--");
+    args.push(&scope_path);
+    args.push(&exclude);
+    let out = run_git(&snap.root, &args)?;
+    Ok(if out.is_empty() {
+        "Stashed vault changes.".to_string()
+    } else {
+        out
+    })
+}
+
+/// Pop (apply + drop) one stash entry. On conflict git keeps the
+/// stash and reports it; that message is surfaced verbatim and the
+/// next snapshot shows the conflicted files.
+pub fn stash_pop(root: &Path, selector: &str) -> Result<String, String> {
+    if !valid_stash_selector(selector) {
+        return Err(format!("Not a stash entry: {selector}"));
+    }
+    run_git(root, &["stash", "pop", selector])
+}
+
+/// Apply one stash entry, keeping it on the stack.
+pub fn stash_apply(root: &Path, selector: &str) -> Result<String, String> {
+    if !valid_stash_selector(selector) {
+        return Err(format!("Not a stash entry: {selector}"));
+    }
+    run_git(root, &["stash", "apply", selector])
+}
+
+/// Drop one stash entry without applying it. Destructive: the
+/// caller confirms first.
+pub fn stash_drop(root: &Path, selector: &str) -> Result<String, String> {
+    if !valid_stash_selector(selector) {
+        return Err(format!("Not a stash entry: {selector}"));
+    }
+    run_git(root, &["stash", "drop", selector])
+}
+
+// ---- blame ------------------------------------------------------------------
+
+/// One blamed line of a note: who last touched it, in which commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlameLine {
+    pub line_no: usize,
+    pub hash: String,
+    pub short_hash: String,
+    pub author: String,
+    /// Author date, short (`2026-12-22`).
+    pub date: String,
+    pub summary: String,
+    pub content: String,
+    /// Not committed yet (all-zero hash): a local, unsaved-to-git edit.
+    pub uncommitted: bool,
+}
+
+/// Blame is a reading view; past this many lines the tail is cut and
+/// the caller says so (a 100k-line generated note must not freeze
+/// the pane). Display only — nothing here is written back.
+pub const MAX_BLAME_LINES: usize = 20_000;
+
+/// `git blame --porcelain` for one file (working tree, so
+/// uncommitted lines blame to "Not Committed Yet" honestly).
+pub fn blame(path: &Path) -> Result<Vec<BlameLine>, String> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| "This note has no folder to run git in.".to_string())?;
+    let root = repo_root(dir)
+        .ok_or_else(|| "This vault is not a git repository, so there is no blame.".to_string())?;
+    let rel = path
+        .strip_prefix(&root)
+        .map_err(|_| "This note is outside the repository.".to_string())?;
+    let out = Command::new("git")
+        .args(["blame", "--porcelain", "--"])
+        .arg(rel)
+        .current_dir(&root)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|error| format!("Could not run git: {error}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(bound_message(&stderr, &["blame"]));
+    }
+    Ok(parse_blame_porcelain(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Parse `git blame --porcelain`: a header block per line
+/// (`<hash> <orig> <final> [<group-size>]`, then key/value lines —
+/// author/summary only repeat when the commit changes), then the
+/// content line prefixed with a tab.
+fn parse_blame_porcelain(text: &str) -> Vec<BlameLine> {
+    use std::collections::HashMap as Map;
+    // Commit metadata seen so far, keyed by hash: porcelain omits
+    // author/summary for a commit it already described.
+    let mut known: Map<String, (String, String, String)> = Map::new();
+    let mut lines = Vec::new();
+    let mut hash = String::new();
+    let mut line_no = 0usize;
+    let mut author = String::new();
+    let mut date = String::new();
+    let mut summary = String::new();
+    for raw in text.lines() {
+        if let Some(content) = raw.strip_prefix('\t') {
+            if lines.len() >= MAX_BLAME_LINES {
+                break;
+            }
+            let uncommitted = !hash.is_empty() && hash.bytes().all(|b| b == b'0');
+            lines.push(BlameLine {
+                line_no,
+                short_hash: hash.chars().take(7).collect(),
+                hash: hash.clone(),
+                author: if uncommitted {
+                    "Not committed yet".to_string()
+                } else {
+                    author.clone()
+                },
+                date: date.clone(),
+                summary: summary.clone(),
+                content: content.to_string(),
+                uncommitted,
+            });
+            continue;
+        }
+        let mut parts = raw.split_whitespace();
+        let first = parts.next().unwrap_or_default();
+        let is_header = first.len() >= 40
+            && first.bytes().all(|b| b.is_ascii_hexdigit())
+            && parts.clone().count() >= 2
+            && parts.all(|part| part.bytes().all(|b| b.is_ascii_digit()));
+        if is_header {
+            hash = first.to_string();
+            let fields: Vec<&str> = raw.split_whitespace().collect();
+            line_no = fields
+                .get(2)
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(lines.len() + 1);
+            match known.get(&hash) {
+                Some((a, d, s)) => {
+                    author = a.clone();
+                    date = d.clone();
+                    summary = s.clone();
+                }
+                None => {
+                    author.clear();
+                    date.clear();
+                    summary.clear();
+                }
+            }
+            continue;
+        }
+        if let Some(value) = raw.strip_prefix("author ") {
+            author = value.trim().to_string();
+        } else if let Some(value) = raw.strip_prefix("author-time ") {
+            if let Ok(secs) = value.trim().parse::<i64>()
+                && let Some(when) = chrono::DateTime::from_timestamp(secs, 0)
+            {
+                date = when.format("%Y-%m-%d").to_string();
+            }
+        } else if let Some(value) = raw.strip_prefix("summary ") {
+            summary = value.trim().to_string();
+            if !hash.is_empty() {
+                known.insert(
+                    hash.clone(),
+                    (author.clone(), date.clone(), summary.clone()),
+                );
+            }
+        }
+    }
+    lines
 }
 
 /// Pull the current branch. Explicit `--no-rebase` (merge): without
@@ -1376,6 +1710,122 @@ mod tests {
         })();
         let _ = std::fs::remove_dir_all(&dir);
         result.expect("history paging");
+    }
+
+    #[test]
+    fn stash_and_blame_parsers() {
+        let stashes = parse_stash_list(
+            "stash@{0}\x1fOn main: draft idea\x1f2026-12-22\n\
+             stash@{1}\x1fWIP on main: abc1234 initial\x1f2026-12-21\n\
+             garbage\x1fnot a stash\x1f2026-12-20\n",
+        );
+        assert_eq!(stashes.len(), 2);
+        assert_eq!(stashes[0].selector, "stash@{0}");
+        assert_eq!(stashes[0].message, "On main: draft idea");
+        assert!(valid_stash_selector("stash@{12}"));
+        assert!(!valid_stash_selector("stash@{x}"));
+        assert!(!valid_stash_selector("HEAD"));
+        assert!(!valid_stash_selector("stash@{}"));
+
+        // Porcelain: second line of the same commit omits author/
+        // summary; an all-zero hash is the uncommitted line.
+        let hash = "a".repeat(40);
+        let zero = "0".repeat(40);
+        let text = format!(
+            "{hash} 1 1 2\nauthor Ada\nauthor-time 1767225600\nsummary first\nfilename a.md\n\tline one\n\
+             {hash} 2 2\nfilename a.md\n\tline two\n\
+             {zero} 3 3 1\nauthor Not Committed Yet\nauthor-time 1767225600\nsummary Version of a.md from a.md\nfilename a.md\n\tline three\n"
+        );
+        let blamed = parse_blame_porcelain(&text);
+        assert_eq!(blamed.len(), 3);
+        assert_eq!(blamed[0].author, "Ada");
+        assert_eq!(blamed[0].summary, "first");
+        assert_eq!(blamed[0].date, "2026-01-01");
+        assert_eq!(blamed[1].author, "Ada", "metadata carries per commit");
+        assert_eq!(blamed[1].line_no, 2);
+        assert!(blamed[2].uncommitted);
+        assert_eq!(blamed[2].author, "Not committed yet");
+    }
+
+    /// Stash push/pop/list, commit-all scope, blame, and the dirty
+    /// branch-switch failure the panel guards against — real repo.
+    #[test]
+    fn stash_commit_all_and_blame_round_trip() {
+        let dir = std::env::temp_dir().join(format!(
+            "mindvault-git-stash-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp vault");
+        let result = (|| -> Result<(), String> {
+            init_repo(&dir)?;
+            run_git(&dir, &["config", "user.email", "ada@example.com"])?;
+            run_git(&dir, &["config", "user.name", "Ada"])?;
+            std::fs::write(dir.join("a.md"), "one\ntwo\n").map_err(|e| e.to_string())?;
+            let snap = snapshot(&dir)?.ok_or("repo expected")?;
+            // Commit-all includes the untracked file, no manual stage.
+            commit_scoped(&snap, "initial", CommitScope::All)?;
+            let snap = snapshot(&dir)?.ok_or("repo expected")?;
+            assert!(snap.is_clean());
+            assert!(commit_scoped(&snap, "again", CommitScope::All).is_err());
+            assert!(commit_scoped(&snap, "again", CommitScope::Staged).is_err());
+
+            // Second author appends a line; blame attributes both.
+            run_git(&dir, &["config", "user.name", "Grace"])?;
+            std::fs::write(dir.join("a.md"), "one\ntwo\nthree\n").map_err(|e| e.to_string())?;
+            let snap = snapshot(&dir)?.ok_or("repo expected")?;
+            commit_scoped(&snap, "add three", CommitScope::All)?;
+            std::fs::write(dir.join("a.md"), "one\ntwo\nthree\nfour (local)\n")
+                .map_err(|e| e.to_string())?;
+            let blamed = blame(&dir.join("a.md"))?;
+            assert_eq!(blamed.len(), 4);
+            assert_eq!(blamed[0].author, "Ada");
+            assert_eq!(blamed[2].author, "Grace");
+            assert_eq!(blamed[2].summary, "add three");
+            assert!(blamed[3].uncommitted);
+
+            // Stash the local edit + an untracked note; tree is clean,
+            // pop brings both back.
+            std::fs::write(dir.join("draft.md"), "draft\n").map_err(|e| e.to_string())?;
+            let snap = snapshot(&dir)?.ok_or("repo expected")?;
+            stash_push(&snap, Some("work in progress"))?;
+            let snap = snapshot(&dir)?.ok_or("repo expected")?;
+            assert!(snap.is_clean(), "stash cleans the vault: {snap:?}");
+            assert_eq!(snap.stashes.len(), 1);
+            assert!(snap.stashes[0].message.contains("work in progress"));
+            assert!(!dir.join("draft.md").exists());
+            stash_pop(&snap.root, &snap.stashes[0].selector)?;
+            assert!(dir.join("draft.md").exists());
+            let snap = snapshot(&dir)?.ok_or("repo expected")?;
+            assert!(snap.stashes.is_empty());
+            assert!(stash_pop(&snap.root, "HEAD").is_err(), "selector guard");
+
+            // Dirty guard ground truth: switching to a branch whose
+            // a.md differs, with a.md dirty, fails and stays put.
+            let first_branch = snap.branch.ok_or("branch expected")?;
+            run_git(&dir, &["checkout", "-q", "-b", "other"])?;
+            std::fs::write(dir.join("a.md"), "other branch\n").map_err(|e| e.to_string())?;
+            run_git(&dir, &["commit", "-qam", "other version"])?;
+            run_git(&dir, &["checkout", "-q", &first_branch])?;
+            std::fs::write(dir.join("a.md"), "dirty local\n").map_err(|e| e.to_string())?;
+            assert!(switch_branch(&dir, "other").is_err());
+            let snap = snapshot(&dir)?.ok_or("repo expected")?;
+            assert_eq!(snap.branch.as_deref(), Some(first_branch.as_str()));
+            // Stash first (what the guard offers), then switch works.
+            stash_push(&snap, None)?;
+            switch_branch(&dir, "other")?;
+            let snap = snapshot(&dir)?.ok_or("repo expected")?;
+            assert_eq!(snap.branch.as_deref(), Some("other"));
+            assert_eq!(snap.stashes.len(), 1);
+            stash_drop(&snap.root, &snap.stashes[0].selector)?;
+            assert!(stash_list(&dir)?.is_empty());
+            Ok(())
+        })();
+        let _ = std::fs::remove_dir_all(&dir);
+        result.expect("stash/commit-all/blame round trip");
     }
 
     #[test]

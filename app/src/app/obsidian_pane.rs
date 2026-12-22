@@ -124,11 +124,18 @@ impl NotesApp {
                 .active_hotkey_profile
                 .clone()
                 .unwrap_or_else(|| "Before Obsidian import".to_string());
-            if outgoing != plan.profile_name {
-                let _ = upsert_profile(
+            if outgoing != plan.profile_name
+                && let Err(error) = upsert_profile(
                     &mut self.hotkey_profiles,
                     &outgoing,
                     self.hotkey_overrides.clone(),
+                )
+            {
+                // The outgoing bindings were not saved: say so, the
+                // import is no longer fully reversible.
+                crate::diagnostics::error("saving outgoing hotkey profile", &error);
+                profile_note = format!(
+                    " Your previous bindings could not be saved as \u{201c}{outgoing}\u{201d}: {error}"
                 );
             }
             match upsert_profile(
@@ -138,13 +145,13 @@ impl NotesApp {
             ) {
                 Ok(()) => {
                     self.switch_hotkey_profile(&plan.profile_name, cx);
-                    profile_note = format!(
+                    profile_note.push_str(&format!(
                         " Hotkeys now use the “{}” profile; “{outgoing}” holds your previous bindings.",
                         plan.profile_name
-                    );
+                    ));
                 }
                 Err(error) => {
-                    profile_note = format!(" Hotkeys were not imported: {error}");
+                    profile_note.push_str(&format!(" Hotkeys were not imported: {error}"));
                 }
             }
         }
@@ -400,11 +407,13 @@ impl NotesApp {
         if let Some(outgoing) = self.active_hotkey_profile.clone()
             && outgoing != name
         {
-            let _ = upsert_profile(
+            if let Err(error) = upsert_profile(
                 &mut self.hotkey_profiles,
                 &outgoing,
                 self.hotkey_overrides.clone(),
-            );
+            ) {
+                self.show_error("Saving outgoing hotkey profile", &error, cx);
+            }
         }
         let Some(profile) = self
             .hotkey_profiles

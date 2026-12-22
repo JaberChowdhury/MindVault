@@ -11,6 +11,18 @@ impl NotesApp {
     /// Start (or replace) the filesystem watcher for `root` and spawn the
     /// loop that drains its debounced batches into the GPUI update cycle.
     pub(super) fn start_watcher(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        // One watcher per vault (Wave 13): a sibling window that
+        // already owns it broadcasts external changes to us, so
+        // starting another would only duplicate work and report
+        // sibling saves back as "external" edits.
+        if let Some(hub) = &self.shared_vault
+            && hub.path() == root
+            && !hub.claim_watcher(self.window_id)
+        {
+            self.watcher = None;
+            self.watcher_generation += 1;
+            return;
+        }
         self.watcher_generation += 1;
         let generation = self.watcher_generation;
         self.watcher = None;
@@ -39,6 +51,11 @@ impl NotesApp {
                 .detach();
             }
             Err(error) => {
+                // Release the claim so the next window on this
+                // vault can try to watch it.
+                if let Some(hub) = &self.shared_vault {
+                    hub.release_watcher(self.window_id);
+                }
                 self.watcher_status = Some(format!("File watching unavailable: {error}"));
             }
         }
@@ -73,9 +90,17 @@ impl NotesApp {
         }
         let mut changed = false;
         let mut rest = coalesced.into_iter();
+        let mut applied: Vec<crate::watcher::VaultChange> = Vec::new();
         for change in rest.by_ref().take(MAX_CHANGES_PER_TICK) {
-            changed |= self.handle_external_change(change, cx);
+            changed |= self.handle_external_change(change.clone(), cx);
+            applied.push(change);
         }
+        // The watcher owner speaks for the vault: siblings apply
+        // the same changes now instead of watching redundantly.
+        for change in applied {
+            self.broadcast_shared_change(change, cx);
+        }
+        self.flush_shared_broadcasts(cx);
         self.watcher_queue.extend(rest);
         if changed {
             // Git status + state persist are per-drain costs (git
@@ -162,7 +187,12 @@ impl NotesApp {
                 // A rename done outside the app gets the same link
                 // rewriting as one done inside it (our own renames are
                 // suppressed by `own_writes`, so this cannot double-fire).
-                self.rewrite_links_for_rename(link_candidates, from, &change.path, cx);
+                // A sibling's broadcast rename was already rewritten
+                // by the originating window; rewriting again here
+                // would churn dirty buffers for no change.
+                if !self.applying_shared_change {
+                    self.rewrite_links_for_rename(link_candidates, from, &change.path, cx);
+                }
                 return true;
             }
         }
@@ -307,20 +337,34 @@ impl NotesApp {
         }
         self.ensure_loaded(note);
         let source = self.notes[note].full_source();
-        // Snapshot the version being overwritten (on the keep-mine /
-        // recreate paths this is the external edit or the last copy).
-        let previous = std::fs::read_to_string(&path).ok();
         let hash = crate::watcher::content_hash(source.as_bytes());
         self.own_writes.record_write(&path, hash);
-        match crate::save::atomic_write(&path, &source) {
-            Ok(()) => {
-                if let Some(previous) = previous.filter(|old| *old != source) {
-                    self.snapshot_previous_version(&path, &previous);
+        // Snapshot-before-overwrite + atomic write (data-safety
+        // guarantee): on the keep-mine path the external edit is
+        // snapshotted before it is overwritten.
+        match crate::data_safety::save_preserving_previous(
+            self.vault_path.as_deref(),
+            &path,
+            &source,
+        ) {
+            Ok(saved) => {
+                if let Some(error) = saved.snapshot_error {
+                    self.notice = Some(format!(
+                        "Saved, but the previous version could not be snapshotted: {error}"
+                    ));
                 }
-                self.disk_hashes.insert(path, hash);
+                self.disk_hashes.insert(path.clone(), hash);
                 self.dirty.remove(&note);
                 self.autosave.cancel(note);
                 self.index_note_content(note);
+                self.clear_shared_buffer(&path);
+                self.broadcast_shared_change(
+                    crate::watcher::VaultChange {
+                        path,
+                        kind: crate::watcher::ChangeKind::Modified,
+                    },
+                    cx,
+                );
                 self.conflicts.remove(&note);
                 self.missing.remove(&note);
                 self.save_error = None;
@@ -564,6 +608,7 @@ impl NotesApp {
             show_stats: self.settings.show_stats,
             search_show_context: self.settings.search_show_context,
             search_sort_title: self.settings.search_sort_title,
+            local_ai_enabled: self.settings.local_ai_enabled,
             indent_use_tabs: self.settings.indent_use_tabs,
             indent_tab_width: self.settings.indent_tab_width,
             auto_pair: self.settings.auto_pair,
@@ -619,10 +664,14 @@ impl NotesApp {
             link_path_style: self.settings.link_path_style.id().to_string(),
             notify_slow_startup: self.settings.notify_slow_startup,
             auto_update_check: self.settings.auto_update_check,
+            crash_reporting: self.settings.crash_reporting,
             core_disabled: self.settings.core_disabled.iter().cloned().collect(),
             canvas_snap_objects: self.settings.canvas_snap_objects,
             canvas_card_names: self.settings.canvas_card_names.id().to_string(),
             canvas_zoom_threshold: self.settings.canvas_zoom_threshold,
+            ai_enabled: self.settings.ai.enabled,
+            ai_endpoint: self.settings.ai.endpoint.clone(),
+            ai_model: self.settings.ai.model.clone(),
         });
         // Vault-scoped: workspace + panel state into `<vault>/.mindvault/`.
         if let Some(vault) = self.vault_path.as_deref() {
@@ -1209,6 +1258,7 @@ impl NotesApp {
         self.settings.show_stats = global.show_stats;
         self.settings.search_show_context = global.search_show_context;
         self.settings.search_sort_title = global.search_sort_title;
+        self.settings.local_ai_enabled = global.local_ai_enabled;
         self.settings.indent_use_tabs = global.indent_use_tabs;
         self.settings.indent_tab_width = global.indent_tab_width.clamp(1, 8);
         self.settings.auto_pair = global.auto_pair;
@@ -1254,6 +1304,8 @@ impl NotesApp {
         self.settings.link_path_style = crate::settings::Choice::from_id(&global.link_path_style);
         self.settings.notify_slow_startup = global.notify_slow_startup;
         self.settings.auto_update_check = global.auto_update_check;
+        self.settings.crash_reporting = global.crash_reporting;
+        crate::diagnostics::set_crash_reporting(global.crash_reporting);
         self.settings.core_disabled = global
             .core_disabled
             .iter()
@@ -1268,6 +1320,19 @@ impl NotesApp {
         self.settings.canvas_card_names =
             crate::settings::Choice::from_id(&global.canvas_card_names);
         self.settings.canvas_zoom_threshold = global.canvas_zoom_threshold.min(100);
+        self.settings.ai = crate::ai::AiSettings {
+            enabled: global.ai_enabled,
+            endpoint: global.ai_endpoint.clone(),
+            model: global.ai_model.clone(),
+        };
+        // Settings fields mirror the restored values (key field stays
+        // empty: the key is never read back into the UI).
+        let ai_endpoint = global.ai_endpoint.clone();
+        self.ai_endpoint_field
+            .update(cx, |field, cx| field.set_content(ai_endpoint, cx));
+        let ai_model = global.ai_model.clone();
+        self.ai_model_field
+            .update(cx, |field, cx| field.set_content(ai_model, cx));
         // Writing settings fields mirror the restored values; setting
         // the settings first makes each field-change echo a no-op.
         let word_goal = if global.word_goal == 0 {
@@ -1621,11 +1686,13 @@ impl NotesApp {
             Some("calendar") => LeftView::Calendar,
             Some("git") => LeftView::Git,
             Some("reports") => LeftView::Reports,
+            Some("ai") => LeftView::Ai,
             _ => LeftView::Files,
         };
         self.right_tab = match state.right_tab.as_deref() {
             Some("backlinks") => RightTab::Backlinks,
             Some("links") => RightTab::Links,
+            Some("related") => RightTab::Related,
             Some("properties") => RightTab::Properties,
             _ => RightTab::Outline,
         };
@@ -2310,6 +2377,15 @@ impl NotesApp {
         self.schedule_recovery_sync(cx);
         self.refresh_git_status(cx);
         self.persist_state(cx);
+        for (old, new) in moved_files {
+            self.broadcast_shared_change(
+                crate::watcher::VaultChange {
+                    path: new,
+                    kind: crate::watcher::ChangeKind::Renamed { from: old },
+                },
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -3076,7 +3152,10 @@ impl NotesApp {
 
     pub(super) fn open_note_in_default_app(&mut self, note: usize, cx: &mut Context<Self>) {
         if let Some(path) = self.note_path(note) {
-            let _ = cx.open_with_system(&path);
+            // open_with_system reports nothing back; log the attempt
+            // so "nothing happened" is at least traceable.
+            crate::diagnostics::info(&format!("opening {} with the system app", path.display()));
+            cx.open_with_system(&path);
         }
     }
 
@@ -3230,7 +3309,16 @@ impl NotesApp {
         if std::fs::rename(&old_path, &new_path).is_err() {
             // Cross-device fallback.
             if std::fs::copy(&old_path, &new_path).is_ok() {
-                let _ = std::fs::remove_file(&old_path);
+                if let Err(error) = std::fs::remove_file(&old_path) {
+                    self.set_status(
+                        format!(
+                            "Moved to {}, but the old copy at {} could not be removed: {error}",
+                            new_path.display(),
+                            old_path.display()
+                        ),
+                        true,
+                    );
+                }
             } else {
                 return;
             }
@@ -3257,6 +3345,13 @@ impl NotesApp {
         self.schedule_recovery_sync(cx);
         self.refresh_git_status(cx);
         self.persist_state(cx);
+        self.broadcast_shared_change(
+            crate::watcher::VaultChange {
+                path: new_path,
+                kind: crate::watcher::ChangeKind::Renamed { from: old_path },
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -3436,7 +3531,16 @@ impl NotesApp {
                 cx.notify();
                 return;
             }
-            let _ = std::fs::remove_file(&old_path);
+            if let Err(error) = std::fs::remove_file(&old_path) {
+                self.set_status(
+                    format!(
+                        "Renamed to {}, but the old copy at {} could not be removed: {error}",
+                        new_path.display(),
+                        old_path.display()
+                    ),
+                    true,
+                );
+            }
         }
         self.disk_hashes.remove(&old_path);
         if let Some(hash) = crate::watcher::disk_hash(&new_path) {
@@ -3459,12 +3563,25 @@ impl NotesApp {
         self.schedule_recovery_sync(cx);
         self.refresh_git_status(cx);
         self.persist_state(cx);
+        self.broadcast_shared_change(
+            crate::watcher::VaultChange {
+                path: new_path,
+                kind: crate::watcher::ChangeKind::Renamed { from: old_path },
+            },
+            cx,
+        );
         cx.notify();
     }
 
     // ---- delete: confirm first, then the OS trash ------------------------
 
     pub(super) fn set_status(&mut self, message: String, is_error: bool) {
+        // Every error the status bar shows is also in the log file
+        // (Settings -> About -> Diagnostics), so a bug report can
+        // show what the user saw.
+        if is_error {
+            crate::diagnostics::error("status bar", &message);
+        }
         self.status_message = Some((message, is_error));
     }
 
@@ -3861,6 +3978,16 @@ impl NotesApp {
         self.schedule_recovery_sync(cx);
         self.refresh_git_status(cx);
         self.persist_state(cx);
+        if let Some(path) = path {
+            self.clear_shared_buffer(&path);
+            self.broadcast_shared_change(
+                crate::watcher::VaultChange {
+                    path,
+                    kind: crate::watcher::ChangeKind::Removed,
+                },
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -3947,7 +4074,24 @@ impl NotesApp {
                 }
             }
         }
+        // Sibling windows settle each trashed note (the watcher
+        // owner suppresses its own removal, so without this the
+        // folder would linger in other windows).
+        let removed_paths: Vec<PathBuf> = removed_notes
+            .iter()
+            .filter_map(|note| self.note_path(*note))
+            .collect();
         self.remove_notes_and_folders(&removed_notes, &removed_folders);
+        for removed_path in removed_paths {
+            self.clear_shared_buffer(&removed_path);
+            self.broadcast_shared_change(
+                crate::watcher::VaultChange {
+                    path: removed_path,
+                    kind: crate::watcher::ChangeKind::Removed,
+                },
+                cx,
+            );
+        }
         self.set_status(
             if path.is_some() {
                 format!("Moved folder \u{201c}{name}\u{201d} to the trash")

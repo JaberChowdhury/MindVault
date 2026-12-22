@@ -774,7 +774,7 @@ impl NotesApp {
             crate::excalidraw::export_svg(&scene)
         };
         match bytes.and_then(|bytes| {
-            std::fs::write(&target, bytes)
+            crate::save::atomic_write_bytes(&target, &bytes)
                 .map_err(|error| format!("Could not write {}: {error}", target.display()))
         }) {
             Ok(()) => {
