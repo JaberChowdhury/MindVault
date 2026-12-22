@@ -245,11 +245,11 @@ fn apply_glass(t: &mut Theme, appearance: Appearance, opacity_pct: u8) {
     // for cards, which would wash every family toward grey.
     t.content_background = t.bg;
     t.content_opacity = content_opacity;
-    t.surface_dialog = t.surface_dialog.opacity(plate(0.35));
-    t.surface_overlay = t.surface_overlay.opacity(plate(0.35));
-    t.surface_raised = t.surface_raised.opacity(plate(0.60));
-    t.surface_raised_hover = t.surface_raised_hover.opacity(plate(0.60));
-    t.surface_card = t.surface_card.opacity(plate(0.70));
+    t.surface_dialog = t.surface_dialog.alpha(plate(0.35));
+    t.surface_overlay = t.surface_overlay.alpha(plate(0.35));
+    t.surface_raised = t.surface_raised.alpha(plate(0.60));
+    t.surface_raised_hover = t.surface_raised_hover.alpha(plate(0.60));
+    t.surface_card = t.surface_card.alpha(plate(0.70));
     // Dark families carry input_bg as a faint white *wash*
     // (alpha ≈0.03), light families as an opaque white plate.
     // Raising a wash to plate alpha paints a near-white slab
@@ -258,16 +258,17 @@ fn apply_glass(t: &mut Theme, appearance: Appearance, opacity_pct: u8) {
     // wash, deepened slightly so the plate still reads over a
     // translucent pane; a plate takes the plate alpha.
     t.input_bg = if t.input_bg.a < 0.5 {
-        t.input_bg.opacity((t.input_bg.a * 3.0).min(0.12))
+        t.input_bg.alpha((t.input_bg.a * 3.0).min(0.12))
     } else {
-        t.input_bg.opacity(plate(0.50))
+        t.input_bg.alpha(plate(0.50))
     };
     // Hairlines and state washes are calibrated for an opaque
     // field (border ≈1.1–1.2:1 even there); over a varied
     // backdrop they vanish, taking pane separation and the
     // selected-row read with them. Double their ink in glass,
     // capped so they stay hairlines, not rules.
-    let boost = |color: gpui::Hsla, cap: f32| color.opacity((color.a * 2.0).min(cap));
+    // NB: Hsla::opacity multiplies alpha, Hsla::alpha sets it.
+    let boost = |color: gpui::Hsla, cap: f32| color.alpha((color.a * 2.0).min(cap));
     t.border_faint = boost(t.border_faint, 0.22);
     t.border = boost(t.border, 0.30);
     t.border_strong = boost(t.border_strong, 0.38);
