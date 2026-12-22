@@ -272,6 +272,10 @@ pub(crate) struct GlobalState {
     /// Off by default; local file only, never uploaded.
     #[serde(default)]
     pub(crate) crash_reporting: bool,
+    /// Interface language id (`system`/`en`/`bn`/`es`/`de`,
+    /// Settings -> General; see `i18n.rs`).
+    #[serde(default = "default_locale")]
+    pub(crate) locale: String,
     /// Core plugin ids turned off (Settings -> Core plugins).
     #[serde(default)]
     pub(crate) core_disabled: Vec<String>,
@@ -366,6 +370,7 @@ impl Default for GlobalState {
             notify_slow_startup: true,
             auto_update_check: true,
             crash_reporting: false,
+            locale: default_locale(),
             core_disabled: Vec::new(),
             canvas_snap_objects: true,
             canvas_card_names: default_canvas_card_names(),
@@ -720,6 +725,10 @@ fn default_glass_opacity() -> u8 {
 fn default_diff_view_mode() -> String {
     "split".to_string()
 }
+fn default_locale() -> String {
+    "system".to_string()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -1551,6 +1560,7 @@ mod tests {
             notify_slow_startup: false,
             auto_update_check: false,
             crash_reporting: true,
+            locale: "bn".to_string(),
             core_disabled: vec!["graph".to_string(), "canvas".to_string()],
             canvas_snap_objects: false,
             canvas_card_names: "never".to_string(),
@@ -1593,6 +1603,7 @@ mod tests {
         assert!(!loaded.formatting_toolbar);
         assert!(!loaded.auto_update_check);
         assert!(loaded.crash_reporting);
+        assert_eq!(loaded.locale, "bn");
         assert_eq!(loaded.recent_vaults, vec!["/vaults/notes".to_string()]);
         assert!(!loaded.search_show_context);
         assert!(loaded.search_sort_title);
