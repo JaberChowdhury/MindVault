@@ -784,6 +784,15 @@ pub struct NotesApp {
     /// Persisted per-vault graph settings; the open pane mirrors
     /// these and every control writes through (see `graph.rs`).
     graph_settings: crate::graph::GraphSettings,
+    /// The slides presentation overlay, when presenting (see
+    /// `slides.rs`). Covers the whole window; Esc closes it.
+    slides: Option<crate::slides::SlidesState>,
+    /// The mind map pane, when open (see `mindmap_view.rs`).
+    /// Replaces the editor area, like the graph.
+    mindmap: Option<crate::mindmap_view::MindMapState>,
+    /// Persisted per-vault visual-surface settings (mind-map
+    /// wikilinks, slides speaker default); written through on change.
+    visual_settings: crate::visual::VisualSettings,
     /// The canvas pane, when a `.canvas` file is open (see
     /// `canvas_pane.rs`). Replaces the editor area, like the graph.
     canvas_pane: Option<crate::canvas_pane::CanvasPane>,
@@ -1451,6 +1460,9 @@ impl NotesApp {
             focus_prop_next: false,
             graph: None,
             graph_settings: crate::graph::GraphSettings::default(),
+            slides: None,
+            mindmap: None,
+            visual_settings: crate::visual::VisualSettings::default(),
             linter: crate::linter::LinterConfig::default(),
             spellcheck: None,
             spellcheck_ignored: Vec::new(),
@@ -2332,6 +2344,32 @@ impl NotesApp {
                 state.show_controls = true;
             }
         }
+        // SHOT_SLIDES=1 / SHOT_MINDMAP=1 / SHOT_CHART=1: seed one
+        // in-memory note exercising the Wave 10 visual surfaces and
+        // open the surface, for their screenshots. SHOT_SLIDES=speaker
+        // opens the speaker view. In-memory only: nothing persists.
+        if let Ok(mode) = std::env::var("SHOT_SLIDES") {
+            this.seed_visual_shot_note(cx);
+            this.slides_start(cx);
+            if mode == "speaker"
+                && let Some(state) = &mut this.slides
+            {
+                state.speaker = true;
+                state.current = 1.min(state.deck.slides.len().saturating_sub(1));
+            }
+            if mode == "overview"
+                && let Some(state) = &mut this.slides
+            {
+                state.overview = true;
+            }
+        }
+        if std::env::var_os("SHOT_MINDMAP").is_some() {
+            this.seed_visual_shot_note(cx);
+            this.mindmap_toggle(cx);
+        }
+        if std::env::var_os("SHOT_CHART").is_some() {
+            this.seed_chart_shot_note(cx);
+        }
         // Headless screenshot hook, like the above:
         // MINDVAULT_OPEN_KANBAN=/path/to/board.md opens that board.
         if let Some(path) = std::env::var_os("MINDVAULT_OPEN_KANBAN") {
@@ -2780,6 +2818,94 @@ impl NotesApp {
                 SubmitTemplatePrompt,
                 Some(crate::templater::PROMPT_CONTEXT),
             ),
+            // Slides presentation keys, only while the overlay holds
+            // the keyboard (Obsidian/reveal conventions).
+            KeyBinding::new(
+                "right",
+                crate::slides::SlideNext,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            KeyBinding::new(
+                "down",
+                crate::slides::SlideNext,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            KeyBinding::new(
+                "space",
+                crate::slides::SlideNext,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            KeyBinding::new(
+                "pagedown",
+                crate::slides::SlideNext,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            KeyBinding::new(
+                "left",
+                crate::slides::SlidePrevious,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            KeyBinding::new(
+                "up",
+                crate::slides::SlidePrevious,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            KeyBinding::new(
+                "pageup",
+                crate::slides::SlidePrevious,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            KeyBinding::new(
+                "home",
+                crate::slides::SlideFirst,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            KeyBinding::new(
+                "end",
+                crate::slides::SlideLast,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            KeyBinding::new(
+                "s",
+                crate::slides::SlideSpeaker,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            KeyBinding::new(
+                "o",
+                crate::slides::SlideOverview,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                crate::slides::SlideClose,
+                Some(crate::slides::SLIDES_CONTEXT),
+            ),
+            // Mind map keys, only while the pane holds the keyboard.
+            KeyBinding::new(
+                "0",
+                crate::mindmap_view::MindMapFit,
+                Some(crate::mindmap_view::MINDMAP_CONTEXT),
+            ),
+            KeyBinding::new(
+                "+",
+                crate::mindmap_view::MindMapZoomIn,
+                Some(crate::mindmap_view::MINDMAP_CONTEXT),
+            ),
+            KeyBinding::new(
+                "=",
+                crate::mindmap_view::MindMapZoomIn,
+                Some(crate::mindmap_view::MINDMAP_CONTEXT),
+            ),
+            KeyBinding::new(
+                "-",
+                crate::mindmap_view::MindMapZoomOut,
+                Some(crate::mindmap_view::MINDMAP_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                crate::mindmap_view::MindMapClose,
+                Some(crate::mindmap_view::MINDMAP_CONTEXT),
+            ),
         ]);
     }
 }
@@ -2806,6 +2932,7 @@ mod templates_capture;
 mod vault;
 mod vault_changes;
 mod vault_replace_pane;
+mod visual_pane;
 
 impl Render for NotesApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -2843,6 +2970,28 @@ impl Render for NotesApp {
         {
             let handle = pane.focus.clone();
             window.focus(&handle, cx);
+        }
+        if let Some(state) = &mut self.slides
+            && std::mem::take(&mut state.focus_next)
+        {
+            let handle = state.focus.clone();
+            window.focus(&handle, cx);
+        }
+        if let Some(state) = &mut self.mindmap {
+            if std::mem::take(&mut state.focus_next) {
+                let handle = state.focus.clone();
+                window.focus(&handle, cx);
+            }
+            if state.fit_next {
+                if state.bounds.get().is_some() {
+                    state.fit();
+                    state.fit_next = false;
+                } else {
+                    // Bounds land in prepaint; ask for one more frame
+                    // so the fit actually happens.
+                    cx.notify();
+                }
+            }
         }
         self.open_pending_canvas_menu(window, cx);
         if std::mem::take(&mut self.bookmark_focus_next)
@@ -3038,6 +3187,9 @@ impl Render for NotesApp {
         }
         if self.palette_open {
             frame = frame.child(crate::commands::render_palette(self, &theme, cx));
+        }
+        if self.slides.is_some() {
+            frame = frame.child(crate::slides::render(self, &theme, window, cx));
         }
         if self.switcher_open {
             frame = frame.child(crate::switcher::render_switcher(self, &theme, cx));

@@ -767,6 +767,7 @@ pub(crate) fn slash_items() -> Vec<editor::SlashItem> {
         command_row("Mermaid diagram", glyph::GitGraph, "insert-mermaid"),
         command_row("Dataview query", glyph::Table, "insert-dataview-query"),
         command_row("Tasks query", glyph::ListTodo, "insert-tasks-query"),
+        command_row("Chart block", glyph::ChartColumn, "insert-chart-block"),
         command_row("Create task", glyph::ListTodo, "create-task"),
         command_row("Daily note", glyph::CalendarDays, "daily-note"),
         command_row("Word count", glyph::Type, "show-word-count"),
