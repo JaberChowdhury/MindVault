@@ -973,7 +973,7 @@ pub(crate) fn render_switcher(
         .rounded(px(12.0))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.surface_dialog)
+        .bg(theme.modal_bg())
         .p(px(12.0))
         .flex()
         .flex_col()
