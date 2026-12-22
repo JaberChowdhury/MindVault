@@ -350,7 +350,6 @@ pub(crate) enum LeftView {
     Calendar,
     Git,
     Reports,
-    Stats,
 }
 
 /// What a sidebar divider is being dragged by. Two markers, because the two
@@ -784,6 +783,13 @@ pub struct NotesApp {
     watcher_status: Option<String>,
     version_history: Option<VersionHistoryState>,
     history_tab_active: bool,
+    /// Synthetic strip identity of the vault-statistics center
+    /// tab. Minted once per session like a note id, so the tab
+    /// rides the ordinary strip (pin/group/split/drag) while
+    /// `note_index` resolves it to no note; persistence uses
+    /// `layout::STATS_TAB_PATH`. At most one such tab exists
+    /// across both panes: opening focuses the existing one.
+    stats_tab_id: NoteId,
     /// The delete awaiting confirmation, if the dialog is up.
     pending_delete: Option<PendingDelete>,
     /// Vault-wide index over every `.md` file (see `vault_index.rs`), so
@@ -1629,6 +1635,7 @@ impl NotesApp {
             watcher_status: None,
             version_history: None,
             history_tab_active: false,
+            stats_tab_id: NoteId::next(),
             pending_delete: None,
             index: crate::vault_index::VaultIndex::default(),
             index_generation: 0,
@@ -2064,8 +2071,7 @@ impl NotesApp {
             this.left_view = LeftView::Reports;
         }
         if std::env::var_os("SHOT_VAULT_STATS").is_some() {
-            this.left_open = true;
-            this.left_view = LeftView::Stats;
+            this.open_stats_tab(cx);
         }
         // SHOT_WEB_VIEWER=1 / SHOT_LINK_CARD=1: Wave 10 reader pane
         // and enriched bookmark card, seeded from fixture HTML

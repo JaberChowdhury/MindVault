@@ -14,6 +14,12 @@
 //! a layout travels with the vault folder. This module is pure data +
 //! arithmetic so serialize/restore can be tested without a window.
 
+/// Persisted tab identity for the vault-statistics center tab.
+/// It rides `PaneLayout::tabs` beside vault-relative note paths;
+/// the scheme makes collision with a real relative path
+/// impossible, and restore resolves it before path lookup.
+pub(crate) const STATS_TAB_PATH: &str = "mindvault://statistics";
+
 /// Which way the second pane sits from the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -469,6 +475,25 @@ mod tests {
         }
         .sanitized();
         assert!(layout.is_split());
+    }
+
+    #[test]
+    fn statistics_tab_sentinel_round_trips_in_a_pane() {
+        // The center statistics tab persists beside note paths,
+        // pinned/grouped like any tab, and survives sanitizing.
+        let pane = PaneLayout {
+            tabs: vec!["a.md".into(), STATS_TAB_PATH.into()],
+            active: Some(STATS_TAB_PATH.into()),
+            pinned: vec![STATS_TAB_PATH.into()],
+            ..PaneLayout::default()
+        }
+        .sanitized();
+        assert_eq!(pane.tabs.len(), 2);
+        assert_eq!(pane.active.as_deref(), Some(STATS_TAB_PATH));
+        assert_eq!(pane.pinned, vec![STATS_TAB_PATH.to_string()]);
+        let json = serde_json::to_string(&pane).unwrap();
+        let restored: PaneLayout = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, pane);
     }
 
     #[test]

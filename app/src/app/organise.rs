@@ -573,9 +573,92 @@ impl NotesApp {
         }
     }
 
-    // ---- statistics panel ------------------------------------------------------
+    // ---- statistics center tab ---------------------------------------------
+    //
+    // Statistics is an isolated center tab (MD, 2026-12-22), not a
+    // sidebar panel: it rides the ordinary tab strip under a
+    // synthetic id, so pin/group/split/drag/close-all treat it
+    // like any tab, and it persists in the layout (and named
+    // workspaces) as `layout::STATS_TAB_PATH`. Exactly one exists
+    // across both panes; opening focuses it wherever it lives.
 
-    pub(super) fn stats_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn is_stats_tab(&self, id: NoteId) -> bool {
+        id == self.stats_tab_id
+    }
+
+    /// The statistics tab is the focused pane's active tab.
+    pub(super) fn stats_tab_active(&self) -> bool {
+        self.tabs.active() == Some(&self.stats_tab_id)
+    }
+
+    /// Open the statistics tab, or focus the existing one (in
+    /// whichever pane holds it). Never duplicates.
+    pub(crate) fn open_stats_tab(&mut self, cx: &mut Context<Self>) {
+        if self.vault_path.is_none() {
+            self.show_notice("Open a vault to see its statistics", cx);
+            return;
+        }
+        if !self.tabs.contains(&self.stats_tab_id)
+            && self
+                .split
+                .as_ref()
+                .is_some_and(|split| split.other.contains(&self.stats_tab_id))
+        {
+            self.focus_other_pane(cx);
+        }
+        if !self.leave_panes(cx) {
+            return;
+        }
+        self.base_pane = None;
+        self.web_pane = None;
+        self.history_tab_active = false;
+        self.attachment_preview = None;
+        self.graph = None;
+        self.mindmap = None;
+        self.slides = None;
+        // Strip::open activates an existing tab in place.
+        self.tabs.open(self.stats_tab_id);
+        self.pending_focus = None;
+        self.ensure_split_editor(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Close the statistics tab (pinned refuses, like any tab).
+    pub(super) fn close_stats_tab(&mut self, cx: &mut Context<Self>) {
+        if !self.tabs.contains(&self.stats_tab_id)
+            && self
+                .split
+                .as_ref()
+                .is_some_and(|split| split.other.contains(&self.stats_tab_id))
+        {
+            self.focus_other_pane(cx);
+        }
+        if self.tab_state.is_pinned(self.stats_tab_id) {
+            self.show_notice(
+                "\u{201c}Vault statistics\u{201d} is pinned \u{2014} unpin the tab to close it",
+                cx,
+            );
+            return;
+        }
+        self.tabs.close(&self.stats_tab_id);
+        self.tab_state.forget(self.stats_tab_id);
+        if self.tabs.is_empty()
+            && let Some(split) = self.split.take()
+        {
+            self.tabs = split.other;
+            self.tab_state = split.other_state;
+            self.split_editor = None;
+        }
+        self.pending_focus = self.tabs.active().copied();
+        self.ensure_split_editor(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    // ---- statistics tab body ---------------------------------------------------
+
+    pub(super) fn stats_tab_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if self.vault_path.is_none() {
             return stack::column()
                 .flex_1()
@@ -584,23 +667,34 @@ impl NotesApp {
                 .into_any_element();
         }
         let (_reports, stats) = self.organise_data();
-        let mut body = stack::column().gap(px(2.0)).p(px(8.0));
+        // Center-tab layout: a readable column, not a sidebar
+        // list — headline numbers as cards, then chart/tags/notes.
+        let mut body = stack::column()
+            .gap(px(10.0))
+            .p(px(28.0))
+            .w_full()
+            .max_w(px(980.0));
         body = body.child(shell::text(
-            TextStyle::Subheadline,
+            TextStyle::Title,
             theme.text,
             format!("{} statistics", self.vault_name),
         ));
         if let Some(scope) = self.organise_scope_note() {
             body = body.child(shell::text(TextStyle::Caption, theme.text_faint, scope));
         }
-        let stat_row = |label: &'static str, value: String| {
-            stack::row()
-                .items_center()
-                .gap(px(8.0))
-                .px(px(6.0))
-                .py(px(3.0))
-                .child(row_label(theme, label.to_string()))
-                .child(shell::text(TextStyle::Callout, theme.text, value))
+        let stat_card = |label: &'static str, value: String| {
+            stack::column()
+                .gap(px(2.0))
+                .w(px(208.0))
+                .flex_none()
+                .px(px(14.0))
+                .py(px(10.0))
+                .rounded(px(10.0))
+                .bg(theme.surface_card)
+                .border_1()
+                .border_color(theme.border_faint)
+                .child(shell::text(TextStyle::Title2, theme.text, value))
+                .child(shell::text(TextStyle::Caption, theme.text_muted, label))
         };
         let thousands = |value: usize| {
             let text = value.to_string();
@@ -613,31 +707,24 @@ impl NotesApp {
             }
             out
         };
-        body = body
-            .child(stat_row("Notes", thousands(stats.notes)))
-            .child(stat_row("Words", thousands(stats.words)))
-            .child(stat_row("Characters", thousands(stats.characters)))
-            .child(stat_row(
-                "Average words per note",
-                thousands(stats.average_words),
-            ))
-            .child(stat_row("Internal links", thousands(stats.links)))
-            .child(stat_row("Broken links", thousands(stats.broken_links)))
-            .child(stat_row("Tags", thousands(stats.distinct_tags)))
-            .child(stat_row(
-                "Tag assignments",
-                thousands(stats.tag_assignments),
-            ))
-            .child(stat_row("Properties", thousands(stats.distinct_properties)))
-            .child(stat_row("Attachments", thousands(stats.attachments)))
-            .child(stat_row(
-                "Modified in last 7 days",
-                thousands(stats.modified_last_7_days),
-            ))
-            .child(stat_row(
-                "Modified in last 30 days",
-                thousands(stats.modified_last_30_days),
-            ));
+        let mut cards = stack::row().flex_wrap().gap(px(10.0));
+        for (label, value) in [
+            ("Notes", stats.notes),
+            ("Words", stats.words),
+            ("Characters", stats.characters),
+            ("Average words per note", stats.average_words),
+            ("Internal links", stats.links),
+            ("Broken links", stats.broken_links),
+            ("Tags", stats.distinct_tags),
+            ("Tag assignments", stats.tag_assignments),
+            ("Properties", stats.distinct_properties),
+            ("Attachments", stats.attachments),
+            ("Modified in last 7 days", stats.modified_last_7_days),
+            ("Modified in last 30 days", stats.modified_last_30_days),
+        ] {
+            cards = cards.child(stat_card(label, thousands(value)));
+        }
+        body = body.child(cards);
         if stats.truncated_notes > 0 {
             body = body.child(shell::text(
                 TextStyle::Caption,
@@ -666,7 +753,7 @@ impl NotesApp {
                 .unwrap_or(1)
                 .max(1) as f32;
             for bucket in &stats.growth {
-                let width = 150.0 * bucket.cumulative as f32 / max;
+                let width = 420.0 * bucket.cumulative as f32 / max;
                 body = body.child(
                     stack::row()
                         .items_center()
@@ -754,7 +841,7 @@ impl NotesApp {
                 scroll::pane("bezel-vault-stats", Axes::Vertical)
                     .flex_1()
                     .min_h_0()
-                    .child(body),
+                    .child(gpui::div().flex().justify_center().w_full().child(body)),
             )
             .into_any_element()
     }
