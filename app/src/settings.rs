@@ -9,7 +9,7 @@ use ui::stack;
 use crate::app::NotesApp;
 use crate::i18n::{self, Locale};
 use crate::themes;
-use crate::{modal, shell};
+use crate::modal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -718,6 +718,7 @@ pub fn render(
             stack::row()
                 .flex_1()
                 .min_h_0()
+                .gap(px(0.0))
                 .items_stretch()
                 .child(nav)
                 .child(content),
