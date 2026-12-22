@@ -5,6 +5,8 @@
 //! * `mindvault://open?vault=<name|path>&file=<vault-relative path|title>`
 //!   with optional `heading=<text>` / `block=<id>` (or a `#heading`
 //!   URI fragment), `new-tab=true`.
+//! * `mindvault://vault?vault=<name|path>` — open/switch to a
+//!   vault without naming a note (`mindvault open <dir>`).
 //! * `mindvault://search?vault=…&query=<text>`
 //! * `mindvault://daily?vault=…[&date=YYYY-MM-DD]`
 //! * `mindvault://new?vault=…&name=<title>[&folder=<rel>][&content=<md>]`
@@ -38,6 +40,9 @@ pub enum UriAction {
         block: Option<String>,
         new_tab: bool,
     },
+    Vault {
+        vault: Option<String>,
+    },
     Search {
         vault: Option<String>,
         query: String,
@@ -69,6 +74,7 @@ impl UriRequest {
     pub fn vault(&self) -> Option<&str> {
         match &self.action {
             UriAction::Open { vault, .. }
+            | UriAction::Vault { vault }
             | UriAction::Search { vault, .. }
             | UriAction::Daily { vault, .. }
             | UriAction::New { vault, .. } => vault.as_deref(),
@@ -79,6 +85,7 @@ impl UriRequest {
     pub fn action_name(&self) -> &'static str {
         match self.action {
             UriAction::Open { .. } => "open",
+            UriAction::Vault { .. } => "vault",
             UriAction::Search { .. } => "search",
             UriAction::Daily { .. } => "daily",
             UriAction::New { .. } => "new",
@@ -256,6 +263,7 @@ pub fn parse_uri(uri: &str) -> Result<UriRequest, String> {
                 new_tab: truthy(params.get("new-tab")) || truthy(params.get("newTab")),
             }
         }
+        "vault" => UriAction::Vault { vault },
         "search" => {
             let query = get("query")
                 .or_else(|| get("q"))
@@ -289,10 +297,12 @@ pub fn parse_uri(uri: &str) -> Result<UriRequest, String> {
                 append: truthy(params.get("append")),
             }
         }
-        "" => return Err("mindvault:// URI has no action (open/search/daily/new)".to_string()),
+        "" => {
+            return Err("mindvault:// URI has no action (open/vault/search/daily/new)".to_string());
+        }
         other => {
             return Err(format!(
-                "unknown mindvault:// action '{other}' (open/search/daily/new)"
+                "unknown mindvault:// action '{other}' (open/vault/search/daily/new)"
             ));
         }
     };
@@ -428,6 +438,20 @@ mod tests {
             req.action,
             UriAction::Open { heading: Some(ref h), .. } if h == "Fragment"
         ));
+    }
+
+    #[test]
+    fn vault_action_parses() {
+        let req = parse_uri("mindvault://vault?vault=%2Fhome%2Fmd%2Fnotes").unwrap();
+        assert_eq!(
+            req.action,
+            UriAction::Vault {
+                vault: Some("/home/md/notes".to_string())
+            }
+        );
+        assert_eq!(req.action_name(), "vault");
+        let req = parse_uri("mindvault://vault").unwrap();
+        assert_eq!(req.action, UriAction::Vault { vault: None });
     }
 
     #[test]
