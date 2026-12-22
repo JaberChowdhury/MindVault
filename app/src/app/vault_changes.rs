@@ -570,6 +570,7 @@ impl NotesApp {
             show_stats: self.settings.show_stats,
             search_show_context: self.settings.search_show_context,
             search_sort_title: self.settings.search_sort_title,
+            local_ai_enabled: self.settings.local_ai_enabled,
             indent_use_tabs: self.settings.indent_use_tabs,
             indent_tab_width: self.settings.indent_tab_width,
             auto_pair: self.settings.auto_pair,
@@ -1215,6 +1216,7 @@ impl NotesApp {
         self.settings.show_stats = global.show_stats;
         self.settings.search_show_context = global.search_show_context;
         self.settings.search_sort_title = global.search_sort_title;
+        self.settings.local_ai_enabled = global.local_ai_enabled;
         self.settings.indent_use_tabs = global.indent_use_tabs;
         self.settings.indent_tab_width = global.indent_tab_width.clamp(1, 8);
         self.settings.auto_pair = global.auto_pair;
@@ -1632,6 +1634,7 @@ impl NotesApp {
         self.right_tab = match state.right_tab.as_deref() {
             Some("backlinks") => RightTab::Backlinks,
             Some("links") => RightTab::Links,
+            Some("related") => RightTab::Related,
             Some("properties") => RightTab::Properties,
             _ => RightTab::Outline,
         };

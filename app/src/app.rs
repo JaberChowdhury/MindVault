@@ -87,11 +87,11 @@ const PROPERTY_CONTEXT: &str = "BezelNotesProperty";
 
 const SIDEBAR_MIN: f32 = 190.0;
 const SIDEBAR_MAX: f32 = 460.0;
-/// Below this inspector width the four text tabs (Outline / Backlinks /
-/// Links / Properties + close) no longer fit — at the 250px default
-/// they squeezed/overflowed — so the tab bar goes icon-only with
-/// tooltips. Above it, labels return.
-const INSPECTOR_LABEL_MIN_WIDTH: f32 = 340.0;
+/// Below this inspector width the five text tabs (Outline / Backlinks /
+/// Links / Related / Properties + close) no longer fit — at the 250px
+/// default they squeezed/overflowed — so the tab bar goes icon-only
+/// with tooltips. Above it, labels return.
+const INSPECTOR_LABEL_MIN_WIDTH: f32 = 430.0;
 
 fn inspector_icon_only(right_width: f32) -> bool {
     right_width < INSPECTOR_LABEL_MIN_WIDTH
@@ -251,6 +251,8 @@ enum RightTab {
     Outline,
     Backlinks,
     Links,
+    /// Local-first AI related notes (see `local_ai.rs`).
+    Related,
     Properties,
 }
 
@@ -1033,6 +1035,11 @@ pub struct NotesApp {
     /// The Links pane's rows as last computed (see [`LinksCacheKey`]).
     /// Interior mutability because painting takes `&self`.
     links_cache: std::cell::RefCell<Option<LinksCache>>,
+    /// Local AI embedding index + related-rows cache (see
+    /// `local_ai.rs` / `app/inspector.rs`). Interior mutability
+    /// because painting takes `&self` yet a paint may sync the
+    /// index (incrementally) and persist it.
+    local_ai: std::cell::RefCell<crate::local_ai::LocalAiCache>,
     /// Developer performance overlay (see `perf.rs`); mounted only
     /// while `settings.show_stats` is on.
     perf: crate::perf::PerfOverlay,
@@ -1830,6 +1837,7 @@ impl NotesApp {
             restoring_state: false,
             task_dialog: None,
             links_cache: std::cell::RefCell::new(None),
+            local_ai: std::cell::RefCell::new(crate::local_ai::LocalAiCache::default()),
             perf: crate::perf::PerfOverlay::new(cx),
             tree_cache: std::cell::RefCell::new(None),
             tags_cache: std::cell::RefCell::new(None),
@@ -2707,6 +2715,58 @@ impl NotesApp {
                     this.right_open = false;
                 }
             }
+        }
+        // SHOT_RELATED=1 seeds a small in-memory vault with two
+        // vocabulary clusters and opens the Related (local AI)
+        // tab, for its screenshot. In-memory only.
+        if std::env::var_os("SHOT_RELATED").is_some() {
+            let seeds: [(&str, &str); 6] = [
+                (
+                    "Growing tomatoes",
+                    "# Growing tomatoes\n\nTomatoes need full sun, deep watering and rich soil. Prune the suckers, stake the vines, and feed with compost. Blight spreads in wet weather, so water at the base and mulch the soil.\n",
+                ),
+                (
+                    "Pepper care",
+                    "# Pepper care\n\nPeppers love sun and warm soil like tomatoes. Water deeply, mulch the soil with compost, and stake tall plants. Wet leaves invite blight and mildew in humid weather.\n",
+                ),
+                (
+                    "Compost basics",
+                    "# Compost basics\n\nGood compost feeds garden soil: greens, browns, water and air. Turn the pile, keep it moist, and mulch beds with the finished compost before planting tomatoes and peppers.\n",
+                ),
+                (
+                    "Rust borrow checker",
+                    "# Rust borrow checker\n\nThe borrow checker enforces ownership and lifetimes at compile time. References must not outlive the data they point to, and mutable borrows are exclusive.\n",
+                ),
+                (
+                    "Cargo workspaces",
+                    "# Cargo workspaces\n\nCargo builds Rust crates; a workspace shares one lockfile and target directory. Ownership and lifetimes still apply to every crate in the workspace.\n",
+                ),
+                (
+                    "Sourdough starter",
+                    "# Sourdough starter\n\nFeed the starter flour and water daily. A ripe starter doubles in hours and smells fruity; bake when it peaks for the best loaf.\n",
+                ),
+            ];
+            let first = this.notes.len();
+            for (title, source) in seeds {
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    source: source.to_string(),
+                    title: title.to_string(),
+                    frontmatter: None,
+                    folder: None,
+                    path: None,
+                });
+            }
+            this.tabs = Strip::from_iter(this.note_id(first));
+            if let Some(id) = this.note_id(first) {
+                this.tabs.activate(&id);
+            }
+            this.settings.local_ai_enabled = true;
+            this.right_open = true;
+            this.right_tab = RightTab::Related;
+            this.right_width = 340.0;
+            this.ensure_open(first, cx);
+            this.pending_focus = this.note_id(first);
         }
         // SHOT_FOCUS=1 seeds an in-memory note of many paragraphs
         // with typewriter/focus mode on (caret mid-document, centred,
