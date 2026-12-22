@@ -310,6 +310,16 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    /// The request queue is process-global, so these tests must
+    /// not run concurrently or they drain each other's requests.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        match LOCK.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
     fn temp_config(label: &str) -> PathBuf {
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -323,6 +333,7 @@ mod tests {
 
     #[test]
     fn second_claim_forwards_to_first() {
+        let _serial = serial();
         let config = temp_config("forward");
         let _ = take_requests();
         let guard = match claim_or_forward(&config, &OpenRequest::Focus).unwrap() {
@@ -349,6 +360,7 @@ mod tests {
 
     #[test]
     fn stale_state_is_claimed() {
+        let _serial = serial();
         let config = temp_config("stale");
         // A dead owner's state: port 1 refuses the handshake.
         std::fs::write(

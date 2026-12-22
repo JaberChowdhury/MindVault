@@ -122,39 +122,40 @@ fn main() {
                 view
             },
         );
-        match window_handle {
-            Ok(handle) => {
-                // Poll for requests forwarded by later launches /
-                // `mindvault open`: activate + route them here.
-                // 200ms keeps the handoff feeling instant without
-                // waking the app meaningfully when idle.
-                cx.spawn(async move |cx| {
-                    loop {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(200))
-                            .await;
-                        let requests = markdown_editor::single_instance::take_requests();
-                        if requests.is_empty() {
-                            continue;
+        // open_window resolves asynchronously to the window handle.
+        cx.spawn(async move |cx| {
+            let handle = match window_handle.await {
+                Ok(handle) => handle,
+                Err(error) => {
+                    markdown_editor::diagnostics::warn("opening the main window", &error);
+                    return;
+                }
+            };
+            // Poll for requests forwarded by later launches /
+            // `mindvault open`: activate + route them here.
+            // 200ms keeps the handoff feeling instant without
+            // waking the app meaningfully when idle.
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let requests = markdown_editor::single_instance::take_requests();
+                if requests.is_empty() {
+                    continue;
+                }
+                let alive = handle
+                    .update(cx, |app, window, cx| {
+                        for request in requests {
+                            app.handle_open_request(request, window, cx);
                         }
-                        let alive = handle
-                            .update(cx, |app, window, cx| {
-                                for request in requests {
-                                    app.handle_open_request(request, window, cx);
-                                }
-                            })
-                            .is_ok();
-                        if !alive {
-                            break;
-                        }
-                    }
-                })
-                .detach();
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
             }
-            Err(error) => {
-                markdown_editor::diagnostics::warn("opening the main window", &error);
-            }
-        }
+        })
+        .detach();
         cx.activate(true);
     });
 }
