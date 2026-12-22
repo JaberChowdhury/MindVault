@@ -27,6 +27,10 @@ pub struct WikilinkSuggestion {
     /// or a title whose target is a path — the serializer writes the pipe
     /// form, `[[target|display]]`.
     pub display: String,
+    /// Write a standard Markdown link (`[display](target)`)
+    /// instead of a wikilink. The target is then a path the
+    /// serializer writes verbatim.
+    pub markdown: bool,
 }
 
 /// The rows for what has been typed after `[[`, best first. Asked at paint.

@@ -991,11 +991,22 @@ impl NotesApp {
         // Every ribbon button names itself and, where its command is
         // bound, shows the effective chord (rebinding moves the hint).
         let overrides = &self.hotkey_overrides;
-        let item = |id: &'static str,
-                    icon: &'static [u8],
-                    active: bool,
-                    tip: &'static str,
-                    command: Option<&'static str>| {
+        let core_disabled = self.settings.core_disabled.clone();
+        let git_enabled = self.settings.git_integration_enabled;
+        let item = move |id: &'static str,
+                         icon: &'static [u8],
+                         active: bool,
+                         tip: &'static str,
+                         command: Option<&'static str>| {
+            // Core plugins off: the ribbon button goes away.
+            let disabled = command.is_some_and(|command| {
+                crate::settings::core_plugin_for_command(command).is_some_and(|plugin| {
+                    core_disabled.contains(plugin.id) || (plugin.id == "git" && !git_enabled)
+                })
+            });
+            if disabled {
+                return gpui::div().id(id).w(px(0.0)).h(px(0.0)).opacity(0.0);
+            }
             let chord = command
                 .and_then(crate::commands::command)
                 .and_then(|command| crate::commands::effective_chord(command, overrides))
@@ -1120,6 +1131,9 @@ impl NotesApp {
 
         // Commander-lite: commands pinned in Settings → Hotkeys.
         for pinned in &self.pinned_commands {
+            if self.disabled_core_plugin_for(pinned).is_some() {
+                continue;
+            }
             if let Some(command) = crate::commands::command(pinned) {
                 let id = command.id;
                 rail = rail.child(
@@ -1617,7 +1631,11 @@ impl NotesApp {
                         .as_ref()
                         .is_some_and(|path| selection_sources.contains(path))
                     {
-                        parts.push(crate::explorer_drag::note_markdown(&note.title, None));
+                        parts.push(crate::explorer_drag::note_markdown(
+                            &note.title,
+                            None,
+                            self.settings.use_wikilinks,
+                        ));
                     }
                 }
                 for attachment in &self.attachments {
@@ -1625,6 +1643,7 @@ impl NotesApp {
                         parts.push(crate::explorer_drag::attachment_markdown(
                             &attachment.name,
                             attachment.kind,
+                            self.settings.use_wikilinks,
                         ));
                     }
                 }
@@ -1870,6 +1889,7 @@ impl NotesApp {
                                                 crate::explorer_drag::note_markdown(
                                                     &note.title,
                                                     relative.as_deref(),
+                                                    this.settings.use_wikilinks,
                                                 )
                                             })
                                             .unwrap_or_default(),
@@ -1880,6 +1900,7 @@ impl NotesApp {
                                                 crate::explorer_drag::attachment_markdown(
                                                     &attachment.name,
                                                     attachment.kind,
+                                                    this.settings.use_wikilinks,
                                                 )
                                             })
                                             .unwrap_or_default(),
@@ -2679,7 +2700,9 @@ impl NotesApp {
                 self.document(theme, window, self.active_note(), false, cx)
             };
             return shell::page(theme)
-                .child(self.editor_nav(theme, window, cx))
+                .when(self.settings.show_tab_title_bar, |page| {
+                    page.child(self.editor_nav(theme, window, cx))
+                })
                 .when_some(banner, |page, banner| page.child(banner))
                 .when_some(find_bar, |page, bar| page.child(bar))
                 .child(body)
@@ -2794,7 +2817,7 @@ impl NotesApp {
             .when(!focused, |body| {
                 body.on_click(cx.listener(move |this, _, _, cx| this.focus_pane(visual_second, cx)))
             })
-            .when(focused, |body| {
+            .when(focused && self.settings.show_tab_title_bar, |body| {
                 body.child(self.editor_nav(theme, window, cx))
             })
             .when_some(banner, |body, banner| body.child(banner))
@@ -2839,6 +2862,147 @@ impl NotesApp {
         )
     }
 
+    /// Inline title + properties in document (Settings -> Editor):
+    /// the file name as a clickable title (rename), and the
+    /// frontmatter as a property list or raw YAML, above the body.
+    /// Source mode keeps the page pure source, as with backlinks.
+    pub(super) fn inline_document_header(
+        &self,
+        note: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let entry = self.notes.get(note)?;
+        let mode = self
+            .open
+            .get(&note)
+            .map(|open| open.view.mode)
+            .unwrap_or_default();
+        if mode == crate::reading::ViewMode::Source {
+            return None;
+        }
+        let mut col = stack::column().gap(px(10.0)).pb(px(14.0));
+        let mut any = false;
+        if self.settings.inline_title {
+            any = true;
+            let title = entry.title.clone();
+            col = col.child(
+                gpui::div()
+                    .id(SharedString::from(format!("inline-title-{note}")))
+                    .text_size(px(28.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .cursor_pointer()
+                    .tooltip(|window, cx| ui::tooltip::Tooltip::text("Rename file", window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.prompt_rename_note(note, window, cx);
+                    }))
+                    .child(title),
+            );
+        }
+        match self.settings.properties_in_document {
+            crate::settings::PropertiesDisplay::Hidden => {}
+            crate::settings::PropertiesDisplay::Source => {
+                if let Some(block) = &entry.frontmatter {
+                    any = true;
+                    col = col.child(
+                        gpui::div()
+                            .px(px(12.0))
+                            .py(px(8.0))
+                            .rounded(px(8.0))
+                            .bg(theme.surface_card)
+                            .border_1()
+                            .border_color(theme.border_faint)
+                            .font_family(theme.font_mono.clone())
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(block.trim().to_string()),
+                    );
+                }
+            }
+            crate::settings::PropertiesDisplay::Visible => {
+                let properties = crate::properties::parse(entry.frontmatter.as_deref());
+                any = true;
+                let mut card = stack::column()
+                    .gap(px(2.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(8.0))
+                    .bg(theme.surface_card)
+                    .border_1()
+                    .border_color(theme.border_faint)
+                    .child(
+                        gpui::div()
+                            .text_size(px(11.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text_faint)
+                            .child("PROPERTIES"),
+                    );
+                if properties.is_empty() {
+                    card = card.child(
+                        gpui::div()
+                            .id(SharedString::from(format!("inline-add-property-{note}")))
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(theme.text))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_in_right(RightTab::Properties, cx);
+                                this.start_add_property(cx);
+                            }))
+                            .child("Add property\u{2026}"),
+                    );
+                }
+                for property in properties {
+                    let value = match &property.value {
+                        crate::properties::PropValue::Text(text)
+                        | crate::properties::PropValue::Number(text)
+                        | crate::properties::PropValue::Date(text)
+                        | crate::properties::PropValue::Raw(text) => text.clone(),
+                        crate::properties::PropValue::Bool(value) => value.to_string(),
+                        crate::properties::PropValue::List(items)
+                        | crate::properties::PropValue::Tags(items) => items.join(", "),
+                        crate::properties::PropValue::Empty => String::new(),
+                    };
+                    card = card.child(
+                        stack::row()
+                            .gap(px(12.0))
+                            .py(px(2.0))
+                            .child(
+                                gpui::div()
+                                    .w(px(160.0))
+                                    .flex_none()
+                                    .text_size(px(12.0))
+                                    .text_color(theme.text_muted)
+                                    .child(property.key),
+                            )
+                            .child(
+                                gpui::div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.0))
+                                    .text_color(theme.text)
+                                    .child(value),
+                            ),
+                    );
+                }
+                col = col.child(
+                    gpui::div()
+                        .id(SharedString::from(format!("inline-properties-{note}")))
+                        .cursor_pointer()
+                        .tooltip(|window, cx| {
+                            ui::tooltip::Tooltip::text("Edit in the Properties pane", window, cx)
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_in_right(RightTab::Properties, cx);
+                        }))
+                        .child(card),
+                );
+            }
+        }
+        any.then(|| col.into_any_element())
+    }
+
     /// [`Self::document`] with a caller-chosen scroll-pane id, so
     /// stacked columns (many documents at once) each keep their
     /// own scroll state.
@@ -2879,6 +3043,7 @@ impl NotesApp {
         // as part of the page. Source mode keeps the page pure
         // source, as Obsidian does.
         let backlinks_section = if self.settings.backlinks_in_document
+            && self.core_plugin_enabled("backlinks")
             && open.view.mode != crate::reading::ViewMode::Source
         {
             Some(self.backlinks_in_document_section(note, alt_editor, theme, cx))
@@ -2892,10 +3057,12 @@ impl NotesApp {
         } else {
             open.editor.clone().into_any_element()
         };
+        let header = self.inline_document_header(note, theme, cx);
         let content = stack::column()
             .w_full()
             .pt(px(pad_top))
             .pb(px(pad_bottom))
+            .children(header)
             .child(body)
             .children(backlinks_section);
         let content = if self.readable_line_length {

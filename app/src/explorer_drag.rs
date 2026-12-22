@@ -11,8 +11,13 @@ use crate::attachments::Kind;
 
 /// The markdown a dragged note inserts: `[[Title]]`, or
 /// `[[folder/Title]]` when `relative` disambiguates a shared title.
-pub(crate) fn note_markdown(title: &str, relative: Option<&str>) -> String {
-    format!("[[{}]]", relative.unwrap_or(title))
+pub(crate) fn note_markdown(title: &str, relative: Option<&str>, wikilinks: bool) -> String {
+    if wikilinks {
+        format!("[[{}]]", relative.unwrap_or(title))
+    } else {
+        let path = format!("{}.md", relative.unwrap_or(title)).replace(' ', "%20");
+        format!("[{title}]({path})")
+    }
 }
 
 /// The markdown a dragged attachment inserts, by what it is: pictures,
@@ -21,7 +26,16 @@ pub(crate) fn note_markdown(title: &str, relative: Option<&str>) -> String {
 /// links. Duplicate attachment names in different folders resolve to
 /// whichever the embed painter finds first — the same ambiguity a
 /// hand-typed `![[name]]` has here.
-pub(crate) fn attachment_markdown(name: &str, kind: Kind) -> String {
+pub(crate) fn attachment_markdown(name: &str, kind: Kind, wikilinks: bool) -> String {
+    if !wikilinks {
+        let path = name.replace(' ', "%20");
+        return match kind {
+            Kind::Image | Kind::Pdf | Kind::Audio | Kind::Video | Kind::Canvas | Kind::Base => {
+                format!("![{name}]({path})")
+            }
+            Kind::Archive | Kind::Other => format!("[{name}]({path})"),
+        };
+    }
     match kind {
         Kind::Image | Kind::Pdf | Kind::Audio | Kind::Video | Kind::Canvas | Kind::Base => {
             format!("![[{name}]]")
@@ -36,11 +50,23 @@ mod tests {
 
     #[test]
     fn a_note_drag_writes_a_wikilink() {
-        assert_eq!(note_markdown("Ideas", None), "[[Ideas]]");
+        assert_eq!(note_markdown("Ideas", None, true), "[[Ideas]]");
         assert_eq!(
-            note_markdown("Ideas", Some("projects/Ideas")),
+            note_markdown("Ideas", Some("projects/Ideas"), true),
             "[[projects/Ideas]]",
             "a shared title carries its folder"
+        );
+    }
+
+    #[test]
+    fn markdown_link_mode_writes_standard_links() {
+        assert_eq!(
+            note_markdown("My Note", Some("projects/My Note"), false),
+            "[My Note](projects/My%20Note.md)"
+        );
+        assert_eq!(
+            attachment_markdown("pic.png", Kind::Image, false),
+            "![pic.png](pic.png)"
         );
     }
 
@@ -54,14 +80,17 @@ mod tests {
             Kind::Canvas,
             Kind::Base,
         ] {
-            assert_eq!(attachment_markdown("pic.png", kind), "![[pic.png]]");
+            assert_eq!(attachment_markdown("pic.png", kind, true), "![[pic.png]]");
         }
     }
 
     #[test]
     fn an_unpaintable_attachment_drag_writes_a_link() {
         for kind in [Kind::Archive, Kind::Other] {
-            assert_eq!(attachment_markdown("backup.zip", kind), "[[backup.zip]]");
+            assert_eq!(
+                attachment_markdown("backup.zip", kind, true),
+                "[[backup.zip]]"
+            );
         }
     }
 }

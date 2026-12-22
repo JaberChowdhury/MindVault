@@ -67,6 +67,19 @@ impl NotesApp {
             }
             return;
         }
+        // Core plugins (Settings -> Core plugins): a disabled
+        // module's commands refuse, wherever they were invoked
+        // from (palette, hotkey, ribbon pin).
+        if let Some(plugin) = self.disabled_core_plugin_for(id) {
+            self.show_notice(
+                format!(
+                    "{} is turned off \u{2014} enable it in Settings \u{2192} Core plugins",
+                    plugin.name
+                ),
+                cx,
+            );
+            return;
+        }
         match id {
             "open-command-palette" => self.toggle_palette(window, cx),
             "new-note" => self.add_note(cx),
