@@ -105,7 +105,7 @@ pub(crate) fn exe_candidates(os: Os, name: &str) -> Vec<String> {
 pub(crate) const fn path_list_separator(os: Os) -> &'static str {
     match os {
         Os::Windows => ";",
-        _ => ":",
+        Os::Linux | Os::MacOs | Os::Other => ":",
     }
 }
 
