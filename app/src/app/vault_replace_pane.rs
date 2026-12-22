@@ -324,7 +324,7 @@ impl NotesApp {
 
             match preview_file(
                 path,
-                rel_path.clone(),
+                rel_path,
                 note,
                 open,
                 dirty,

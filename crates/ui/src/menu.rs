@@ -82,8 +82,9 @@ impl Default for MenuHeight {
 }
 
 impl MenuHeight {
-    pub fn limit(self, _available: Pixels) -> Pixels {
-        px(100000.)
+    pub fn limit(self, available: Pixels) -> Pixels {
+        let cap = px(self.rows as f32 * popover::menu_row_height() + 2.0 * popover::MENU_PAD);
+        cap.min(available.max(Pixels::ZERO))
     }
 }
 

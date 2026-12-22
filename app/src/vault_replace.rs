@@ -88,21 +88,11 @@ pub(crate) const MAX_PREVIEW_MATCHES: usize = 5_000;
 /// How a vault replace matches. The find options are the find bar's;
 /// the two inclusions default off (protected), because rewriting YAML
 /// properties or code examples is the surprising outcome.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ReplaceOptions {
     pub(crate) find: FindOptions,
     pub(crate) include_frontmatter: bool,
     pub(crate) include_code: bool,
-}
-
-impl Default for ReplaceOptions {
-    fn default() -> Self {
-        Self {
-            find: FindOptions::default(),
-            include_frontmatter: false,
-            include_code: false,
-        }
-    }
 }
 
 /// Which part of a note a match sits in. Ranges are byte offsets into
