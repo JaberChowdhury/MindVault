@@ -153,6 +153,33 @@ const ROW_INSET: f32 = 4.0;
 
 /// How far one level of nesting indents.
 pub const INDENT: f32 = 14.0;
+/// Levels that indent at the full [`INDENT`] step. Past this the step
+/// compresses (see [`guide_widths`]) so a 20-deep tree cannot push
+/// its labels out of a sidebar — the scenario-audit papercut.
+pub const FULL_INDENT_LEVELS: usize = 7;
+/// The compressed step past [`FULL_INDENT_LEVELS`], and how many
+/// compressed levels still move the label before the cap.
+const COMPRESSED_INDENT: f32 = 4.0;
+const COMPRESSED_LEVELS: usize = 8;
+
+/// The width of each indent-guide segment for a row at `depth`, in
+/// order. Full steps first, then compressed steps, then nothing:
+/// total indent is capped, but a deeper row still sits right of its
+/// parent until the cap, so ordering stays readable.
+pub fn guide_widths(depth: usize) -> Vec<f32> {
+    let full = depth.min(FULL_INDENT_LEVELS);
+    let compressed = depth
+        .saturating_sub(FULL_INDENT_LEVELS)
+        .min(COMPRESSED_LEVELS);
+    let mut widths = vec![INDENT; full];
+    widths.extend(std::iter::repeat_n(COMPRESSED_INDENT, compressed));
+    widths
+}
+
+/// Total indent for a row at `depth` — [`guide_widths`] summed.
+pub fn indent_px(depth: usize) -> f32 {
+    guide_widths(depth).iter().sum()
+}
 /// Width of the chevron column, kept by leaves as well so their labels line up
 /// with their siblings' rather than sliding under them.
 const CHEVRON: f32 = 16.0;
@@ -192,10 +219,10 @@ pub fn tree_row(theme: &Theme, row: &Row, selected: Selection, cursor: bool) -> 
         // One segment per ancestor level, drawn by the row it passes through:
         // the line is continuous down the page without any element having to
         // span rows or know its neighbours.
-        .children((0..row.depth).map(|_| {
+        .children(guide_widths(row.depth).into_iter().map(|width| {
             div()
                 .flex_none()
-                .w(px(INDENT))
+                .w(px(width))
                 .h(px(18.0))
                 .border_l_1()
                 .border_color(theme.border)

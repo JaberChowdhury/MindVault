@@ -14,8 +14,10 @@
 //! `Calendar` entity is a popover date *picker* — a closed select
 //! face — so it cannot be the always-open sidebar pane with note
 //! dots and week numbers; this module is that pane, built on the
-//! reusable half. Rendering asks the app for note existence and
-//! routes clicks back to it.
+//! reusable half, and the pane embeds the picker itself as its
+//! jump-to-date control (Wave 11). Date properties and the task
+//! dialog share the same picker via [`make_picker`]. Rendering asks
+//! the app for note existence and routes clicks back to it.
 
 use chrono::{Datelike, NaiveDate};
 use gpui::{AnyElement, Context, SharedString, prelude::*, px};
@@ -113,6 +115,44 @@ pub(crate) fn month_grid(
         .collect()
 }
 
+/// `chrono` → Bezel civil date. `None` only for years Bezel cannot
+/// represent, which a real `NaiveDate` from the UI never is.
+pub(crate) fn bezel_date(date: NaiveDate) -> Option<ui::date::Date> {
+    ui::date::Date::new(
+        date.year(),
+        u8::try_from(date.month()).ok()?,
+        u8::try_from(date.day()).ok()?,
+    )
+}
+
+/// Bezel civil date → `chrono`.
+pub(crate) fn naive_date(date: ui::date::Date) -> Option<NaiveDate> {
+    NaiveDate::from_ymd_opt(date.year(), u32::from(date.month()), u32::from(date.day()))
+}
+
+/// The one date picker every surface shares (Wave 11): Bezel's
+/// `ui::date::Calendar`, seeded with today and an optional selection.
+/// The calendar pane's jump-to-date, date properties, and the task
+/// dialog all build theirs here so the picker cannot drift.
+pub(crate) fn make_picker(
+    selected: Option<NaiveDate>,
+    placeholder: &'static str,
+    cx: &mut gpui::App,
+) -> gpui::Entity<ui::date::Calendar> {
+    let today = chrono::Local::now().date_naive();
+    cx.new(|cx| {
+        let calendar = ui::date::Calendar::new(
+            bezel_date(today).unwrap_or_else(|| ui::date::Date::from_days(0)),
+            cx,
+        )
+        .with_placeholder(placeholder);
+        match selected.and_then(bezel_date) {
+            Some(date) => calendar.with_selection(date),
+            None => calendar,
+        }
+    })
+}
+
 /// Render the calendar pane (the left sidebar's Calendar view).
 pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let state = *app.calendar_state();
@@ -170,6 +210,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .text_color(theme.text_muted)
                 .hover(|style| style.bg(theme.element_hover))
                 .cursor_pointer()
+                .tooltip(|window, cx| Tooltip::text("Go to the current month", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| this.calendar_go_today(cx)))
                 .child("Today"),
         );
@@ -313,6 +354,21 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .min_h_0()
         .gap(px(8.0))
         .child(header)
+        // Jump to a date with the same Bezel picker date properties
+        // use: choosing a day moves the pane to its month and opens
+        // that day's daily note.
+        .child(
+            stack::column()
+                .flex_none()
+                .gap(px(4.0))
+                .px(px(10.0))
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    "JUMP TO DATE",
+                ))
+                .child(app.calendar_jump_picker()),
+        )
         .child(weekday_row)
         .child(weeks)
         .child(gpui::div().px(px(10.0)).pt(px(6.0)).child(shell::text(
