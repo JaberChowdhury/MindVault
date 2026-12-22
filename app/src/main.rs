@@ -52,6 +52,11 @@ fn main() {
         let client_frame = cfg!(any(target_os = "linux", target_os = "freebsd"));
         cx.open_window(
             WindowOptions {
+                // Wayland app_id / X11 WM_CLASS: must match
+                // mindvault.desktop's StartupWMClass or GNOME/KDE
+                // cannot tie this window to its launcher icon
+                // (no running dot, separate anonymous dock entry).
+                app_id: Some(markdown_editor::uri::APP_ID.to_string()),
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 // Below this the responsive layout (sidebars shrink,
                 // then auto-hide; ribbon scrolls) has nothing left
