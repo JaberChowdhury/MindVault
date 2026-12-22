@@ -113,6 +113,14 @@ jobs:
             cp "target/release/${bin}${EXT}" "dist/${PKG}/"
           done
           cp README.md LICENSE "dist/${PKG}/" 2>/dev/null || true
+          # Icon, desktop entry and installers ride along so install.sh /
+          # install.ps1 can set up menu entries, shortcuts and icons.
+          mkdir -p "dist/${PKG}/assets/icon/png"
+          cp assets/icon/mindvault.svg assets/icon/mindvault.ico \
+             assets/icon/mindvault.icns "dist/${PKG}/assets/icon/"
+          cp assets/icon/png/*.png "dist/${PKG}/assets/icon/png/"
+          cp assets/mindvault.desktop "dist/${PKG}/assets/"
+          cp install.sh install.ps1 "dist/${PKG}/"
           python3 - "$PKG" <<'PY'
           import shutil, sys
           pkg = sys.argv[1]
@@ -144,11 +152,21 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # install.sh / install.ps1 download this file and refuse to install
+      # an archive whose checksum does not match.
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.zip > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/*.tar.gz
             dist/*.zip
+            dist/SHA256SUMS
           generate_release_notes: true
           fail_on_unmatched_files: true
