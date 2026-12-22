@@ -115,9 +115,32 @@ pub(super) fn table(
         .min_w(px(minimums.iter().sum::<f32>()));
     for (r, row) in flats.into_iter().enumerate() {
         if r > 0 {
-            inner = inner.child(div().flex_none().h(px(TABLE_DIVIDER)).w_full().bg(hairline));
+            // The divider under the header is stronger than the body
+            // hairlines: bold alone left the header indistinct from
+            // the first body row (Wave 11).
+            let under_header = has_header && r == 1;
+            inner = inner.child(
+                div()
+                    .flex_none()
+                    .h(px(if under_header {
+                        TABLE_DIVIDER * 2.0
+                    } else {
+                        TABLE_DIVIDER
+                    }))
+                    .w_full()
+                    .bg(if under_header {
+                        theme.text_faint
+                    } else {
+                        hairline
+                    }),
+            );
         }
         let mut row_el = div().flex().flex_row();
+        if has_header && r == 0 {
+            // Header fill: a raised surface band, theme-token based
+            // so light/dark/glass all keep contrast.
+            row_el = row_el.bg(theme.surface_raised).rounded(px(6.0));
+        }
         for (c, cell) in row.into_iter().enumerate() {
             let mut cell_el = div()
                 .flex_grow(naturals[c])

@@ -831,10 +831,22 @@ impl NotesApp {
         let rename_path = tag.path.clone();
         let toggle_path = tag.path.to_lowercase();
         let chevron: AnyElement = if tag.has_children {
+            let collapsed = tag.collapsed;
             gpui::div()
                 .id(("tag-chevron", row))
                 .flex_none()
                 .cursor_pointer()
+                .tooltip(move |window, cx| {
+                    Tooltip::text(
+                        if collapsed {
+                            "Expand nested tags"
+                        } else {
+                            "Collapse nested tags"
+                        },
+                        window,
+                        cx,
+                    )
+                })
                 .child(
                     theme
                         .icon(if tag.collapsed {
@@ -942,12 +954,23 @@ impl NotesApp {
                     .as_ref()
                     .map(|edit| edit.field.clone())
                     .unwrap_or_else(|| self.search.clone());
+                let date_picker = self
+                    .prop_edit
+                    .as_ref()
+                    .and_then(|edit| edit.date_picker.clone());
                 stack::row()
                     .flex_1()
                     .min_w_0()
                     .items_center()
                     .gap(px(2.0))
-                    .child(stack::column().flex_1().min_w_0().child(field))
+                    .child(
+                        stack::column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.0))
+                            .children(date_picker)
+                            .child(field),
+                    )
                     .child(
                         shell::icon(
                             theme,
@@ -1099,6 +1122,10 @@ impl NotesApp {
                 stack::column()
                     .flex_1()
                     .min_w_0()
+                    .gap(px(4.0))
+                    .when(kind == crate::properties::PropKind::Date, |col| {
+                        col.child(add.date_picker.clone())
+                    })
                     .child(add.value_field.clone())
                     .into_any_element()
             };
@@ -1193,6 +1220,7 @@ impl NotesApp {
             return;
         };
         let text = prop.value.edit_text();
+        let selected_date = chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok();
         let field = cx.new(|cx| {
             let mut field = TextField::new(cx)
                 .with_placeholder(kind.label())
@@ -1202,6 +1230,23 @@ impl NotesApp {
             }
             field
         });
+        // Date properties get the shared Bezel picker beside the
+        // text field; picking a day fills the field and commits.
+        let date_picker = (kind == crate::properties::PropKind::Date).then(|| {
+            let picker = crate::calendar_view::make_picker(selected_date, "Pick a date…", cx);
+            cx.subscribe(&picker, |this, _, event, cx| {
+                if let ui::date::CalendarEvent::Selected(date) = event {
+                    let iso = date.to_string();
+                    if let Some(edit) = &this.prop_edit {
+                        let field = edit.field.clone();
+                        field.update(cx, |field, cx| field.set_content(iso, cx));
+                    }
+                    this.commit_edit_property(cx);
+                }
+            })
+            .detach();
+            picker
+        });
         self.prop_add = None;
         self.prop_edit = Some(PropEdit {
             note,
@@ -1209,6 +1254,7 @@ impl NotesApp {
             key: prop.key,
             kind,
             field,
+            date_picker,
         });
         self.focus_prop_next = true;
         cx.notify();
@@ -1232,6 +1278,18 @@ impl NotesApp {
                 .with_placeholder("Value")
                 .with_key_context(PROPERTY_CONTEXT)
         });
+        let date_picker = crate::calendar_view::make_picker(None, "Pick a date…", cx);
+        cx.subscribe(&date_picker, |this, _, event, cx| {
+            if let ui::date::CalendarEvent::Selected(date) = event
+                && let Some(add) = &this.prop_add
+            {
+                let field = add.value_field.clone();
+                let iso = date.to_string();
+                field.update(cx, |field, cx| field.set_content(iso, cx));
+                cx.notify();
+            }
+        })
+        .detach();
         self.prop_edit = None;
         self.prop_add = Some(PropAdd {
             note,
@@ -1239,6 +1297,7 @@ impl NotesApp {
             checked: false,
             key_field,
             value_field,
+            date_picker,
         });
         self.right_open = true;
         self.right_tab = RightTab::Properties;
@@ -1609,7 +1668,15 @@ impl NotesApp {
             .overflow_hidden()
             .child(
                 shell::item(theme, "status-vault")
-                    .tooltip(|window, cx| Tooltip::text("Vault", window, cx))
+                    .tooltip({
+                        // Reference #26: full path + file/folder counts.
+                        let tip = crate::explorer_ops::vault_pill_tooltip(
+                            self.vault_path.as_deref(),
+                            self.notes.len() + self.attachments.len(),
+                            self.folders.len(),
+                        );
+                        move |window, cx| Tooltip::text(tip.clone(), window, cx)
+                    })
                     .gap(px(5.0))
                     .px(px(3.0))
                     .child(
@@ -1624,16 +1691,24 @@ impl NotesApp {
                             .truncate()
                             .child(self.vault_name.clone()),
                     )
+                    .child(
+                        theme
+                            .icon(glyph::ChevronDown)
+                            .size(px(11.0))
+                            .text_color(theme.text_faint),
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.left_open = !this.left_open;
-                        this.persist_state(cx);
-                        cx.notify();
+                        this.open_vault_switcher(cx);
                     })),
             )
             .when_some(self.active_workspace.clone(), |bar, workspace| {
                 bar.child(
                     shell::item(theme, "status-workspace")
-                        .tooltip(|window, cx| Tooltip::text("Workspace", window, cx))
+                        .tooltip(shell::command_tip(
+                            "Workspace",
+                            "manage-workspaces",
+                            &self.hotkey_overrides,
+                        ))
                         .gap(px(5.0))
                         .px(px(3.0))
                         .child(
@@ -1655,7 +1730,11 @@ impl NotesApp {
                     false,
                 )
                 .id("status-help")
-                .tooltip(|window, cx| Tooltip::text("Help", window, cx))
+                .tooltip(shell::command_tip(
+                    "Help",
+                    "open-help",
+                    &self.hotkey_overrides,
+                ))
                 .h(px(22.0))
                 .w(px(22.0))
                 .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
@@ -1774,7 +1853,11 @@ impl NotesApp {
             .child(shell::spacer())
             .child(
                 shell::item(theme, "status-backlinks")
-                    .tooltip(|window, cx| Tooltip::text("Backlinks", window, cx))
+                    .tooltip(shell::command_tip(
+                        "Backlinks",
+                        "show-backlinks",
+                        &self.hotkey_overrides,
+                    ))
                     .px(px(3.0))
                     .child(match backlinks {
                         0 => "No backlinks".to_string(),

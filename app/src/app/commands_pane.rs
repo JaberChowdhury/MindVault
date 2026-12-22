@@ -204,6 +204,7 @@ impl NotesApp {
             "quick-switcher" => self.toggle_switcher(window, cx),
             "show-search" => self.focus_search(window, cx),
             "show-files" => self.show_in_left(LeftView::Files, cx),
+            "toggle-navigator-explorer" => self.toggle_explorer_mode(cx),
             "show-bookmarks" => self.show_in_left(LeftView::Bookmarks, cx),
             "show-tags" => self.show_in_left(LeftView::Tags, cx),
             "show-outline" => self.show_in_right(RightTab::Outline, cx),

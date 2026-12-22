@@ -527,7 +527,11 @@ impl NotesApp {
                                 glyph::Files,
                                 self.left_view == LeftView::Files,
                             )
-                            .tooltip(|window, cx| Tooltip::text("Files", window, cx))
+                            .tooltip(shell::command_tip(
+                                "Files",
+                                "show-files",
+                                &self.hotkey_overrides,
+                            ))
                             .ml(px(12.0))
                             .on_click(
                                 cx.listener(|this, _, _, cx| {
@@ -541,7 +545,11 @@ impl NotesApp {
                                 glyph::Search,
                                 self.left_view == LeftView::Search,
                             )
-                            .tooltip(|window, cx| Tooltip::text("Search", window, cx))
+                            .tooltip(shell::command_tip(
+                                "Search",
+                                "show-search",
+                                &self.hotkey_overrides,
+                            ))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.focus_search(window, cx)),
                             ),
@@ -552,7 +560,11 @@ impl NotesApp {
                                 glyph::Bookmark,
                                 self.left_view == LeftView::Bookmarks,
                             )
-                            .tooltip(|window, cx| Tooltip::text("Bookmarks", window, cx))
+                            .tooltip(shell::command_tip(
+                                "Bookmarks",
+                                "show-bookmarks",
+                                &self.hotkey_overrides,
+                            ))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.show_in_left(LeftView::Bookmarks, cx)
                             })),
@@ -1656,7 +1668,11 @@ impl NotesApp {
                 shell::icon(theme, painter, "sidebar-close", glyph::X, false)
                     .id("sidebar-close")
                     .flex_none()
-                    .tooltip(|window, cx| Tooltip::text("Close sidebar", window, cx))
+                    .tooltip(shell::command_tip(
+                        "Close sidebar",
+                        "toggle-left-sidebar",
+                        &self.hotkey_overrides,
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.left_open = false;
                         this.persist_state(cx);
@@ -1664,8 +1680,66 @@ impl NotesApp {
                     })),
             );
 
+        // Explorer presentation switch (tree / navigator), labelled
+        // rather than icon-only so the mode is discoverable; the
+        // navigator side carries the command tooltip (name + hotkey).
+        let mode_row = (self.left_view == LeftView::Files).then(|| {
+            let mode = self.explorer_mode;
+            let segment = |id: &'static str,
+                           label: &'static str,
+                           target: crate::explorer_ops::ExplorerMode| {
+                let active = mode == target;
+                gpui::div()
+                    .id(id)
+                    .flex_1()
+                    .py(px(4.0))
+                    .rounded(px(6.0))
+                    .text_center()
+                    .text_size(px(12.0))
+                    .text_color(if active { theme.text } else { theme.text_muted })
+                    .when(active, |el| el.bg(theme.element_hover))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.element_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_explorer_mode(target, cx)))
+                    .child(label)
+            };
+            stack::row()
+                .flex_none()
+                .gap(px(2.0))
+                .mx(px(10.0))
+                .mb(px(6.0))
+                .p(px(2.0))
+                .rounded(px(8.0))
+                .bg(theme.surface_raised)
+                .child(
+                    segment(
+                        "explorer-mode-tree",
+                        "Tree",
+                        crate::explorer_ops::ExplorerMode::Tree,
+                    )
+                    .tooltip(|window, cx| {
+                        Tooltip::text("File tree — nested folders and files", window, cx)
+                    }),
+                )
+                .child(
+                    segment(
+                        "explorer-mode-navigator",
+                        "Navigator",
+                        crate::explorer_ops::ExplorerMode::Navigator,
+                    )
+                    .tooltip(shell::command_tip(
+                        "Navigator — folder tree + note previews",
+                        "toggle-navigator-explorer",
+                        &self.hotkey_overrides,
+                    )),
+                )
+        });
+
         let body = match self.left_view {
-            LeftView::Files => self.files_tree(theme, window, cx),
+            LeftView::Files => match self.explorer_mode {
+                crate::explorer_ops::ExplorerMode::Tree => self.files_tree(theme, window, cx),
+                crate::explorer_ops::ExplorerMode::Navigator => self.navigator_panel(theme, cx),
+            },
             LeftView::Search => self.search_panel(theme, cx),
             LeftView::Bookmarks => self.bookmarks_panel(theme, window, cx),
             LeftView::Tags => self.tags_panel(theme, cx),
@@ -1679,7 +1753,359 @@ impl NotesApp {
             .w(px(width))
             .flex_none()
             .child(header)
+            .children(mode_row)
             .child(body)
+            .into_any_element()
+    }
+
+    /// The explorer's empty states, distinguished: no vault open,
+    /// an empty vault, and (in `files_tree`) everything hidden by
+    /// settings. Each says what happened and offers the next step,
+    /// instead of one hint for all three.
+    pub(super) fn explorer_empty_state(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.vault_path.is_none() {
+            return Some(
+                stack::column()
+                    .flex_1()
+                    .min_h_0()
+                    .items_center()
+                    .child(theme.empty_state(
+                        glyph::FolderOpen,
+                        "No vault open",
+                        "Open a folder to browse your Markdown files.",
+                    ))
+                    .child(
+                        theme
+                            .button("Open vault", ButtonStyle::Prominent, None)
+                            .id("explorer-empty-open-vault")
+                            .tooltip(shell::command_tip(
+                                "Open vault",
+                                "open-vault",
+                                &self.hotkey_overrides,
+                            ))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_vault_picker(window, cx)
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        if self.notes.is_empty() && self.attachments.is_empty() && self.folders.is_empty() {
+            return Some(
+                stack::column()
+                    .flex_1()
+                    .min_h_0()
+                    .items_center()
+                    .child(theme.empty_state(
+                        glyph::FileText,
+                        "This vault is empty",
+                        "Create your first note to get started.",
+                    ))
+                    .child(
+                        theme
+                            .button("New note", ButtonStyle::Prominent, None)
+                            .id("explorer-empty-new-note")
+                            .tooltip(shell::command_tip(
+                                "New note",
+                                "new-note",
+                                &self.hotkey_overrides,
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| this.add_note(cx))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        None
+    }
+
+    /// Navigator explorer mode: folder tree above, the selected
+    /// folder's notes with previews below (Notebook Navigator
+    /// parity). Folder expansion shares the tree's `expanded` set;
+    /// selection is view state, the mode persists per vault.
+    pub(super) fn navigator_panel(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(empty) = self.explorer_empty_state(theme, cx) {
+            return empty;
+        }
+        // A selection from a previous vault (or a deleted folder)
+        // falls back to the root rather than painting nothing.
+        let selected = self
+            .navigator_folder
+            .filter(|folder| *folder < self.folders.len());
+        // Direct-note counts per folder (root keyed by None).
+        let mut counts: HashMap<Option<usize>, usize> = HashMap::new();
+        for note in &self.notes {
+            *counts.entry(note.folder).or_default() += 1;
+        }
+        // Flatten visible folders (respecting expansion), name order.
+        fn flatten(
+            folders: &[Folder],
+            expanded: &HashSet<usize>,
+            parent: Option<usize>,
+            depth: usize,
+            out: &mut Vec<(usize, usize, bool)>,
+        ) {
+            let mut children: Vec<usize> = folders
+                .iter()
+                .enumerate()
+                .filter(|(_, folder)| folder.parent == parent)
+                .map(|(index, _)| index)
+                .collect();
+            children.sort_by(|a, b| {
+                folders[*a]
+                    .name
+                    .to_lowercase()
+                    .cmp(&folders[*b].name.to_lowercase())
+            });
+            for child in children {
+                let has_children = folders.iter().any(|folder| folder.parent == Some(child));
+                out.push((child, depth, has_children));
+                if has_children && expanded.contains(&child) {
+                    flatten(folders, expanded, Some(child), depth + 1, out);
+                }
+            }
+        }
+        let mut folder_rows: Vec<(usize, usize, bool)> = Vec::new();
+        flatten(&self.folders, &self.expanded, None, 0, &mut folder_rows);
+
+        let folder_row = |id: String,
+                          label: String,
+                          count: usize,
+                          depth: usize,
+                          is_selected: bool,
+                          chevron: Option<bool>,
+                          folder: Option<usize>,
+                          cx: &mut Context<Self>| {
+            let tip = label.clone();
+            stack::row()
+                .id(SharedString::from(id))
+                .items_center()
+                .gap(px(4.0))
+                .h(px(shell::TREE_ROW))
+                .pl(px(6.0 + depth.min(6) as f32 * 12.0))
+                .pr(px(8.0))
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .when(is_selected, |row| row.bg(theme.element_hover))
+                .hover(|style| style.bg(theme.element_hover))
+                .tooltip(move |window, cx| {
+                    Tooltip::text(format!("{tip} — {count} notes"), window, cx)
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.navigator_folder = folder;
+                    cx.notify();
+                }))
+                .child(match chevron {
+                    Some(expanded) => gpui::div()
+                        .id(SharedString::from(format!(
+                            "navigator-chevron-{}",
+                            folder.unwrap_or(usize::MAX)
+                        )))
+                        .flex_none()
+                        .w(px(16.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .tooltip(move |window, cx| {
+                            Tooltip::text(
+                                if expanded {
+                                    "Collapse folder"
+                                } else {
+                                    "Expand folder"
+                                },
+                                window,
+                                cx,
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(folder) = folder {
+                                if !this.expanded.remove(&folder) {
+                                    this.expanded.insert(folder);
+                                }
+                                this.persist_state(cx);
+                                cx.notify();
+                            }
+                        }))
+                        .child(
+                            theme
+                                .icon(if expanded {
+                                    glyph::ChevronDown
+                                } else {
+                                    glyph::ChevronRight
+                                })
+                                .size(px(12.0))
+                                .text_color(theme.text_muted),
+                        )
+                        .into_any_element(),
+                    None => gpui::div().flex_none().w(px(16.0)).into_any_element(),
+                })
+                .child(
+                    theme
+                        .icon(if folder.is_none() {
+                            glyph::Vault
+                        } else if chevron == Some(true) {
+                            glyph::FolderOpen
+                        } else {
+                            glyph::FolderClosed
+                        })
+                        .size(px(14.0))
+                        .text_color(if is_selected {
+                            theme.accent
+                        } else {
+                            theme.text_muted
+                        }),
+                )
+                .child(
+                    gpui::div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(if is_selected {
+                            theme.text
+                        } else {
+                            theme.text_muted
+                        })
+                        .child(label),
+                )
+                .child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_faint,
+                    count.to_string(),
+                ))
+        };
+
+        let mut folders_column = stack::column().gap(px(1.0)).p(px(6.0)).child(folder_row(
+            "navigator-root".to_string(),
+            self.vault_name.clone(),
+            counts.get(&None).copied().unwrap_or(0),
+            0,
+            selected.is_none(),
+            None,
+            None,
+            cx,
+        ));
+        for (folder, depth, has_children) in folder_rows.into_iter().take(500) {
+            folders_column = folders_column.child(folder_row(
+                format!("navigator-folder-{folder}"),
+                self.folders[folder].name.clone(),
+                counts.get(&Some(folder)).copied().unwrap_or(0),
+                depth + 1,
+                selected == Some(folder),
+                has_children.then(|| self.expanded.contains(&folder)),
+                Some(folder),
+                cx,
+            ));
+        }
+
+        // The selected folder's notes, with previews. Preview text
+        // comes from the live buffer or the vault index — never a
+        // disk read in paint.
+        let mut note_ids: Vec<usize> = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| note.folder == selected)
+            .map(|(index, _)| index)
+            .collect();
+        note_ids.sort_by(|a, b| {
+            let order = self.notes[*a]
+                .title
+                .to_lowercase()
+                .cmp(&self.notes[*b].title.to_lowercase());
+            match self.explorer_sort {
+                crate::explorer_ops::SortMode::NameDesc => order.reverse(),
+                crate::explorer_ops::SortMode::NameAsc | crate::explorer_ops::SortMode::Manual => {
+                    order
+                }
+            }
+        });
+        let total_notes = note_ids.len();
+        let active = self.active_note();
+        let mut notes_column = stack::column().gap(px(2.0)).p(px(6.0));
+        if note_ids.is_empty() {
+            notes_column = notes_column.child(theme.empty_state(
+                glyph::FileText,
+                "No notes here",
+                "This folder has no notes directly in it. Pick another folder, or create a note.",
+            ));
+        }
+        for note in note_ids.into_iter().take(200) {
+            let title = self.notes[note].title.clone();
+            let body: &str = if !self.notes[note].source.is_empty() {
+                &self.notes[note].source
+            } else if let Some(entry) = self.notes[note]
+                .path
+                .as_deref()
+                .and_then(|path| self.index.get(path))
+            {
+                &entry.body
+            } else {
+                ""
+            };
+            let preview = crate::explorer_ops::note_preview(body);
+            let is_active = active == Some(note);
+            notes_column = notes_column.child(
+                stack::column()
+                    .id(("navigator-note", note))
+                    .gap(px(2.0))
+                    .px(px(8.0))
+                    .py(px(6.0))
+                    .rounded(px(8.0))
+                    .cursor_pointer()
+                    .when(is_active, |row| row.bg(theme.element_hover))
+                    .hover(|style| style.bg(theme.element_hover))
+                    .tooltip({
+                        let tip = title.clone();
+                        move |window, cx| Tooltip::text(tip.clone(), window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)))
+                    .child(
+                        gpui::div()
+                            .truncate()
+                            .text_color(if is_active { theme.accent } else { theme.text })
+                            .when(is_active, |label| {
+                                label.font_weight(gpui::FontWeight::SEMIBOLD)
+                            })
+                            .child(title),
+                    )
+                    .when(!preview.is_empty(), |row| {
+                        row.child(
+                            gpui::div()
+                                .truncate()
+                                .text_size(px(12.0))
+                                .text_color(theme.text_muted)
+                                .child(preview),
+                        )
+                    }),
+            );
+        }
+        if total_notes > 200 {
+            notes_column = notes_column.child(shell::hint(
+                theme,
+                format!("Showing 200 of {total_notes} notes in this folder."),
+            ));
+        }
+
+        stack::column()
+            .flex_1()
+            .min_h_0()
+            .child(
+                scroll::pane("bezel-navigator-folders", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .child(folders_column),
+            )
+            .child(gpui::div().flex_none().h(px(1.0)).bg(theme.border_faint))
+            .child(
+                scroll::pane("bezel-navigator-notes", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .child(notes_column),
+            )
             .into_any_element()
     }
 
@@ -1689,15 +2115,8 @@ impl NotesApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.vault_path.is_none() {
-            return stack::column()
-                .flex_1()
-                .min_h_0()
-                .child(shell::hint(
-                    theme,
-                    "Open a vault folder to browse your Markdown files.",
-                ))
-                .into_any_element();
+        if let Some(empty) = self.explorer_empty_state(theme, cx) {
+            return empty;
         }
         let rows = self.tree_rows();
         // Titles more than one note answers to: a dragged link to one
@@ -2024,6 +2443,37 @@ impl NotesApp {
                                 };
                                 let entry_kind = entry.kind;
                                 let drop_hover = theme.element_hover;
+                                // Deep or long-named rows truncate; the
+                                // tooltip carries the full vault-relative
+                                // path so the row stays identifiable.
+                                let row_tip: Option<String> = if entry.row.depth >= 4
+                                    || entry.label.chars().count() > 28
+                                {
+                                    match (
+                                        this.vault_path.as_deref(),
+                                        match entry.kind {
+                                            TreeKind::Folder(folder) => this
+                                                .folders
+                                                .get(folder)
+                                                .and_then(|f| f.path.as_deref()),
+                                            TreeKind::Note(note) => {
+                                                this.notes.get(note).and_then(|n| n.path.as_deref())
+                                            }
+                                            TreeKind::Attachment(index) => this
+                                                .attachments
+                                                .get(index)
+                                                .map(|a| a.path.as_path()),
+                                        },
+                                    ) {
+                                        (Some(vault), Some(path)) => path
+                                            .strip_prefix(vault)
+                                            .ok()
+                                            .map(|rel| rel.display().to_string()),
+                                        _ => Some(entry.label.clone()),
+                                    }
+                                } else {
+                                    None
+                                };
                                 let row = tree::tree_row(
                                     &theme,
                                     &entry.row,
@@ -2033,6 +2483,11 @@ impl NotesApp {
                                 .id(id)
                                 .h(px(shell::TREE_ROW))
                                 .gap(px(8.0))
+                                .when_some(row_tip, |row, tip| {
+                                    row.tooltip(move |window, cx| {
+                                        Tooltip::text(tip.clone(), window, cx)
+                                    })
+                                })
                                 .on_secondary_press(cx.listener(
                                     move |this, position: &Point<gpui::Pixels>, window, cx| {
                                         let items = this.explorer_menu_items(menu_key);
@@ -2199,10 +2654,31 @@ impl NotesApp {
             );
         }
         if rows.is_empty() {
-            column = column.child(shell::hint(
-                theme,
-                "Nothing to show. Files may be hidden by the excluded-files patterns or the unsupported-files setting (Settings \u{2192} General).",
-            ));
+            // Not an empty vault (that state returned above): every
+            // file is hidden by settings. Say so, with the way out.
+            column = column
+                .child(theme.empty_state(
+                    glyph::Search,
+                    "Everything is hidden",
+                    "Files are hidden by the excluded-files patterns or the unsupported-files setting.",
+                ))
+                .child(
+                    stack::row().justify_center().child(
+                        theme
+                            .button("Open settings", ButtonStyle::Secondary, None)
+                            .id("explorer-hidden-settings")
+                            .tooltip(shell::command_tip(
+                                "Settings",
+                                "open-settings",
+                                &self.hotkey_overrides,
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.settings.open = true;
+                                this.settings.tab = crate::settings::SettingsTab::General;
+                                cx.notify();
+                            })),
+                    ),
+                );
         }
         column
             .child(
@@ -3789,30 +4265,40 @@ impl NotesApp {
         // close overflow the pane; shrink the controls instead of
         // clipping the last tab.
         let control = if width < 210.0 { 27.0 } else { 32.0 };
-        let tabs: [(RightTab, &'static str, &'static str, &'static [u8]); 4] = [
+        let tabs: [(
+            RightTab,
+            &'static str,
+            &'static str,
+            &'static [u8],
+            Option<&'static str>,
+        ); 4] = [
             (
                 RightTab::Outline,
                 "Outline",
                 "inspector-outline",
                 glyph::ListTree,
+                Some("show-outline"),
             ),
             (
                 RightTab::Backlinks,
                 "Backlinks",
                 "inspector-backlinks",
                 glyph::Link2,
+                Some("show-backlinks"),
             ),
             (
                 RightTab::Links,
                 "Links",
                 "inspector-links",
                 glyph::ArrowRight,
+                None,
             ),
             (
                 RightTab::Properties,
                 "Properties",
                 "inspector-properties",
                 glyph::Settings2,
+                Some("show-properties"),
             ),
         ];
         let mut tab_bar = theme
@@ -3821,7 +4307,7 @@ impl NotesApp {
             .min_w_0()
             .overflow_hidden()
             .border_b_0();
-        for (tab, label, id, icon) in tabs {
+        for (tab, label, id, icon, command) in tabs {
             let active = self.right_tab == tab;
             tab_bar = if icon_only {
                 tab_bar.child(
@@ -3830,7 +4316,23 @@ impl NotesApp {
                         .w(px(control))
                         .h(px(control))
                         .flex_none()
-                        .tooltip(move |window, cx| Tooltip::text(label, window, cx))
+                        .tooltip({
+                            let chord = command
+                                .and_then(crate::commands::command)
+                                .and_then(|command| {
+                                    crate::commands::effective_chord(
+                                        command,
+                                        &self.hotkey_overrides,
+                                    )
+                                })
+                                .map(|chord| chord.display());
+                            move |window, cx| match &chord {
+                                Some(chord) => {
+                                    Tooltip::with_keystroke(label, chord.clone(), window, cx)
+                                }
+                                None => Tooltip::text(label, window, cx),
+                            }
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.right_tab = tab;
                             this.persist_state(cx);
@@ -3858,19 +4360,31 @@ impl NotesApp {
                     .w(px(control))
                     .h(px(control))
                     .flex_none()
-                    .tooltip(|window, cx| Tooltip::text("Close right sidebar", window, cx))
+                    .tooltip(shell::command_tip(
+                        "Close right sidebar",
+                        "toggle-right-sidebar",
+                        &self.hotkey_overrides,
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.right_open = false;
                         this.persist_state(cx);
                         cx.notify();
                     })),
             );
-
         let body = match note {
             None if self.right_tab == RightTab::Properties => {
                 self.all_properties_section(theme, cx)
             }
-            None => shell::hint(theme, "Open a note to see its outline.").into_any_element(),
+            None => shell::hint(
+                theme,
+                match self.right_tab {
+                    RightTab::Outline => "Open a note to see its outline.",
+                    RightTab::Backlinks => "Open a note to see its backlinks.",
+                    RightTab::Links => "Open a note to see its links.",
+                    RightTab::Properties => "Open a note to see its properties.",
+                },
+            )
+            .into_any_element(),
             Some(note) => match self.right_tab {
                 RightTab::Outline => self.outline_panel(note, theme, cx),
                 RightTab::Backlinks => self.backlinks_panel(note, theme, cx),
@@ -3979,7 +4493,13 @@ impl NotesApp {
             .map(|(block, level, text)| crate::link_intel::Heading { block, level, text })
             .collect();
         if headings.is_empty() {
-            return shell::hint(theme, "This note has no headings.").into_any_element();
+            return theme
+                .empty_state(
+                    glyph::ListTree,
+                    "No headings",
+                    "Add a heading (# …) and it will appear here.",
+                )
+                .into_any_element();
         }
         let query = self.outline_filter.read(cx).content().to_string();
         let folded = if self.outline_folded_note == Some(note) {
@@ -4106,7 +4626,7 @@ impl NotesApp {
                     .items_center()
                     .gap(px(2.0))
                     .h(px(26.0))
-                    .pl(px(4.0 + level.saturating_sub(1) as f32 * 13.0))
+                    .pl(px(4.0))
                     .pr(px(8.0))
                     .rounded(px(6.0))
                     .cursor_pointer()
@@ -4116,6 +4636,16 @@ impl NotesApp {
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.jump_to(block, window, cx)),
                     )
+                    // Indent guides, one segment per ancestor level,
+                    // like the explorer tree.
+                    .children((1..level).map(|_| {
+                        gpui::div()
+                            .flex_none()
+                            .w(px(13.0))
+                            .h(px(18.0))
+                            .border_l_1()
+                            .border_color(theme.border_faint)
+                    }))
                     .child(chevron)
                     .child(
                         gpui::div()
@@ -4126,30 +4656,53 @@ impl NotesApp {
                                 1 => TextStyle::Subheadline,
                                 _ => TextStyle::Callout,
                             })
-                            .text_color(if is_current { theme.accent } else { theme.text })
+                            .text_color(if is_current {
+                                theme.accent
+                            } else if text.trim().is_empty() {
+                                theme.text_faint
+                            } else if level <= 2 {
+                                theme.text
+                            } else {
+                                theme.text_muted
+                            })
                             .when(is_current, |label| {
                                 label.font_weight(gpui::FontWeight::SEMIBOLD)
                             })
-                            .child(text),
+                            .child(if text.trim().is_empty() {
+                                "(untitled heading)".to_string()
+                            } else {
+                                text
+                            }),
                     )
-                    .child(
-                        shell::icon(
-                            theme,
-                            self.painter,
-                            format!("outline-bookmark-{block}"),
-                            glyph::Bookmark,
-                            false,
+                    // Bookmark affordance only on the current row:
+                    // on every row it painted a grey icon column
+                    // (the "skeleton bars" papercut).
+                    .when(is_current, |row_el| {
+                        row_el.child(
+                            shell::icon(
+                                theme,
+                                self.painter,
+                                format!("outline-bookmark-{block}"),
+                                glyph::Bookmark,
+                                false,
+                            )
+                            .id(("outline-bookmark", block))
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .flex_none()
+                            .tooltip(shell::command_tip(
+                                "Bookmark this heading",
+                                "bookmark-heading",
+                                &self.hotkey_overrides,
+                            ))
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.bookmark_heading(note, &heading_text, cx)
+                                },
+                            )),
                         )
-                        .id(("outline-bookmark", block))
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .flex_none()
-                        .tooltip(|window, cx| Tooltip::text("Bookmark this heading", window, cx))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.bookmark_heading(note, &heading_text, cx)
-                        })),
-                    ),
+                    }),
             );
         }
         column.into_any_element()

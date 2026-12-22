@@ -321,7 +321,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [x] **Chart blocks** — ```chart YAML → native charts; query-fed later. _(M)_ — Wave 10: chart YAML bar/line/pie/doughnut/scatter native+SVG/PDF.
 - [x] **Drawing (Excalidraw-compat)** — render/edit `.excalidraw.md` scenes, SVG/PNG export, embeds. _(L, after Canvas)_ — Wave 6, see Drawings above.
 - [x] **Theme settings UI** — Style Settings-style sliders/colors in Settings → Appearance (tint/accent/radius/font/line-width + colour pickers, saved themes). Theme-*declared* controls remain future work. _(M)_
-- [ ] **Navigator explorer mode** — folder tree + note list with previews. _(M)_
+- [x] **Navigator explorer mode** — folder tree + note list with previews. _(M)_ — Wave 11 nav: Tree/Navigator segmented switch in explorer header + Settings → General + palette command, per-vault write-through (`explorer_mode`), folder counts, note previews from live buffer/index, empty-folder state.
 
 ### P3 / evaluate
 - [ ] **GPUI Kit migration spike** — official gpui 0.3 + gpui-component/base/shell vs bezel-gpui fork; measure breakage before Bases/dock work. _(M spike)_ Wave 6 decision input in `context/plugin-api.md` §7: stay on Bezel (Bases/dock/canvas/terminal already landed there; gpui-shell is M0); compile-against-Kit spike only if Bezel stalls or AccessKit blocks release.
@@ -361,8 +361,8 @@ see context/bezel-sync-notes.md).
       Notes: context/bezel-sync-notes.md
 - [x] Command palette on ui::palette::CommandPalette (+ ui::search rows);
       hotkey settings read truth via ui::keys, chords via ui::pending
-- [ ] Calendar pane on ui::date::Calendar; date properties use same picker
 - [x] Split panes + dockable sidebars on ui::split + ui::docking + ui::drag (Wave 11 layout: drag tabs between panes, edge-drop split/re-axis, responsive sidebar shrink/auto-hide; nested >2 panes explicitly not supported)
+- [x] Calendar pane on ui::date::Calendar; date properties use same picker — Wave 11 nav: pane embeds the Bezel picker as jump-to-date (opens daily note), date property edit/add use the same picker via `calendar_view::make_picker` (task dialog unified too); pane grid remains on `ui::date::month_grid` for note dots/week numbers.
 - [x] Bases/table view on ui::table; filters via ui::multi_select/combobox (Wave 5)
 - [x] Virtualize explorer/search/tags with ui::list; tree via ui::tree (Wave 11 layout: explorer already virtual; search on VariableList, tags/tag-notes on virtual_list, paint caps removed)
 - [x] Theme configuration: Brand/Tint sliders + ui::color::ColorPicker +

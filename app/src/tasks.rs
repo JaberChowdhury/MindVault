@@ -1344,14 +1344,6 @@ pub(crate) fn today() -> NaiveDate {
     chrono::Local::now().date_naive()
 }
 
-fn bezel_date(date: NaiveDate) -> Option<ui::date::Date> {
-    ui::date::Date::new(
-        date.year(),
-        u8::try_from(date.month()).ok()?,
-        u8::try_from(date.day()).ok()?,
-    )
-}
-
 impl NotesApp {
     fn task_relative(&self, path: Option<&Path>, title: &str) -> String {
         match (self.vault_path.as_deref(), path) {
@@ -1870,22 +1862,8 @@ impl NotesApp {
         let field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Task description, #tags welcome"));
         field.update(cx, |field, cx| field.set_content(description, cx));
-        let day = today();
-        let picker = cx.new(|cx| {
-            let calendar = ui::date::Calendar::new(
-                bezel_date(day).unwrap_or_else(|| {
-                    // `today()` is a real day, so this is unreachable;
-                    // the fallback keeps the picker total.
-                    ui::date::Date::new(2000, 1, 1).unwrap_or_else(|| ui::date::Date::from_days(0))
-                }),
-                cx,
-            )
-            .with_placeholder("Due date");
-            match due.and_then(bezel_date) {
-                Some(date) => calendar.with_selection(date),
-                None => calendar,
-            }
-        });
+        // The shared Bezel date picker (see calendar_view::make_picker).
+        let picker = crate::calendar_view::make_picker(due, "Due date", cx);
         cx.subscribe(&picker, |this, _, event, cx| {
             if let ui::date::CalendarEvent::Selected(_) = event
                 && let Some(dialog) = &mut this.task_dialog

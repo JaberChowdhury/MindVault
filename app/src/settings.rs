@@ -1534,6 +1534,46 @@ fn explorer_sort_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
     row.into_any_element()
 }
 
+/// Explorer presentation (tree / navigator) as two chips, like the
+/// sort picker. Writes through per vault via `set_explorer_mode`.
+fn explorer_mode_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    use crate::explorer_ops::ExplorerMode;
+    let current = app.explorer_mode();
+    let mut row = stack::row().gap(px(6.0));
+    for (mode, label) in [
+        (ExplorerMode::Tree, "Tree"),
+        (ExplorerMode::Navigator, "Navigator"),
+    ] {
+        let active = mode == current;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        let text = if active {
+            theme.on_accent
+        } else {
+            theme.text_muted
+        };
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("explorer-mode-{}", mode.id())))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .text_size(px(13.0))
+                .text_color(text)
+                .hover(move |s| s.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.set_explorer_mode(mode, cx)))
+                .child(label),
+        );
+    }
+    row.into_any_element()
+}
+
 fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let git_enabled = app.settings().git_integration_enabled;
     let vault_path = app
@@ -1632,6 +1672,12 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
             ),
         ))
         .child(group_title(theme, "File explorer"))
+        .child(setting_row(
+            theme,
+            "Explorer mode",
+            "Tree is the classic nested file tree. Navigator shows the folder tree above the selected folder's notes with previews. Per vault; the explorer header switch and the Toggle navigator explorer command change the same setting.",
+            explorer_mode_picker(app, theme, cx),
+        ))
         .child(setting_row(
             theme,
             "Sort order",
