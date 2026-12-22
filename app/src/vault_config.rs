@@ -124,6 +124,14 @@ pub(crate) struct GlobalState {
     /// default, as in Obsidian.
     #[serde(default)]
     pub(crate) backlinks_in_document: bool,
+    /// Print & export (see `export.rs`): embed images in HTML/site
+    /// export, include the note title, open the exported site.
+    #[serde(default = "default_true")]
+    pub(crate) export_embed_images: bool,
+    #[serde(default = "default_true")]
+    pub(crate) export_include_title: bool,
+    #[serde(default = "default_true")]
+    pub(crate) export_open_site: bool,
     /// Bundled dictionary id (`en_US`, `en_GB`).
     #[serde(default = "default_spellcheck_dictionary")]
     pub(crate) spellcheck_dictionary: String,
@@ -207,6 +215,9 @@ impl Default for GlobalState {
             page_preview_require_ctrl: false,
             page_preview_delay_ms: default_page_preview_delay_ms(),
             backlinks_in_document: false,
+            export_embed_images: true,
+            export_include_title: true,
+            export_open_site: true,
             spellcheck_dictionary: default_spellcheck_dictionary(),
             word_goal: 0,
             date_format: default_date_format(),
@@ -1215,6 +1226,9 @@ mod tests {
             page_preview_require_ctrl: true,
             page_preview_delay_ms: 1500,
             backlinks_in_document: true,
+            export_embed_images: false,
+            export_include_title: false,
+            export_open_site: false,
             spellcheck_dictionary: "en_GB".to_string(),
             fonts: Some(crate::fonts::FontSettings {
                 editor_family: Some("Geist Mono".to_string()),
@@ -1268,6 +1282,9 @@ mod tests {
         assert!(loaded.page_preview_require_ctrl);
         assert_eq!(loaded.page_preview_delay_ms, 1500);
         assert!(loaded.backlinks_in_document);
+        assert!(!loaded.export_embed_images);
+        assert!(!loaded.export_include_title);
+        assert!(!loaded.export_open_site);
         assert_eq!(loaded.spellcheck_dictionary, "en_GB");
         // Font settings round-trip exactly, zoom included.
         assert_eq!(loaded.fonts, state.fonts);
