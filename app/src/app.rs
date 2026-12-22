@@ -203,6 +203,9 @@ pub(crate) struct OpenNote {
     pub(crate) document: Entity<Document>,
     pub(crate) editor: Entity<Editor>,
     scroll: ScrollHandle,
+    /// The tab's face: reading / live preview / source, with the
+    /// reading surface's selection and fold state (Wave 10).
+    pub(crate) view: crate::reading::TabView,
 }
 
 /// The second editor pane, when the editor is split (see `layout.rs`).
@@ -1555,17 +1558,20 @@ impl NotesApp {
         // intercepted before any binding can fire them (rebinding Ctrl+S
         // must not save). Inert the rest of the time.
         let capture_handle = cx.entity().downgrade();
-        cx.intercept_keystrokes(move |event, _window, cx| {
+        cx.intercept_keystrokes(move |event, window, cx| {
             if let Some(app) = capture_handle.upgrade() {
                 // This interceptor is registered before any editor's,
                 // so it runs first: while a host dialog (or hotkey
                 // capture) owns the keyboard, vim stands down and Esc
                 // reaches the dialog instead of the mode machine.
                 let (consumed, modal) = app.update(cx, |this, cx| {
-                    (
-                        this.capture_keystroke(&event.keystroke, cx),
-                        this.vim_modal_open(),
-                    )
+                    // Hotkey capture first; then Obsidian's
+                    // reading toggle, which must win over the
+                    // editor's own Ctrl/Cmd+E (inline code) only
+                    // while the document itself holds focus.
+                    let consumed = this.capture_keystroke(&event.keystroke, cx)
+                        || this.reading_keystroke(&event.keystroke, window, cx);
+                    (consumed, this.vim_modal_open())
                 });
                 editor::set_vim_suspended(modal, cx);
                 if consumed {
@@ -2222,6 +2228,64 @@ impl NotesApp {
                 });
             }
         }
+
+        // SHOT_READING=1 seeds two in-memory notes and opens the
+        // main one in reading view (Wave 10): wikilink + embed,
+        // callout, table, task list, inline/block math and a
+        // mermaid fence, all rendered read-only with no caret.
+        // In-memory only: nothing here persists.
+        if std::env::var_os("SHOT_READING").is_some() {
+            let target = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source: "The embedded note body, transcluded into reading view.\n".to_string(),
+                title: "Reading target".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source: concat!(
+                    "# Reading view\n\n",
+                    "Rendered and read-only: no caret, no gutter handle. ",
+                    "Links stay live — [[Reading target]] and ",
+                    "[the web](https://example.com) — and text can be selected and copied.\n\n",
+                    "> [!note] Callouts render\n",
+                    "> Foldable callouts keep their chevron in reading view.\n\n",
+                    "| Face | Editable | Caret |\n",
+                    "| --- | --- | --- |\n",
+                    "| Reading | no | no |\n",
+                    "| Live preview | yes | yes |\n",
+                    "| Source | yes | yes |\n\n",
+                    "- [x] Tables, tasks and callouts paint\n",
+                    "- [ ] Checkboxes are marks here, not controls\n\n",
+                    "Inline math $e^{i\\pi} + 1 = 0$ and a block:\n\n",
+                    "$$\n\\int_0^1 x^2 \\, dx = \\frac{1}{3}\n$$\n\n",
+                    "```mermaid\n",
+                    "graph LR\n",
+                    "  Reading --> LivePreview\n",
+                    "  LivePreview --> Source\n",
+                    "```\n\n",
+                    "![[Reading target]]\n",
+                )
+                .to_string(),
+                title: "Reading view".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            let _ = target;
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.readable_line_length = true;
+            this.ensure_open(note, cx);
+            this.set_view_mode_for(note, crate::reading::ViewMode::Reading, cx);
+            this.pending_focus = this.note_id(note);
+        }
         // SHOT_RTL=1 seeds one in-memory note exercising RTL and
         // complex scripts (Wave 8): Arabic and Hebrew paragraphs
         // with numbers and embedded Latin, a mixed LTR paragraph,
@@ -2801,6 +2865,7 @@ mod organise;
 mod paint;
 mod panes;
 mod plugin_host;
+mod reading_pane;
 mod settings_panes;
 mod templates_capture;
 mod vault;
@@ -2829,7 +2894,14 @@ impl Render for NotesApp {
         if let Some(note) = self.pending_focus.take().and_then(|id| self.note_index(id))
             && let Some(open) = self.open.get(&note)
         {
-            let handle = open.editor.read(cx).focus_handle(cx);
+            // A reading tab focuses its read-only surface, never
+            // the hidden editor: keystrokes must not reach a
+            // document nobody can see being edited.
+            let handle = if open.view.mode.is_reading() {
+                open.view.focus.clone()
+            } else {
+                open.editor.read(cx).focus_handle(cx)
+            };
             window.focus(&handle, cx);
         }
         if std::mem::take(&mut self.focus_canvas_next)

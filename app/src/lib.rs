@@ -42,6 +42,7 @@ mod periodic;
 mod plugins;
 mod properties;
 mod quick_capture;
+mod reading;
 mod recovery;
 mod save;
 mod scale_bench;

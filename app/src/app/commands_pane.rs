@@ -238,6 +238,10 @@ impl NotesApp {
                 self.persist_state(cx);
                 cx.notify();
             }
+            "toggle-reading-view" => self.toggle_reading(cx),
+            "reading-view" => self.set_view_mode(crate::reading::ViewMode::Reading, cx),
+            "live-preview" => self.set_view_mode(crate::reading::ViewMode::LivePreview, cx),
+            "source-mode" => self.set_view_mode(crate::reading::ViewMode::Source, cx),
             "toggle-source-mode" => self.toggle_source(cx),
             "zoom-in" => self.step_zoom(1.0, cx),
             "zoom-out" => self.step_zoom(-1.0, cx),

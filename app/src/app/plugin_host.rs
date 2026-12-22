@@ -1259,6 +1259,16 @@ impl NotesApp {
         open.editor.update(cx, |editor, cx| {
             editor.select_to_top(Selection::at(Cursor::new(block, Part::Body, 0)), cx);
         });
+        if open.view.mode.is_reading() {
+            // Reading: scroll the read-only surface and focus it,
+            // never the hidden editor. The editor selection above
+            // still moves, so returning to editing lands here.
+            self.scroll_reading_to(note, block);
+            let handle = open.view.focus.clone();
+            window.focus(&handle, cx);
+            cx.notify();
+            return;
+        }
         let handle = open.editor.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
     }

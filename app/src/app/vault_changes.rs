@@ -688,7 +688,7 @@ impl NotesApp {
         }
     }
 
-    pub(super) fn editor_menu_items(&self, cx: &App) -> Vec<menu::Item> {
+    pub(super) fn editor_menu_items(&self, _cx: &App) -> Vec<menu::Item> {
         let has_note = self.active_note().is_some();
         let has_path = self
             .active_note()
@@ -698,10 +698,7 @@ impl NotesApp {
         let bookmarked = self
             .active_note_id()
             .is_some_and(|id| self.bookmarked.contains(&id));
-        let source_mode = self
-            .active_open()
-            .map(|open| open.editor.read(cx).mode() == Mode::Source)
-            .unwrap_or(false);
+        let view_mode = self.active_view_mode();
         let _ = (has_note, has_path);
         vec![
             menu::Item::action("Readable line length")
@@ -720,10 +717,13 @@ impl NotesApp {
             menu::Item::action("Add file property").with_icon(glyph::Plus),
             menu::Item::action("Reading view")
                 .with_icon(glyph::BookOpen)
-                .checked(!source_mode),
+                .checked(view_mode == crate::reading::ViewMode::Reading),
+            menu::Item::action("Live preview")
+                .with_icon(glyph::SquarePen)
+                .checked(view_mode == crate::reading::ViewMode::LivePreview),
             menu::Item::action("Source mode")
                 .with_icon(glyph::Code)
-                .checked(source_mode),
+                .checked(view_mode == crate::reading::ViewMode::Source),
             menu::Item::Separator,
             menu::Item::action("Open in new window").with_icon(glyph::ExternalLink),
             menu::Item::action("Split right").with_icon(glyph::PanelRight),
@@ -801,26 +801,29 @@ impl NotesApp {
                 self.start_add_property(cx);
             }
             6 => {
-                self.set_editor_mode(Mode::Blocks, cx);
+                self.set_view_mode(crate::reading::ViewMode::Reading, cx);
             }
             7 => {
-                self.set_editor_mode(Mode::Source, cx);
+                self.set_view_mode(crate::reading::ViewMode::LivePreview, cx);
             }
-            9 => {
+            8 => {
+                self.set_view_mode(crate::reading::ViewMode::Source, cx);
+            }
+            10 => {
                 if let Some(note) = self.active_note() {
                     self.open_note_in_new_window(note, window, cx);
                 }
             }
-            10 => {
+            11 => {
                 self.split_pane(crate::layout::SplitAxis::Right, cx);
             }
-            11 => {
+            12 => {
                 self.split_pane(crate::layout::SplitAxis::Down, cx);
             }
-            12 => {
+            13 => {
                 self.focus_other_pane(cx);
             }
-            13 => {
+            14 => {
                 self.close_pane(cx);
             }
             16 => {
@@ -915,18 +918,6 @@ impl NotesApp {
             }
             _ => {}
         }
-    }
-
-    pub(super) fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        let Some(note) = self.active_note() else {
-            return;
-        };
-        let Some(open) = self.open.get(&note) else {
-            return;
-        };
-        open.editor
-            .update(cx, |editor, cx| editor.set_mode(mode, cx));
-        cx.notify();
     }
 
     pub(super) fn reveal_note_in_tree(&mut self, note: usize) {

@@ -274,6 +274,12 @@ struct Host(WeakEntity<NotesApp>);
 
 impl Global for Host {}
 
+/// The running app, for host callbacks that only get `&mut App`
+/// (reading view's callout folds, embed headers).
+pub(crate) fn host(cx: &App) -> Option<WeakEntity<NotesApp>> {
+    cx.try_global::<Host>().map(|host| host.0.clone())
+}
+
 /// Wire wikilinks into the editor and the link handler. Called from
 /// [`NotesApp::new`], which is the first place the entity exists.
 pub(crate) fn install(app: WeakEntity<NotesApp>, cx: &mut App) {

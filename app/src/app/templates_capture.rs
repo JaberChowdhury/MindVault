@@ -1840,21 +1840,4 @@ impl NotesApp {
             cx.notify();
         }
     }
-
-    pub(super) fn toggle_source(&mut self, cx: &mut Context<Self>) {
-        let Some(note) = self.active_note() else {
-            return;
-        };
-        let Some(open) = self.open.get(&note) else {
-            return;
-        };
-        open.editor.update(cx, |editor, cx| {
-            let next = match editor.mode() {
-                Mode::Source => Mode::Blocks,
-                Mode::Blocks => Mode::Source,
-            };
-            editor.set_mode(next, cx);
-        });
-        cx.notify();
-    }
 }

@@ -346,12 +346,17 @@ impl NotesApp {
             }
         })
         .detach();
+        let view = match self.open.get(&note) {
+            Some(open) => crate::reading::TabView::mirroring(&open.view, cx),
+            None => crate::reading::TabView::new(cx),
+        };
         self.split_editor = Some((
             id,
             OpenNote {
                 document,
                 editor: editor.clone(),
                 scroll,
+                view,
             },
         ));
         self.apply_font_to_editor(&editor, cx);
@@ -414,6 +419,20 @@ impl NotesApp {
                         Some((path_of(*id)?, group.id.clone()))
                     })
                     .collect(),
+                // Per-tab view mode (reading/source; live
+                // preview is the default and stores nothing).
+                modes: strip
+                    .tabs()
+                    .iter()
+                    .filter_map(|id| {
+                        let note = self.note_index(*id)?;
+                        let mode = self.view_mode_of(note);
+                        (mode != crate::reading::ViewMode::LivePreview)
+                            .then(|| path_of(*id))
+                            .flatten()
+                            .map(|path| (path, mode.as_str().to_string()))
+                    })
+                    .collect(),
             }
         };
         let (first, second) = self.visual_strips();
@@ -468,6 +487,12 @@ impl NotesApp {
                     let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
                     if let Some(note) = this.note_index_for_path(&resolved) {
                         this.ensure_open(note, cx);
+                        // Restore the tab's face (reading/source)
+                        // before it paints; the caller persists.
+                        if let Some(stored) = pane.modes.get(stored) {
+                            let mode = crate::reading::ViewMode::parse(stored);
+                            this.set_view_mode_for(note, mode, cx);
+                        }
                         if let Some(id) = this.note_id(note) {
                             strip.open(id);
                         }

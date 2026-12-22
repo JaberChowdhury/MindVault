@@ -56,6 +56,12 @@ pub(crate) struct PaneLayout {
     /// Tab path -> group id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) group_assignments: std::collections::BTreeMap<String, String>,
+    /// Tab path -> view mode (`reading` / `source`; live preview
+    /// is the default and is not stored). Per-tab mode memory,
+    /// Obsidian-style: a tab left in reading view reopens in
+    /// reading view. Absent in state files from before Wave 10.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) modes: std::collections::BTreeMap<String, String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -117,6 +123,11 @@ impl PaneLayout {
             .retain(|tab, group_id| self.tabs.contains(tab) && group_seen.contains(group_id));
         let used: Vec<String> = self.group_assignments.values().cloned().collect();
         self.groups.retain(|group| used.contains(&group.id));
+        // View modes only for surviving tabs, and only the two
+        // non-default spellings worth storing.
+        self.modes.retain(|tab, mode| {
+            self.tabs.contains(tab) && matches!(mode.as_str(), "reading" | "source")
+        });
         self
     }
 }
@@ -331,6 +342,43 @@ mod tests {
     }
 
     #[test]
+    fn tab_view_modes_round_trip_and_sanitize() {
+        let pane = PaneLayout {
+            tabs: vec!["a.md".into(), "b.md".into(), "c.md".into()],
+            active: Some("a.md".into()),
+            modes: [
+                ("a.md".to_string(), "reading".to_string()),
+                ("b.md".to_string(), "source".to_string()),
+                // Live preview is the default: not stored.
+                ("c.md".to_string(), "live-preview".to_string()),
+                ("gone.md".to_string(), "reading".to_string()),
+                ("b.md".to_string(), "source".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+            ..PaneLayout::default()
+        }
+        .sanitized();
+        assert_eq!(pane.modes.len(), 2);
+        assert_eq!(pane.modes.get("a.md").map(String::as_str), Some("reading"));
+        assert_eq!(pane.modes.get("b.md").map(String::as_str), Some("source"));
+        let json = serde_json::to_string(&pane).unwrap();
+        let restored: PaneLayout = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, pane);
+        // Legacy pane JSON (no modes field) still loads, all live preview.
+        let legacy: PaneLayout =
+            serde_json::from_str(r#"{"tabs":["a.md"],"active":"a.md"}"#).unwrap();
+        assert!(legacy.modes.is_empty());
+        // A pane with no non-default modes writes no modes key.
+        let plain = serde_json::to_string(&PaneLayout {
+            tabs: vec!["a.md".into()],
+            ..PaneLayout::default()
+        })
+        .unwrap();
+        assert!(!plain.contains("modes"), "{plain}");
+    }
+
+    #[test]
     fn same_note_may_live_in_both_panes() {
         let layout = Layout {
             first: PaneLayout {
@@ -400,6 +448,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            modes: Default::default(),
         }
         .sanitized();
         assert_eq!(pane.pinned, vec!["a.md".to_string()]);
