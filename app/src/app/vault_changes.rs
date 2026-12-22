@@ -11,6 +11,18 @@ impl NotesApp {
     /// Start (or replace) the filesystem watcher for `root` and spawn the
     /// loop that drains its debounced batches into the GPUI update cycle.
     pub(super) fn start_watcher(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        // One watcher per vault (Wave 13): a sibling window that
+        // already owns it broadcasts external changes to us, so
+        // starting another would only duplicate work and report
+        // sibling saves back as "external" edits.
+        if let Some(hub) = &self.shared_vault
+            && hub.path() == root
+            && !hub.claim_watcher(self.window_id)
+        {
+            self.watcher = None;
+            self.watcher_generation += 1;
+            return;
+        }
         self.watcher_generation += 1;
         let generation = self.watcher_generation;
         self.watcher = None;
@@ -39,6 +51,11 @@ impl NotesApp {
                 .detach();
             }
             Err(error) => {
+                // Release the claim so the next window on this
+                // vault can try to watch it.
+                if let Some(hub) = &self.shared_vault {
+                    hub.release_watcher(self.window_id);
+                }
                 self.watcher_status = Some(format!("File watching unavailable: {error}"));
             }
         }
@@ -73,9 +90,17 @@ impl NotesApp {
         }
         let mut changed = false;
         let mut rest = coalesced.into_iter();
+        let mut applied: Vec<crate::watcher::VaultChange> = Vec::new();
         for change in rest.by_ref().take(MAX_CHANGES_PER_TICK) {
-            changed |= self.handle_external_change(change, cx);
+            changed |= self.handle_external_change(change.clone(), cx);
+            applied.push(change);
         }
+        // The watcher owner speaks for the vault: siblings apply
+        // the same changes now instead of watching redundantly.
+        for change in applied {
+            self.broadcast_shared_change(change, cx);
+        }
+        self.flush_shared_broadcasts(cx);
         self.watcher_queue.extend(rest);
         if changed {
             // Git status + state persist are per-drain costs (git
@@ -162,7 +187,12 @@ impl NotesApp {
                 // A rename done outside the app gets the same link
                 // rewriting as one done inside it (our own renames are
                 // suppressed by `own_writes`, so this cannot double-fire).
-                self.rewrite_links_for_rename(link_candidates, from, &change.path, cx);
+                // A sibling's broadcast rename was already rewritten
+                // by the originating window; rewriting again here
+                // would churn dirty buffers for no change.
+                if !self.applying_shared_change {
+                    self.rewrite_links_for_rename(link_candidates, from, &change.path, cx);
+                }
                 return true;
             }
         }
@@ -323,10 +353,18 @@ impl NotesApp {
                         "Saved, but the previous version could not be snapshotted: {error}"
                     ));
                 }
-                self.disk_hashes.insert(path, hash);
+                self.disk_hashes.insert(path.clone(), hash);
                 self.dirty.remove(&note);
                 self.autosave.cancel(note);
                 self.index_note_content(note);
+                self.clear_shared_buffer(&path);
+                self.broadcast_shared_change(
+                    crate::watcher::VaultChange {
+                        path,
+                        kind: crate::watcher::ChangeKind::Modified,
+                    },
+                    cx,
+                );
                 self.conflicts.remove(&note);
                 self.missing.remove(&note);
                 self.save_error = None;
@@ -2319,6 +2357,15 @@ impl NotesApp {
         self.schedule_recovery_sync(cx);
         self.refresh_git_status(cx);
         self.persist_state(cx);
+        for (old, new) in moved_files {
+            self.broadcast_shared_change(
+                crate::watcher::VaultChange {
+                    path: new,
+                    kind: crate::watcher::ChangeKind::Renamed { from: old },
+                },
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -3266,6 +3313,13 @@ impl NotesApp {
         self.schedule_recovery_sync(cx);
         self.refresh_git_status(cx);
         self.persist_state(cx);
+        self.broadcast_shared_change(
+            crate::watcher::VaultChange {
+                path: new_path,
+                kind: crate::watcher::ChangeKind::Renamed { from: old_path },
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -3468,6 +3522,13 @@ impl NotesApp {
         self.schedule_recovery_sync(cx);
         self.refresh_git_status(cx);
         self.persist_state(cx);
+        self.broadcast_shared_change(
+            crate::watcher::VaultChange {
+                path: new_path,
+                kind: crate::watcher::ChangeKind::Renamed { from: old_path },
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -3870,6 +3931,16 @@ impl NotesApp {
         self.schedule_recovery_sync(cx);
         self.refresh_git_status(cx);
         self.persist_state(cx);
+        if let Some(path) = path {
+            self.clear_shared_buffer(&path);
+            self.broadcast_shared_change(
+                crate::watcher::VaultChange {
+                    path,
+                    kind: crate::watcher::ChangeKind::Removed,
+                },
+                cx,
+            );
+        }
         cx.notify();
     }
 
@@ -3956,7 +4027,24 @@ impl NotesApp {
                 }
             }
         }
+        // Sibling windows settle each trashed note (the watcher
+        // owner suppresses its own removal, so without this the
+        // folder would linger in other windows).
+        let removed_paths: Vec<PathBuf> = removed_notes
+            .iter()
+            .filter_map(|note| self.note_path(*note))
+            .collect();
         self.remove_notes_and_folders(&removed_notes, &removed_folders);
+        for removed_path in removed_paths {
+            self.clear_shared_buffer(&removed_path);
+            self.broadcast_shared_change(
+                crate::watcher::VaultChange {
+                    path: removed_path,
+                    kind: crate::watcher::ChangeKind::Removed,
+                },
+                cx,
+            );
+        }
         self.set_status(
             if path.is_some() {
                 format!("Moved folder \u{201c}{name}\u{201d} to the trash")
