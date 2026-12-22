@@ -86,4 +86,28 @@ date properties + table + headings, Projects/Journal/empty folder).
 
 ## Verification
 
-_(shots, tests, clippy)_
+- Clippy clean: `markdown-editor`, `bezel-ui`, `bezel-markdown`,
+  all-targets, `-D warnings` (VM, flock, `-j 2`; laptop unreachable
+  at verification time, so no remote build).
+- Tests: 60 lib tests (explorer_ops / calendar_view / commands /
+  vault_config / properties filters) + 7 `bezel-ui` tree tests incl.
+  new `deep_nesting_indent_is_capped_but_ordered` — all pass.
+  Full workspace suite left to the coordinator gate.
+- Shots in `~/workspace/your_files/wave11-shots/`, seed vault with
+  14-level nesting + Atlas note (date properties, table, headings):
+  before `nav-before-{dark-wide,light-wide,glass-wide,dark-narrow,
+  calendar-properties,empty,none}.png`; after mirrors plus
+  `nav-after-{navigator,prop-date,vault-pill-tooltip}.png`.
+  Visually verified: capped indent keeps deep labels readable,
+  table header band distinct in dark/light/glass, outline grey
+  bookmark column gone, navigator folder counts + note previews,
+  calendar JUMP TO DATE picker face, date-property picker above the
+  text field, distinct empty/no-vault states with CTAs, vault pill
+  tooltip shows full path + "20 files, 17 folders".
+- Shared-target caveat: with 7 parallel workers the shared
+  `CARGO_TARGET_DIR` reuses stale rlibs; builds must `touch`
+  vendored sources (`crates/ui/src/tree.rs`,
+  `crates/editor/src/lib.rs`, `crates/markdown/src/render/table.rs`)
+  *inside* the flock, and link needs
+  `LIBRARY_PATH=~/workspace/.shot-libs` for `libxkbcommon-x11`.
+  Instant "Finished" passes are not trustworthy.
