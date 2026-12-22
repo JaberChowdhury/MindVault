@@ -183,7 +183,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .child(
             gpui::div()
                 .flex_1()
-                .text_size(px(14.0))
+                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(state.title()),
@@ -206,7 +206,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .px(px(8.0))
                 .py(px(4.0))
                 .rounded(px(6.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .hover(|style| style.bg(theme.element_hover))
                 .cursor_pointer()
@@ -224,7 +224,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             gpui::div()
                 .flex_1()
                 .text_center()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(label),
         );
@@ -246,7 +246,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .items_center()
                 .justify_center()
                 .rounded(px(6.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .hover(|style| style.bg(theme.element_hover))
                 .cursor_pointer()
@@ -284,7 +284,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .border_1()
                 .border_color(theme.border_faint)
                 .bg(theme.surface_raised)
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(if enabled {
                     theme.text
                 } else {
@@ -332,7 +332,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             gpui::div()
                 .flex_1()
                 .text_center()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(period_label),
         )
@@ -417,7 +417,7 @@ fn day_cell(theme: &Theme, cell: DayCell, cx: &mut Context<NotesApp>) -> AnyElem
         }))
         .child(
             gpui::div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .font_weight(if cell.is_today {
                     gpui::FontWeight::SEMIBOLD
                 } else {

@@ -353,7 +353,7 @@ impl NotesApp {
                     .py(px(4.0))
                     .rounded(px(6.0))
                     .text_center()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(if active { theme.text } else { theme.text_muted })
                     .when(active, |el| el.bg(theme.element_hover))
                     .cursor_pointer()
@@ -481,7 +481,7 @@ impl NotesApp {
                         .child(
                             theme
                                 .icon(glyph::File)
-                                .size(px(13.0))
+                                .size(crate::ui_tokens::ICON_13)
                                 .flex_none()
                                 .text_color(theme.text_faint),
                         )
@@ -489,7 +489,7 @@ impl NotesApp {
                             gpui::div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(theme.text)
                                 .child(hit.title.clone()),
                         )
@@ -578,7 +578,7 @@ impl NotesApp {
                     ))
                     .child(
                         gpui::div()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .text_color(theme.text)
                             .child(message.content.clone()),
                     ),
@@ -715,7 +715,7 @@ impl NotesApp {
                                 gpui::div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(13.0))
+                                    .text_size(crate::ui_tokens::TEXT_BODY)
                                     .text_color(theme.text)
                                     .child(format!("#{}", suggestion.tag)),
                             )
@@ -854,7 +854,7 @@ fn group_title(theme: &Theme, title: &str) -> AnyElement {
     gpui::div()
         .pt(px(14.0))
         .pb(px(4.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_faint)
         .child(title.to_uppercase())
@@ -877,13 +877,13 @@ fn setting_row(theme: &Theme, title: &str, description: &str, control: AnyElemen
                 .gap(px(2.0))
                 .child(
                     gpui::div()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .text_color(theme.text)
                         .child(title.to_string()),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child(description.to_string()),
                 ),

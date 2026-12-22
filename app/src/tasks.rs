@@ -1553,7 +1553,7 @@ fn render_plugin_fence(
         .py(px(10.0))
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_faint)
                 .child(language),
@@ -1561,7 +1561,7 @@ fn render_plugin_fence(
     for line in text.lines() {
         card = card.child(
             div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(color)
                 .child(line.to_string()),
         );
@@ -1643,14 +1643,14 @@ fn query_element(
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text_muted)
                         .child("Tasks"),
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_faint)
                         .child(format!("{}", rows.len())),
                 ),
@@ -1658,7 +1658,7 @@ fn query_element(
     for error in errors {
         card = card.child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.danger)
                 .child(error.clone()),
         );
@@ -1666,7 +1666,7 @@ fn query_element(
     if rows.is_empty() {
         card = card.child(
             div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_faint)
                 .child("No tasks match this query."),
         );
@@ -1679,7 +1679,7 @@ fn query_element(
                 card = card.child(
                     div()
                         .pt(px(6.0))
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text_faint)
                         .child(key.clone()),
@@ -1868,7 +1868,7 @@ pub(crate) fn task_row(
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(theme.on_accent)
         .cursor(CursorStyle::PointingHand)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1906,7 +1906,7 @@ pub(crate) fn task_row(
         .child(
             div()
                 .truncate()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if done || cancelled {
                     theme.text_faint
                 } else {
@@ -1921,7 +1921,12 @@ pub(crate) fn task_row(
         );
     let mut meta_row = div().flex().flex_row().flex_wrap().gap(px(8.0));
     for (label, color) in meta {
-        meta_row = meta_row.child(div().text_size(px(11.0)).text_color(color).child(label));
+        meta_row = meta_row.child(
+            div()
+                .text_size(crate::ui_tokens::TEXT_LABEL)
+                .text_color(color)
+                .child(label),
+        );
     }
     text = text.child(meta_row);
 
@@ -1931,7 +1936,7 @@ pub(crate) fn task_row(
         .id(gpui::ElementId::Name(format!("task-edit-{id}").into()))
         .flex_none()
         .px(px(4.0))
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(theme.text_faint)
         .cursor(CursorStyle::PointingHand)
         .hover(|el| el.text_color(theme.accent))
@@ -2229,7 +2234,7 @@ pub(crate) fn render_dialog(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
-                .text_size(px(15.0))
+                .text_size(crate::ui_tokens::TEXT_HEADLINE)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(title),
@@ -2262,7 +2267,7 @@ pub(crate) fn render_dialog(
     if let Some(error) = &dialog.error {
         card = card.child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.danger)
                 .child(error.clone()),
         );

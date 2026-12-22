@@ -1024,76 +1024,88 @@ impl NotesApp {
                     .gap(px(4.0))
                     .px(px(6.0))
                     .child(
-                        shell::icon(
+                        self.tab_press(
                             theme,
-                            painter,
                             "toggle-left",
-                            glyph::PanelLeft,
-                            effective_left.is_some(),
-                        )
-                        .id("toggle-left")
-                        .tooltip(shell::command_tip(
-                            "Toggle left sidebar",
-                            "toggle-left-sidebar",
-                            &self.hotkey_overrides,
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.left_open = !this.left_open;
-                            this.persist_state(cx);
-                            cx.notify();
-                        })),
+                            shell::icon(
+                                theme,
+                                painter,
+                                "toggle-left",
+                                glyph::PanelLeft,
+                                effective_left.is_some(),
+                            )
+                            .id("toggle-left")
+                            .tooltip(shell::command_tip(
+                                "Toggle left sidebar",
+                                "toggle-left-sidebar",
+                                &self.hotkey_overrides,
+                            )),
+                            cx,
+                            |this, _window, cx| {
+                                this.left_open = !this.left_open;
+                                this.persist_state(cx);
+                                cx.notify();
+                            },
+                        ),
                     )
                     // The view switcher needs ~150px of sidebar
                     // beyond the toggle; below that the ribbon
                     // (always visible) does the switching.
                     .when(effective_left.is_some_and(|width| width >= 240.0), |row| {
                         row.child(
-                            view(
+                            self.tab_press(
+                                theme,
                                 "view-files",
-                                glyph::Files,
-                                self.left_view == LeftView::Files,
-                            )
-                            .tooltip(shell::command_tip(
-                                "Files",
-                                "show-files",
-                                &self.hotkey_overrides,
-                            ))
-                            .ml(px(12.0))
-                            .on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.show_in_left(LeftView::Files, cx)
-                                }),
+                                view(
+                                    "view-files",
+                                    glyph::Files,
+                                    self.left_view == LeftView::Files,
+                                )
+                                .tooltip(shell::command_tip(
+                                    "Files",
+                                    "show-files",
+                                    &self.hotkey_overrides,
+                                ))
+                                .ml(px(12.0)),
+                                cx,
+                                |this, _window, cx| this.show_in_left(LeftView::Files, cx),
                             ),
                         )
                         .child(
-                            view(
+                            self.tab_press(
+                                theme,
                                 "view-search",
-                                glyph::Search,
-                                self.left_view == LeftView::Search,
-                            )
-                            .tooltip(shell::command_tip(
-                                "Search",
-                                "show-search",
-                                &self.hotkey_overrides,
-                            ))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.focus_search(window, cx)),
+                                view(
+                                    "view-search",
+                                    glyph::Search,
+                                    self.left_view == LeftView::Search,
+                                )
+                                .tooltip(shell::command_tip(
+                                    "Search",
+                                    "show-search",
+                                    &self.hotkey_overrides,
+                                )),
+                                cx,
+                                |this, window, cx| this.focus_search(window, cx),
                             ),
                         )
                         .child(
-                            view(
+                            self.tab_press(
+                                theme,
                                 "view-bookmarks",
-                                glyph::Bookmark,
-                                self.left_view == LeftView::Bookmarks,
-                            )
-                            .tooltip(shell::command_tip(
-                                "Bookmarks",
-                                "show-bookmarks",
-                                &self.hotkey_overrides,
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_in_left(LeftView::Bookmarks, cx)
-                            })),
+                                view(
+                                    "view-bookmarks",
+                                    glyph::Bookmark,
+                                    self.left_view == LeftView::Bookmarks,
+                                )
+                                .tooltip(shell::command_tip(
+                                    "Bookmarks",
+                                    "show-bookmarks",
+                                    &self.hotkey_overrides,
+                                )),
+                                cx,
+                                |this, _window, cx| this.show_in_left(LeftView::Bookmarks, cx),
+                            ),
                         )
                     }),
             )
@@ -1119,13 +1131,14 @@ impl NotesApp {
             .child({
                 let locale = self.settings.locale;
                 let tabs_dropdown = ContextMenu::trigger(
-                    shell::icon(theme, painter, "tab-list", glyph::ChevronDown, false)
-                        .id("tab-list")
-                        .tooltip(move |window, cx| {
-                            Tooltip::text(crate::i18n::t(locale, "common.tabs"), window, cx)
-                        })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            ContextMenu::toggle(
+                    self.tab_press(
+                        theme,
+                        "tab-list",
+                        shell::icon(theme, painter, "tab-list", glyph::ChevronDown, false)
+                            .id("tab-list")
+                            .tooltip(|window, cx| Tooltip::text(crate::i18n::t(locale, "common.tabs"), window, cx)),
+                        cx,
+                        |this, window, cx| {                            ContextMenu::toggle(
                                 this,
                                 |this: &mut NotesApp| &mut this.tabs_menu,
                                 (),
@@ -1141,7 +1154,8 @@ impl NotesApp {
                                 window,
                                 cx,
                             );
-                        })),
+                        },
+                    ),
                     |this: &mut NotesApp| &mut this.tabs_menu,
                     (),
                     cx,
@@ -1162,22 +1176,25 @@ impl NotesApp {
                     if let Some(command) = crate::commands::command(pinned) {
                         let id = command.id;
                         titlebar_pins.push(
-                            shell::icon(
+                            self.tab_press(
                                 theme,
-                                painter,
-                                SharedString::from(format!("titlebar-pinned-{id}")),
-                                command.icon,
-                                false,
+                                &format!("titlebar-pinned-{id}"),
+                                shell::icon(
+                                    theme,
+                                    painter,
+                                    SharedString::from(format!("titlebar-pinned-{id}")),
+                                    command.icon,
+                                    false,
+                                )
+                                .id(SharedString::from(format!("titlebar-pinned-{id}")))
+                                .tooltip(shell::command_tip(
+                                    command.title,
+                                    id,
+                                    &self.hotkey_overrides,
+                                )),
+                                cx,
+                                move |this, window, cx| this.run_command(id, window, cx),
                             )
-                            .id(SharedString::from(format!("titlebar-pinned-{id}")))
-                            .tooltip(shell::command_tip(
-                                command.title,
-                                id,
-                                &self.hotkey_overrides,
-                            ))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.run_command(id, window, cx)
-                            }))
                             .into_any_element(),
                         );
                     }
@@ -1198,82 +1215,83 @@ impl NotesApp {
                     .children(titlebar_pins)
                     .child(tabs_dropdown)
                     .child(
-                        shell::icon(
+                        self.tab_press(
                             theme,
-                            painter,
                             "toggle-right-top",
-                            glyph::PanelRight,
-                            effective_right.is_some(),
-                        )
-                        .id("toggle-right-top")
-                        .tooltip(shell::command_tip(
-                            "Toggle right sidebar",
-                            "toggle-right-sidebar",
-                            &self.hotkey_overrides,
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.right_open = !this.right_open;
-                            this.persist_state(cx);
-                            cx.notify();
-                        })),
+                            shell::icon(
+                                theme,
+                                painter,
+                                "toggle-right-top",
+                                glyph::PanelRight,
+                                effective_right.is_some(),
+                            )
+                            .id("toggle-right-top")
+                            .tooltip(shell::command_tip(
+                                "Toggle right sidebar",
+                                "toggle-right-sidebar",
+                                &self.hotkey_overrides,
+                            )),
+                            cx,
+                            |this, _window, cx| {
+                                this.right_open = !this.right_open;
+                                this.persist_state(cx);
+                                cx.notify();
+                            },
+                        ),
                     )
                     .child(gpui::div().w(px(4.0)))
                     .when(app_captions && controls.minimize, |row| {
                         row.child(
-                            shell::caption_button(theme, "window-minimize", glyph::Minus, false)
-                                .tooltip(move |window, cx| {
-                                    Tooltip::text(
-                                        crate::i18n::t(locale, "common.minimize"),
-                                        window,
-                                        cx,
-                                    )
-                                })
-                                .on_click(|_, window, _| window.minimize_window()),
-                        )
+                            self.tab_press(
+                                theme,
+                                "window-minimize",
+                                shell::caption_button(
+                                    theme,
+                                    "window-minimize",
+                                    glyph::Minus,
+                                    false,
+                                )
+                                .tooltip(|window, cx| Tooltip::text(crate::i18n::t(locale, "common.minimize"), window, cx)),
+                                cx,
+                                |_this, window, _cx| window.minimize_window(),
+                            ),                        )
                     })
                     .when(app_captions && controls.maximize, |row| {
                         row.child(
-                            shell::caption_button(
+                            self.tab_press(
                                 theme,
                                 "window-maximize",
-                                if maximized {
-                                    glyph::Copy
-                                } else {
-                                    glyph::Square
-                                },
-                                false,
-                            )
-                            .tooltip(move |window, cx| {
-                                Tooltip::text(
-                                    crate::i18n::t(
-                                        locale,
-                                        if maximized {
-                                            "common.restore"
-                                        } else {
-                                            "common.maximize"
-                                        },
-                                    ),
-                                    window,
-                                    cx,
-                                )
-                            })
-                            .on_click(|_, window, _| window.zoom_window()),
+                                shell::caption_button(
+                                    theme,
+                                    "window-maximize",
+                                    if maximized {
+                                        glyph::Copy
+                                    } else {
+                                        glyph::Square
+                                    },
+                                    false,                                )
+                                .tooltip(move |window, cx| {
+                                    Tooltip::text(
+                                        if maximized { "Restore" } else { "Maximize" },
+                                        window,
+                                        cx,
+                                    )
+                                }),
+                                cx,
+                                |_this, window, _cx| window.zoom_window(),
+                            ),
                         )
                     })
                     .when(app_captions, |row| {
                         row.child(
-                            shell::caption_button(theme, "window-close", glyph::X, true)
-                                .tooltip(move |window, cx| {
-                                    Tooltip::text(
-                                        crate::i18n::t(locale, "common.close"),
-                                        window,
-                                        cx,
-                                    )
-                                })
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.request_window_close(window, cx)
-                                })),
-                        )
+                            self.tab_press(
+                                theme,
+                                "window-close",
+                                shell::caption_button(theme, "window-close", glyph::X, true)
+                                    .tooltip(|window, cx| Tooltip::text(crate::i18n::t(locale, "common.close"), window, cx)),
+                                cx,
+                                |this, window, cx| this.request_window_close(window, cx),
+                            ),                        )
                     })
             })
             .into_any_element()
@@ -1555,41 +1573,51 @@ impl NotesApp {
             bar = bar.trailing(tab);
         }
 
-        let plus = shell::icon(
+        let plus = self.tab_press(
             theme,
-            self.painter,
-            SharedString::from(format!("tab-new-note-{pane}")),
-            glyph::Plus,
-            false,
-        )
-        .id(SharedString::from(format!("tab-new-note-{pane}")))
-        .tooltip(shell::command_tip(
-            "New note",
-            "new-note",
-            &self.hotkey_overrides,
-        ))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.focus_pane(visual_second, cx);
-            this.add_note(cx);
-        }));
+            &format!("tab-new-note-{pane}"),
+            shell::icon(
+                theme,
+                self.painter,
+                SharedString::from(format!("tab-new-note-{pane}")),
+                glyph::Plus,
+                false,
+            )
+            .id(SharedString::from(format!("tab-new-note-{pane}")))
+            .tooltip(shell::command_tip(
+                "New note",
+                "new-note",
+                &self.hotkey_overrides,
+            )),
+            cx,
+            move |this, _window, cx| {
+                this.focus_pane(visual_second, cx);
+                this.add_note(cx);
+            },
+        );
 
-        let stacked = shell::icon(
+        let stacked = self.tab_press(
             theme,
-            self.painter,
-            SharedString::from(format!("tab-stacked-{pane}")),
-            glyph::Layers,
-            pane_state.stacked,
-        )
-        .id(SharedString::from(format!("tab-stacked-{pane}")))
-        .tooltip(shell::command_tip(
-            "Stacked tabs",
-            "toggle-stacked-tabs",
-            &self.hotkey_overrides,
-        ))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.focus_pane(visual_second, cx);
-            this.toggle_stacked_tabs(cx);
-        }));
+            &format!("tab-stacked-{pane}"),
+            shell::icon(
+                theme,
+                self.painter,
+                SharedString::from(format!("tab-stacked-{pane}")),
+                glyph::Layers,
+                pane_state.stacked,
+            )
+            .id(SharedString::from(format!("tab-stacked-{pane}")))
+            .tooltip(shell::command_tip(
+                "Stacked tabs",
+                "toggle-stacked-tabs",
+                &self.hotkey_overrides,
+            )),
+            cx,
+            move |this, _window, cx| {
+                this.focus_pane(visual_second, cx);
+                this.toggle_stacked_tabs(cx);
+            },
+        );
 
         // Content-sized but shrinkable: with few tabs the + sits right
         // after the last one (Obsidian-style); with many, the strip
@@ -1680,15 +1708,18 @@ impl NotesApp {
             .gap(px(gap))
             .pt(px(8.0))
             .pb(px(4.0))
-            .child(
+            .child(self.tab_press(
+                theme,
+                "ribbon-files",
                 item(
                     "ribbon-files",
                     glyph::Files,
                     files,
                     crate::i18n::t(locale, "ribbon.files").to_string(),
                     Some("show-files"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+                ),
+                cx,
+                |this, _window, cx| {
                     if this.left_open && this.left_view == LeftView::Files {
                         this.left_open = false;
                     } else {
@@ -1697,90 +1728,112 @@ impl NotesApp {
                     }
                     this.persist_state(cx);
                     cx.notify();
-                })),
-            )
-            .child(
+                },
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-search",
                 item(
                     "ribbon-search",
                     glyph::Search,
                     search,
                     crate::i18n::t(locale, "ribbon.search").to_string(),
                     Some("show-search"),
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx))),
-            )
-            .child(
+                ),
+                cx,
+                |this, window, cx| this.focus_search(window, cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-bookmarks",
                 item(
                     "ribbon-bookmarks",
                     glyph::Bookmark,
                     bookmarks,
                     crate::i18n::t(locale, "ribbon.bookmarks").to_string(),
                     Some("show-bookmarks"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.show_in_left(LeftView::Bookmarks, cx))),
-            )
-            .child(
+                ),
+                cx,
+                |this, _window, cx| this.show_in_left(LeftView::Bookmarks, cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-graph",
                 item(
                     "ribbon-graph",
                     glyph::GitGraph,
                     self.graph.is_some(),
                     crate::i18n::t(locale, "ribbon.graph").to_string(),
                     Some("graph-global"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.open_graph(crate::graph_view::GraphMode::Global, cx)
-                })),
-            )
-            .child(
+                ),
+                cx,
+                |this, _window, cx| this.open_graph(crate::graph_view::GraphMode::Global, cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-canvas",
                 item(
                     "ribbon-canvas",
                     glyph::SquareDashed,
                     self.canvas_pane.is_some(),
                     crate::i18n::t(locale, "ribbon.canvas").to_string(),
                     Some("new-canvas"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
-            )
-            .child(
+                ),
+                cx,
+                |this, _window, cx| this.create_canvas(cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-drawing",
                 item(
                     "ribbon-drawing",
                     glyph::Pencil,
                     self.drawing_pane.is_some(),
                     crate::i18n::t(locale, "ribbon.drawing").to_string(),
                     Some("new-drawing"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.create_drawing(cx))),
-            )
-            .child(
+                ),
+                cx,
+                |this, _window, cx| this.create_drawing(cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-daily",
                 item(
                     "ribbon-daily",
                     glyph::CalendarDays,
                     false,
                     crate::i18n::t(locale, "ribbon.daily").to_string(),
                     Some("daily-note"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_daily_note(cx))),
-            )
-            .child(
+                ),
+                cx,
+                |this, _window, cx| this.open_daily_note(cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-quick-capture",
                 item(
                     "ribbon-quick-capture",
                     glyph::Zap,
                     self.capture.open,
                     crate::i18n::t(locale, "ribbon.quick_capture").to_string(),
                     Some("quick-capture"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_quick_capture(cx))),
-            )
-            .child(
+                ),
+                cx,
+                |this, _window, cx| this.open_quick_capture(cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-command",
                 item(
                     "ribbon-command",
                     glyph::Command,
                     self.palette_open,
                     crate::i18n::t(locale, "ribbon.command_palette").to_string(),
                     Some("open-command-palette"),
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
-            );
+                ),
+                cx,
+                |this, window, cx| this.toggle_palette(window, cx),
+            ));
 
         // Commander: commands pinned to the ribbon in
         // Settings → Hotkeys, set off by a hairline so pinned
@@ -1802,33 +1855,35 @@ impl NotesApp {
             if let Some(command) = crate::commands::command(pinned) {
                 let id = command.id;
                 rail = rail.child(
-                    shell::icon(
+                    self.tab_press(
                         theme,
-                        painter,
-                        SharedString::from(format!("ribbon-pinned-{id}")),
-                        command.icon,
-                        false,
-                    )
-                    .id(SharedString::from(format!("ribbon-pinned-{id}")))
-                    .w(px(34.0))
-                    .h(px(item_h))
-                    .tooltip({
-                        let chord =
-                            crate::commands::effective_chord(command, &self.hotkey_overrides)
-                                .map(|chord| chord.display());
-                        let title =
-                            crate::i18n::t_or(locale, &format!("command.{id}"), command.title)
-                                .to_string();
-                        move |window, cx| match &chord {
-                            Some(chord) => {
-                                Tooltip::with_keystroke(title.clone(), chord.clone(), window, cx)
+                        &format!("ribbon-pinned-{id}"),
+                        shell::icon(
+                            theme,
+                            painter,
+                            SharedString::from(format!("ribbon-pinned-{id}")),
+                            command.icon,
+                            false,
+                        )
+                        .id(SharedString::from(format!("ribbon-pinned-{id}")))
+                        .w(px(34.0))
+                        .h(px(item_h))
+                        .tooltip({
+                            let chord =
+                                crate::commands::effective_chord(command, &self.hotkey_overrides)
+                                    .map(|chord| chord.display());
+                            move |window, cx| match &chord {
+                                Some(chord) => Tooltip::with_keystroke(
+                                    command.title,
+                                    chord.clone(),
+                                    window,
+                                    cx,
+                                ),
+                                None => Tooltip::text(command.title, window, cx),
                             }
-                            None => Tooltip::text(title.clone(), window, cx),
-                        }
-                    })
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.run_command(id, window, cx)),
-                    ),
+                        }),
+                        cx,
+                        move |this, window, cx| this.run_command(id, window, cx),                    ),
                 );
             }
         }
@@ -1841,33 +1896,40 @@ impl NotesApp {
                 ribbon_item.plugin_id, ribbon_item.id
             ));
             let title = SharedString::from(ribbon_item.title.clone());
+            let plugin_key = element_id.clone();
             rail = rail.child(
-                shell::icon(
+                self.tab_press(
                     theme,
-                    painter,
-                    element_id.clone(),
-                    plugin_icon(&ribbon_item.icon),
-                    false,
-                )
-                .id(element_id)
-                .w(px(34.0))
-                .h(px(item_h))
-                .tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.run_command(&full_id, window, cx)),
+                    &plugin_key,
+                    shell::icon(
+                        theme,
+                        painter,
+                        element_id.clone(),
+                        plugin_icon(&ribbon_item.icon),
+                        false,
+                    )
+                    .id(element_id)
+                    .w(px(34.0))
+                    .h(px(item_h))
+                    .tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx)),
+                    cx,
+                    move |this, window, cx| this.run_command(&full_id, window, cx),
                 ),
             );
         }
         rail = rail
-            .child(
+            .child(self.tab_press(
+                theme,
+                "ribbon-calendar",
                 item(
                     "ribbon-calendar",
                     glyph::CalendarRange,
                     calendar,
                     crate::i18n::t(locale, "ribbon.calendar").to_string(),
                     Some("show-calendar"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+                ),
+                cx,
+                |this, _window, cx| {
                     if this.left_open && this.left_view == LeftView::Calendar {
                         this.left_open = false;
                     } else {
@@ -1875,29 +1937,35 @@ impl NotesApp {
                     }
                     this.persist_state(cx);
                     cx.notify();
-                })),
-            )
-            .child(
+                },
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-templates",
                 item(
                     "ribbon-templates",
                     glyph::CopyPlus,
                     false,
                     crate::i18n::t(locale, "ribbon.templates").to_string(),
                     Some("insert-template"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_template_picker(cx))),
-            );
+                ),
+                cx,
+                |this, _window, cx| this.open_template_picker(cx),
+            ));
 
         let rail = rail
-            .child(
+            .child(self.tab_press(
+                theme,
+                "ribbon-outline",
                 item(
                     "ribbon-outline",
                     glyph::ListTree,
                     outline,
                     crate::i18n::t(locale, "ribbon.outline").to_string(),
                     Some("show-outline"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+                ),
+                cx,
+                |this, _window, cx| {
                     if this.right_open && this.right_tab == RightTab::Outline {
                         this.right_open = false;
                     } else {
@@ -1905,17 +1973,20 @@ impl NotesApp {
                     }
                     this.persist_state(cx);
                     cx.notify();
-                })),
-            )
-            .child(
+                },
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-backlinks",
                 item(
                     "ribbon-backlinks",
                     glyph::Link2,
                     backlinks,
                     crate::i18n::t(locale, "ribbon.backlinks").to_string(),
                     Some("show-backlinks"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+                ),
+                cx,
+                |this, _window, cx| {
                     if this.right_open && this.right_tab == RightTab::Backlinks {
                         this.right_open = false;
                     } else {
@@ -1923,17 +1994,20 @@ impl NotesApp {
                     }
                     this.persist_state(cx);
                     cx.notify();
-                })),
-            )
-            .child(
+                },
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-links",
                 item(
                     "ribbon-links",
                     glyph::ArrowRight,
                     links,
                     crate::i18n::t(locale, "ribbon.links").to_string(),
                     None,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+                ),
+                cx,
+                |this, _window, cx| {
                     if this.right_open && this.right_tab == RightTab::Links {
                         this.right_open = false;
                     } else {
@@ -1941,17 +2015,20 @@ impl NotesApp {
                     }
                     this.persist_state(cx);
                     cx.notify();
-                })),
-            )
-            .child(
+                },
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-related",
                 item(
                     "ribbon-related",
                     glyph::Sparkles,
                     related,
                     crate::i18n::t(locale, "ribbon.related").to_string(),
                     Some("show-related-notes"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+                ),
+                cx,
+                |this, _window, cx| {
                     if this.right_open && this.right_tab == RightTab::Related {
                         this.right_open = false;
                     } else {
@@ -1959,55 +2036,59 @@ impl NotesApp {
                     }
                     this.persist_state(cx);
                     cx.notify();
-                })),
-            )
-            .child(
-                item(
-                    "ribbon-tags",
-                    glyph::Tag,
-                    tags,
-                    crate::i18n::t(locale, "ribbon.tags").to_string(),
-                    Some("show-tags"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.left_open && this.left_view == LeftView::Tags {
+                },
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-tags",
+                item("ribbon-tags", glyph::Tag, tags, "Tags", Some("show-tags")),
+                cx,
+                |this, _window, cx| {                    if this.left_open && this.left_view == LeftView::Tags {
                         this.left_open = false;
                     } else {
                         this.show_in_left(LeftView::Tags, cx);
                     }
                     this.persist_state(cx);
                     cx.notify();
-                })),
-            )
-            .child(
-                item(
+                },
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-git",                item(
                     "ribbon-git",
                     glyph::Merge,
                     left_visible && self.left_view == LeftView::Git,
                     crate::i18n::t(locale, "ribbon.git").to_string(),
                     Some("show-git-panel"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_git_panel(cx))),
-            )
-            .child(
+                ),
+                cx,
+                |this, _window, cx| this.toggle_git_panel(cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-random",
                 item(
                     "ribbon-random",
                     glyph::Shuffle,
                     false,
                     crate::i18n::t(locale, "ribbon.random").to_string(),
                     Some("random-note"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_random_note(cx))),
-            )
-            .child(
+                ),
+                cx,
+                |this, _window, cx| this.open_random_note(cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-reports",
                 item(
                     "ribbon-reports",
                     glyph::ClipboardList,
                     left_visible && self.left_view == LeftView::Reports,
                     crate::i18n::t(locale, "ribbon.reports").to_string(),
                     Some("show-reports"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+                ),
+                cx,
+                |this, _window, cx| {
                     if this.left_open && this.left_view == LeftView::Reports {
                         this.left_open = false;
                     } else {
@@ -2015,17 +2096,20 @@ impl NotesApp {
                     }
                     this.persist_state(cx);
                     cx.notify();
-                })),
-            )
-            .child(
+                },
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-ai",
                 item(
                     "ribbon-ai",
                     glyph::Sparkles,
                     left_visible && self.left_view == LeftView::Ai,
                     crate::i18n::t(locale, "ribbon.ai").to_string(),
                     Some("show-ai-panel"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
+                ),
+                cx,
+                |this, _window, cx| {
                     if this.left_open && this.left_view == LeftView::Ai {
                         this.left_open = false;
                     } else {
@@ -2033,22 +2117,25 @@ impl NotesApp {
                     }
                     this.persist_state(cx);
                     cx.notify();
-                })),
-            )
+                },
+            ))
             .child(
-                item(
+                self.tab_press(
+                    theme,
                     "ribbon-vault-stats",
-                    glyph::ChartColumn,
-                    self.stats_tab_active()
-                        || self
-                            .split
-                            .as_ref()
-                            .is_some_and(|split| split.other.active() == Some(&self.stats_tab_id)),
-                    crate::i18n::t(locale, "ribbon.stats").to_string(),
-                    Some("show-vault-statistics"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_stats_tab(cx))),
-            );
+                    item(
+                        "ribbon-vault-stats",
+                        glyph::ChartColumn,
+                        self.stats_tab_active()
+                            || self.split.as_ref().is_some_and(|split| {
+                                split.other.active() == Some(&self.stats_tab_id)
+                            }),
+                        "Vault statistics",
+                        Some("show-vault-statistics"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.open_stats_tab(cx),
+                ),            );
         // The bottom cluster (workspaces / vaults / settings /
         // help) stays pinned; everything above it scrolls when the
         // window is too short for the whole ribbon.
@@ -2060,46 +2147,58 @@ impl NotesApp {
             .pb(px(8.0))
             .border_t_1()
             .border_color(theme.border_faint)
-            .child(
+            .child(self.tab_press(
+                theme,
+                "ribbon-workspaces",
                 item(
                     "ribbon-workspaces",
                     glyph::LayoutGrid,
                     self.workspace_switcher_open,
                     crate::i18n::t(locale, "ribbon.workspaces").to_string(),
                     Some("manage-workspaces"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
-            )
-            .child(
+                ),
+                cx,
+                |this, _window, cx| this.open_workspace_switcher(cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-vaults",
                 item(
                     "ribbon-vaults",
                     glyph::Vault,
                     false,
                     crate::i18n::t(locale, "ribbon.vaults").to_string(),
                     Some("switch-vault"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_vault_switcher(cx))),
-            )
-            .child(
+                ),
+                cx,
+                |this, _window, cx| this.open_vault_switcher(cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-settings",
                 item(
                     "ribbon-settings",
                     glyph::Settings,
                     false,
                     crate::i18n::t(locale, "ribbon.settings").to_string(),
                     Some("open-settings"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
-            )
-            .child(
+                ),
+                cx,
+                |this, _window, cx| this.open_settings(cx),
+            ))
+            .child(self.tab_press(
+                theme,
+                "ribbon-help",
                 item(
                     "ribbon-help",
                     glyph::CircleQuestionMark,
                     false,
                     crate::i18n::t(locale, "ribbon.help").to_string(),
                     Some("open-help"),
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
-            );
+                ),
+                cx,
+                |this, _window, cx| this.open_help(cx),
+            ));
         shell::rail()
             .w(px(RIBBON_WIDTH))
             .flex_none()
@@ -2233,113 +2332,148 @@ impl NotesApp {
             .px(px(10.0));
         if roomy {
             header = header.child(
-                shell::icon(
+                self.tab_press(
                     theme,
-                    painter,
                     "sidebar-open-vault",
-                    glyph::FolderOpen,
-                    false,
-                )
-                .id("sidebar-open-vault")
-                .tooltip(shell::command_tip(
-                    "Open vault",
-                    "open-vault",
-                    &self.hotkey_overrides,
-                ))
-                .on_click(cx.listener(|this, _, window, cx| this.open_vault_picker(window, cx))),
+                    shell::icon(
+                        theme,
+                        painter,
+                        "sidebar-open-vault",
+                        glyph::FolderOpen,
+                        false,
+                    )
+                    .id("sidebar-open-vault")
+                    .tooltip(shell::command_tip(
+                        "Open vault",
+                        "open-vault",
+                        &self.hotkey_overrides,
+                    )),
+                    cx,
+                    |this, window, cx| this.open_vault_picker(window, cx),
+                ),
             );
         }
         header = header.child(
-            shell::icon(theme, painter, "sidebar-new-note", glyph::SquarePen, false)
-                .id("sidebar-new-note")
-                .tooltip(shell::command_tip(
-                    "New note",
-                    "new-note",
-                    &self.hotkey_overrides,
-                ))
-                .on_click(cx.listener(|this, _, _, cx| this.add_note(cx))),
+            self.tab_press(
+                theme,
+                "sidebar-new-note",
+                shell::icon(theme, painter, "sidebar-new-note", glyph::SquarePen, false)
+                    .id("sidebar-new-note")
+                    .tooltip(shell::command_tip(
+                        "New note",
+                        "new-note",
+                        &self.hotkey_overrides,
+                    )),
+                cx,
+                |this, _window, cx| this.add_note(cx),
+            ),
         );
         if roomy {
             header = header.child(
-                shell::icon(
+                self.tab_press(
                     theme,
-                    painter,
                     "sidebar-new-canvas",
-                    glyph::SquareDashed,
-                    false,
-                )
-                .id("sidebar-new-canvas")
-                .tooltip(shell::command_tip(
-                    "New canvas",
-                    "new-canvas",
-                    &self.hotkey_overrides,
-                ))
-                .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
+                    shell::icon(
+                        theme,
+                        painter,
+                        "sidebar-new-canvas",
+                        glyph::SquareDashed,
+                        false,
+                    )
+                    .id("sidebar-new-canvas")
+                    .tooltip(shell::command_tip(
+                        "New canvas",
+                        "new-canvas",
+                        &self.hotkey_overrides,
+                    )),
+                    cx,
+                    |this, _window, cx| this.create_canvas(cx),
+                ),
             );
         }
         header = header
             .child(
-                shell::icon(
+                self.tab_press(
                     theme,
-                    painter,
                     "sidebar-new-folder",
-                    glyph::FolderPlus,
-                    false,
-                )
-                .id("sidebar-new-folder")
-                .tooltip(shell::command_tip(
-                    "New folder",
-                    "new-folder",
-                    &self.hotkey_overrides,
-                ))
-                .on_click(cx.listener(|this, _, _, cx| this.add_folder(cx))),
+                    shell::icon(
+                        theme,
+                        painter,
+                        "sidebar-new-folder",
+                        glyph::FolderPlus,
+                        false,
+                    )
+                    .id("sidebar-new-folder")
+                    .tooltip(shell::command_tip(
+                        "New folder",
+                        "new-folder",
+                        &self.hotkey_overrides,
+                    )),
+                    cx,
+                    |this, _window, cx| this.add_folder(cx),
+                ),
             )
             .child(
-                shell::icon(
+                self.tab_press(
                     theme,
-                    painter,
                     "sidebar-sort",
-                    glyph::ArrowUpNarrowWide,
-                    self.explorer_sort != crate::explorer_ops::SortMode::NameAsc,
-                )
-                .id("sidebar-sort")
-                .tooltip({
-                    let label = self.explorer_sort.label();
-                    move |window, cx| Tooltip::text(label, window, cx)
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.cycle_explorer_sort(cx))),
+                    shell::icon(
+                        theme,
+                        painter,
+                        "sidebar-sort",
+                        glyph::ArrowUpNarrowWide,
+                        self.explorer_sort != crate::explorer_ops::SortMode::NameAsc,
+                    )
+                    .id("sidebar-sort")
+                    .tooltip({
+                        let label = self.explorer_sort.label();
+                        move |window, cx| Tooltip::text(label, window, cx)
+                    }),
+                    cx,
+                    |this, _window, cx| this.cycle_explorer_sort(cx),
+                ),
             )
             .child(
-                shell::icon(
+                self.tab_press(
                     theme,
-                    painter,
                     "sidebar-collapse",
-                    glyph::ChevronsDownUp,
-                    false,
-                )
-                .id("sidebar-collapse")
-                .tooltip(|window, cx| Tooltip::text("Collapse all folders", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.expanded.clear();
-                    this.persist_state(cx);
-                    cx.notify();
-                })),
+                    shell::icon(
+                        theme,
+                        painter,
+                        "sidebar-collapse",
+                        glyph::ChevronsDownUp,
+                        false,
+                    )
+                    .id("sidebar-collapse")
+                    .tooltip(|window, cx| Tooltip::text("Collapse all folders", window, cx)),
+                    cx,
+                    |this, _window, cx| {
+                        this.expanded.clear();
+                        this.persist_state(cx);
+                        cx.notify();
+                    },
+                ),
             )
             .child(shell::spacer())
             .child(
-                shell::icon(theme, painter, "sidebar-close", glyph::X, false)
-                    .id("sidebar-close")
-                    .flex_none()
-                    .tooltip(shell::command_tip(
-                        "Close sidebar",
-                        "toggle-left-sidebar",
-                        &self.hotkey_overrides,
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                self.tab_press(
+                    theme,
+                    "sidebar-close",
+                    shell::icon(theme, painter, "sidebar-close", glyph::X, false)
+                        .id("sidebar-close")
+                        .flex_none()
+                        .tooltip(shell::command_tip(
+                            "Close sidebar",
+                            "toggle-left-sidebar",
+                            &self.hotkey_overrides,
+                        )),
+                    cx,
+                    |this, _window, cx| {
                         this.left_open = false;
                         this.persist_state(cx);
                         cx.notify();
-                    })),
+                    },
+                ),
             );
 
         // Explorer presentation switch (tree / navigator), labelled
@@ -2347,24 +2481,35 @@ impl NotesApp {
         // navigator side carries the command tooltip (name + hotkey).
         let mode_row = (self.left_view == LeftView::Files).then(|| {
             let mode = self.explorer_mode;
-            let segment = |id: &'static str,
-                           label: &'static str,
-                           target: crate::explorer_ops::ExplorerMode| {
-                let active = mode == target;
-                gpui::div()
-                    .id(id)
-                    .flex_1()
-                    .py(px(4.0))
-                    .rounded(px(6.0))
-                    .text_center()
-                    .text_size(px(12.0))
-                    .text_color(if active { theme.text } else { theme.text_muted })
-                    .when(active, |el| el.bg(theme.element_hover))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme.element_hover))
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_explorer_mode(target, cx)))
-                    .child(label)
-            };
+            let mut segment =
+                |id: &'static str,
+                 label: &'static str,
+                 target: crate::explorer_ops::ExplorerMode| {
+                    let active = mode == target;
+                    self.tab_press(
+                        theme,
+                        id,
+                        gpui::div()
+                            .id(id)
+                            .role(gpui::Role::RadioButton)
+                            .aria_label(label)
+                            .aria_selected(active)
+                            .flex_1()
+                            .py(px(4.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .text_center()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .text_color(if active { theme.text } else { theme.text_muted })
+                            .when(active, |el| el.bg(theme.element_hover))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(theme.element_hover))
+                            .child(label),
+                        cx,
+                        move |this, _window, cx| this.set_explorer_mode(target, cx),
+                    )
+                };
             stack::row()
                 .flex_none()
                 .gap(px(2.0))
@@ -2738,7 +2883,7 @@ impl NotesApp {
                         row.child(
                             gpui::div()
                                 .truncate()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text_muted)
                                 .child(preview),
                         )
@@ -3194,7 +3339,12 @@ impl NotesApp {
                                         this.explorer_drop(entry_kind, drop.sources.clone(), cx);
                                     },
                                 ))
-                                .child(theme.icon(icon).size(px(14.0)).text_color(icon_color))
+                                .child(
+                                    theme
+                                        .icon(icon)
+                                        .size(crate::ui_tokens::ICON_14)
+                                        .text_color(icon_color),
+                                )
                                 .child(
                                     gpui::div()
                                         .flex_1()
@@ -3208,7 +3358,7 @@ impl NotesApp {
                                     row.child(
                                         theme
                                             .icon(glyph::FileText)
-                                            .size(px(12.0))
+                                            .size(crate::ui_tokens::ICON_12)
                                             .text_color(theme.text_faint),
                                     )
                                 })
@@ -3219,7 +3369,7 @@ impl NotesApp {
                                     row.child(
                                         gpui::div()
                                             .id(SharedString::from(format!("git-badge-{index}")))
-                                            .text_size(px(10.0))
+                                            .text_size(crate::ui_tokens::TEXT_CAPTION)
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(git_color.unwrap_or(theme.text_faint))
                                             .tooltip(move |window, cx| {
@@ -3232,14 +3382,14 @@ impl NotesApp {
                                     row.child(
                                         theme
                                             .icon(glyph::Bookmark)
-                                            .size(px(12.0))
+                                            .size(crate::ui_tokens::ICON_12)
                                             .text_color(theme.text_faint),
                                     )
                                 })
                                 .when(flagged, |row| {
                                     row.child(
                                         gpui::div()
-                                            .text_size(px(11.0))
+                                            .text_size(crate::ui_tokens::TEXT_LABEL)
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(theme.warning)
                                             .child("!"),
@@ -3249,7 +3399,7 @@ impl NotesApp {
                                     row.child(
                                         theme
                                             .icon(glyph::Circle)
-                                            .size(px(6.0))
+                                            .size(crate::ui_tokens::ICON_6)
                                             .text_color(theme.text_faint),
                                     )
                                 });
@@ -3301,7 +3451,7 @@ impl NotesApp {
                             .min_w_0()
                             .overflow_hidden()
                             .text_ellipsis()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(format!(
                                 "{selected_count} selected \u{2014} drag to a folder, right-click for actions"
@@ -3313,7 +3463,7 @@ impl NotesApp {
                             .px(px(8.0))
                             .py(px(3.0))
                             .rounded(px(6.0))
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .cursor_pointer()
                             .hover(|style| style.bg(theme.element_hover))
@@ -3699,7 +3849,7 @@ impl NotesApp {
                             .mx_auto()
                             .p(px(24.0))
                             .text_color(theme.text)
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .child(text),
                     )
                     .into_any_element(),
@@ -3768,7 +3918,7 @@ impl NotesApp {
                             .child(
                                 gpui::div()
                                     .text_color(theme.text)
-                                    .text_size(px(13.0))
+                                    .text_size(crate::ui_tokens::TEXT_BODY)
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .overflow_hidden()
                                     .text_ellipsis()
@@ -3777,7 +3927,7 @@ impl NotesApp {
                             .child(
                                 gpui::div()
                                     .text_color(theme.text_muted)
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui_tokens::TEXT_LABEL)
                                     .overflow_hidden()
                                     .text_ellipsis()
                                     .child(format!("{} — {}", kind.label(), path.display())),
@@ -4277,7 +4427,7 @@ impl NotesApp {
             col = col.child(
                 gpui::div()
                     .id(SharedString::from(format!("inline-title-{note}")))
-                    .text_size(px(28.0))
+                    .text_size(crate::ui_tokens::TEXT_DISPLAY)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
                     .cursor_pointer()
@@ -4302,7 +4452,7 @@ impl NotesApp {
                             .border_1()
                             .border_color(theme.border_faint)
                             .font_family(theme.font_mono.clone())
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(block.trim().to_string()),
                     );
@@ -4321,7 +4471,7 @@ impl NotesApp {
                     .border_color(theme.border_faint)
                     .child(
                         gpui::div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text_faint)
                             .child("PROPERTIES"),
@@ -4330,7 +4480,7 @@ impl NotesApp {
                     card = card.child(
                         gpui::div()
                             .id(SharedString::from(format!("inline-add-property-{note}")))
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .cursor_pointer()
                             .hover(|s| s.text_color(theme.text))
@@ -4360,7 +4510,7 @@ impl NotesApp {
                                 gpui::div()
                                     .w(px(160.0))
                                     .flex_none()
-                                    .text_size(px(12.0))
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.text_muted)
                                     .child(property.key),
                             )
@@ -4368,7 +4518,7 @@ impl NotesApp {
                                 gpui::div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(12.0))
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.text)
                                     .child(value),
                             ),
@@ -4596,14 +4746,14 @@ impl NotesApp {
             if pinned {
                 spine = spine.child(
                     ui::icons::icon(glyph::Pin)
-                        .size(px(13.0))
+                        .size(crate::ui_tokens::ICON_13)
                         .text_color(theme.text),
                 );
             }
             if note.is_some_and(|note| self.dirty.contains(&note)) {
                 spine = spine.child(
                     ui::icons::icon(Icon::glyph(glyph::Circle).solid())
-                        .size(px(7.0))
+                        .size(crate::ui_tokens::ICON_7)
                         .text_color(theme.text_muted),
                 );
             }
@@ -4628,7 +4778,7 @@ impl NotesApp {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .font_weight(if active {
                             gpui::FontWeight::SEMIBOLD
                         } else {
@@ -4806,7 +4956,7 @@ impl NotesApp {
                             .child(
                                 gpui::div()
                                     .flex_1()
-                                    .text_size(px(15.0))
+                                    .text_size(crate::ui_tokens::TEXT_HEADLINE)
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme.text)
                                     .child("Tab group"),
@@ -4830,7 +4980,7 @@ impl NotesApp {
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(format!(
                                 "{members} tab{} in this group. Colour applies immediately.",
@@ -4886,7 +5036,7 @@ impl NotesApp {
             list = list.child(
                 gpui::div()
                     .py(px(12.0))
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text_muted)
                     .child("No saved workspaces yet. Name this layout and save it."),
             );
@@ -4933,7 +5083,7 @@ impl NotesApp {
                     )
                     .child(
                         ui::icons::icon(glyph::LayoutGrid)
-                            .size(px(15.0))
+                            .size(crate::ui_tokens::ICON_15)
                             .text_color(theme.text_muted),
                     )
                     .child(
@@ -4943,13 +5093,13 @@ impl NotesApp {
                             .gap(px(1.0))
                             .child(
                                 gpui::div()
-                                    .text_size(px(13.0))
+                                    .text_size(crate::ui_tokens::TEXT_BODY)
                                     .text_color(theme.text)
                                     .child(name),
                             )
                             .child(
                                 gpui::div()
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui_tokens::TEXT_LABEL)
                                     .text_color(theme.text_faint)
                                     .child(summary),
                             ),
@@ -5006,7 +5156,7 @@ impl NotesApp {
                             .child(
                                 gpui::div()
                                     .flex_1()
-                                    .text_size(px(15.0))
+                                    .text_size(crate::ui_tokens::TEXT_HEADLINE)
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme.text)
                                     .child("Workspaces"),
@@ -5730,7 +5880,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::FileText)
-                            .size(px(14.0))
+                            .size(crate::ui_tokens::ICON_14)
                             .text_color(theme.text_muted),
                     )
                     .child(shell::line(theme, self.notes[source].title.clone()))
@@ -5814,7 +5964,7 @@ impl NotesApp {
                         .child(
                             theme
                                 .icon(glyph::FileText)
-                                .size(px(14.0))
+                                .size(crate::ui_tokens::ICON_14)
                                 .text_color(theme.text_muted),
                         )
                         .child(shell::line(theme, self.notes[source].title.clone()))
@@ -5948,7 +6098,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::Link2)
-                            .size(px(14.0))
+                            .size(crate::ui_tokens::ICON_14)
                             .text_color(theme.text_muted),
                     )
                     .child(shell::text(

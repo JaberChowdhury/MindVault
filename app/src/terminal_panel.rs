@@ -399,7 +399,7 @@ impl NotesApp {
             .child(
                 theme
                     .icon(glyph::SquareTerminal)
-                    .size(px(14.0))
+                    .size(crate::ui_tokens::ICON_14)
                     .text_color(theme.text_muted),
             );
         for tab in &self.terminal.tabs {
@@ -416,7 +416,7 @@ impl NotesApp {
                     .rounded(px(6.0))
                     .when(is_active, |chip| chip.bg(theme.element_hover))
                     .cursor_pointer()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(if is_active {
                         theme.text
                     } else {
@@ -447,7 +447,7 @@ impl NotesApp {
                             .child(
                                 theme
                                     .icon(glyph::X)
-                                    .size(px(11.0))
+                                    .size(crate::ui_tokens::ICON_11)
                                     .text_color(theme.text_muted),
                             ),
                     ),
@@ -469,7 +469,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::Plus)
-                            .size(px(14.0))
+                            .size(crate::ui_tokens::ICON_14)
                             .text_color(theme.text_muted),
                     ),
             )
@@ -491,7 +491,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::ChevronDown)
-                            .size(px(14.0))
+                            .size(crate::ui_tokens::ICON_14)
                             .text_color(theme.text_muted),
                     ),
             );

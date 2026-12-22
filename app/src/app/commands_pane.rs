@@ -170,6 +170,44 @@ impl NotesApp {
         handle
     }
 
+    /// Make a div-button a real tab stop: keyboard focus with the
+    /// shared focus ring, and Enter/Space press it through the
+    /// same closure as the pointer (Wave 14; Wave 11 named the
+    /// controls for the a11y tree and installed traversal, but
+    /// most chrome div-buttons still were not tab stops). One
+    /// closure for both paths, so keyboard and pointer can never
+    /// drift into different actions. `key` is the control's
+    /// stable id — the focus handle is registered under it.
+    pub(crate) fn tab_press<E: gpui::StatefulInteractiveElement>(
+        &self,
+        theme: &Theme,
+        key: &str,
+        el: E,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> E {
+        let handle = self.key_focus_handle(key, cx);
+        let view = cx.entity().downgrade();
+        let action = std::rc::Rc::new(action);
+        let click = action.clone();
+        let view_click = view.clone();
+        // Generic over the element (callers hand in Div,
+        // Stateful<Div>, and Stateful<Stateful<Div>> after .id()),
+        // so this is `ui::focus::pressable`'s wiring spelled out:
+        // focusable + one closure behind click and Activate.
+        ui::focus::focusable(theme, &handle, el)
+            .on_click(move |_, window, cx| {
+                let action = click.clone();
+                view_click
+                    .update(cx, |this, cx| action(this, window, cx))
+                    .ok();
+            })
+            .on_action(move |_: &ui::focus::Activate, window, cx| {
+                let action = action.clone();
+                view.update(cx, |this, cx| action(this, window, cx)).ok();
+            })
+    }
+
     /// Tab/Shift+Tab inside a modal: cycle `keys` (the modal's own
     /// controls, in paint order) instead of walking focus out from
     /// under the scrim. Bound per modal key context in `init`.

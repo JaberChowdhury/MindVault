@@ -2073,7 +2073,7 @@ pub(crate) fn render(
             .gap(px(2.0))
             .child(
                 gpui::div()
-                    .text_size(px(14.0))
+                    .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                     .text_color(if unavailable {
                         theme.text_faint
                     } else {
@@ -2083,14 +2083,14 @@ pub(crate) fn render(
             )
             .child(
                 gpui::div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(format.description()),
             );
         if let Some(note) = note {
             text_col = text_col.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(note),
             );
@@ -2134,13 +2134,13 @@ pub(crate) fn render(
                     .gap(px(2.0))
                     .child(
                         gpui::div()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .text_color(theme.text)
                             .child(label),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(description),
                     ),
@@ -2158,7 +2158,7 @@ pub(crate) fn render(
                     } else {
                         theme.surface_raised
                     })
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text)
                     .cursor_pointer()
                     .child(if on { "On" } else { "Off" })
@@ -2172,7 +2172,7 @@ pub(crate) fn render(
         .child(rows)
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child("OPTIONS — SAVED IMMEDIATELY (SETTINGS → GENERAL → EXPORT)"),
         )
@@ -2201,7 +2201,7 @@ pub(crate) fn render(
     if let Some(status) = &state.status {
         body = body.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(status.clone()),
         );
@@ -2209,7 +2209,7 @@ pub(crate) fn render(
     if let Some(error) = &state.error {
         body = body.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .child(error.clone()),
         );
