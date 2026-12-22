@@ -4566,7 +4566,7 @@ dependencies = [
 
 [[package]]
 name = "markdown-editor"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bezel-canvas",
  "bezel-editor",
@@ -4598,6 +4598,7 @@ dependencies = [
  "rquickjs",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "spellbook",
  "svg2pdf",
  "toml 0.8.23",

@@ -606,6 +606,7 @@ impl NotesApp {
             use_wikilinks: self.settings.use_wikilinks,
             link_path_style: self.settings.link_path_style.id().to_string(),
             notify_slow_startup: self.settings.notify_slow_startup,
+            auto_update_check: self.settings.auto_update_check,
             core_disabled: self.settings.core_disabled.iter().cloned().collect(),
             canvas_snap_objects: self.settings.canvas_snap_objects,
             canvas_card_names: self.settings.canvas_card_names.id().to_string(),
@@ -1217,6 +1218,7 @@ impl NotesApp {
         self.settings.use_wikilinks = global.use_wikilinks;
         self.settings.link_path_style = crate::settings::Choice::from_id(&global.link_path_style);
         self.settings.notify_slow_startup = global.notify_slow_startup;
+        self.settings.auto_update_check = global.auto_update_check;
         self.settings.core_disabled = global
             .core_disabled
             .iter()

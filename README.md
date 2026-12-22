@@ -41,6 +41,31 @@ ranked search, Git, Linter, QuickAdd-style capture, Iconize, Commander — nativ
 format-compatible with your existing vault. Plus a capability-gated plugin runtime,
 an MCP server, and a headless CLI for automation.
 
+## Install
+
+Prebuilt releases (Linux x86_64, macOS arm64, Windows x86_64) are published on
+[GitHub Releases](https://github.com/JaberChowdhury/MindVault/releases). The
+installers download the latest release, verify it against the release's
+`SHA256SUMS`, and set up the app entry/icon for your platform:
+
+Linux / macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex
+```
+
+Pin a version with `MINDVAULT_VERSION=v0.2.0`, or preview what the installer
+would do with `MINDVAULT_DRY_RUN=1`. Linux installs to `~/.local/lib/mindvault`
+(symlinks in `~/.local/bin`, desktop entry + icon in `~/.local/share`), macOS
+to `~/Applications/MindVault.app`, and Windows to
+`%LOCALAPPDATA%\Programs\MindVault` with a Start Menu shortcut.
+
 ## Features
 
 **Editor & writing**

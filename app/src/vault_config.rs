@@ -235,6 +235,10 @@ pub(crate) struct GlobalState {
     /// Slow-startup notice (Settings -> General).
     #[serde(default = "default_true")]
     pub(crate) notify_slow_startup: bool,
+    /// Auto-update check on startup + every 6h (Settings ->
+    /// General). On by default; installing always needs a click.
+    #[serde(default = "default_true")]
+    pub(crate) auto_update_check: bool,
     /// Core plugin ids turned off (Settings -> Core plugins).
     #[serde(default)]
     pub(crate) core_disabled: Vec<String>,
@@ -310,6 +314,7 @@ impl Default for GlobalState {
             use_wikilinks: true,
             link_path_style: default_link_path_style(),
             notify_slow_startup: true,
+            auto_update_check: true,
             core_disabled: Vec::new(),
             canvas_snap_objects: true,
             canvas_card_names: default_canvas_card_names(),
@@ -1420,6 +1425,7 @@ mod tests {
             use_wikilinks: false,
             link_path_style: "relative".to_string(),
             notify_slow_startup: false,
+            auto_update_check: false,
             core_disabled: vec!["graph".to_string(), "canvas".to_string()],
             canvas_snap_objects: false,
             canvas_card_names: "never".to_string(),
@@ -1454,6 +1460,7 @@ mod tests {
         assert_eq!(loaded.commander.macros.len(), 1);
         assert_eq!(loaded.commander.macros[0].name, "Save + daily");
         assert!(!loaded.formatting_toolbar);
+        assert!(!loaded.auto_update_check);
         assert_eq!(loaded.recent_vaults, vec!["/vaults/notes".to_string()]);
         assert!(!loaded.search_show_context);
         assert!(loaded.search_sort_title);
