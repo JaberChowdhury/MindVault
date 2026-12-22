@@ -12,6 +12,17 @@ enforced in CI so they stay true:
 - **Locally**: `script/stress.py perf` adds the GUI surfaces CI cannot
   run headless reliably — main/graph shot wall + peak RSS, parked
   idle CPU, footprint — and prints the table below.
+- **Visual regression**: `script/visual-regression.py` renders a
+  fixed fixture vault per theme/mode (dark/light/glass, palette,
+  search) through the same headless `shot` path and diffs against
+  committed goldens (`script/visual-regression-goldens/`) with a
+  perceptual tolerance (changed-pixel %, mean abs delta, average
+  hash) that absorbs lavapipe/font variance across machines. CI:
+  `.github/workflows/visual-regression.yml` (PR + manual, diff
+  artifacts). Same-machine re-renders are byte-identical
+  (6/6 variants, changed 0.0%); dark-vs-light scores 99.7% changed
+  and dark-vs-dark-glass fails on mean_abs (4.82 > 3.0 budget), so
+  the tolerance still catches theme-level regressions.
 - **In-process**: `MV_SCALE_VAULT=<vault> cargo test -p markdown-editor
   --lib scale_bench -- --ignored --nocapture` for warm search,
   incremental sync, graph build/layout timings.
@@ -71,6 +82,35 @@ GUI peak RSS 400 MiB (main) / 495 MiB (graph) at 10k. Parked idle
 CPU 0.00% of one core over 5 s (`leak_check` soak tail, 40 notes);
 idle RSS ~226 MiB in that harness. Release binary/RSS are smaller —
 see the laptop run.
+
+### Wave 14 gate — VM, debug build, heavily contended (load ~6–10, sibling workers)
+
+`script/stress.py run --level L0/L1 --quick --idle`, seeded vaults,
+headless lavapipe, binaries built from `a4428bb`. All budgets pass
+at L0 and L1. Absolute times are ~2× the Wave 13 run at the same
+levels — the VM was running several sibling cargo builds (load
+average 5.9–9.9 on 4 vCPUs during L1) — so this run is a budget
+gate, not a speed claim; RSS, which contention does not inflate,
+matches Wave 13 (shot main 380 vs 376 MiB at L1, graph 451 vs
+447 MiB), i.e. no memory regression.
+
+| level | notes | startup | scan+index | cold search p50/p95 | shot main RSS | graph shot RSS | leak slope |
+|---|---|---|---|---|---|---|---|
+| L0 | 100 | 0.055 s | 0.088 s | 0.110 / 0.371 s | 367 MiB | — | 0.0 MiB |
+| L1 | 2,032 | 0.012 s | 1.106 s | 1.998 / 3.582 s | 380 MiB | 451 MiB | +0.1 MiB |
+
+Footprint (debug, VM): CLI binary 139.0 MiB, persisted search
+index 0.09 MiB at 100 notes / 1.87 MiB at 2,032 notes, CLI peak
+RSS 19–25 MiB (L0) / 25–60 MiB (L1, search), GUI shot peak RSS
+367–380 MiB main / 451 MiB graph. Parked idle: **0.00% of one
+core** over 5 s in both runs; idle RSS 212–228 MiB in the
+`leak_check` soak harness (40 notes, debug build + lavapipe
+software renderer). That is hundreds of MiB, not the tens-of-MiB
+idle the roadmap wants — see `context/footprint.md` for the
+verdict and what would move it. Release-profile numbers were not
+measured in this run (fat-LTO release build not run on the
+contended VM); no release or Obsidian-comparison claim is made
+from debug numbers.
 
 ### Laptop
 
