@@ -574,6 +574,7 @@ impl NotesApp {
             return Some(row.into_any_element());
         }
         let mut panel = stack::column()
+            .id("update-notes-panel")
             .w_full()
             .max_h(px(320.0))
             .overflow_y_scroll()

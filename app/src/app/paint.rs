@@ -1150,7 +1150,7 @@ impl NotesApp {
                         "tab-list",
                         shell::icon(theme, painter, "tab-list", glyph::ChevronDown, false)
                             .id("tab-list")
-                            .tooltip(|window, cx| Tooltip::text(crate::i18n::t(locale, "common.tabs"), window, cx)),
+                            .tooltip(move |window, cx| Tooltip::text(crate::i18n::t(locale, "common.tabs"), window, cx)),
                         cx,
                         |this, window, cx| {                            ContextMenu::toggle(
                                 this,
@@ -1265,7 +1265,7 @@ impl NotesApp {
                                     glyph::Minus,
                                     false,
                                 )
-                                .tooltip(|window, cx| Tooltip::text(crate::i18n::t(locale, "common.minimize"), window, cx)),
+                                .tooltip(move |window, cx| Tooltip::text(crate::i18n::t(locale, "common.minimize"), window, cx)),
                                 cx,
                                 |_this, window, _cx| window.minimize_window(),
                             ),                        )
@@ -1302,7 +1302,7 @@ impl NotesApp {
                                 theme,
                                 "window-close",
                                 shell::caption_button(theme, "window-close", glyph::X, true)
-                                    .tooltip(|window, cx| Tooltip::text(crate::i18n::t(locale, "common.close"), window, cx)),
+                                    .tooltip(move |window, cx| Tooltip::text(crate::i18n::t(locale, "common.close"), window, cx)),
                                 cx,
                                 |this, window, cx| this.request_window_close(window, cx),
                             ),                        )
@@ -1712,8 +1712,8 @@ impl NotesApp {
                 .w(px(34.0))
                 .h(px(item_h))
                 .tooltip(move |window, cx| match &chord {
-                    Some(chord) => Tooltip::with_keystroke(tip, chord.clone(), window, cx),
-                    None => Tooltip::text(tip, window, cx),
+                    Some(chord) => Tooltip::with_keystroke(tip.clone(), chord.clone(), window, cx),
+                    None => Tooltip::text(tip.clone(), window, cx),
                 })
         };
 
@@ -2055,7 +2055,7 @@ impl NotesApp {
             .child(self.tab_press(
                 theme,
                 "ribbon-tags",
-                item("ribbon-tags", glyph::Tag, tags, "Tags", Some("show-tags")),
+                item("ribbon-tags", glyph::Tag, tags, "Tags".to_string(), Some("show-tags")),
                 cx,
                 |this, _window, cx| {                    if this.left_open && this.left_view == LeftView::Tags {
                         this.left_open = false;
@@ -2144,7 +2144,7 @@ impl NotesApp {
                             || self.split.as_ref().is_some_and(|split| {
                                 split.other.active() == Some(&self.stats_tab_id)
                             }),
-                        "Vault statistics",
+                        "Vault statistics".to_string(),
                         Some("show-vault-statistics"),
                     ),
                     cx,
