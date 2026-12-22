@@ -32,9 +32,10 @@ const GLYPH: f32 = 13.0;
 /// A segment's glyph, over its label.
 const SEGMENT_GLYPH: f32 = 16.0;
 
-/// How many rows a searchable submenu shows before it scrolls.
+/// How many rows a searchable submenu shows before it scrolls. A
+/// searchable panel is a picker over a potentially huge list, so it
+/// keeps its cap; plain menus fit their content (see [`MenuHeight`]).
 const SEARCH_ROWS: f32 = 10.0;
-const DEFAULT_ROWS: usize = 12;
 
 actions!(
     bezel_menu,
@@ -70,21 +71,25 @@ pub(crate) fn set_indent(indent: MenuIndent, cx: &mut App) {
     cx.refresh_windows();
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How tall a menu panel may grow. `rows: 0` (the default) fits the
+/// content: the panel takes exactly the height its rows need, with no
+/// scroll area, and only a menu taller than the window itself is
+/// capped (to `available`, the viewport less margins) and scrolls as
+/// a last resort. A non-zero `rows` caps the panel at that many rows
+/// for callers that explicitly want a compact scrolling panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MenuHeight {
     pub rows: usize,
 }
 
-impl Default for MenuHeight {
-    fn default() -> Self {
-        Self { rows: DEFAULT_ROWS }
-    }
-}
-
 impl MenuHeight {
     pub fn limit(self, available: Pixels) -> Pixels {
+        let available = available.max(Pixels::ZERO);
+        if self.rows == 0 {
+            return available;
+        }
         let cap = px(self.rows as f32 * popover::menu_row_height() + 2.0 * popover::MENU_PAD);
-        cap.min(available.max(Pixels::ZERO))
+        cap.min(available)
     }
 }
 
@@ -828,7 +833,8 @@ pub fn edit_items(
 /// [`popover::menu_at`], …). Childed bare, it paints in flow, under every
 /// later sibling. Submenu panels are anchored here.
 ///
-/// Panels scroll past [`MenuHeight`]'s limit. A submenu hangs off its row
+/// Panels take the height their rows need ([`MenuHeight`]); only a
+/// panel taller than the window scrolls. A submenu hangs off its row
 /// wherever the row has scrolled to, outside the parent's clip.
 ///
 /// The pointer moves the cursor rather than lighting a row of its own, so a

@@ -30,7 +30,19 @@ impl Placement {
         };
         let flip = height > preferred && other > preferred;
         Self {
-            available_height: if flip { other } else { preferred },
+            // A menu that fits the window at all is given its full
+            // height: `origin` clamps it on-screen (flipping first
+            // when the other side has more room), so it never needs
+            // a scroll area just for opening near an edge. Only a
+            // menu taller than the window is capped to the roomier
+            // side and scrolls.
+            available_height: if height <= maximum {
+                maximum
+            } else if flip {
+                other
+            } else {
+                preferred
+            },
             at,
             anchor,
             above: prefer_above != flip,
@@ -47,7 +59,15 @@ impl Placement {
             self.at.x
         };
         let y = if self.above {
-            self.at.y - self.gap - size.height
+            let y = self.at.y - self.gap - size.height;
+            if y < self.margin {
+                // Too tall for the room above the anchor but fits
+                // the window: bottom-align it rather than pinning
+                // it to the top margin with dead space below.
+                (self.viewport.height - self.margin - size.height).max(self.margin)
+            } else {
+                y
+            }
         } else {
             self.at.y + self.gap
         };
