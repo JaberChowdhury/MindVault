@@ -223,7 +223,7 @@ fn list_snapshots_in(dir: &Path) -> Vec<SnapshotEntry> {
 
 /// `<millis>-<hash hex>-<kind>.md`. The hash is in the name so dedupe
 /// needs no file reads; the kind may itself contain a hyphen.
-fn parse_snapshot_name(name: &str) -> Option<(u64, u64, SnapshotKind)> {
+pub(crate) fn parse_snapshot_name(name: &str) -> Option<(u64, u64, SnapshotKind)> {
     let stem = name.strip_suffix(".md")?;
     let mut parts = stem.splitn(3, '-');
     let taken_at_ms: u64 = parts.next()?.parse().ok()?;

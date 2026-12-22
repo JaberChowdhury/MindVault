@@ -498,11 +498,12 @@ impl NotesApp {
                 let full_source =
                     frontmatter::join(self.notes[source_note].frontmatter.as_deref(), &new_body);
                 let previous = std::fs::read_to_string(&path).ok();
+                // Snapshot before the overwrite lands (data safety).
+                if let Some(previous) = previous.filter(|old| *old != full_source) {
+                    self.snapshot_previous_version(&path, &previous);
+                }
                 match self.write_rewritten_file(&path, &full_source) {
                     Ok(()) => {
-                        if let Some(previous) = previous.filter(|old| *old != full_source) {
-                            self.snapshot_previous_version(&path, &previous);
-                        }
                         self.notes[source_note].source = new_body.clone();
                         self.index_note_content(source_note);
                         self.reload_open_document(source_note, &new_body, cx);
@@ -533,11 +534,11 @@ impl NotesApp {
                 return;
             };
             let full_source = frontmatter::join(frontmatter.as_deref(), &new_body);
+            if raw != full_source {
+                self.snapshot_previous_version(&path, &raw);
+            }
             match self.write_rewritten_file(&path, &full_source) {
                 Ok(()) => {
-                    if raw != full_source {
-                        self.snapshot_previous_version(&path, &raw);
-                    }
                     self.index_path_from_disk(&path);
                     self.refresh_git_status(cx);
                     self.show_notice(format!("Linked mention in {source_title}."), cx);

@@ -3709,6 +3709,7 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 format!("{startup} ms")
             },
         ))
+        .child(data_safety_section(app, theme))
         .child(group_title(theme, "Config locations"))
         .child(info_row(
             theme,
@@ -3753,6 +3754,65 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 ),
         )
         .into_any_element()
+}
+
+/// Settings -> About -> Data safety: the guarantees from
+/// `crate::data_safety` (the same list `context/data-safety.md`
+/// documents, each backed by named tests) plus the live snapshot /
+/// crash-recovery status for the open vault.
+fn data_safety_section(app: &NotesApp, theme: &Theme) -> AnyElement {
+    let status = crate::data_safety::safety_status(app.vault_path());
+    let snapshot_value = if app.vault_path().is_none() {
+        "No vault opened".to_string()
+    } else if status.snapshot_count == 0 {
+        "No snapshots yet".to_string()
+    } else {
+        let newest = status
+            .newest_snapshot_ms
+            .map(|ms| {
+                format!(
+                    ", newest {}",
+                    crate::data_safety::format_age(ms, crate::recovery::now_ms())
+                )
+            })
+            .unwrap_or_default();
+        format!(
+            "{} snapshots \u{b7} {} notes \u{b7} {}{}",
+            status.snapshot_count,
+            status.notes_with_snapshots,
+            crate::data_safety::format_bytes(status.snapshot_bytes),
+            newest
+        )
+    };
+    let recovery_value = if status.recovery_entries == 0 {
+        "Nothing held".to_string()
+    } else {
+        format!("{} unsaved buffer(s) held", status.recovery_entries)
+    };
+    let mut column = stack::column()
+        .gap(px(6.0))
+        .child(group_title(theme, "Data safety"))
+        .child(info_row(
+            theme,
+            "Snapshot status",
+            "Previous versions kept in this vault's .mindvault/snapshots/              (plain markdown, at most 50 per note / 30 days). Restore from              a note's file-recovery dialog.",
+            &snapshot_value,
+        ))
+        .child(info_row(
+            theme,
+            "Crash recovery",
+            "Unsaved buffers held for this vault so a crash cannot lose              them. Empty is normal: a clean shutdown clears recovery.",
+            &recovery_value,
+        ));
+    for guarantee in crate::data_safety::GUARANTEES {
+        column = column.child(info_row(
+            theme,
+            guarantee.title,
+            guarantee.detail,
+            "Guaranteed \u{b7} test-backed",
+        ));
+    }
+    column.into_any_element()
 }
 
 fn group_title(theme: &Theme, title: &str) -> AnyElement {
@@ -6115,6 +6175,18 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "App",
         "Config locations",
         "config path state.json",
+    ),
+    entry(
+        SettingsTab::About,
+        "Data safety",
+        "Data safety guarantees",
+        "data safety atomic save snapshot recovery trash conflict frontmatter backup guarantees",
+    ),
+    entry(
+        SettingsTab::About,
+        "Data safety",
+        "Snapshot status",
+        "snapshot status recovery file history versions",
     ),
 ];
 

@@ -129,6 +129,50 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The point of trashing: the content survives in the OS trash
+    /// and can be recovered from there, byte-identical. Linux-only:
+    /// the freedesktop trash location is well-defined
+    /// (`$XDG_DATA_HOME/Trash/files`, default `~/.local/share/Trash`).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trashed_file_is_recoverable_from_the_trash() {
+        let dir = scratch_dir("recoverable");
+        let unique = format!(
+            "mindvault-trash-recover-{}-{}.md",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let file = dir.join(&unique);
+        std::fs::write(&file, "recover me\n").unwrap();
+
+        move_to_trash(&file).unwrap();
+        assert!(!file.exists());
+
+        let data_home = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+            })
+            .expect("a data home for the trash");
+        let trashed = data_home.join("Trash/files").join(&unique);
+        assert_eq!(
+            std::fs::read_to_string(&trashed).expect("trashed copy in Trash/files"),
+            "recover me\n",
+            "trashed content must be recoverable byte-identical"
+        );
+        // Clean up our own test file from the trash (file + info).
+        let _ = std::fs::remove_file(&trashed);
+        let _ = std::fs::remove_file(
+            data_home
+                .join("Trash/info")
+                .join(format!("{unique}.trashinfo")),
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn trashes_a_folder_with_its_contents() {
         let dir = scratch_dir("folder");

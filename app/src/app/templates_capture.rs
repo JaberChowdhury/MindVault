@@ -1485,11 +1485,12 @@ impl NotesApp {
     ) -> Result<(), String> {
         let hash = crate::watcher::content_hash(full_source.as_bytes());
         self.own_writes.record_write(path, hash);
-        crate::save::atomic_write(path, full_source)
-            .map_err(|error| format!("Could not write {}: {error}", path.display()))?;
+        // Snapshot before the overwrite lands (data safety).
         if let Some(previous) = previous.filter(|old| *old != full_source) {
             self.snapshot_previous_version(path, previous);
         }
+        crate::save::atomic_write(path, full_source)
+            .map_err(|error| format!("Could not write {}: {error}", path.display()))?;
         self.disk_hashes.insert(path.to_path_buf(), hash);
         Ok(())
     }

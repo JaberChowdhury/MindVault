@@ -11,6 +11,7 @@ mod canvas_pane;
 mod chart;
 pub mod cli;
 mod commands;
+mod data_safety;
 mod dataview;
 mod embeds;
 mod excalidraw;
