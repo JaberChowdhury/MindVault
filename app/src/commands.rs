@@ -4440,16 +4440,20 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     .child(app.macro_name_field().clone()),
             )
             .child(small_button(
+                app,
                 theme,
                 "commander-macro-save",
                 "Save macro",
-                cx.listener(|this, _, _, cx| this.save_macro_draft(cx)),
+                cx,
+                |this, cx| this.save_macro_draft(cx),
             ))
             .child(small_button(
+                app,
                 theme,
                 "commander-macro-clear",
                 "Clear",
-                cx.listener(|this, _, _, cx| this.macro_draft_clear(cx)),
+                cx,
+                |this, cx| this.macro_draft_clear(cx),
             )),
     );
     let draft = app.macro_draft_steps();
