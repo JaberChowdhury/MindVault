@@ -355,20 +355,31 @@ pub fn uri_from_args(args: &[String]) -> Option<String> {
 
 /// The freedesktop entry that registers the scheme handler.
 /// `exec` is the GUI binary path (quoted when it contains spaces).
-pub fn desktop_entry(exec: &Path) -> String {
-    let exec = exec.display().to_string();
-    let exec = if exec.contains(' ') {
+pub fn desktop_entry(home: &Path, exec: &Path) -> String {
+    let try_exec = exec.display().to_string();
+    let exec = if try_exec.contains(' ') {
+        let exec = try_exec.clone();
         format!("\"{exec}\"")
     } else {
         exec
+    };
+    // Zed-style absolute icon path: bypasses icon-theme lookup, which
+    // some themes/shells fail for user-installed icons (blank dock
+    // icon). Fall back to the themed name when no PNG is installed.
+    let icon_png = home.join(".local/share/icons/hicolor/512x512/apps/mindvault.png");
+    let icon = if icon_png.is_file() {
+        icon_png.display().to_string()
+    } else {
+        APP_ID.to_string()
     };
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
          Name=MindVault\n\
          Comment=Markdown vault notes\n\
+         TryExec={try_exec}\n\
          Exec={exec} %u\n\
-         Icon=mindvault\n\
+         Icon={icon}\n\
          Terminal=false\n\
          Categories=Office;TextEditor;\n\
          MimeType=x-scheme-handler/mindvault;text/markdown;\n\
@@ -392,7 +403,7 @@ pub fn install_linux_desktop_entry(home: &Path, exec: &Path) -> Result<PathBuf, 
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
     }
-    crate::save::atomic_write(&path, &desktop_entry(exec))
+    crate::save::atomic_write(&path, &desktop_entry(home, exec))
         .map_err(|error| format!("could not write {}: {error}", path.display()))?;
     Ok(path)
 }
@@ -495,7 +506,10 @@ mod tests {
 
     #[test]
     fn desktop_entry_registers_scheme() {
-        let entry = desktop_entry(Path::new("/opt/mind vault/markdown-editor"));
+        let entry = desktop_entry(
+            Path::new("/home/u"),
+            Path::new("/opt/mind vault/markdown-editor"),
+        );
         assert!(entry.contains("MimeType=x-scheme-handler/mindvault;"));
         assert!(entry.contains("Exec=\"/opt/mind vault/markdown-editor\" %u"));
         // Dock/launcher grouping: StartupWMClass must equal the
