@@ -421,7 +421,7 @@ impl NotesApp {
             .border_color(theme.border_faint)
             .child(
                 ui::icons::icon(glyph::RefreshCw)
-                    .size(px(16.0))
+                    .size(crate::ui_tokens::ICON_16)
                     .text_color(theme.accent),
             )
             .child(
@@ -431,14 +431,14 @@ impl NotesApp {
                     .gap(px(1.0))
                     .child(
                         gpui::div()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .child(title),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(detail),
                     )
@@ -480,7 +480,7 @@ impl NotesApp {
                 })
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(12.5))
+                .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(if primary {
                     theme.on_accent

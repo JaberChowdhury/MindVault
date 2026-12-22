@@ -1484,7 +1484,7 @@ pub(crate) fn settings_section(
 
     col = col.child(group_title(theme, "Linter")).child(
         gpui::div()
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_muted)
             .child(
                 "Formatting rules for this vault, stored in .mindvault/state.json. \
@@ -1523,7 +1523,7 @@ pub(crate) fn settings_section(
             ))
             .child(
                 gpui::div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child("Also in the command palette; bind keys in Settings \u{2192} Hotkeys."),
             ),
@@ -1739,13 +1739,13 @@ fn setting_row(theme: &Theme, title: &str, description: &str, control: AnyElemen
                 .gap(px(3.0))
                 .child(
                     gpui::div()
-                        .text_size(px(14.0))
+                        .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                         .text_color(theme.text)
                         .child(title.to_string()),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child(description.to_string()),
                 ),
@@ -1758,7 +1758,7 @@ fn group_title(theme: &Theme, title: &str) -> AnyElement {
     gpui::div()
         .pt(px(10.0))
         .pb(px(4.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(theme.text_faint)
         .child(title.to_uppercase())
         .into_any_element()
@@ -1779,7 +1779,7 @@ fn action_button(
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(theme.text)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
@@ -1803,7 +1803,7 @@ fn cycle_button(
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(theme.text)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()

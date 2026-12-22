@@ -396,7 +396,7 @@ impl NotesApp {
                             .w(px(130.0))
                             .flex_none()
                             .text_color(theme.text_muted)
-                            .text_size(px(11.5))
+                            .text_size(crate::ui_tokens::TEXT_LABEL_PLUS)
                             .child(label),
                     )
                     .child(
@@ -404,7 +404,7 @@ impl NotesApp {
                             .flex_1()
                             .min_w_0()
                             .text_color(theme.text)
-                            .text_size(px(11.5))
+                            .text_size(crate::ui_tokens::TEXT_LABEL_PLUS)
                             .child(value),
                     ),
             );
@@ -538,7 +538,7 @@ impl NotesApp {
             .child(
                 gpui::div()
                     .text_color(theme.text_muted)
-                    .text_size(px(11.5))
+                    .text_size(crate::ui_tokens::TEXT_LABEL_PLUS)
                     .child(format!("{} / {}", index + 1, total)),
             )
             .child(self.media_icon(
@@ -562,7 +562,7 @@ impl NotesApp {
                     .w(px(52.0))
                     .text_center()
                     .text_color(theme.text)
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .child(format!("{:.0}%", scale * 100.0)),
             )
             .child(self.media_icon(
@@ -611,7 +611,7 @@ impl NotesApp {
             .child(
                 gpui::div()
                     .text_color(theme.text_faint)
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .child("Scroll to zoom · drag to pan"),
             );
 
@@ -775,7 +775,7 @@ impl NotesApp {
             .child(
                 gpui::div()
                     .text_color(theme.text_muted)
-                    .text_size(px(11.5))
+                    .text_size(crate::ui_tokens::TEXT_LABEL_PLUS)
                     .child(format!("{} / {}", index + 1, total)),
             )
             .child(self.media_icon(
@@ -825,7 +825,7 @@ impl NotesApp {
             .child(
                 gpui::div()
                     .text_color(theme.text)
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .child(format!(
                         "{} / {}",
                         media::format_duration(position),
@@ -847,7 +847,7 @@ impl NotesApp {
                     .w(px(40.0))
                     .text_center()
                     .text_color(theme.text_muted)
-                    .text_size(px(11.5))
+                    .text_size(crate::ui_tokens::TEXT_LABEL_PLUS)
                     .child(format!("{}%", self.player.volume)),
             )
             .child(self.media_icon(
@@ -887,14 +887,14 @@ impl NotesApp {
             .child(
                 gpui::div()
                     .text_color(theme.text)
-                    .text_size(px(18.0))
+                    .text_size(crate::ui_tokens::TEXT_TITLE_SM)
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(title),
             )
             .child(
                 gpui::div()
                     .text_color(theme.text_faint)
-                    .text_size(px(11.5))
+                    .text_size(crate::ui_tokens::TEXT_LABEL_PLUS)
                     .child(status),
             )
             .child(gpui::div().w_full().max_w(px(860.0)).child(track))

@@ -8,7 +8,7 @@
 //! dark theme at 100% (screenshot 2026-12-08 11-31-16) and is the host's
 //! deliberate override.
 
-use gpui::{AnyElement, Context, Div, Hsla, SharedString, Stateful, prelude::*, px};
+use gpui::{Div, Hsla, SharedString, Stateful, prelude::*, px};
 use motion::{Fade, Painter};
 use theme::{TextStyle, Theme, Typeset};
 use ui::icons::Icon;
@@ -76,6 +76,11 @@ pub fn icon(
         .role(gpui::Role::Button)
         .aria_label(a11y_name(&key))
         .when(active, |button| button.aria_selected(true))
+        // Transparent border so the keyboard focus ring
+        // (`ui::focus::pressable` via `NotesApp::tab_press`) lands
+        // on the control's own edge without moving the glyph.
+        .border_1()
+        .border_color(gpui::transparent_black())
         .w(px(32.0))
         .h(px(32.0))
         .when(active, |button| button.bg(theme.element_hover))
@@ -110,50 +115,193 @@ pub fn caption_button(
         .items_center()
         .justify_center()
         .size(px(24.0))
+        .border_1()
+        .border_color(gpui::transparent_black())
         .rounded(px(Theme::control_radius()))
         .cursor_pointer()
         .hover(move |chip| chip.bg(wash))
-        .child(ui::icons::icon(icon).size(px(14.0)).text_color(theme.text))
+        .child(
+            ui::icons::icon(icon)
+                .size(crate::ui_tokens::ICON_14)
+                .text_color(theme.text),
+        )
 }
 
-/// The diff panes' Wrap toggle chip: one control, both headers
-/// (version history + Git diff), persisted via `toggle_diff_wrap`.
-pub fn diff_wrap_chip(
+/// One diff-header chip (Wrap, Split/Unified, search steppers,
+/// expand-context, copy-hash): the shared shape both diff panes
+/// paint, as a bare element — the caller wires it through
+/// `NotesApp::tab_press` so it is a tab stop whose Enter/Space
+/// and click run the same closure. `active` paints the accent
+/// plate a lit toggle keeps.
+pub fn diff_chip(
     theme: &Theme,
-    wrap: bool,
-    cx: &mut Context<crate::app::NotesApp>,
-) -> AnyElement {
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    tooltip: &'static str,
+    active: bool,
+) -> Stateful<Div> {
+    let label: SharedString = label.into();
     gpui::div()
-        .id("diff-wrap")
-        .role(gpui::Role::Switch)
-        .aria_label("Wrap long lines")
-        .aria_toggled(if wrap {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
+        .id(id.into())
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
         .px(px(10.0))
         .py(px(5.0))
         .rounded(px(6.0))
-        .text_size(px(11.0))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()
-        .bg(if wrap {
+        .bg(if active {
             theme.accent
         } else {
             theme.surface_raised
         })
-        .text_color(if wrap {
+        .text_color(if active {
             theme.on_accent
         } else {
             theme.text_muted
         })
         .hover(|s| s.bg(theme.element_hover))
-        .tooltip(|window, cx| {
-            ui::tooltip::Tooltip::text("Wrap long lines instead of cutting them off", window, cx)
-        })
-        .on_click(cx.listener(|this, _, _, cx| this.toggle_diff_wrap(cx)))
-        .child("Wrap")
-        .into_any_element()
+        .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tooltip, window, cx))
+        .child(label)
+}
+
+/// The diff panes' Wrap toggle chip: one control, both headers
+/// (version history + Git diff), persisted via `toggle_diff_wrap`.
+pub fn diff_wrap_chip(theme: &Theme, wrap: bool) -> Stateful<Div> {
+    diff_chip(
+        theme,
+        "diff-wrap",
+        "Wrap",
+        "Wrap long lines instead of cutting them off",
+        wrap,
+    )
+    .role(gpui::Role::Switch)
+    .aria_label("Wrap long lines")
+    .aria_toggled(if wrap {
+        gpui::Toggled::True
+    } else {
+        gpui::Toggled::False
+    })
+}
+
+/// The diff panes' second header row (Wave 14): search-in-diff
+/// field with match count and prev/next steppers, the
+/// expand-context chip, and (history only) copy-hash. Both panes
+/// paint this one toolbar; they differ only in the callbacks.
+/// Every chip is a tab stop via `NotesApp::tab_press`.
+pub struct DiffTools {
+    /// Id prefix so the two panes' controls never collide.
+    pub prefix: &'static str,
+    /// "3 matches" / "2 of 5" / "No matches" — computed by caller.
+    pub match_label: String,
+    /// Current context lines around hunks.
+    pub context: u32,
+    /// Short hash to offer copying; `None` hides the chip
+    /// (the working diff has no commit to name).
+    pub copy_label: Option<String>,
+}
+
+pub fn diff_toolbar(
+    theme: &Theme,
+    app: &crate::app::NotesApp,
+    tools: DiffTools,
+    field: gpui::Entity<ui::input::TextField>,
+    cx: &mut gpui::Context<crate::app::NotesApp>,
+    step: fn(&mut crate::app::NotesApp, i32, &mut gpui::Context<crate::app::NotesApp>),
+    expand: fn(&mut crate::app::NotesApp, &mut gpui::Context<crate::app::NotesApp>),
+    copy: fn(&mut crate::app::NotesApp, &mut gpui::Context<crate::app::NotesApp>),
+) -> Div {
+    let prefix = tools.prefix;
+    let mut row = stack::row()
+        .flex_none()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(14.0))
+        .py(px(6.0))
+        .border_b_1()
+        .border_color(theme.border_faint)
+        .bg(theme.sidebar_bg())
+        .child(gpui::div().w(px(200.0)).flex_none().child(field))
+        .child(
+            gpui::div()
+                .text_size(crate::ui_tokens::TEXT_LABEL)
+                .text_color(theme.text_muted)
+                .child(tools.match_label),
+        )
+        .child(app.tab_press(
+            theme,
+            &format!("{prefix}-search-prev"),
+            diff_chip(
+                theme,
+                format!("{prefix}-search-prev"),
+                "↑ Prev",
+                "Previous search match in this diff",
+                false,
+            ),
+            cx,
+            move |this, _window, cx| step(this, -1, cx),
+        ))
+        .child(app.tab_press(
+            theme,
+            &format!("{prefix}-search-next"),
+            diff_chip(
+                theme,
+                format!("{prefix}-search-next"),
+                "↓ Next",
+                "Next search match in this diff",
+                false,
+            ),
+            cx,
+            move |this, _window, cx| step(this, 1, cx),
+        ))
+        .child(spacer())
+        .child(app.tab_press(
+            theme,
+            &format!("{prefix}-expand-context"),
+            diff_chip(
+                theme,
+                format!("{prefix}-expand-context"),
+                if tools.context >= 100 {
+                    format!("Context {}", tools.context)
+                } else {
+                    format!("Context {} +", tools.context)
+                },
+                "Show more unchanged lines around each change",
+                false,
+            ),
+            cx,
+            move |this, _window, cx| expand(this, cx),
+        ));
+    if let Some(hash) = tools.copy_label {
+        row = row.child(app.tab_press(
+            theme,
+            &format!("{prefix}-copy-hash"),
+            diff_chip(
+                theme,
+                format!("{prefix}-copy-hash"),
+                format!("Copy {hash}"),
+                "Copy the full commit hash",
+                false,
+            ),
+            cx,
+            move |this, _window, cx| copy(this, cx),
+        ));
+    }
+    row
+}
+
+/// Match-count label for [`diff_toolbar`]: `current` is the
+/// 0-based stepper position within `matches`.
+pub fn diff_match_label(query: &str, matches: usize, current: usize) -> String {
+    if query.trim().is_empty() {
+        "Search this diff".to_string()
+    } else if matches == 0 {
+        "No matches".to_string()
+    } else {
+        format!("{} of {matches}", current.min(matches - 1) + 1)
+    }
 }
 
 /// A line of shell text: the ladder owns the size, the caller the tone.

@@ -86,6 +86,7 @@ mod templates;
 mod terminal_panel;
 pub mod themes;
 mod trash;
+mod ui_tokens;
 mod update;
 pub mod uri;
 pub mod user_themes;

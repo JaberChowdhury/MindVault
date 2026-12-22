@@ -4337,14 +4337,14 @@ impl NotesApp {
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(
                 gpui::div()
-                    .text_size(px(15.0))
+                    .text_size(crate::ui_tokens::TEXT_HEADLINE)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
                     .child(title),
             )
             .child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text_muted)
                     .child(body),
             )
@@ -4381,7 +4381,7 @@ impl NotesApp {
                         })
                         .child(
                             gpui::div()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(if checked {
                                     theme.accent
                                 } else {
@@ -4391,7 +4391,7 @@ impl NotesApp {
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text_muted)
                                 .child(format!(
                                     "Also move {count} attachment{} only used here to the trash ({names}). {}",
@@ -4422,7 +4422,7 @@ impl NotesApp {
                                 .border_color(theme.border)
                                 .hover(move |style| style.bg(hover))
                                 .cursor_pointer()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(theme.text)
                                 .child("Cancel")
                                 .on_click(cx.listener(|this, _, _, cx| this.cancel_delete(cx))),
@@ -4445,7 +4445,7 @@ impl NotesApp {
                                 .bg(danger)
                                 .hover(move |style| style.bg(danger_hover))
                                 .cursor_pointer()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(theme.on_accent)
                                 .child(confirm_label)

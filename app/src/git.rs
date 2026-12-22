@@ -396,18 +396,20 @@ pub(crate) fn cap_diff_text(mut text: String) -> String {
 }
 
 pub fn show_commit_diff(path: &Path, commit: &str) -> Option<String> {
+    show_commit_diff_context(path, commit, 5)
+}
+
+/// [`show_commit_diff`] with `context` unchanged lines around each
+/// hunk (the history pane's expand-context control, Wave 14).
+/// Clamped so a stray value can never ask git for a whole-repo
+/// context dump; the display caps still apply on top.
+pub fn show_commit_diff_context(path: &Path, commit: &str, context: u32) -> Option<String> {
+    let unified = format!("--unified={}", context.clamp(0, 200));
     let dir = path.parent()?;
     let root = repo_root(dir)?;
     let rel = path.strip_prefix(&root).ok()?;
     let out = Command::new("git")
-        .args([
-            "show",
-            "--unified=5",
-            "--format=",
-            "--no-color",
-            commit,
-            "--",
-        ])
+        .args(["show", &unified, "--format=", "--no-color", commit, "--"])
         .arg(rel)
         .current_dir(&root)
         .output()
@@ -425,7 +427,7 @@ pub fn show_commit_diff(path: &Path, commit: &str) -> Option<String> {
         if let Ok(out) = Command::new("git")
             .args([
                 "show",
-                "--unified=5",
+                &unified,
                 "--format=",
                 "--no-color",
                 "-M",
@@ -1428,20 +1430,36 @@ pub fn cap_diff(text: &str) -> (String, Option<String>) {
 /// diff against /dev/null so a new file reads as all-additions.
 /// Binary files yield git's "Binary files differ" line and no hunks;
 /// the caller turns that into an honest notice.
-pub fn working_diff(
+/// The working diff with `context` unchanged lines around each
+/// hunk (the Git diff pane's expand-context control, Wave 14;
+/// git's own default, and the pane's starting width, is 3).
+/// Clamped like [`show_commit_diff_context`].
+pub fn working_diff_context(
     root: &Path,
     section: ChangeSection,
     entry: &ChangeEntry,
+    context: u32,
 ) -> Result<(String, Option<String>), String> {
+    let unified = format!("--unified={}", context.clamp(0, 200));
     let args: Vec<&str> = match section {
-        ChangeSection::Staged => vec!["diff", "--cached", "--no-color", "--", &entry.path],
+        ChangeSection::Staged => {
+            vec![
+                "diff",
+                "--cached",
+                &unified,
+                "--no-color",
+                "--",
+                &entry.path,
+            ]
+        }
         ChangeSection::Unstaged | ChangeSection::Conflicted => {
-            vec!["diff", "--no-color", "--", &entry.path]
+            vec!["diff", &unified, "--no-color", "--", &entry.path]
         }
         ChangeSection::Untracked => {
             vec![
                 "diff",
                 "--no-index",
+                &unified,
                 "--no-color",
                 "--",
                 "/dev/null",
