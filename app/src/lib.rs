@@ -1,6 +1,7 @@
 //! MindVault - the library half, so the shell can also be mounted
 //! offscreen (see `examples/shot.rs`) without opening a real window.
 
+pub mod ai;
 pub mod app;
 mod attachments;
 mod autosave;
@@ -11,7 +12,9 @@ mod canvas_pane;
 mod chart;
 pub mod cli;
 mod commands;
+mod data_safety;
 mod dataview;
+pub mod diagnostics;
 mod embeds;
 mod excalidraw;
 mod explorer_drag;
@@ -34,12 +37,14 @@ mod link_intel;
 mod link_rewrite;
 mod links_pane;
 mod linter;
+mod local_ai;
 mod math;
 pub mod mcp;
 mod media;
 mod mermaid_editor;
 mod mindmap_view;
 pub mod mobile;
+mod multi_window;
 mod note_id;
 mod obsidian_import;
 mod organise;
@@ -61,6 +66,7 @@ mod save;
 mod scale_bench;
 mod search;
 mod secrets;
+mod semantic;
 mod settings;
 mod shell;
 mod slides;

@@ -1171,4 +1171,25 @@ mod tests {
         let content = "\\[[Old]] [[Old] [x](Old.md [y] (Old.md)";
         assert_eq!(run(content, &renames), content);
     }
+
+    #[test]
+    fn rename_into_subfolder_keeps_alias_and_counts_each_link() {
+        let renames = [rename("/vault/Old.md", "/vault/projects/New.md")];
+        let outcome = rewrite_links(
+            "[[Old|keep me]] and [[Old]] and [[Unrelated]]\n",
+            Some(Path::new("/vault")),
+            Path::new("/vault/Index.md"),
+            None,
+            &renames,
+        )
+        .expect("links rewritten");
+        assert_eq!(outcome.replacements, 2);
+        assert!(outcome.content.contains("keep me"), "{}", outcome.content);
+        assert!(
+            outcome.content.contains("[[Unrelated]]"),
+            "{}",
+            outcome.content
+        );
+        assert!(!outcome.content.contains("[[Old"), "{}", outcome.content);
+    }
 }

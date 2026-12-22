@@ -40,7 +40,8 @@ use ui::widgets::{ButtonStyle, Buttons as _, Icons as _};
 
 use crate::app::NotesApp;
 use crate::git::{
-    AutoCommitMode, ChangeEntry, ChangeSection, GitFileStatus, GitOperation, RepoSnapshot,
+    AutoCommitMode, ChangeEntry, ChangeSection, CommitScope, GitFileStatus, GitOperation,
+    RepoSnapshot, StashEntry,
 };
 use crate::shell;
 
@@ -62,6 +63,17 @@ pub(crate) enum PendingGitConfirm {
         hash: String,
         short: String,
         title: String,
+    },
+    /// Switching branches with uncommitted vault changes: git would
+    /// either carry them across silently or refuse mid-switch. The
+    /// guard asks first — stash & switch, switch anyway, or cancel.
+    SwitchBranch {
+        branch: String,
+        dirty: usize,
+    },
+    /// Dropping a stash entry without applying it.
+    StashDrop {
+        entry: StashEntry,
     },
 }
 
@@ -89,7 +101,9 @@ pub(crate) struct GitPanelState {
     /// Last operation outcome: `(text, is_error)`, shown in the panel.
     message: Option<(String, bool)>,
     commit_open: bool,
+    commit_scope: CommitScope,
     commit_field: Entity<TextField>,
+    stash_field: Entity<TextField>,
     branch_field: Entity<TextField>,
     branch_box: Entity<Combobox>,
     /// Branch names the combobox currently lists (index = selection).
@@ -114,8 +128,11 @@ impl GitPanelState {
             busy: None,
             message: None,
             commit_open: false,
+            commit_scope: CommitScope::Staged,
             commit_field: cx.new(|cx| TextField::new(cx).with_placeholder("Commit message…")),
             branch_field: cx.new(|cx| TextField::new(cx).with_placeholder("New branch name…")),
+            stash_field: cx
+                .new(|cx| TextField::new(cx).with_placeholder("Stash message (optional)…")),
             branch_box: cx.new(|cx| Combobox::new(Vec::new(), "Branch", cx)),
             branches_shown: Vec::new(),
             pending: None,
@@ -342,17 +359,81 @@ impl NotesApp {
     }
 
     fn git_switch_branch(&mut self, branch: String, cx: &mut Context<Self>) {
-        if self
-            .git_panel
-            .snapshot
-            .as_ref()
-            .is_some_and(|snap| snap.branch.as_deref() == Some(branch.as_str()))
-        {
+        let Some(snapshot) = self.git_panel.snapshot.clone() else {
+            return;
+        };
+        if snapshot.branch.as_deref() == Some(branch.as_str()) {
+            return;
+        }
+        // Dirty guard: never let a branch switch silently carry (or
+        // be refused by) uncommitted vault changes. Ask first.
+        let dirty = snapshot.change_count();
+        if dirty > 0 {
+            self.git_panel.pending = Some(PendingGitConfirm::SwitchBranch { branch, dirty });
+            // The combobox already shows the target branch; rebuild
+            // it so it snaps back to the branch we are still on
+            // until the user actually confirms the switch.
+            self.git_panel.branches_shown.clear();
+            self.rebuild_branch_box(cx);
+            cx.notify();
             return;
         }
         self.run_git_op(
             "Switch branch",
             move |snap| crate::git::switch_branch(&snap.root, &branch),
+            cx,
+        );
+    }
+
+    /// Guard choice: stash the vault's changes, then switch. One
+    /// background op so a failed stash never switches, and a failed
+    /// switch leaves the stash safely on the stack (named in the
+    /// error the panel shows).
+    fn git_stash_and_switch(&mut self, branch: String, cx: &mut Context<Self>) {
+        self.git_panel.pending = None;
+        self.run_git_op(
+            "Stash & switch",
+            move |snap| {
+                crate::git::stash_push(snap, Some(&format!("Before switching to {branch}")))?;
+                crate::git::switch_branch(&snap.root, &branch).map_err(|error| {
+                    format!(
+                        "{error}\nYour changes are safe in the stash list below \u{2014} pop them when ready."
+                    )
+                })?;
+                Ok(format!(
+                    "Stashed vault changes and switched to {branch}. Pop the stash to bring them back."
+                ))
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn git_stash_push(&mut self, cx: &mut Context<Self>) {
+        let message = self.git_panel.stash_field.read(cx).content().to_string();
+        self.git_panel
+            .stash_field
+            .update(cx, |field, cx| field.set_content("", cx));
+        self.run_git_op(
+            "Stash",
+            move |snap| crate::git::stash_push(snap, Some(&message)),
+            cx,
+        );
+    }
+
+    fn git_stash_pop(&mut self, entry: StashEntry, cx: &mut Context<Self>) {
+        let selector = entry.selector;
+        self.run_git_op(
+            "Pop stash",
+            move |snap| crate::git::stash_pop(&snap.root, &selector),
+            cx,
+        );
+    }
+
+    fn git_stash_apply(&mut self, entry: StashEntry, cx: &mut Context<Self>) {
+        let selector = entry.selector;
+        self.run_git_op(
+            "Apply stash",
+            move |snap| crate::git::stash_apply(&snap.root, &selector),
             cx,
         );
     }
@@ -435,14 +516,24 @@ impl NotesApp {
             cx.notify();
             return;
         }
-        if self
+        let scope = self.git_panel.commit_scope;
+        let nothing = self
             .git_panel
             .snapshot
             .as_ref()
-            .is_none_or(|snap| snap.staged.is_empty())
-        {
+            .is_none_or(|snap| match scope {
+                CommitScope::Staged => snap.staged.is_empty(),
+                CommitScope::All => snap.is_clean(),
+            });
+        if nothing {
             self.git_panel.set_message(
-                "Nothing is staged. Stage files first, then commit.".to_string(),
+                match scope {
+                    CommitScope::Staged => {
+                        "Nothing is staged. Stage files first, or choose \u{201c}All vault changes\u{201d}."
+                    }
+                    CommitScope::All => "Nothing to commit: the vault is clean.",
+                }
+                .to_string(),
                 true,
             );
             cx.notify();
@@ -454,7 +545,7 @@ impl NotesApp {
             .update(cx, |field, cx| field.set_content("", cx));
         self.run_git_op(
             "Commit",
-            move |snap| crate::git::commit(&snap.root, &message),
+            move |snap| crate::git::commit_scoped(snap, &message, scope),
             cx,
         );
     }
@@ -476,6 +567,21 @@ impl NotesApp {
                 self.run_git_op(
                     "Abort",
                     move |snap| crate::git::abort_operation(&snap.root, operation),
+                    cx,
+                );
+            }
+            PendingGitConfirm::SwitchBranch { branch, .. } => {
+                self.run_git_op(
+                    "Switch branch",
+                    move |snap| crate::git::switch_branch(&snap.root, &branch),
+                    cx,
+                );
+            }
+            PendingGitConfirm::StashDrop { entry } => {
+                let selector = entry.selector;
+                self.run_git_op(
+                    "Drop stash",
+                    move |snap| crate::git::stash_drop(&snap.root, &selector),
                     cx,
                 );
             }
@@ -991,6 +1097,8 @@ impl NotesApp {
         );
         column = column.child(stack::column().flex_1().min_h_0().child(list));
 
+        column = column.child(self.render_git_stash(theme, &snapshot, cx));
+
         // Footer: auto-commit state (settings live in Settings → General).
         let auto = &self.settings().git_auto_commit;
         let auto_text = match auto.mode {
@@ -1028,6 +1136,165 @@ impl NotesApp {
                 )),
         );
         column.into_any_element()
+    }
+
+    /// Stash stack: push the vault's changes (recoverable, so no
+    /// confirm), pop/apply/drop entries (drop confirms). This is
+    /// also where the dirty-branch guard sends changes.
+    fn render_git_stash(
+        &self,
+        theme: &Theme,
+        snapshot: &RepoSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut section = stack::column()
+            .flex_none()
+            .gap(px(6.0))
+            .px(px(12.0))
+            .py(px(8.0))
+            .border_t_1()
+            .border_color(theme.border_faint)
+            .child(
+                stack::row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .text_size(px(11.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text_muted)
+                            .child(format!("STASH ({})", snapshot.stashes.len())),
+                    )
+                    .child(shell::text(
+                        TextStyle::Caption,
+                        theme.text_faint,
+                        if snapshot.is_clean() {
+                            "Vault clean"
+                        } else {
+                            "Stash to park changes"
+                        },
+                    )),
+            )
+            .child(
+                stack::row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.git_panel.stash_field.clone()),
+                    )
+                    .child(
+                        theme
+                            .button("Stash changes", ButtonStyle::Secondary, None)
+                            .id("git-stash-push")
+                            .tooltip(|window, cx| {
+                                Tooltip::text(
+                                    "Stash tracked + untracked vault changes (pop them back any time)",
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.git_stash_push(cx))),
+                    ),
+            );
+        if snapshot.stashes.is_empty() {
+            section = section.child(shell::text(
+                TextStyle::Caption,
+                theme.text_faint,
+                "No stashes. Stashing parks uncommitted changes without a commit \u{2014} handy before switching branches.",
+            ));
+        } else {
+            let chip =
+                |theme: &Theme,
+                 id: String,
+                 label: &'static str,
+                 tip: &'static str,
+                 entry: StashEntry,
+                 cx: &mut Context<Self>,
+                 action: fn(&mut NotesApp, StashEntry, &mut Context<NotesApp>)| {
+                    gpui::div()
+                        .id(SharedString::from(id))
+                        .role(gpui::Role::Button)
+                        .aria_label(format!("{label} {}", entry.selector))
+                        .px(px(7.0))
+                        .py(px(3.0))
+                        .rounded(px(6.0))
+                        .cursor_pointer()
+                        .text_size(px(11.0))
+                        .text_color(theme.accent)
+                        .hover(|style| style.bg(theme.element_hover))
+                        .tooltip(move |window, cx| Tooltip::text(tip, window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            action(this, entry.clone(), cx);
+                        }))
+                        .child(label)
+                };
+            let mut entries = stack::column().gap(px(2.0));
+            for entry in &snapshot.stashes {
+                entries = entries.child(
+                    stack::row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            stack::column()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    gpui::div()
+                                        .truncate()
+                                        .text_size(px(12.0))
+                                        .text_color(theme.text)
+                                        .child(entry.message.clone()),
+                                )
+                                .child(shell::text(
+                                    TextStyle::Caption,
+                                    theme.text_faint,
+                                    format!("{} \u{b7} {}", entry.selector, entry.date),
+                                )),
+                        )
+                        .child(chip(
+                            theme,
+                            format!("git-stash-pop-{}", entry.selector),
+                            "Pop",
+                            "Apply this stash and remove it from the stack",
+                            entry.clone(),
+                            cx,
+                            |this, entry, cx| this.git_stash_pop(entry, cx),
+                        ))
+                        .child(chip(
+                            theme,
+                            format!("git-stash-apply-{}", entry.selector),
+                            "Apply",
+                            "Apply this stash and keep it on the stack",
+                            entry.clone(),
+                            cx,
+                            |this, entry, cx| this.git_stash_apply(entry, cx),
+                        ))
+                        .child(chip(
+                            theme,
+                            format!("git-stash-drop-{}", entry.selector),
+                            "Drop",
+                            "Delete this stash without applying it (asks first)",
+                            entry.clone(),
+                            cx,
+                            |this, entry, cx| {
+                                this.git_panel.pending =
+                                    Some(PendingGitConfirm::StashDrop { entry });
+                                cx.notify();
+                            },
+                        )),
+                );
+            }
+            section = section.child(
+                scroll::pane("git-stash-list", Axes::Vertical)
+                    .max_h(px(168.0))
+                    .child(entries),
+            );
+        }
+        section.into_any_element()
     }
 
     fn git_panel_header(
@@ -1182,7 +1449,7 @@ impl NotesApp {
                     .child(
                         theme
                             .button(
-                                format!("Commit… ({})", snapshot.staged.len()),
+                                format!("Commit\u{2026} ({})", snapshot.change_count()),
                                 ButtonStyle::Prominent,
                                 None,
                             )
@@ -1454,6 +1721,21 @@ impl NotesApp {
                     ),
                     "Abort",
                 ),
+                PendingGitConfirm::SwitchBranch { branch, dirty } => (
+                    "Switch branch with uncommitted changes?",
+                    format!(
+                        "{dirty} vault change(s) are uncommitted. Switching to \u{201c}{branch}\u{201d}                          would carry them across \u{2014} or git may refuse if that branch                          touches the same files. Stash them first to switch cleanly,                          or switch anyway and keep editing them there."
+                    ),
+                    "Switch anyway",
+                ),
+                PendingGitConfirm::StashDrop { entry } => (
+                    "Drop this stash?",
+                    format!(
+                        "Delete {} (\u{201c}{}\u{201d}) without applying it?                          The stashed changes are then only in git's reflog,                          not in this list.",
+                        entry.selector, entry.message
+                    ),
+                    "Drop stash",
+                ),
                 PendingGitConfirm::RestoreHistory { short, title, .. } => (
                     "Restore this version?",
                     format!(
@@ -1463,6 +1745,13 @@ impl NotesApp {
                     ),
                     "Restore",
                 ),
+            };
+            let stash_switch_branch = match pending {
+                PendingGitConfirm::SwitchBranch { branch, .. } => Some(branch.clone()),
+                PendingGitConfirm::Discard { .. }
+                | PendingGitConfirm::Abort(_)
+                | PendingGitConfirm::RestoreHistory { .. }
+                | PendingGitConfirm::StashDrop { .. } => None,
             };
             return dialog_overlay(
                 theme,
@@ -1475,6 +1764,16 @@ impl NotesApp {
                         stack::row()
                             .justify_end()
                             .gap(px(8.0))
+                            .when_some(stash_switch_branch, |row, branch| {
+                                row.child(
+                                    theme
+                                        .button("Stash & switch", ButtonStyle::Secondary, None)
+                                        .id("git-confirm-stash-switch")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.git_stash_and_switch(branch.clone(), cx)
+                                        })),
+                                )
+                            })
                             .child(
                                 theme
                                     .button("Cancel", ButtonStyle::Secondary, None)
@@ -1499,33 +1798,106 @@ impl NotesApp {
         }
         if self.git_panel.commit_open {
             let snapshot = self.git_panel.snapshot.clone();
+            let scope = self.git_panel.commit_scope;
             let staged = snapshot
                 .as_ref()
                 .map(|snap| snap.staged.clone())
                 .unwrap_or_default();
+            // What "All vault changes" would sweep in: every section,
+            // deduped by path (a file can be staged + unstaged).
+            let all_entries: Vec<ChangeEntry> = snapshot
+                .as_ref()
+                .map(|snap| {
+                    let mut seen = std::collections::HashSet::new();
+                    snap.staged
+                        .iter()
+                        .chain(&snap.unstaged)
+                        .chain(&snap.untracked)
+                        .filter(|entry| seen.insert(entry.path.clone()))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            let shown = match scope {
+                CommitScope::Staged => &staged,
+                CommitScope::All => &all_entries,
+            };
             let branch = snapshot
                 .as_ref()
                 .and_then(|snap| snap.branch.clone())
                 .unwrap_or_else(|| "detached HEAD".to_string());
             let mut body = stack::column().gap(px(10.0));
+            // Scope toggle: staged-only (the index, as git commit
+            // does) vs every vault change staged for you.
+            let scope_chip = |target: CommitScope, count: usize| {
+                let active = scope == target;
+                gpui::div()
+                    .id(SharedString::from(format!(
+                        "git-commit-scope-{}",
+                        target.label()
+                    )))
+                    .role(gpui::Role::RadioButton)
+                    .aria_label(target.label())
+                    .aria_selected(active)
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded(px(6.0))
+                    .text_size(px(11.0))
+                    .cursor_pointer()
+                    .bg(if active {
+                        theme.accent
+                    } else {
+                        theme.surface_raised
+                    })
+                    .text_color(if active {
+                        theme.on_accent
+                    } else {
+                        theme.text_muted
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.git_panel.commit_scope = target;
+                        cx.notify();
+                    }))
+                    .child(format!("{} ({count})", target.label()))
+            };
+            body = body.child(
+                stack::row()
+                    .gap(px(6.0))
+                    .child(scope_chip(CommitScope::Staged, staged.len()))
+                    .child(scope_chip(CommitScope::All, all_entries.len())),
+            );
             body = body.child(shell::text(
                 TextStyle::Callout,
                 theme.text_muted,
-                format!(
-                    "Commit {} staged file(s) on {branch}. Unstaged and untracked \
-                     files are not included.",
-                    staged.len()
-                ),
+                match scope {
+                    CommitScope::Staged => format!(
+                        "Commit {} staged file(s) on {branch}. Unstaged and untracked \
+                         files are not included.",
+                        staged.len()
+                    ),
+                    CommitScope::All => format!(
+                        "Stage and commit all {} changed vault file(s) on {branch}, \
+                         including untracked notes. Files outside the vault and \
+                         .mindvault state are never included.",
+                        all_entries.len()
+                    ),
+                },
             ));
-            if staged.is_empty() {
+            if shown.is_empty() {
                 body = body.child(shell::text(
                     TextStyle::Callout,
                     theme.warning,
-                    "Nothing is staged yet — stage files in the Git panel first.",
+                    match scope {
+                        CommitScope::Staged => {
+                            "Nothing is staged yet \u{2014} stage files in the Git panel, \
+                             or choose \u{201c}All vault changes\u{201d}."
+                        }
+                        CommitScope::All => "The vault is clean \u{2014} nothing to commit.",
+                    },
                 ));
             } else {
                 let mut list = stack::column().gap(px(2.0));
-                for entry in staged.iter().take(12) {
+                for entry in shown.iter().take(12) {
                     list = list.child(
                         gpui::div()
                             .truncate()
@@ -1534,11 +1906,11 @@ impl NotesApp {
                             .child(format!("{}  {}", entry.code, entry.display)),
                     );
                 }
-                if staged.len() > 12 {
+                if shown.len() > 12 {
                     list = list.child(shell::text(
                         TextStyle::Caption,
                         theme.text_faint,
-                        format!("…and {} more", staged.len() - 12),
+                        format!("\u{2026}and {} more", shown.len() - 12),
                     ));
                 }
                 body = body.child(list);

@@ -129,6 +129,76 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The point of trashing: the content survives in the OS trash
+    /// and can be recovered from there, byte-identical. Linux-only:
+    /// the freedesktop trash location is well-defined
+    /// (`$XDG_DATA_HOME/Trash/files`, default `~/.local/share/Trash`).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn trashed_file_is_recoverable_from_the_trash() {
+        let dir = scratch_dir("recoverable");
+        let unique = format!(
+            "mindvault-trash-recover-{}-{}.md",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let file = dir.join(&unique);
+        std::fs::write(&file, "recover me\n").unwrap();
+
+        move_to_trash(&file).unwrap();
+        assert!(!file.exists());
+
+        let data_home = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+            })
+            .expect("a data home for the trash");
+        // Freedesktop trash: home trash, or per-mount `.Trash-<uid>`
+        // when the file lived on another filesystem (e.g. /tmp).
+        let home_trashed = data_home.join("Trash/files").join(&unique);
+        let trashed = if home_trashed.exists() {
+            home_trashed
+        } else {
+            let uid = std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|status| {
+                    status
+                        .lines()
+                        .find(|line| line.starts_with("Uid:"))
+                        .and_then(|line| line.split_whitespace().nth(1).map(str::to_string))
+                })
+                .unwrap_or_else(|| "1000".to_string());
+            dir.ancestors()
+                .map(|ancestor| {
+                    ancestor
+                        .join(format!(".Trash-{uid}"))
+                        .join("files")
+                        .join(&unique)
+                })
+                .find(|candidate| candidate.exists())
+                .unwrap_or(home_trashed)
+        };
+        assert_eq!(
+            std::fs::read_to_string(&trashed).expect("trashed copy in Trash/files"),
+            "recover me\n",
+            "trashed content must be recoverable byte-identical"
+        );
+        // Clean up our own test file from the trash (file + info).
+        let _ = std::fs::remove_file(&trashed);
+        if let Some(trash_root) = trashed.parent().and_then(|files| files.parent()) {
+            let _ = std::fs::remove_file(
+                trash_root
+                    .join("info")
+                    .join(format!("{unique}.trashinfo")),
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn trashes_a_folder_with_its_contents() {
         let dir = scratch_dir("folder");
@@ -182,5 +252,31 @@ mod tests {
             "trashed symlink should be gone"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn trashing_one_note_leaves_its_siblings() {
+        let dir = scratch_dir("siblings");
+        let gone = dir.join("gone.md");
+        let kept = dir.join("kept.md");
+        std::fs::write(&gone, "gone").unwrap();
+        std::fs::write(&kept, "kept").unwrap();
+        move_to_trash(&gone).unwrap();
+        assert!(!gone.exists());
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "kept");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn trash_errors_name_the_path() {
+        let missing = Path::new("/definitely/not/here.md");
+        let message = TrashError::NotFound(missing.to_path_buf()).to_string();
+        assert!(message.contains("/definitely/not/here.md"), "{message}");
+        let message = TrashError::Failed {
+            path: missing.to_path_buf(),
+            message: "permission denied".to_string(),
+        }
+        .to_string();
+        assert!(message.contains("permission denied"), "{message}");
     }
 }

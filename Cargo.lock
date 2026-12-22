@@ -4602,6 +4602,7 @@ dependencies = [
  "spellbook",
  "svg2pdf",
  "toml 0.8.23",
+ "tracing",
  "trash",
  "usvg 0.49.0",
 ]

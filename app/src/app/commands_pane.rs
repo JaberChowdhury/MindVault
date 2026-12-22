@@ -476,8 +476,22 @@ impl NotesApp {
             "show-outline" => self.show_in_right(RightTab::Outline, cx),
             "show-backlinks" => self.show_in_right(RightTab::Backlinks, cx),
             "toggle-backlinks-in-document" => self.toggle_backlinks_in_document(cx),
+            "show-related-notes" => self.show_in_right(RightTab::Related, cx),
             "show-properties" => self.show_in_right(RightTab::Properties, cx),
             "show-reports" => self.show_in_left(LeftView::Reports, cx),
+            "show-ai-panel" => self.show_in_left(LeftView::Ai, cx),
+            "semantic-search" => {
+                self.ai_panel.tab = super::ai_pane::AiTab::Semantic;
+                self.show_in_left(LeftView::Ai, cx);
+            }
+            "ai-chat" => {
+                self.ai_panel.tab = super::ai_pane::AiTab::Chat;
+                self.show_in_left(LeftView::Ai, cx);
+            }
+            "suggest-tags" => {
+                self.ai_panel.tab = super::ai_pane::AiTab::Tags;
+                self.show_in_left(LeftView::Ai, cx);
+            }
             "show-vault-statistics" => self.open_stats_tab(cx),
             "random-note" => self.open_random_note(cx),
             "random-note-from-search" => self.open_random_from_search(cx),
@@ -701,6 +715,16 @@ impl NotesApp {
             "git-push" => {
                 self.show_git_panel(cx);
                 self.git_push(cx);
+            }
+            "git-time-machine" => self.with_active_note(cx, |this, note, cx| {
+                this.open_history_pane_for_note(note, HistoryPane::TimeMachine, cx)
+            }),
+            "git-blame" => self.with_active_note(cx, |this, note, cx| {
+                this.open_history_pane_for_note(note, HistoryPane::Blame, cx)
+            }),
+            "git-stash" => {
+                self.show_git_panel(cx);
+                self.git_stash_push(cx);
             }
             "open-sync" => self.open_sync_dialog(cx),
             "git-sync-now" => self.run_git_sync(cx),

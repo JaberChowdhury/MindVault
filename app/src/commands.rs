@@ -108,6 +108,7 @@ actions!(
         CmdShowTags,
         CmdShowOutline,
         CmdShowBacklinks,
+        CmdShowRelatedNotes,
         CmdToggleBacklinksInDocument,
         CmdShowProperties,
         CmdGraphGlobal,
@@ -149,6 +150,9 @@ actions!(
         CmdGitCommit,
         CmdGitPull,
         CmdGitPush,
+        CmdGitTimeMachine,
+        CmdGitBlame,
+        CmdGitStash,
         CmdOpenSync,
         CmdGitSyncNow,
         CmdRemoteSyncNow,
@@ -211,6 +215,10 @@ actions!(
         CmdInsertTasksQuery,
         CmdShowWordCount,
         CmdShowReports,
+        CmdShowAiPanel,
+        CmdSemanticSearch,
+        CmdAiChat,
+        CmdSuggestTags,
         CmdShowVaultStats,
         CmdRandomNote,
         CmdRandomNoteFromSearch,
@@ -1255,6 +1263,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         CmdToggleBacklinksInDocument
     ),
     command!(
+        "show-related-notes",
+        "Show related notes",
+        "View",
+        "Show notes related to the active note (on-device local AI)",
+        "related similar ai embeddings local",
+        None,
+        glyph::Sparkles,
+        CmdShowRelatedNotes
+    ),
+    command!(
         "show-properties",
         "Show properties",
         "View",
@@ -1273,6 +1291,46 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::ClipboardList,
         CmdShowReports
+    ),
+    command!(
+        "show-ai-panel",
+        "Show AI panel",
+        "View",
+        "Semantic search, AI chat and tag suggestions",
+        "ai semantic embeddings related sparkles",
+        None,
+        glyph::Sparkles,
+        CmdShowAiPanel
+    ),
+    command!(
+        "semantic-search",
+        "Semantic search",
+        "Search",
+        "Find notes by meaning, fully on-device",
+        "semantic meaning related embeddings offline",
+        None,
+        glyph::Sparkles,
+        CmdSemanticSearch
+    ),
+    command!(
+        "ai-chat",
+        "Chat with your vault (AI)",
+        "View",
+        "Ask questions answered from retrieved notes; bring your own key",
+        "ai chat ask llm gpt",
+        None,
+        glyph::Sparkles,
+        CmdAiChat
+    ),
+    command!(
+        "suggest-tags",
+        "Suggest tags for active note",
+        "View",
+        "Auto-tagging suggestions from similar notes; never auto-applied",
+        "tags auto-tag suggestions labels",
+        None,
+        glyph::Tag,
+        CmdSuggestTags
     ),
     command!(
         "show-vault-statistics",
@@ -1896,10 +1954,10 @@ pub(crate) const COMMANDS: &[Command] = &[
     ),
     command!(
         "git-commit",
-        "Git: commit staged changes",
+        "Git: commit changes",
         "Git",
-        "Open the commit dialog for staged changes",
-        "git commit staged",
+        "Open the commit dialog (staged only, or all vault changes)",
+        "git commit staged all",
         None,
         glyph::Check,
         CmdGitCommit
@@ -1923,6 +1981,36 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::ChevronUp,
         CmdGitPush
+    ),
+    command!(
+        "git-time-machine",
+        "Git: time machine for this note",
+        "Git",
+        "Scrub through this note's history with a read-only preview and restore",
+        "git history time machine scrub versions preview restore",
+        None,
+        glyph::Clock,
+        CmdGitTimeMachine
+    ),
+    command!(
+        "git-blame",
+        "Git: blame this note",
+        "Git",
+        "Who last touched each line of this note, and in which commit",
+        "git blame author annotate lines history",
+        None,
+        glyph::GitGraph,
+        CmdGitBlame
+    ),
+    command!(
+        "git-stash",
+        "Git: stash vault changes",
+        "Git",
+        "Park uncommitted vault changes on the stash stack (pop them in the Git panel)",
+        "git stash park changes branch switch",
+        None,
+        glyph::GitGraph,
+        CmdGitStash
     ),
     command!(
         "open-sync",
@@ -3663,8 +3751,13 @@ where
         CmdToggleBacklinksInDocument,
         "toggle-backlinks-in-document"
     );
+    let root = on!(root, CmdShowRelatedNotes, "show-related-notes");
     let root = on!(root, CmdShowProperties, "show-properties");
     let root = on!(root, CmdShowReports, "show-reports");
+    let root = on!(root, CmdShowAiPanel, "show-ai-panel");
+    let root = on!(root, CmdSemanticSearch, "semantic-search");
+    let root = on!(root, CmdAiChat, "ai-chat");
+    let root = on!(root, CmdSuggestTags, "suggest-tags");
     let root = on!(root, CmdShowVaultStats, "show-vault-statistics");
     let root = on!(root, CmdRandomNote, "random-note");
     let root = on!(root, CmdRandomNoteFromSearch, "random-note-from-search");
@@ -3727,6 +3820,9 @@ where
     let root = on!(root, CmdGitCommit, "git-commit");
     let root = on!(root, CmdGitPull, "git-pull");
     let root = on!(root, CmdGitPush, "git-push");
+    let root = on!(root, CmdGitTimeMachine, "git-time-machine");
+    let root = on!(root, CmdGitBlame, "git-blame");
+    let root = on!(root, CmdGitStash, "git-stash");
     let root = on!(root, CmdOpenSync, "open-sync");
     let root = on!(root, CmdGitSyncNow, "git-sync-now");
     let root = on!(root, CmdRemoteSyncNow, "remote-sync-now");

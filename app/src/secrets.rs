@@ -127,6 +127,14 @@ pub(crate) fn sync_username(vault_fingerprint: &str, secret_id: &str) -> String 
     format!("sync:{vault_fingerprint}:{secret_id}")
 }
 
+/// The keychain username for the AI panel's bring-your-own API key
+/// (see `ai.rs`). Global, not per vault: the key is the user's, and
+/// one vault's chat should not need re-entering it. The endpoint and
+/// model are plain settings; only the key lives here.
+pub(crate) fn ai_username() -> &'static str {
+    "ai:api-key"
+}
+
 /// The keychain username for one plugin secret. Built only by the
 /// host; plugin-supplied keys are slug-validated before this.
 pub(crate) fn plugin_username(vault_fingerprint: &str, plugin_id: &str, key: &str) -> String {
@@ -150,6 +158,7 @@ mod tests {
 
     #[test]
     fn usernames_namespace_by_vault_and_plugin() {
+        assert_eq!(ai_username(), "ai:api-key");
         assert_eq!(
             plugin_username("abc", "word-count", "api-key"),
             "plugin:abc:word-count:api-key"

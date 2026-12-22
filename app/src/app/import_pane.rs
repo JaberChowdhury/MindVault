@@ -355,7 +355,9 @@ impl NotesApp {
             let Ok(Ok(Some(path))) = receiver.await else {
                 return;
             };
-            let result = std::fs::write(&path, &bytes);
+            // Atomic: re-exporting over an existing diagram must not
+            // truncate it if the write fails (data-safety guarantee).
+            let result = crate::save::atomic_write_bytes(&path, &bytes);
             this.update(cx, |this, cx| {
                 let message = match result {
                     Ok(()) => format!("Exported {}", path.display()),

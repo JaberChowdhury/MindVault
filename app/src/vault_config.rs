@@ -94,6 +94,11 @@ pub(crate) struct GlobalState {
     /// Search panel sort: relevance (BM25) by default, or title.
     #[serde(default)]
     pub(crate) search_sort_title: bool,
+    /// Local-first AI related notes (see `local_ai.rs`). On by
+    /// default; fully on-device, so no account/network consent
+    /// is being assumed.
+    #[serde(default = "default_true")]
+    pub(crate) local_ai_enabled: bool,
     /// Spellcheck underlines (see `spellcheck.rs`). On by default,
     /// like Obsidian; the ignore list is per vault, below.
     #[serde(default = "default_true")]
@@ -263,6 +268,10 @@ pub(crate) struct GlobalState {
     /// General). On by default; installing always needs a click.
     #[serde(default = "default_true")]
     pub(crate) auto_update_check: bool,
+    /// Opt-in local crash log (Settings -> General -> Advanced).
+    /// Off by default; local file only, never uploaded.
+    #[serde(default)]
+    pub(crate) crash_reporting: bool,
     /// Core plugin ids turned off (Settings -> Core plugins).
     #[serde(default)]
     pub(crate) core_disabled: Vec<String>,
@@ -273,6 +282,15 @@ pub(crate) struct GlobalState {
     pub(crate) canvas_card_names: String,
     #[serde(default)]
     pub(crate) canvas_zoom_threshold: u8,
+    /// AI panel (Settings -> AI; see `ai.rs`): master switch, endpoint
+    /// and model. Global, off by default. The API key is NOT here —
+    /// it lives in the OS keychain (`secrets::ai_username`).
+    #[serde(default)]
+    pub(crate) ai_enabled: bool,
+    #[serde(default = "default_ai_endpoint")]
+    pub(crate) ai_endpoint: String,
+    #[serde(default = "default_ai_model")]
+    pub(crate) ai_model: String,
 }
 
 impl Default for GlobalState {
@@ -291,6 +309,7 @@ impl Default for GlobalState {
             show_stats: false,
             search_show_context: true,
             search_sort_title: false,
+            local_ai_enabled: true,
             spellcheck_enabled: true,
             indent_use_tabs: true,
             indent_tab_width: default_tab_width(),
@@ -346,10 +365,14 @@ impl Default for GlobalState {
             link_path_style: default_link_path_style(),
             notify_slow_startup: true,
             auto_update_check: true,
+            crash_reporting: false,
             core_disabled: Vec::new(),
             canvas_snap_objects: true,
             canvas_card_names: default_canvas_card_names(),
             canvas_zoom_threshold: 0,
+            ai_enabled: false,
+            ai_endpoint: default_ai_endpoint(),
+            ai_model: default_ai_model(),
         }
     }
 }
@@ -724,6 +747,14 @@ fn default_link_path_style() -> String {
 fn default_canvas_card_names() -> String {
     "always".to_string()
 }
+
+fn default_ai_endpoint() -> String {
+    crate::ai::AiSettings::default().endpoint
+}
+
+fn default_ai_model() -> String {
+    crate::ai::AiSettings::default().model
+}
 fn default_delete_attachments() -> String {
     "ask".to_string()
 }
@@ -992,18 +1023,31 @@ fn load_global_from(path: &Path) -> GlobalState {
     GlobalState::default()
 }
 
-/// Persist the global state. Errors are swallowed like the old
-/// `save_state_file`: this runs from `&self` persist paths all over the
-/// app, and losing UI state is not losing a note.
+/// Persist the global state. This runs from `&self` persist paths
+/// all over the app, so it cannot raise a notice itself; a failure
+/// is logged (Settings -> About -> Diagnostics shows the log) rather
+/// than silently swallowed, because settings that do not persist
+/// otherwise look like the app forgetting the user.
 pub(crate) fn save_global(state: &GlobalState) {
-    if let Some(path) = global_state_file() {
-        let _ = write_json(&path, state);
+    if let Some(path) = global_state_file()
+        && let Err(error) = write_json(&path, state)
+    {
+        crate::diagnostics::error(
+            &format!("saving global settings to {}", path.display()),
+            &error,
+        );
     }
 }
 
 /// Persist a vault's state into its `.mindvault/` directory.
 pub(crate) fn save_vault_state(vault: &Path, state: &VaultState) {
-    let _ = write_json(&vault_state_file(vault), state);
+    let path = vault_state_file(vault);
+    if let Err(error) = write_json(&path, state) {
+        crate::diagnostics::error(
+            &format!("saving vault settings to {}", path.display()),
+            &error,
+        );
+    }
 }
 
 /// Read only the MCP capability toggles from a vault's state file.
@@ -1459,6 +1503,7 @@ mod tests {
             show_stats: true,
             search_show_context: false,
             search_sort_title: true,
+            local_ai_enabled: false,
             fold_heading: false,
             fold_indent: true,
             show_indent_guides: false,
@@ -1505,10 +1550,14 @@ mod tests {
             link_path_style: "relative".to_string(),
             notify_slow_startup: false,
             auto_update_check: false,
+            crash_reporting: true,
             core_disabled: vec!["graph".to_string(), "canvas".to_string()],
             canvas_snap_objects: false,
             canvas_card_names: "never".to_string(),
             canvas_zoom_threshold: 40,
+            ai_enabled: true,
+            ai_endpoint: "http://localhost:11434/v1".to_string(),
+            ai_model: "llama3.1".to_string(),
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
@@ -1543,9 +1592,11 @@ mod tests {
         assert_eq!(loaded.commander.macros[0].name, "Save + daily");
         assert!(!loaded.formatting_toolbar);
         assert!(!loaded.auto_update_check);
+        assert!(loaded.crash_reporting);
         assert_eq!(loaded.recent_vaults, vec!["/vaults/notes".to_string()]);
         assert!(!loaded.search_show_context);
         assert!(loaded.search_sort_title);
+        assert!(!loaded.local_ai_enabled);
         assert!(!loaded.fold_heading);
         assert!(loaded.fold_indent);
         assert!(!loaded.show_indent_guides);
@@ -1557,6 +1608,9 @@ mod tests {
         assert_eq!(loaded.link_path_style, "relative");
         assert_eq!(loaded.core_disabled, vec!["graph", "canvas"]);
         assert_eq!(loaded.canvas_zoom_threshold, 40);
+        assert!(loaded.ai_enabled);
+        assert_eq!(loaded.ai_endpoint, "http://localhost:11434/v1");
+        assert_eq!(loaded.ai_model, "llama3.1");
         assert!(!loaded.indent_use_tabs);
         assert_eq!(loaded.indent_tab_width, 2);
         assert!(!loaded.auto_pair);
@@ -1872,5 +1926,18 @@ mod tests {
             vault,
             Path::new("/vault/.mindvault/snapshot.md")
         ));
+    }
+
+    #[test]
+    fn crash_reporting_is_opt_in_and_round_trips() {
+        // Absent from an old state file: off. Never on by default.
+        let global: GlobalState = serde_json::from_str("{}").unwrap();
+        assert!(!global.crash_reporting);
+        let mut state = GlobalState::default();
+        assert!(!state.crash_reporting);
+        state.crash_reporting = true;
+        let raw = serde_json::to_string(&state).unwrap();
+        let back: GlobalState = serde_json::from_str(&raw).unwrap();
+        assert!(back.crash_reporting);
     }
 }

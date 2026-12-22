@@ -380,6 +380,7 @@ impl PdfViewerState {
     }
 
     pub(crate) fn ensure_texts_public(&mut self) {
+        // Warm the text cache; the slice itself is not needed here.
         let _ = self.ensure_texts();
     }
 
