@@ -642,6 +642,7 @@ impl NotesApp {
             reduce_motion: self.settings.reduce_motion,
             use_system_accent: self.settings.use_system_accent,
             custom_icon: self.settings.custom_icon.clone(),
+            whichkey_hints: self.settings.whichkey_hints,
             pdf,
             hotkey_overrides: self.hotkey_overrides.clone(),
             hotkey_profiles: self.hotkey_profiles.clone(),
@@ -1366,6 +1367,7 @@ impl NotesApp {
         self.settings.reduce_motion = global.reduce_motion;
         self.settings.use_system_accent = global.use_system_accent;
         self.settings.custom_icon = global.custom_icon.clone();
+        self.settings.whichkey_hints = global.whichkey_hints;
         <App as motion::AppExt>::set_reduced_motion(cx, global.reduce_motion);
         self.hotkey_overrides = crate::commands::clean_overrides(&global.hotkey_overrides);
         self.hotkey_profiles = crate::obsidian_import::clean_profiles(&global.hotkey_profiles);
