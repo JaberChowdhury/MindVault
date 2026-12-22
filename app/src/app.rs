@@ -3829,7 +3829,7 @@ impl Render for NotesApp {
             self.install_global_hosts(cx);
         }
         self.apply_pending_uri(window, cx);
-        // SHOT_MENU=file|export|editor|bottom: open that menu on
+        // SHOT_MENU=file|export|editor|bottom|folder: open that menu on
         // first render for the headless shot example (menus need a
         // window, which `new` does not have). In-memory only.
         if !self.shot_menu_done
@@ -3876,6 +3876,26 @@ impl Render for NotesApp {
                             // at it opens its panel.
                             self.explorer_menu.point_at(&[25]);
                         }
+                    }
+                }
+                "folder" => {
+                    if let Some(folder) = self
+                        .folders
+                        .iter()
+                        .position(|f| f.path.is_some() && f.path != self.vault_path)
+                    {
+                        let key = ExplorerMenu::Folder(folder);
+                        let items = self.explorer_menu_items(key);
+                        self.explorer_menu.open(
+                            key,
+                            Place::At(Point::new(px(120.0), px(120.0))),
+                            items,
+                            move |this, path, window, cx| {
+                                this.handle_explorer_menu(key, path, window, cx);
+                            },
+                            window,
+                            cx,
+                        );
                     }
                 }
                 _ => {}

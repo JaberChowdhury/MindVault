@@ -2174,6 +2174,23 @@ impl NotesApp {
             return;
         }
 
+        self.execute_planned_moves(planned, problems, dest_dir, None, cx);
+    }
+
+    /// Execute planned moves/renames: dirty buffers commit first,
+    /// links/embeds rewrite vault-wide, tabs/bookmarks/index/
+    /// snapshots/manual-order/selection follow by prefix remap.
+    /// `summary_override` replaces the "Moved N items to …" status
+    /// (folder rename). Conflicts were filtered by the planner;
+    /// failures here are reported, never overwritten.
+    pub(super) fn execute_planned_moves(
+        &mut self,
+        planned: Vec<crate::explorer_ops::PlannedMove>,
+        mut problems: Vec<String>,
+        dest_dir: PathBuf,
+        summary_override: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         // Every file that will move (for link rewriting + index),
         // gathered while the old paths still resolve. Known explorer
         // entries only: excluded files inside a moved folder keep
@@ -2281,6 +2298,9 @@ impl NotesApp {
                 && let Some(new_path) = remap(&path)
             {
                 let is_root = moved_roots.iter().any(|(old, _)| *old == path);
+                if is_root && let Some(name) = new_path.file_name() {
+                    folder.name = name.to_string_lossy().into_owned();
+                }
                 folder.path = Some(new_path);
                 if is_root {
                     folder.parent = dest_folder;
@@ -2307,6 +2327,9 @@ impl NotesApp {
         for attachment in &mut self.attachments {
             if let Some(new_path) = remap(&attachment.path) {
                 let is_root = moved_roots.iter().any(|(old, _)| *old == attachment.path);
+                if is_root && let Some(name) = new_path.file_name() {
+                    attachment.name = name.to_string_lossy().into_owned();
+                }
                 attachment.path = new_path;
                 if is_root {
                     attachment.folder = dest_folder;
@@ -2334,6 +2357,7 @@ impl NotesApp {
         for (old, new) in &moved_roots {
             self.folds_renamed(old, new);
             self.icon_renamed(old, new);
+            self.bookmarks_rewritten(old, new);
         }
         // Manual order + selection keys follow the move.
         if let Some(vault) = self.vault_path.clone() {
@@ -2360,15 +2384,17 @@ impl NotesApp {
         }
         self.status_message = None;
         self.rewrite_links_for_moves(candidates, &moved_roots, &moved_files, cx);
-        let summary = format!(
-            "Moved {} item{} to \u{201c}{}\u{201d}",
-            moved_roots.len(),
-            if moved_roots.len() == 1 { "" } else { "s" },
-            dest_dir
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| dest_dir.display().to_string())
-        );
+        let summary = summary_override.unwrap_or_else(|| {
+            format!(
+                "Moved {} item{} to \u{201c}{}\u{201d}",
+                moved_roots.len(),
+                if moved_roots.len() == 1 { "" } else { "s" },
+                dest_dir
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| dest_dir.display().to_string())
+            )
+        });
         // Link rewriting may have set its own status; only replace it
         // when there are move problems to report alongside.
         if !problems.is_empty() {
@@ -2714,6 +2740,11 @@ impl NotesApp {
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Open vault...").with_icon(glyph::Folder));
                 items.push(menu::Item::Separator);
+                items.push(crate::commands::menu_keystroke(
+                    menu::Item::action("Rename...").with_icon(glyph::Pencil),
+                    "rename-folder",
+                    &self.hotkey_overrides,
+                ));
                 items.push(
                     menu::Item::action("Delete")
                         .with_icon(glyph::Trash)
@@ -3018,8 +3049,8 @@ impl NotesApp {
                     .get(folder)
                     .and_then(|f| f.path.as_ref())
                     .is_some();
-                // no path:  [Expand/Collapse, sep, New note, New canvas, New base, sep, Open vault..., sep, Delete, sep, Set icon, Remove icon]
-                // has path: [Expand/Collapse, sep, Reveal, Copy path, Bookmark folder, sep, New note, New canvas, New base, sep, Open vault..., sep, Delete, sep, Set icon, Remove icon]
+                // no path:  [Expand/Collapse, sep, New note, New canvas, New base, sep, Open vault..., sep, Rename..., Delete, sep, Set icon, Remove icon]
+                // has path: [Expand/Collapse, sep, Reveal, Copy path, Bookmark folder, sep, New note, New canvas, New base, sep, Open vault..., sep, Rename..., Delete, sep, Set icon, Remove icon]
                 match (index, has_path) {
                     (0, _) => self.toggle_folder(folder, cx),
                     (2, true) => {
@@ -3032,8 +3063,9 @@ impl NotesApp {
                     (3, false) | (7, true) => self.create_canvas_in(Some(folder), cx),
                     (4, false) | (8, true) => self.create_base_in(Some(folder), cx),
                     (6, false) | (10, true) => self.open_vault_picker(window, cx),
-                    (8, false) | (12, true) => self.request_delete_folder(folder, cx),
-                    (10, false) | (14, true) => {
+                    (8, false) | (12, true) => self.prompt_rename_folder(folder, window, cx),
+                    (9, false) | (13, true) => self.request_delete_folder(folder, cx),
+                    (11, false) | (15, true) => {
                         let path = self.folders.get(folder).and_then(|f| f.path.clone());
                         let label = self
                             .folders
@@ -3042,7 +3074,7 @@ impl NotesApp {
                             .unwrap_or_else(|| "Folder".to_string());
                         self.open_icon_picker(path.as_deref(), label, true, window, cx);
                     }
-                    (11, false) | (15, true) => {
+                    (12, false) | (16, true) => {
                         let path = self.folders.get(folder).and_then(|f| f.path.clone());
                         self.remove_icon_for_path(path.as_deref(), cx);
                     }
@@ -3460,6 +3492,208 @@ impl NotesApp {
             .ok();
         })
         .detach();
+    }
+
+    /// Rename a folder (explorer menu / F2): native name prompt like
+    /// note rename, then [`Self::rename_folder_to`]. Virtual folders
+    /// (not on disk yet) rename in memory; the vault root refuses.
+    pub(super) fn prompt_rename_folder(
+        &mut self,
+        folder: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(entry) = self.folders.get(folder) else {
+            return;
+        };
+        if entry.path.is_some() && entry.path == self.vault_path {
+            self.set_status(
+                "The vault folder itself cannot be renamed here.".into(),
+                true,
+            );
+            cx.notify();
+            return;
+        }
+        let Some(old_path) = entry.path.clone() else {
+            // Virtual folder: no dialog path to pick; rename via the
+            // same prompt anchored at the vault, name-only.
+            let dir = self
+                .vault_path
+                .clone()
+                .unwrap_or_else(|| PathBuf::from("."));
+            let suggested = entry.name.clone();
+            let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
+            cx.spawn(async move |this, cx| {
+                let Ok(Ok(Some(new_path))) = receiver.await else {
+                    return;
+                };
+                this.update(cx, |this, cx| {
+                    if let Some(name) = new_path.file_name().and_then(|n| n.to_str()) {
+                        this.rename_virtual_folder(folder, name, cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        };
+        let dir = old_path
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let suggested = entry.name.clone();
+        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(new_path))) = receiver.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.rename_folder_to(folder, &old_path, &new_path, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn rename_virtual_folder(&mut self, folder: usize, raw_name: &str, cx: &mut Context<Self>) {
+        let name = match crate::explorer_ops::validate_folder_name(raw_name) {
+            Ok(name) => name,
+            Err(problem) => {
+                self.set_status(problem, true);
+                cx.notify();
+                return;
+            }
+        };
+        let parent = self.folders.get(folder).and_then(|f| f.parent);
+        if self
+            .folders
+            .iter()
+            .enumerate()
+            .any(|(i, f)| i != folder && f.parent == parent && f.name.eq_ignore_ascii_case(&name))
+        {
+            self.set_status(
+                format!("\u{201c}{name}\u{201d} already exists here; nothing was renamed"),
+                true,
+            );
+            cx.notify();
+            return;
+        }
+        if let Some(entry) = self.folders.get_mut(folder) {
+            entry.name = name.clone();
+        }
+        self.set_status(format!("Renamed folder to \u{201c}{name}\u{201d}"), false);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Execute a folder rename to `new_path` (same parent = rename;
+    /// a different parent picked in the dialog = move + rename).
+    /// Collision/validation first; then the shared move engine
+    /// rewrites wikilinks/embeds/attachment paths vault-wide and
+    /// remaps tabs, bookmarks, index, snapshots and state. A folder
+    /// note named after the old folder follows to the new name.
+    pub(super) fn rename_folder_to(
+        &mut self,
+        folder: usize,
+        old_path: &Path,
+        new_path: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        // Stale dialog guard: only rename the folder it named.
+        if self.folders.get(folder).and_then(|f| f.path.as_deref()) != Some(old_path) {
+            self.set_status(
+                "That folder changed while the dialog was open; nothing was renamed.".into(),
+                true,
+            );
+            cx.notify();
+            return;
+        }
+        let Some(raw_name) = new_path.file_name().and_then(|n| n.to_str()) else {
+            self.set_status("Folder name cannot be empty".into(), true);
+            cx.notify();
+            return;
+        };
+        let name = match crate::explorer_ops::validate_folder_name(raw_name) {
+            Ok(name) => name,
+            Err(problem) => {
+                self.set_status(problem, true);
+                cx.notify();
+                return;
+            }
+        };
+        let dest_dir = new_path
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        if self.path_excluded(Some(&dest_dir)) {
+            self.set_status(
+                "That folder is excluded in this vault; renaming there would hide it".into(),
+                true,
+            );
+            cx.notify();
+            return;
+        }
+        let destination = dest_dir.join(&name);
+        // Case-only rename on a case-insensitive filesystem reports
+        // exists() for itself; allow it through the planner by
+        // treating the source as free.
+        let plan = crate::explorer_ops::plan_folder_rename(old_path, &name, |path| {
+            path != old_path && path.exists()
+        });
+        let mut plan = match plan {
+            Ok(plan) => plan,
+            Err(problem) => {
+                self.set_status(problem, true);
+                cx.notify();
+                return;
+            }
+        };
+        plan.destination = destination.clone();
+        let old_name = self
+            .folders
+            .get(folder)
+            .map(|f| f.name.clone())
+            .unwrap_or_default();
+        self.execute_planned_moves(
+            vec![plan],
+            Vec::new(),
+            dest_dir,
+            Some(format!(
+                "Renamed folder \u{201c}{old_name}\u{201d} to \u{201c}{name}\u{201d}"
+            )),
+            cx,
+        );
+        // Folder note `<Old>.md` follows the folder name.
+        if destination.is_dir() {
+            let old_note = destination.join(format!("{old_name}.md"));
+            let new_note = destination.join(format!("{name}.md"));
+            if old_note.is_file() && !new_note.exists() {
+                if let Some(note) = self.note_index_for_path(&old_note) {
+                    self.rename_note_to_path(note, old_note, new_note, cx);
+                }
+            }
+        }
+    }
+
+    /// F2 / `rename-folder` command: the single selected explorer
+    /// folder, else a notice (never guess from the active note).
+    pub(super) fn rename_selected_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = if self.explorer_selected.len() == 1 {
+            let key = self.explorer_selected.iter().next().cloned();
+            key.and_then(|key| {
+                let vault = self.vault_path.clone()?;
+                let path = vault.join(&key);
+                self.folders
+                    .iter()
+                    .position(|f| f.path.as_deref() == Some(path.as_path()))
+            })
+        } else {
+            None
+        };
+        match folder {
+            Some(folder) => self.prompt_rename_folder(folder, window, cx),
+            None => self.show_notice("Select a folder in the explorer first", cx),
+        }
     }
 
     pub(super) fn prompt_rename_note(

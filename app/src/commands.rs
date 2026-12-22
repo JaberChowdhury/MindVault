@@ -71,6 +71,7 @@ actions!(
         CmdPreviousTab,
         CmdDuplicateNote,
         CmdRenameNote,
+        CmdRenameFolder,
         CmdDeleteNote,
         CmdToggleBookmark,
         CmdBookmarkHeading,
@@ -881,6 +882,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Pencil,
         CmdRenameNote
+    ),
+    command!(
+        "rename-folder",
+        "Rename folder",
+        "File",
+        "Rename the selected folder (links are rewritten)",
+        "move directory",
+        Some("f2"),
+        glyph::Pencil,
+        CmdRenameFolder
     ),
     command!(
         "delete-note",
@@ -3709,6 +3720,7 @@ where
     let root = on!(root, CmdPreviousTab, "previous-tab");
     let root = on!(root, CmdDuplicateNote, "duplicate-note");
     let root = on!(root, CmdRenameNote, "rename-note");
+    let root = on!(root, CmdRenameFolder, "rename-folder");
     let root = on!(root, CmdDeleteNote, "delete-note");
     let root = on!(root, CmdToggleBookmark, "toggle-bookmark");
     let root = on!(root, CmdBookmarkHeading, "bookmark-heading");
