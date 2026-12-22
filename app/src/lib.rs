@@ -68,5 +68,6 @@ mod vault_index;
 mod vault_replace;
 mod visual;
 mod watcher;
+mod web;
 mod wikilinks;
 mod writing;

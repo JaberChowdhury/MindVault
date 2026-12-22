@@ -171,6 +171,15 @@ pub struct SettingsState {
     /// linked + unlinked mentions section at the note's end.
     /// Off by default, as in Obsidian.
     pub backlinks_in_document: bool,
+    /// Ctrl/Cmd+click a web link opens the reader-mode web viewer
+    /// instead of the system browser (global, write-through; on by
+    /// default, plain click unchanged). See `web.rs`.
+    pub web_ctrl_click_viewer: bool,
+    /// Fetch Open Graph metadata for link preview cards (bookmark
+    /// blocks, web-link hover, web bookmarks). On by default; off
+    /// means cards show the host only and no request is made until
+    /// the user opens the web viewer. Global, write-through.
+    pub link_previews_enabled: bool,
 }
 
 impl Default for SettingsState {
@@ -213,6 +222,8 @@ impl Default for SettingsState {
             page_preview_require_ctrl: false,
             page_preview_delay_ms: crate::link_intel::PREVIEW_BASE_DELAY_MS,
             backlinks_in_document: false,
+            web_ctrl_click_viewer: true,
+            link_previews_enabled: true,
         }
     }
 }
@@ -2224,6 +2235,28 @@ fn links_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
             "Page preview delay",
             "How long the pointer rests on a link before its preview opens.",
             delays.into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Ctrl+click opens web viewer",
+            "Ctrl+click (Cmd on macOS) a web link to read it in the              reader-mode web viewer instead of the system browser.              Plain click still opens your browser; the viewer is a              reader, not a browser — no JavaScript, forms or logins.",
+            toggle_switch(
+                theme,
+                settings.web_ctrl_click_viewer,
+                "web-ctrl-click-viewer-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_web_ctrl_click_viewer(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Fetch link previews",
+            "Fetch title, description and favicon for bookmark cards              and web-link hovers, cached in the vault for offline use.              Off: cards show the host only and nothing is requested              until you open the web viewer yourself.",
+            toggle_switch(
+                theme,
+                settings.link_previews_enabled,
+                "link-previews-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_link_previews(cx)),
+            ),
         ))
         .child(setting_row(
             theme,

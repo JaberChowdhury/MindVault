@@ -1010,6 +1010,9 @@ pub(super) fn painted_text(
         // release, and the editor around would take the press as extending
         // the selection.
         .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+            // MindVault local change: InteractiveText's click carries
+            // no modifiers, so record the press's for `follow`.
+            crate::app::link::note_press(event.modifiers);
             let on_link = index_at_position(&press_layout, event.position, align)
                 .is_some_and(|at| link_ranges.iter().any(|range| range.contains(&at)));
             if event.modifiers.shift && on_link {

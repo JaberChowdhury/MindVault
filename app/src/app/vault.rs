@@ -411,6 +411,7 @@ impl NotesApp {
             return;
         }
         self.base_pane = None;
+        self.web_pane = None;
         self.history_tab_active = false;
         self.attachment_preview = None;
         self.drain_created_attachments(cx);
@@ -454,6 +455,7 @@ impl NotesApp {
             return;
         }
         self.base_pane = None;
+        self.web_pane = None;
         self.history_tab_active = false;
         self.attachment_preview = None;
         self.graph = None;
