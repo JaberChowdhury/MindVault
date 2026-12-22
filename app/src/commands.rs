@@ -23,9 +23,11 @@
 //! scorer in this module, which matches title, category, and keywords
 //! as a subsequence. Rows use the theme/stack/icon primitives and the
 //! scrim overlay matches Settings/Help; `ui::popover::modal` needs a
-//! viewport size the render path does not carry. `ui::pending` is for
-//! multi-stroke sequences; chords here are single-stroke, so it does
-//! not apply.
+//! viewport size the render path does not carry. Chords here are
+//! single-stroke; `ui::pending` is mounted on the root frame anyway
+//! (see `app.rs`) so a future multi-stroke binding gets which-key
+//! hints for free, and the hold-the-modifier hint panel in this module
+//! covers the single-stroke set.
 //!
 //! Rebinding at runtime layers bindings the way GPUI expects: the new chord
 //! is bound to the command's action and the old chord is bound to
@@ -224,12 +226,38 @@ actions!(
         CmdMediaCopyPath,
         CmdMediaPlayPause,
         CmdRecordAudio,
+        CmdNewNoteNewTab,
+        CmdNewWindow,
+        CmdGoToTab1,
+        CmdGoToTab2,
+        CmdGoToTab3,
+        CmdGoToTab4,
+        CmdGoToTab5,
+        CmdGoToTab6,
+        CmdGoToTab7,
+        CmdGoToTab8,
+        CmdGoToLastTab,
+        CmdInsertLink,
+        CmdToggleComment,
+        CmdAddProperty,
+        CmdToggleCheckbox,
+        CmdDeleteLine,
+        CmdToggleCode,
     ]
 );
 
 actions!(
     mindvault_palette,
-    [PaletteNext, PalettePrevious, PaletteConfirm, PaletteDismiss]
+    [
+        PaletteNext,
+        PalettePrevious,
+        PaletteConfirm,
+        PaletteDismiss,
+        PalettePageNext,
+        PalettePagePrevious,
+        PaletteFirst,
+        PaletteLast
+    ]
 );
 
 /// The palette query field's key context: navigation and confirm mean
@@ -291,6 +319,26 @@ pub(crate) const COMMANDS: &[Command] = &[
         Some("primary-n"),
         glyph::FilePlus,
         CmdNewNote
+    ),
+    command!(
+        "new-note-new-tab",
+        "Create new note in new tab",
+        "File",
+        "Create a new note and open it in a new tab",
+        "create untitled tab",
+        Some("primary-shift-n"),
+        glyph::FilePlus,
+        CmdNewNoteNewTab
+    ),
+    command!(
+        "new-window",
+        "Open new window",
+        "File",
+        "Open the active note in a new window",
+        "window popout",
+        None,
+        glyph::AppWindow,
+        CmdNewWindow
     ),
     command!(
         "new-folder",
@@ -451,6 +499,96 @@ pub(crate) const COMMANDS: &[Command] = &[
         Some("ctrl-shift-tab"),
         glyph::ChevronLeft,
         CmdPreviousTab
+    ),
+    command!(
+        "go-to-tab-1",
+        "Go to tab 1",
+        "Navigate",
+        "Switch to tab 1 in this pane",
+        "tab jump 1",
+        Some("primary-1"),
+        glyph::Layers,
+        CmdGoToTab1
+    ),
+    command!(
+        "go-to-tab-2",
+        "Go to tab 2",
+        "Navigate",
+        "Switch to tab 2 in this pane",
+        "tab jump 2",
+        Some("primary-2"),
+        glyph::Layers,
+        CmdGoToTab2
+    ),
+    command!(
+        "go-to-tab-3",
+        "Go to tab 3",
+        "Navigate",
+        "Switch to tab 3 in this pane",
+        "tab jump 3",
+        Some("primary-3"),
+        glyph::Layers,
+        CmdGoToTab3
+    ),
+    command!(
+        "go-to-tab-4",
+        "Go to tab 4",
+        "Navigate",
+        "Switch to tab 4 in this pane",
+        "tab jump 4",
+        Some("primary-4"),
+        glyph::Layers,
+        CmdGoToTab4
+    ),
+    command!(
+        "go-to-tab-5",
+        "Go to tab 5",
+        "Navigate",
+        "Switch to tab 5 in this pane",
+        "tab jump 5",
+        Some("primary-5"),
+        glyph::Layers,
+        CmdGoToTab5
+    ),
+    command!(
+        "go-to-tab-6",
+        "Go to tab 6",
+        "Navigate",
+        "Switch to tab 6 in this pane",
+        "tab jump 6",
+        Some("primary-6"),
+        glyph::Layers,
+        CmdGoToTab6
+    ),
+    command!(
+        "go-to-tab-7",
+        "Go to tab 7",
+        "Navigate",
+        "Switch to tab 7 in this pane",
+        "tab jump 7",
+        Some("primary-7"),
+        glyph::Layers,
+        CmdGoToTab7
+    ),
+    command!(
+        "go-to-tab-8",
+        "Go to tab 8",
+        "Navigate",
+        "Switch to tab 8 in this pane",
+        "tab jump 8",
+        Some("primary-8"),
+        glyph::Layers,
+        CmdGoToTab8
+    ),
+    command!(
+        "go-to-last-tab",
+        "Go to last tab",
+        "Navigate",
+        "Switch to the last tab in this pane",
+        "tab jump last",
+        Some("primary-9"),
+        glyph::Layers,
+        CmdGoToLastTab
     ),
     command!(
         "duplicate-note",
@@ -1521,7 +1659,10 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Editor",
         "Preview and replace text across every note, confirming per file and per match",
         "find substitute all files global",
-        Some("primary-shift-h"),
+        // Unbound: primary-shift-h is the editor's ToggleHighlight
+        // (deeper context), so a global chord there never fired while
+        // editing. Obsidian ships vault-replace unbound too.
+        None,
         glyph::Replace,
         CmdReplaceInVault
     ),
@@ -1723,6 +1864,66 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Link2,
         CmdInsertWikilink
+    ),
+    command!(
+        "insert-link",
+        "Insert markdown link",
+        "Editor",
+        "Wrap the selection in a [text](url) link",
+        "link url href markdown",
+        Some("primary-k"),
+        glyph::Link2,
+        CmdInsertLink
+    ),
+    command!(
+        "toggle-comment",
+        "Toggle comment",
+        "Editor",
+        "Wrap or unwrap the selection in %%comment%% markers",
+        "comment percent hide",
+        Some("primary-/"),
+        glyph::MessageSquare,
+        CmdToggleComment
+    ),
+    command!(
+        "add-property",
+        "Add file property",
+        "Editor",
+        "Add a frontmatter property to the active note",
+        "property frontmatter yaml metadata",
+        Some("primary-;"),
+        glyph::SquarePen,
+        CmdAddProperty
+    ),
+    command!(
+        "toggle-checkbox",
+        "Toggle checkbox",
+        "Editor",
+        "Check or uncheck the task at the caret (plain lines become tasks)",
+        "task todo check done",
+        Some("primary-l"),
+        glyph::ListTodo,
+        CmdToggleCheckbox
+    ),
+    command!(
+        "delete-line",
+        "Delete line",
+        "Editor",
+        "Delete the line at the caret",
+        "delete remove line block",
+        Some("primary-shift-k"),
+        glyph::Trash,
+        CmdDeleteLine
+    ),
+    command!(
+        "toggle-code",
+        "Toggle inline code",
+        "Editor",
+        "Wrap or unwrap the selection in `code` marks",
+        "code monospace inline",
+        None,
+        glyph::Code,
+        CmdToggleCode
     ),
     command!(
         "insert-embed",
@@ -2145,6 +2346,26 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// Jump the palette's active row (PageUp/PageDown/Home/End),
+    /// clamped rather than wrapping: paging past the end should land
+    /// on the last command, not cycle to the first.
+    pub(crate) fn palette_jump(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let query = self.palette.query.read(cx).content().to_string();
+        let len = palette_rows(self, &query).len();
+        if len == 0 {
+            return;
+        }
+        let at = if delta == isize::MAX {
+            len - 1
+        } else if delta == isize::MIN {
+            0
+        } else {
+            (self.palette.active as isize + delta).clamp(0, len as isize - 1) as usize
+        };
+        self.palette.active = at;
+        cx.notify();
+    }
+
     pub(crate) fn palette_hover(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.palette.active != index {
             self.palette.active = index;
@@ -2542,6 +2763,18 @@ pub(crate) fn bind_all(cx: &mut App, overrides: &Overrides) {
             }
         }
     }
+    // Obsidian on macOS replaces with Cmd+Option+F (Cmd+H hides the
+    // app there). The registry chord stays primary-h so the Hotkeys
+    // list and a saved override mean the same on every platform; the
+    // alias only exists while replace keeps its default, like zoom's.
+    #[cfg(target_os = "macos")]
+    if let Some(command) = command("replace-in-note")
+        && effective_chord(command, overrides) == default_chord(command)
+        && let Ok(binding) =
+            KeyBinding::load("cmd-alt-f", (command.action)(), None, false, None, cx)
+    {
+        bindings.push(binding);
+    }
     cx.bind_keys(bindings);
     // The palette's navigation keys, scoped to its query field. The
     // emacs pair (ctrl-n/ctrl-p) matches what Bezel's palette bound;
@@ -2554,6 +2787,14 @@ pub(crate) fn bind_all(cx: &mut App, overrides: &Overrides) {
         KeyBinding::new("escape", PaletteDismiss, ctx),
         KeyBinding::new("ctrl-n", PaletteNext, ctx),
         KeyBinding::new("ctrl-p", PalettePrevious, ctx),
+        KeyBinding::new("pagedown", PalettePageNext, ctx),
+        KeyBinding::new("pageup", PalettePagePrevious, ctx),
+        KeyBinding::new("home", PaletteFirst, ctx),
+        KeyBinding::new("end", PaletteLast, ctx),
+        // Tab stays in the palette (steps the list) instead of walking
+        // focus out from under the modal.
+        KeyBinding::new("tab", PaletteNext, ctx),
+        KeyBinding::new("shift-tab", PalettePrevious, ctx),
     ]);
 }
 
@@ -2763,7 +3004,11 @@ where
         .on_action(
             cx.listener(|this, _: &PaletteConfirm, window, cx| this.palette_confirm(window, cx)),
         )
-        .on_action(cx.listener(|this, _: &PaletteDismiss, _, cx| this.close_palette(cx)));
+        .on_action(cx.listener(|this, _: &PaletteDismiss, _, cx| this.close_palette(cx)))
+        .on_action(cx.listener(|this, _: &PalettePageNext, _, cx| this.palette_jump(12, cx)))
+        .on_action(cx.listener(|this, _: &PalettePagePrevious, _, cx| this.palette_jump(-12, cx)))
+        .on_action(cx.listener(|this, _: &PaletteFirst, _, cx| this.palette_jump(isize::MIN, cx)))
+        .on_action(cx.listener(|this, _: &PaletteLast, _, cx| this.palette_jump(isize::MAX, cx)));
     let root = on!(root, CmdCreateTask, "create-task");
     let root = on!(root, CmdEditTask, "edit-task");
     let root = on!(root, CmdSplitRight, "split-right");
@@ -2776,6 +3021,23 @@ where
     let root = on!(root, CmdToggleTerminal, "toggle-terminal");
     let root = on!(root, CmdNewTerminal, "new-terminal");
     let root = on!(root, CmdNewTab, "new-tab");
+    let root = on!(root, CmdNewNoteNewTab, "new-note-new-tab");
+    let root = on!(root, CmdNewWindow, "new-window");
+    let root = on!(root, CmdGoToTab1, "go-to-tab-1");
+    let root = on!(root, CmdGoToTab2, "go-to-tab-2");
+    let root = on!(root, CmdGoToTab3, "go-to-tab-3");
+    let root = on!(root, CmdGoToTab4, "go-to-tab-4");
+    let root = on!(root, CmdGoToTab5, "go-to-tab-5");
+    let root = on!(root, CmdGoToTab6, "go-to-tab-6");
+    let root = on!(root, CmdGoToTab7, "go-to-tab-7");
+    let root = on!(root, CmdGoToTab8, "go-to-tab-8");
+    let root = on!(root, CmdGoToLastTab, "go-to-last-tab");
+    let root = on!(root, CmdInsertLink, "insert-link");
+    let root = on!(root, CmdToggleComment, "toggle-comment");
+    let root = on!(root, CmdAddProperty, "add-property");
+    let root = on!(root, CmdToggleCheckbox, "toggle-checkbox");
+    let root = on!(root, CmdDeleteLine, "delete-line");
+    let root = on!(root, CmdToggleCode, "toggle-code");
     let root = on!(root, CmdReopenClosedTab, "reopen-closed-tab");
     let root = on!(root, CmdSetIcon, "set-icon");
     let root = on!(root, CmdLintCurrentFile, "lint-current-file");
@@ -2964,7 +3226,14 @@ pub(crate) fn render_palette(
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(app.palette.query.clone())
-        .child(list);
+        .child(list)
+        .child(
+            gpui::div()
+                .text_center()
+                .text_size(px(11.0))
+                .text_color(theme.text_faint)
+                .child("\u{2191}\u{2193} navigate \u{b7} PgUp/PgDn page \u{b7} \u{21b5} run \u{b7} esc close"),
+        );
 
     gpui::div()
         .id("command-palette-overlay")
@@ -3011,6 +3280,224 @@ fn chord_chip(theme: &Theme, label: &str, capturing: bool) -> AnyElement {
         .into_any_element()
 }
 
+// ---- hotkey filters, wrap helpers, which-key -------------------------------
+
+/// Settings \u{2192} Hotkeys filter chips (Obsidian reference #8).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum HotkeyFilter {
+    #[default]
+    All,
+    Assigned,
+    AssignedByMe,
+    Unassigned,
+    Conflicts,
+}
+
+impl HotkeyFilter {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Conflicts,
+        Self::All,
+        Self::Assigned,
+        Self::AssignedByMe,
+        Self::Unassigned,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Assigned => "Assigned",
+            Self::AssignedByMe => "Assigned by me",
+            Self::Unassigned => "Unassigned",
+            Self::Conflicts => "Conflicts",
+        }
+    }
+
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Assigned => "assigned",
+            Self::AssignedByMe => "assigned-by-me",
+            Self::Unassigned => "unassigned",
+            Self::Conflicts => "conflicts",
+        }
+    }
+}
+
+/// Commands whose effective chord is also another command's. Capture
+/// refuses to create these, but a hand-edited or imported state file
+/// can, and then only one of them can fire \u{2014} the Conflicts chip
+/// exists to surface exactly that.
+pub(crate) fn conflicting_ids(overrides: &Overrides) -> std::collections::HashSet<&'static str> {
+    let mut seen: std::collections::HashMap<String, &'static str> =
+        std::collections::HashMap::new();
+    let mut out = std::collections::HashSet::new();
+    for command in COMMANDS {
+        if let Some(chord) = effective_chord(command, overrides) {
+            match seen.get(&chord.canonical()) {
+                Some(first) => {
+                    out.insert(*first);
+                    out.insert(command.id);
+                }
+                None => {
+                    seen.insert(chord.canonical(), command.id);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn hotkey_filter_matches(
+    filter: HotkeyFilter,
+    command: &Command,
+    overrides: &Overrides,
+    conflicts: &std::collections::HashSet<&'static str>,
+) -> bool {
+    match filter {
+        HotkeyFilter::All => true,
+        HotkeyFilter::Assigned => effective_chord(command, overrides).is_some(),
+        HotkeyFilter::AssignedByMe => overrides.contains_key(command.id),
+        HotkeyFilter::Unassigned => effective_chord(command, overrides).is_none(),
+        HotkeyFilter::Conflicts => conflicts.contains(command.id),
+    }
+}
+
+pub(crate) fn visible_hotkey_commands(
+    filter: HotkeyFilter,
+    overrides: &Overrides,
+) -> Vec<&'static Command> {
+    let conflicts = conflicting_ids(overrides);
+    COMMANDS
+        .iter()
+        .filter(|command| hotkey_filter_matches(filter, command, overrides, &conflicts))
+        .collect()
+}
+
+pub(crate) fn hotkey_filter_count(filter: HotkeyFilter, overrides: &Overrides) -> usize {
+    visible_hotkey_commands(filter, overrides).len()
+}
+
+/// `[selection](url)` with the url placeholder selected; an empty
+/// selection puts the caret in the brackets. Returns the text to
+/// splice over the selection and the byte range to select inside it.
+pub(crate) fn link_wrap(selection: &str) -> (String, std::ops::Range<usize>) {
+    if selection.is_empty() {
+        ("[]()".to_string(), 1..1)
+    } else {
+        let text = format!("[{selection}](url)");
+        let start = selection.len() + 3;
+        (text, start..start + 3)
+    }
+}
+
+/// `%%selection%%`, or the unwrap when the selection already is one.
+/// An empty selection inserts the pair with the caret between.
+pub(crate) fn comment_wrap(selection: &str) -> (String, std::ops::Range<usize>) {
+    if selection.is_empty() {
+        ("%%%%".to_string(), 2..2)
+    } else if selection.len() >= 4 && selection.starts_with("%%") && selection.ends_with("%%") {
+        let inner = &selection[2..selection.len() - 2];
+        (inner.to_string(), 0..inner.len())
+    } else {
+        let text = format!("%%{selection}%%");
+        (text, 2..2 + selection.len())
+    }
+}
+
+/// Rows for the hold-the-modifier which-key panel: bound commands in
+/// registry order, capped \u{2014} it is a hint surface, not the
+/// reference (that is Settings \u{2192} Hotkeys / Help).
+pub(crate) fn whichkey_rows(overrides: &Overrides) -> Vec<(String, &'static str)> {
+    let primary = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    let mut rows = Vec::new();
+    let mut tab_family_shown = false;
+    for command in COMMANDS {
+        // The nine tab-jump chords collapse into one hint row;
+        // spelling them out would crowd everything else off the panel.
+        if command.id.starts_with("go-to-tab-") || command.id == "go-to-last-tab" {
+            if !tab_family_shown && effective_chord(command, overrides).is_some() {
+                tab_family_shown = true;
+                rows.push((format!("{primary}+1\u{2013}9"), "Go to tab"));
+            }
+            continue;
+        }
+        if let Some(chord) = effective_chord(command, overrides) {
+            rows.push((chord.display(), command.title));
+        }
+        if rows.len() >= 24 {
+            break;
+        }
+    }
+    rows
+}
+
+/// The which-key panel itself, painted bottom-centre while the
+/// primary modifier is held (see `NotesApp::on_modifiers_changed`).
+pub(crate) fn render_whichkey(app: &NotesApp, theme: &Theme) -> AnyElement {
+    let rows = whichkey_rows(app.hotkey_overrides());
+    let half = rows.len().div_ceil(2);
+    let column = |rows: &[(String, &'static str)]| {
+        let mut col = stack::column().gap(px(4.0));
+        for (chord, title) in rows {
+            col = col.child(
+                stack::row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(chord_chip(theme, chord, false))
+                    .child(
+                        gpui::div()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child(*title),
+                    ),
+            );
+        }
+        col
+    };
+    let primary = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    gpui::div()
+        .id("whichkey-panel")
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_end()
+        .pb(px(56.0))
+        .child(
+            gpui::div()
+                .rounded(px(12.0))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.surface_dialog)
+                .p(px(16.0))
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(
+                    gpui::div()
+                        .text_size(px(12.0))
+                        .text_color(theme.text_faint)
+                        .child(format!("{primary} shortcuts \u{b7} release to dismiss \u{b7} {primary}+P for every command")),
+                )
+                .child(
+                    stack::row()
+                        .gap(px(32.0))
+                        .child(column(&rows[..half]))
+                        .child(column(&rows[half..])),
+                ),
+        )
+        .into_any_element()
+}
+
 // ---- hotkeys settings UI --------------------------------------------------------
 
 /// Settings → Hotkeys: the whole registry, click a chord to capture a new
@@ -3035,9 +3522,9 @@ pub(crate) fn render_hotkeys(
             .text_size(px(12.0))
             .text_color(theme.text_muted)
             .child(
-                "Click a shortcut, then press the new keys (Esc cancels). \
-                 A chord needs Ctrl/Cmd or Alt, or a function key. \
-                 Pin a command to add it to the ribbon.",
+                "Click a shortcut (or Tab to it and press Enter), then press \
+                 the new keys (Esc cancels). A chord needs Ctrl/Cmd or Alt, \
+                 or a function key. Pin a command to add it to the ribbon.",
             ),
     );
     if let Some(message) = app.hotkey_message() {
@@ -3055,14 +3542,87 @@ pub(crate) fn render_hotkeys(
         );
     }
     col = col.child(stack::row().child(small_button(
+        app,
         theme,
         "hotkeys-reset-all",
         "Reset all hotkeys",
-        cx.listener(|this, _, _, cx| this.reset_all_hotkeys(cx)),
+        cx,
+        |this, cx| this.reset_all_hotkeys(cx),
     )));
 
+    // Obsidian's filter chips, with live counts; Conflicts turns red
+    // when a chord is claimed twice.
+    let overrides = app.hotkey_overrides().clone();
+    let active_filter = app.hotkey_filter();
+    let mut chips = stack::row().gap(px(6.0)).pt(px(6.0)).pb(px(2.0));
+    for filter in HotkeyFilter::ALL {
+        let count = hotkey_filter_count(filter, &overrides);
+        let selected = filter == active_filter;
+        let danger = filter == HotkeyFilter::Conflicts && count > 0;
+        let hover = theme.element_hover;
+        let handle = app.key_focus_handle(&format!("hotkey-filter-{}", filter.id()), cx);
+        chips = chips.child(
+            ui::focus::focusable(
+                theme,
+                &handle,
+                gpui::div()
+                    .id(SharedString::from(format!("hotkey-filter-{}", filter.id())))
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded(px(999.0))
+                    .border_1()
+                    .border_color(if selected {
+                        theme.accent
+                    } else {
+                        theme.border_faint
+                    })
+                    .bg(if selected {
+                        theme.element_active
+                    } else {
+                        theme.surface_raised
+                    })
+                    .hover(move |style| style.bg(hover))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(if danger {
+                        theme.danger
+                    } else if selected {
+                        theme.text
+                    } else {
+                        theme.text_muted
+                    })
+                    .child(format!("{} {count}", filter.label()))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.set_hotkey_filter(filter, cx)),
+                    ),
+            )
+            .on_action(cx.listener(move |this, _: &ui::focus::Activate, _, cx| {
+                this.set_hotkey_filter(filter, cx)
+            })),
+        );
+    }
+    col = col.child(chips);
+
+    let visible = visible_hotkey_commands(active_filter, &overrides);
+    if visible.is_empty() {
+        col = col.child(
+            gpui::div()
+                .py(px(16.0))
+                .text_size(px(13.0))
+                .text_color(theme.text_muted)
+                .child(match active_filter {
+                    HotkeyFilter::Conflicts => "No conflicting hotkeys.",
+                    HotkeyFilter::AssignedByMe => {
+                        "No hotkeys assigned by you yet \u{2014} rebind any command and it lands here."
+                    }
+                    HotkeyFilter::All | HotkeyFilter::Assigned | HotkeyFilter::Unassigned => {
+                        "No commands match this filter."
+                    }
+                }),
+        );
+    }
     let mut category = "";
-    for command in COMMANDS {
+    for command in visible {
         if command.category != category {
             category = command.category;
             col = col.child(
@@ -3106,57 +3666,80 @@ fn hotkey_row(
     } else {
         match effective_chord(command, overrides) {
             Some(chord) => chord.display(),
-            None => "Unbound".to_string(),
+            // Obsidian's word for it, with the add affordance.
+            None => "Blank +".to_string(),
         }
     };
     let hover = theme.element_hover;
-    let chord_button = gpui::div()
-        .id(SharedString::from(format!("hotkey-chord-{id}")))
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .rounded(px(6.0))
-        .on_click(cx.listener(move |this, _, _, cx| this.begin_capture(id, cx)))
-        .child(chord_chip(theme, &chord_label, capturing));
+    let chord_handle = app.key_focus_handle(&format!("hotkey-chord-{id}"), cx);
+    let chord_button = ui::focus::focusable(
+        theme,
+        &chord_handle,
+        gpui::div()
+            .id(SharedString::from(format!("hotkey-chord-{id}")))
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .on_click(cx.listener(move |this, _, _, cx| this.begin_capture(id, cx)))
+            .child(chord_chip(theme, &chord_label, capturing)),
+    )
+    .on_action(cx.listener(move |this, _: &ui::focus::Activate, _, cx| this.begin_capture(id, cx)));
 
     let mut controls = stack::row().items_center().gap(px(6.0)).child(chord_button);
     if overridden && !capturing {
         controls = controls.child(small_button(
+            app,
             theme,
             SharedString::from(format!("hotkey-reset-{id}")),
             "Reset",
-            cx.listener(move |this, _, _, cx| this.reset_hotkey(id, cx)),
+            cx,
+            move |this, cx| this.reset_hotkey(id, cx),
         ));
     }
     if effective_chord(command, overrides).is_some() && !capturing {
         controls = controls.child(small_button(
+            app,
             theme,
             SharedString::from(format!("hotkey-clear-{id}")),
             "Clear",
-            cx.listener(move |this, _, _, cx| this.clear_hotkey(id, cx)),
+            cx,
+            move |this, cx| this.clear_hotkey(id, cx),
         ));
     }
     let pin_hover = theme.element_hover;
+    let pin_handle = app.key_focus_handle(&format!("hotkey-pin-{id}"), cx);
     controls = controls.child(
-        gpui::div()
-            .id(SharedString::from(format!("hotkey-pin-{id}")))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(26.0))
-            .rounded(px(6.0))
-            .bg(if pinned {
-                theme.element_active
-            } else {
-                gpui::transparent_black()
-            })
-            .hover(move |style| style.bg(pin_hover))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_pinned(id, cx)))
-            .child(
-                ui::icons::icon(glyph::Pin)
-                    .size(px(13.0))
-                    .text_color(if pinned { theme.text } else { theme.text_faint }),
-            ),
+        ui::focus::focusable(
+            theme,
+            &pin_handle,
+            gpui::div()
+                .id(SharedString::from(format!("hotkey-pin-{id}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(26.0))
+                .rounded(px(6.0))
+                .bg(if pinned {
+                    theme.element_active
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |style| style.bg(pin_hover))
+                .cursor_pointer()
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_pinned(id, cx)))
+                .child(
+                    ui::icons::icon(glyph::Pin)
+                        .size(px(13.0))
+                        .text_color(if pinned { theme.text } else { theme.text_faint }),
+                ),
+        )
+        .on_action(
+            cx.listener(move |this, _: &ui::focus::Activate, _, cx| this.toggle_pinned(id, cx)),
+        ),
     );
 
     stack::row()
@@ -3193,28 +3776,40 @@ fn hotkey_row(
         .into_any_element()
 }
 
+/// A small settings button that is also a Tab stop: Enter/Space
+/// presses it (`ui::focus::Activate`), the ring is `theme.ring`.
 fn small_button(
+    app: &NotesApp,
     theme: &Theme,
     id: impl Into<gpui::ElementId>,
     label: &'static str,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &mut Context<NotesApp>,
+    activate: impl Fn(&mut NotesApp, &mut Context<NotesApp>) + Clone + 'static,
 ) -> AnyElement {
+    let element_id = id.into();
+    let handle = app.key_focus_handle(&format!("button-{element_id:?}"), cx);
     let hover = theme.element_hover;
-    gpui::div()
-        .id(id.into())
-        .px(px(10.0))
-        .py(px(5.0))
-        .rounded(px(8.0))
-        .bg(theme.surface_raised)
-        .border_1()
-        .border_color(theme.border_faint)
-        .text_size(px(12.0))
-        .text_color(theme.text_muted)
-        .hover(move |style| style.bg(hover))
-        .cursor_pointer()
-        .on_click(on_click)
-        .child(label)
-        .into_any_element()
+    let click = activate.clone();
+    ui::focus::focusable(
+        theme,
+        &handle,
+        gpui::div()
+            .id(element_id)
+            .px(px(10.0))
+            .py(px(5.0))
+            .rounded(px(8.0))
+            .bg(theme.surface_raised)
+            .border_1()
+            .border_color(theme.border_faint)
+            .text_size(px(12.0))
+            .text_color(theme.text_muted)
+            .hover(move |style| style.bg(hover))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| click(this, cx)))
+            .child(label),
+    )
+    .on_action(cx.listener(move |this, _: &ui::focus::Activate, _, cx| activate(this, cx)))
+    .into_any_element()
 }
 
 /// (title, description, chord) for every bound command — the Help dialog's
@@ -3444,6 +4039,144 @@ mod tests {
         assert_eq!(hits.first().map(|c| c.id), Some("save-note"));
 
         assert!(filter_commands("zzzzqq").is_empty());
+    }
+
+    /// The Obsidian-identical default binding table (Wave 11 final
+    /// audit, `context/bindings-audit.md`): every chord Obsidian ships
+    /// for a command MindVault has, pinned so a future registry edit
+    /// cannot silently drift from it. `primary` is Ctrl on
+    /// Windows/Linux, Cmd on macOS.
+    #[test]
+    fn obsidian_default_binding_table() {
+        let table: &[(&str, Option<&str>)] = &[
+            ("open-command-palette", Some("primary-p")),
+            ("quick-switcher", Some("primary-o")),
+            ("new-note", Some("primary-n")),
+            ("new-note-new-tab", Some("primary-shift-n")),
+            ("new-tab", Some("primary-t")),
+            ("close-tab", Some("primary-w")),
+            ("reopen-closed-tab", Some("primary-shift-t")),
+            ("next-tab", Some("ctrl-tab")),
+            ("previous-tab", Some("ctrl-shift-tab")),
+            ("go-to-tab-1", Some("primary-1")),
+            ("go-to-tab-2", Some("primary-2")),
+            ("go-to-tab-3", Some("primary-3")),
+            ("go-to-tab-4", Some("primary-4")),
+            ("go-to-tab-5", Some("primary-5")),
+            ("go-to-tab-6", Some("primary-6")),
+            ("go-to-tab-7", Some("primary-7")),
+            ("go-to-tab-8", Some("primary-8")),
+            ("go-to-last-tab", Some("primary-9")),
+            ("show-search", Some("primary-shift-f")),
+            ("graph-global", Some("primary-g")),
+            ("find-in-note", Some("primary-f")),
+            ("replace-in-note", Some("primary-h")),
+            ("open-settings", Some("primary-,")),
+            ("go-back", Some("primary-alt-left")),
+            ("go-forward", Some("primary-alt-right")),
+            ("toggle-reading-view", Some("primary-e")),
+            ("insert-link", Some("primary-k")),
+            ("toggle-comment", Some("primary-/")),
+            ("add-property", Some("primary-;")),
+            ("toggle-checkbox", Some("primary-l")),
+            ("delete-line", Some("primary-shift-k")),
+            ("save-note", Some("primary-s")),
+            // Obsidian ships these unbound; binding them would shadow
+            // an editor chord or invent a default Obsidian does not have.
+            ("toggle-code", None),
+            ("toggle-bookmark", None),
+            ("show-tags", None),
+            ("new-window", None),
+        ];
+        for (id, chord) in table {
+            let command = command(id).unwrap_or_else(|| panic!("{id} registered"));
+            assert_eq!(
+                default_chord(command),
+                chord.and_then(Chord::parse),
+                "{id} default chord"
+            );
+        }
+        // No default chord may collide with an editor-level chord the
+        // editor crate binds in its own (deeper) context: the global
+        // binding would be shadowed while editing, which is how
+        // Ctrl+E reading-toggle was unreachable before Wave 11.
+        let editor_chords = [
+            "primary-b",
+            "primary-i",
+            "primary-z",
+            "primary-shift-z",
+            "primary-a",
+            "primary-c",
+            "primary-x",
+            "primary-v",
+            "primary-shift-v",
+            "primary-]",
+            "primary-[",
+            "primary-shift-x",
+            "primary-shift-h",
+        ];
+        for command in COMMANDS {
+            if let Some(chord) = default_chord(command) {
+                assert!(
+                    !editor_chords.contains(&chord.canonical().as_str()),
+                    "{} default {} is shadowed by the editor",
+                    command.id,
+                    chord.canonical()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hotkey_filters_and_conflicts() {
+        let overrides = Overrides::new();
+        let all = hotkey_filter_count(HotkeyFilter::All, &overrides);
+        let assigned = hotkey_filter_count(HotkeyFilter::Assigned, &overrides);
+        let unassigned = hotkey_filter_count(HotkeyFilter::Unassigned, &overrides);
+        assert_eq!(all, COMMANDS.len());
+        assert_eq!(assigned + unassigned, all);
+        assert_eq!(hotkey_filter_count(HotkeyFilter::Conflicts, &overrides), 0);
+        assert_eq!(
+            hotkey_filter_count(HotkeyFilter::AssignedByMe, &overrides),
+            0
+        );
+
+        // A hand-edited state file can double-bind a chord; both
+        // commands surface under Conflicts, and the rebind counts as
+        // assigned-by-me.
+        let mut overrides = Overrides::new();
+        overrides.insert("new-folder".to_string(), "primary-n".to_string());
+        let conflicts = conflicting_ids(&overrides);
+        assert!(conflicts.contains("new-note"));
+        assert!(conflicts.contains("new-folder"));
+        assert_eq!(hotkey_filter_count(HotkeyFilter::Conflicts, &overrides), 2);
+        assert_eq!(
+            hotkey_filter_count(HotkeyFilter::AssignedByMe, &overrides),
+            1
+        );
+        let visible = visible_hotkey_commands(HotkeyFilter::Conflicts, &overrides);
+        assert_eq!(visible.len(), 2);
+    }
+
+    #[test]
+    fn link_and_comment_wraps() {
+        assert_eq!(link_wrap(""), ("[]()".to_string(), 1..1));
+        assert_eq!(link_wrap("note"), ("[note](url)".to_string(), 7..10));
+        assert_eq!(comment_wrap(""), ("%%%%".to_string(), 2..2));
+        assert_eq!(comment_wrap("hi"), ("%%hi%%".to_string(), 2..4));
+        assert_eq!(comment_wrap("%%hi%%"), ("hi".to_string(), 0..2));
+        // A lone %% pair with nothing inside unwraps to empty.
+        assert_eq!(comment_wrap("%%%%"), (String::new(), 0..0));
+    }
+
+    #[test]
+    fn whichkey_rows_are_bound_only() {
+        let rows = whichkey_rows(&Overrides::new());
+        assert!(!rows.is_empty() && rows.len() <= 24);
+        assert!(
+            rows.iter()
+                .any(|(_, title)| *title == "Open command palette")
+        );
     }
 
     #[test]

@@ -110,6 +110,33 @@ fn main() {
         .expect("drawing the hover frame");
     }
 
+    // SHOT_KEYS=tab,tab,enter: dispatch keystrokes before capture,
+    // so keyboard-only states (focus rings, palette stepping, Esc
+    // dismissal) photograph as a keyboard user would reach them.
+    if let Ok(keys) = std::env::var("SHOT_KEYS") {
+        for key in keys.split(',').filter(|key| !key.is_empty()) {
+            let keystroke = gpui::Keystroke::parse(Box::leak(key.to_string().into_boxed_str()))
+                .expect("SHOT_KEYS keystroke parses");
+            cx.update_window(handle, |_, window, cx| {
+                window.dispatch_event(
+                    gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                        keystroke: keystroke.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                        layout: None,
+                    }),
+                    cx,
+                );
+            })
+            .expect("dispatching keystroke");
+            cx.run_until_parked();
+        }
+        cx.update_window(handle, |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .expect("drawing the keys frame");
+    }
+
     let image = cx.capture_screenshot(handle).expect("capturing the frame");
     image.save(&path).expect("writing the PNG");
     println!("wrote {}", path.display());

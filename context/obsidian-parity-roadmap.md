@@ -276,7 +276,7 @@ Obsidian is Electron; MindVault is native Rust/GPUI. Win on speed, safety, and g
 - [ ] **Semantic search + auto-tagging suggestions** on top of local embeddings. _(M, after above)_
 - [ ] **Data-safety guarantees as a feature** — atomic saves, snapshots, trash, conflict UI, round-trip fuzzing; market "your notes are just files, and we never eat them." _(M, mostly P0)_
 - [ ] **No account, no subscription, open formats** — `.canvas` JSON Canvas, `.base`-compatible, plain markdown; import/export without lock-in. Say it loudly. _(S)_
-- [ ] **Keyboard-first power UX** — command palette + rebindable everything + vim mode + which-key style chord hints. _(M)_
+- [x] **Keyboard-first power UX** — command palette + rebindable everything + vim mode + which-key style chord hints. _(M)_ Wave 11: hold-Ctrl/Cmd which-key panel (registry truth) + `ui::pending` mounted, Tab traversal mounted on root frame, modal Tab traps, Esc stack complete, focus rings contrast-floored ≥3:1 all themes.
 - [ ] **Multi-window done right** — new-window exists; make windows share one vault model/index instead of reloading vault per window _(verify current behaviour)_. _(M)_
 - [x] **Plugin safety story** — Wave 6: sandboxed QuickJS (not WASM; see design doc), declared ∩ granted permissions enforced per call, disabled by default, network off + no network API in v1, safe mode, memory/stack/deadline limits, note-embedded JS never evaluated.
 - [ ] **Battery/memory footprint** — measure and publish; native app should idle in tens of MB, not hundreds. _(S)_
@@ -344,7 +344,7 @@ before building anything from scratch — reuse existing components.
 - [x] **Runtime memory-leak check + optimisation** — long-session RSS profiling, leak hunt (listeners, caches, images), idle footprint budget. _(M)_
 - [x] **Rendering optimisation** — frame-time profiling, culling/virtualisation audit, large-note + large-vault smoothness budgets. _(M)_
 - [x] **Persistent settings after every change** — audit ALL settings/config: every change writes through immediately and survives restart/crash; no apply-button-only state. _(S-M)_
-- [ ] **Obsidian-identical default keyboard bindings** — full default hotkey set matches Obsidian's; rebindable on top. _(S-M, with command registry)_ Wave 5 audit: context/bindings-audit.md — Ctrl+Tab/Shift+Tab, Ctrl+T new tab, Ctrl+Shift+T reopen closed tab fixed; source toggle deliberately kept Ctrl+Shift+E (editor claims Ctrl+E for ToggleCode); editor-level chords (Ctrl+K, Ctrl+/, Ctrl+;, Ctrl+Enter checkbox) still missing.
+- [x] **Obsidian-identical default keyboard bindings** — full default hotkey set matches Obsidian's; rebindable on top. _(S-M, with command registry)_ Wave 11 final audit: context/bindings-audit.md — Ctrl+1–9 tabs, Ctrl+Shift+N, Ctrl+K link, Ctrl+/ comment, Ctrl+; property, Ctrl+L checkbox, Ctrl+Shift+K delete line, Ctrl+]/[ indent, Ctrl+E reading unshadowed, mac Cmd+Opt+F replace alias; binding table pinned by test.
 
 ---
 
@@ -422,8 +422,8 @@ Appearance settings; pinned tabs ≠ pinned palette commands).
       palette (separate from ribbon pins). _(S, W9/W11)_
 - [ ] **Copy path variants** — as app URL, from vault folder, from
       system root; submenu in note/explorer menus. _(S, W11/W12 URI)_
-- [ ] **Hotkey conflicts + filter chips** — conflicts count, All/
-      Assigned/Assigned-by-me/Unassigned filters, Blank pills. _(S, W11)_
+- [x] **Hotkey conflicts + filter chips** — conflicts count, All/
+      Assigned/Assigned-by-me/Unassigned filters, Blank pills. _(S, W11)_ Done Wave 11 keyboard worker, rows keyboard-focusable._
 - [ ] **Palette command inventory gaps** (reference #22) — Close tab
       group, Create note to the right, Decrease/Increase font size
       commands, popout-window variants of create commands, namespaced

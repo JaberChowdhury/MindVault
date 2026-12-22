@@ -1316,39 +1316,97 @@ impl NotesApp {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Escape dismisses the topmost dialog first.
-        if self.template_prompt.is_some() {
-            self.abort_template_prompt(cx);
+        // Escape dismisses the topmost dialog first, in reverse
+        // paint order (see the overlay stack in `Render::render`).
+        // Every overlay that can be up is listed: an Esc that fell
+        // through to Settings (or nowhere) while a dialog was up was
+        // the Wave 11 keyboard audit's most common dead end.
+        if self.icon_target.is_some() {
+            self.close_icon_picker(cx);
             return;
         }
-        if self.palette_open {
-            self.close_palette(cx);
+        if self.tab_group_editing.is_some() {
+            self.close_tab_group_editor(cx);
+            return;
+        }
+        if self.workspace_switcher_open {
+            self.close_workspace_switcher(cx);
+            return;
+        }
+        if self.task_dialog.is_some() {
+            self.close_task_dialog(cx);
+            return;
+        }
+        if self.vault_replace.open {
+            self.close_vault_replace(cx);
             return;
         }
         if self.capture.open {
             self.close_quick_capture(cx);
             return;
         }
-        if self.find_is_open() {
-            self.close_find(cx);
+        if self.template_prompt.is_some() {
+            self.abort_template_prompt(cx);
             return;
         }
         if self.template_picker_open {
             self.close_template_picker(cx);
             return;
         }
-        if self.pending_delete.is_some() {
-            self.cancel_delete(cx);
+        if self.switcher_open {
+            self.close_switcher(cx);
             return;
         }
-        if self.git_escape(cx) {
+        if self.palette_open {
+            self.close_palette(cx);
             return;
         }
         if self.snapshot_browser.is_some() {
             self.close_snapshot_browser(cx);
             return;
         }
-        if self.graph.is_some() && !self.settings.open && !self.help_open {
+        if self.git_escape(cx) {
+            return;
+        }
+        if self.tag_rename.is_some() {
+            self.tag_rename = None;
+            self.refocus_editor();
+            cx.notify();
+            return;
+        }
+        if self.pending_delete.is_some() {
+            self.cancel_delete(cx);
+            return;
+        }
+        if self.help_open {
+            self.close_help(cx);
+            return;
+        }
+        if self.diagram_editor.is_some() {
+            self.close_diagram_editor(cx);
+            return;
+        }
+        if self.import_wizard.is_some() {
+            self.close_import_wizard(cx);
+            return;
+        }
+        if self.mermaid_viewer.is_some() {
+            self.close_mermaid_viewer(cx);
+            return;
+        }
+        if self.export_dialog.open {
+            self.close_export_dialog(cx);
+            return;
+        }
+        if self.pdf_export.open {
+            self.close_pdf_export(cx);
+            return;
+        }
+        if self.find_is_open() {
+            self.close_find(cx);
+            return;
+        }
+        if self.graph.is_some() && !self.settings.open {
             self.graph_close(cx);
             return;
         }

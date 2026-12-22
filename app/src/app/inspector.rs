@@ -1424,10 +1424,19 @@ impl NotesApp {
                             .child("Keyboard shortcuts"),
                     )
                     .child(
-                        shell::icon(theme, painter, "help-close", glyph::X, false)
-                            .id("help-close")
-                            .tooltip(|window, cx| Tooltip::text("Close help", window, cx))
-                            .on_click(cx.listener(|this, _, _, cx| this.close_help(cx))),
+                        ui::focus::focusable(
+                            theme,
+                            &self.key_focus_handle("help-close", cx),
+                            shell::icon(theme, painter, "help-close", glyph::X, false)
+                                .id("help-close")
+                                .border_1()
+                                .border_color(gpui::transparent_black())
+                                .tooltip(|window, cx| Tooltip::text("Close help (Esc)", window, cx))
+                                .on_click(cx.listener(|this, _, _, cx| this.close_help(cx))),
+                        )
+                        .on_action(
+                            cx.listener(|this, _: &ui::focus::Activate, _, cx| this.close_help(cx)),
+                        ),
                     ),
             )
             .child(
@@ -1449,6 +1458,7 @@ impl NotesApp {
             )
             .child(
                 gpui::div()
+                    .key_context(super::DIALOG_CONTEXT)
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(card),
             )
