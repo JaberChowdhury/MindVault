@@ -425,13 +425,17 @@ Appearance settings; pinned tabs ≠ pinned palette commands).
       Hotkeys (reference #14's list, with reorder/remove).
 - [x] **Copy path variants** — as app URL, from vault folder, from
       system root; submenu in note/explorer menus. _(S, W11/W12 URI)_
-- [x] **Hotkey conflicts + filter chips** — Wave 11: Conflicts (live count) / All / Assigned / Assigned by me / Unassigned chips, text filter, conflict rows name the other command, Blank pills. Original: — conflicts count, All/
       — Wave 11: `Copy path ▸` submenu (reference #18) in note,
       explorer-note, attachment and folder menus + palette
       commands; app URL spelled `mindvault://open?vault=…&file=…`
       (percent-encoded; the URI handler itself stays W12);
       confirmation notice; unsaved/outside-vault refusals honest.
-      Assigned/Assigned-by-me/Unassigned filters, Blank pills. _(S, W11)_
+- [x] **Hotkey conflicts + filter chips** — Wave 11: Conflicts
+      (live count) / All / Assigned / Assigned by me / Unassigned
+      chips with counts, text filter, conflict rows name the other
+      command, Blank + pills, chips/rows keyboard-focusable.
+      Original: — conflicts count, All/Assigned/Assigned-by-me/
+      Unassigned filters, Blank pills. _(S, W11)_
 - [x] **Palette command inventory gaps** (reference #22) — Close tab
       group, Create note to the right, Decrease/Increase font size
       commands, popout-window variants of create commands, namespaced
