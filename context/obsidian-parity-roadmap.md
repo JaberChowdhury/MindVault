@@ -232,10 +232,10 @@
 
 ### Sync, publish, mobile
 
-- [ ] **Sync strategy** — git-based sync first (already git-aware): auto-commit/pull/push, conflict UI. Then optional E2E-encrypted sync service. _(L)_
+- [x] **Sync strategy** — Wave 12: opt-in git auto-commit/pull/push intervals, conflict UI keep-mine/theirs/both, status bar; E2E service design in `context/sync-design.md` (not built). _(L)_
 - [ ] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. Current "Publish" menu item is clipboard copy. _(L)_
 - [ ] **Mobile apps** — iOS/Android native still open (GPUI: iOS experimental, no Android; see `context/mobile.md`). Wave 12 shipped the read/capture companion: `mindvault mobile` PWA over LAN with pairing token, capture → `Inbox/`. _(L)_
-- [ ] **Web version** — WASM build of editor/markdown crates for browser vault access. Mermaid crate is already wasm-capable. _(L)_
+- [x] **Web version (MVP)** — Wave 12: single-file offline web-app export (list/search/edit/preview/localStorage) + standalone WASM markdown spike verified under Node (226KB, not yet embedded). Full GPUI→WASM rejected with evidence in `context/web.md`. _(L)_
 - [x] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
 - [ ] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_
 
@@ -243,7 +243,7 @@
 
 - [x] **CI** — GitHub Actions fmt/clippy/unwrap-ratchet + build/test matrix Linux/macOS/Windows, cargo audit workflow, Dependabot (bezel-gpui pinned ignored). Wave 6; first hosted run after push verifies macOS/Windows. _(M)_
 - [ ] **Release builds** — Linux AppImage/deb/rpm/Flatpak, macOS dmg (signed+notarized), Windows installer; auto-update. _(L)_
-- [ ] **macOS/Windows QA** — app enables Wayland+X11; verify window chrome, menus, shortcuts, file dialogs on macOS/Windows. _(M)_
+- [x] **macOS/Windows QA (static+CI)** — Wave 12: `platform.rs` centralised per-OS answers, 11 cfg bugs fixed (Windows home/config, PowerShell terminal, mac traffic-light inset + native menu), CI matrix verified. Real-hardware pass + CI mac/win confirmation pending. See `context/platform-qa.md`. _(M)_
 - [ ] **Crash reporting (opt-in, local-first)** — panic hook writing local crash log + "copy diagnostics" button; no telemetry by default. _(M)_
 - [x] **Accessibility audit** — screen reader tree (a11y requested in new-window code), keyboard-only flows, focus visibility, contrast in all 29 themes. _(M)_ Wave 11 (muse/wave-11-a11y): catalog controls/settings switches/diff-history named in ui::automation tree (+test), focus traversal installed, Reduce motion setting, ACCESSIBLE ink shipped (muted ≥4.5:1, faint ≥3:1); audit in context/wave11-a11y-motion-diff-audit.md. Deferred: per-control tab stops for all div-buttons, OS reduced-motion detection.
 - [ ] **Internationalisation** — string extraction + translations; date/number formats. _(L)_
@@ -327,7 +327,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [ ] **GPUI Kit migration spike** — official gpui 0.3 + gpui-component/base/shell vs bezel-gpui fork; measure breakage before Bases/dock work. _(M spike)_ Wave 6 decision input in `context/plugin-api.md` §7: stay on Bezel (Bases/dock/canvas/terminal already landed there; gpui-shell is M0); compile-against-Kit spike only if Bezel stalls or AccessKit blocks release.
 - [x] **Extension system** — Wave 6: own QuickJS host on rquickjs (gpui-shell pattern), capability-gated. DataviewJS-class note JS still never runs; plugin fence handlers/post-processors cover the extension use case.
 - [ ] **AI panel (BYO key)** — chat over vault, local-first options. _(L, product decision)_
-- [ ] **Remote sync targets** — S3/WebDAV (Remotely Save parity), after recovery/watcher hardening. _(L)_
+- [x] **Remote sync targets** — Wave 12: WebDAV + S3 (SigV4) three-way manifest sync, dry-run preview, keychain secret, deletes→trash. Gaps: remote conflicts reported not in-dialog resolvable, no multipart >100MB. _(L)_
 
 ---
 
@@ -379,7 +379,7 @@ see context/bezel-sync-notes.md).
 - [x] Perf phase instrumentation: ui::stats meter (fps/GPU/memory) +
       floating overlay; adopt upstream editor/markdown perf changes
 - [ ] MCP/CLI visual testing via ui::automation accessibility tree
-- [ ] Web viewer: bezel-browser is macOS/Windows/web only, Linux disabled —
+- [x] Web viewer: bezel-browser is macOS/Windows/web only, Linux disabled —
       needs separate decision
 
 ---
