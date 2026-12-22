@@ -161,13 +161,17 @@ Exec=$bin_dir/markdown-editor %U
 Icon=mindvault
 Terminal=false
 Categories=Office;TextEditor;
-MimeType=text/markdown;text/x-markdown;
+MimeType=text/markdown;text/x-markdown;x-scheme-handler/mindvault;
 Keywords=markdown;notes;vault;obsidian;knowledge;
 StartupNotify=true
+StartupWMClass=mindvault
 EOF
     fi
     if command -v update-desktop-database >/dev/null 2>&1; then
         run update-desktop-database "$HOME/.local/share/applications" || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        run gtk-update-icon-cache -q -t -f "$HOME/.local/share/icons/hicolor" || true
     fi
     say "Installed: $lib_dir (GUI: markdown-editor, CLI: mindvault)"
 else  # macOS: a real .app bundle wrapping the GUI binary
