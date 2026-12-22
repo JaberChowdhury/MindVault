@@ -19,6 +19,32 @@ impl Render for ExplorerGhost {
     }
 }
 
+/// Family palette + custom overrides + fonts + the user-theme /
+/// snippet token layer: the one builder both the immediate install
+/// and the registered palette closure use, so an appearance switch
+/// rebuilds exactly what was installed.
+fn build_layered(
+    def: &crate::themes::ThemeDef,
+    opacity: u8,
+    custom: &crate::themes::CustomTheme,
+    fonts: &crate::fonts::FontSettings,
+    layer: &crate::user_themes::StyleLayer,
+) -> Theme {
+    let mut theme = crate::themes::build_custom(def, opacity, custom);
+    fonts.apply_to_theme(&mut theme);
+    crate::themes::apply_token_overrides(&mut theme, &layer.tokens, def.appearance);
+    if let Some(family) = &layer.font_sans {
+        theme.font_sans = family.clone().into();
+    }
+    if let Some(family) = &layer.font_body {
+        theme.font_body = family.clone().into();
+    }
+    if let Some(family) = &layer.font_mono {
+        theme.font_mono = family.clone().into();
+    }
+    theme
+}
+
 impl NotesApp {
     // ---- paint -----------------------------------------------------------
 
@@ -40,22 +66,59 @@ impl NotesApp {
         let Some(def) = crate::themes::find_def(name) else {
             return false;
         };
-        let opacity = self.settings.glass_opacity;
+        // User-theme tokens + enabled snippets layer over the
+        // family/custom palette (see `user_themes.rs`); a snippet
+        // glass/radius/font knob wins over the settings value for
+        // as long as the snippet stays enabled.
+        let layer = crate::user_themes::effective_layer(
+            &self.style_catalog,
+            self.active_user_theme.as_deref(),
+            &self.enabled_snippets,
+            def.appearance,
+        );
+        let opacity = layer.glass_opacity.unwrap_or(self.settings.glass_opacity);
         let custom = self.custom_theme.clone();
         let fonts = self.fonts.clone();
-        let mut built = crate::themes::build_custom(&def, opacity, &custom);
-        fonts.apply_to_theme(&mut built);
-        let brand = crate::themes::brand_for(&built, &def, &custom);
+        let built = build_layered(&def, opacity, &custom, &fonts, &layer);
+        let mut brand = crate::themes::brand_for(&built, &def, &custom);
+        if let Some(radius) = layer.radius {
+            brand.radius = radius;
+        }
+        // An explicit accent token must not be repainted by the
+        // Brand accent sliders on install.
+        if layer.has_token("accent") || layer.has_token("accent_strong") {
+            brand.accent = theme::Tint::NONE;
+        }
+        // Bezel ink: text/muted/faint are alphas over the text ink.
+        // An explicit token contributes its exact alpha (no a11y
+        // floor — the user/snippet asked for it); hue follows text.
+        for (token, slot) in [
+            ("text", &mut brand.ink.dark.text),
+            ("text_muted", &mut brand.ink.dark.muted),
+            ("text_faint", &mut brand.ink.dark.faint),
+        ] {
+            if let Some((_, color)) = layer.tokens.iter().rev().find(|(name, _)| name == token) {
+                *slot = color.a;
+            }
+        }
+        brand.ink.light = brand.ink.dark;
+        let palette_layer = layer.clone();
+        let palette_custom = custom;
+        let palette_fonts = fonts;
         cx.set_palette(move |_| {
-            let mut theme = crate::themes::build_custom(&def, opacity, &custom);
-            fonts.apply_to_theme(&mut theme);
-            theme
+            build_layered(
+                &def,
+                opacity,
+                &palette_custom,
+                &palette_fonts,
+                &palette_layer,
+            )
         });
         // set_brand rebuilds from the palette builder and moves
         // every corner radius; the mirrored brand keeps glass and
         // ink exactly as built.
         cx.set_brand(brand);
-        cx.set_base_text_size(self.custom_theme.font_size);
+        cx.set_base_text_size(layer.font_size.unwrap_or(self.custom_theme.font_size));
         cx.set_appearance_mode(match def.appearance {
             Appearance::Dark => theme::appearance::AppearanceMode::Dark,
             Appearance::Light => theme::appearance::AppearanceMode::Light,
@@ -90,9 +153,10 @@ impl NotesApp {
     ) {
         edit(&mut self.custom_theme);
         self.custom_theme.sanitize();
-        // The overrides no longer match the saved theme they came
-        // from (if any) until saved again.
+        // The overrides no longer match the saved/file theme they
+        // came from (if any) until saved/enabled again.
         self.active_custom_theme = None;
+        self.active_user_theme = None;
         self.theme_message = None;
         self.refresh_custom_theme(cx);
     }
@@ -110,6 +174,7 @@ impl NotesApp {
         }
         self.custom_theme.set_color(slot, hex);
         self.active_custom_theme = None;
+        self.active_user_theme = None;
         self.theme_message = None;
         self.refresh_custom_theme(cx);
         self.sync_theme_pickers(cx);
@@ -154,6 +219,7 @@ impl NotesApp {
     pub(crate) fn reset_custom_theme(&mut self, cx: &mut Context<Self>) {
         self.custom_theme = crate::themes::CustomTheme::default();
         self.active_custom_theme = None;
+        self.active_user_theme = None;
         self.theme_message = Some(format!("Reset to {} default.", self.theme_name));
         self.refresh_custom_theme(cx);
         self.sync_theme_pickers(cx);
@@ -210,6 +276,7 @@ impl NotesApp {
         };
         self.settings.glass_opacity = saved.glass_opacity.min(100);
         self.custom_theme = saved.clone();
+        self.active_user_theme = None;
         self.active_custom_theme = Some(saved.name.clone());
         self.theme_name_field
             .update(cx, |field, cx| field.set_content(saved.name.clone(), cx));
@@ -261,7 +328,7 @@ impl NotesApp {
         let dir = self
             .vault_path
             .clone()
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .or_else(crate::platform::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| {
@@ -334,6 +401,371 @@ impl NotesApp {
         .detach();
     }
 
+    // ---- user themes + snippets (Wave 12, see `user_themes.rs`) ----
+
+    /// Effective readable line width: an enabled snippet's
+    /// `--file-line-width` wins over the custom-theme slider.
+    pub(super) fn effective_line_width(&self) -> f32 {
+        let appearance = crate::themes::find_def(self.theme_name)
+            .map(|def| def.appearance)
+            .unwrap_or(Appearance::Dark);
+        crate::user_themes::effective_layer(
+            &self.style_catalog,
+            self.active_user_theme.as_deref(),
+            &self.enabled_snippets,
+            appearance,
+        )
+        .line_width
+        .unwrap_or(self.custom_theme.line_width)
+    }
+
+    /// Rescan the theme/snippet folders. When the active file theme
+    /// changed on disk (or this is restore), its overrides re-apply
+    /// from the file. `reinstall` repaints + persists (watcher /
+    /// manual reload); restore installs right after, so it passes
+    /// false. Returns whether anything changed.
+    pub(super) fn reload_style_catalog(&mut self, cx: &mut Context<Self>, reinstall: bool) -> bool {
+        let catalog = crate::user_themes::scan(self.vault_path.as_deref());
+        if catalog.fingerprint == self.style_catalog.fingerprint
+            && self.style_catalog.fingerprint != 0
+        {
+            return false;
+        }
+        self.style_catalog = catalog;
+        if let Some(id) = &self.active_user_theme
+            && self.style_catalog.theme(id).is_none()
+        {
+            // Enabled in another vault (or deleted): copied overrides
+            // stay, the token layer is gone until the file returns.
+            self.theme_message = Some(format!(
+                "Active theme file {id} not found here; keeping its copied overrides."
+            ));
+        }
+        if let Some(active) = self
+            .active_user_theme
+            .clone()
+            .and_then(|id| self.style_catalog.theme(&id).cloned())
+            && self.custom_theme != active.custom
+        {
+            // File edited (or first restore): the file wins. Manual
+            // slider edits clear `active_user_theme`, so they are
+            // never overwritten by an unrelated snippet reload.
+            self.settings.glass_opacity = active.custom.glass_opacity.min(100);
+            self.custom_theme = active.custom.clone();
+            self.active_custom_theme = Some(active.name);
+        }
+        if reinstall {
+            let name = self.theme_name;
+            // The active theme may pin a different base than the
+            // one currently installed (its file was just edited).
+            let base = self
+                .active_user_theme
+                .clone()
+                .and_then(|id| self.style_catalog.theme(&id).cloned())
+                .map(|theme| theme.custom.base_theme)
+                .filter(|base| crate::themes::find_def(base).is_some())
+                .unwrap_or_else(|| name.to_string());
+            self.install_theme_inner(&base, cx, false);
+            self.persist_state(cx);
+            self.sync_theme_pickers(cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Watch the style folders and live-reload on change. Replaced
+    /// on every vault switch/restore; a generation counter stops
+    /// stale drain loops (same shape as the vault watcher).
+    pub(super) fn start_style_watcher(&mut self, cx: &mut Context<Self>) {
+        self.style_watcher_generation += 1;
+        let generation = self.style_watcher_generation;
+        self.style_watcher = None;
+        match crate::user_themes::StyleWatcher::start(self.vault_path.as_deref()) {
+            Ok(watcher) => {
+                self.style_watcher = Some(watcher);
+                cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(400))
+                            .await;
+                        let keep = this
+                            .update(cx, |this, cx| {
+                                if this.style_watcher_generation != generation {
+                                    return false;
+                                }
+                                if this
+                                    .style_watcher
+                                    .as_ref()
+                                    .is_some_and(|watcher| watcher.poll_changed())
+                                    && this.reload_style_catalog(cx, true)
+                                {
+                                    this.theme_message =
+                                        Some("Reloaded themes/snippets from disk.".into());
+                                    // A themes/snippets folder may
+                                    // have just been created: re-watch
+                                    // so later edits inside it land.
+                                    this.start_style_watcher(cx);
+                                    cx.notify();
+                                }
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !keep {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(_) => {
+                // No folder exists yet: the browser's folder buttons
+                // create them, and manual Reload rescans. Watching
+                // starts on the next vault open/restore.
+                self.style_watcher = None;
+            }
+        }
+    }
+
+    /// Enable a user-theme file: its overrides, base family and
+    /// glass apply now and persist write-through; its tokens layer
+    /// over the palette until disabled or edited away.
+    pub(crate) fn enable_user_theme(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(theme) = self.style_catalog.theme(id).cloned() else {
+            self.theme_message = Some("That theme file is no longer available.".into());
+            cx.notify();
+            return;
+        };
+        self.settings.glass_opacity = theme.custom.glass_opacity.min(100);
+        self.custom_theme = theme.custom.clone();
+        self.active_custom_theme = Some(theme.name.clone());
+        self.active_user_theme = Some(theme.id.clone());
+        self.theme_name_field
+            .update(cx, |field, cx| field.set_content(theme.name.clone(), cx));
+        let base = if crate::themes::find_def(&theme.custom.base_theme).is_some() {
+            theme.custom.base_theme.clone()
+        } else {
+            self.theme_name.to_string()
+        };
+        self.theme_message = Some(format!(
+            "Enabled theme \u{201c}{}\u{201d} ({}).",
+            theme.name,
+            theme.scope.label().to_lowercase()
+        ));
+        self.install_theme_inner(&base, cx, false);
+        self.persist_state(cx);
+        self.sync_theme_pickers(cx);
+        cx.notify();
+    }
+
+    /// Disable the active file theme, keeping its overrides as
+    /// ordinary custom-theme values (tokens drop with the file).
+    pub(crate) fn disable_user_theme(&mut self, cx: &mut Context<Self>) {
+        self.active_user_theme = None;
+        self.theme_message =
+            Some("File theme disabled; its overrides stay as custom values.".into());
+        self.refresh_custom_theme(cx);
+        cx.notify();
+    }
+
+    /// Enable/disable one snippet; write-through persisted and
+    /// repainted immediately.
+    pub(crate) fn toggle_snippet(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(at) = self
+            .enabled_snippets
+            .iter()
+            .position(|enabled| enabled == id)
+        {
+            self.enabled_snippets.remove(at);
+        } else if self.style_catalog.snippet(id).is_some() {
+            self.enabled_snippets.push(id.to_string());
+        } else {
+            return;
+        }
+        let name = self.theme_name;
+        self.install_theme_inner(name, cx, false);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Manual rescan (the watcher covers the common case; this is
+    /// for folders created after launch).
+    pub(crate) fn reload_styles_now(&mut self, cx: &mut Context<Self>) {
+        self.start_style_watcher(cx);
+        if self.reload_style_catalog(cx, true) {
+            self.theme_message = Some("Reloaded themes/snippets from disk.".into());
+        } else {
+            self.theme_message = Some("Themes/snippets already up to date.".into());
+        }
+        cx.notify();
+    }
+
+    /// Install a theme JSON file from a prompt: validated, copied
+    /// into the vault themes folder (global when no vault), then
+    /// enabled.
+    pub(crate) fn install_user_theme_from_file(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Install theme".into()),
+        });
+        let vault = self.vault_path.clone();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let dest_dir = match &vault {
+                Some(vault) => crate::user_themes::vault_style_dir(vault, "themes"),
+                None => match crate::user_themes::global_style_dir("themes") {
+                    Some(dir) => dir,
+                    None => return,
+                },
+            };
+            let installed = crate::user_themes::install_theme_file(&path, &dest_dir);
+            this.update(cx, |this, cx| {
+                match installed {
+                    Ok(dest) => {
+                        this.reload_style_catalog(cx, false);
+                        let id = this
+                            .style_catalog
+                            .themes
+                            .iter()
+                            .find(|theme| theme.path == dest && !theme.shadowed)
+                            .map(|theme| theme.id.clone());
+                        match id {
+                            Some(id) => this.enable_user_theme(&id, cx),
+                            None => {
+                                this.theme_message = Some(format!(
+                                    "Installed {} but it is shadowed by a vault theme of the same name.",
+                                    dest.display()
+                                ));
+                                cx.notify();
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        this.theme_message = Some(format!("Install failed: {error}"));
+                        cx.notify();
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Open (creating first) a style folder in the file manager:
+    /// `kind` is "themes" or "snippets", vault scope when a vault
+    /// is open, global otherwise.
+    pub(crate) fn open_style_folder(&mut self, kind: &str, cx: &mut Context<Self>) {
+        let dir = match &self.vault_path {
+            Some(vault) => crate::user_themes::vault_style_dir(vault, kind),
+            None => match crate::user_themes::global_style_dir(kind) {
+                Some(dir) => dir,
+                None => return,
+            },
+        };
+        match std::fs::create_dir_all(&dir) {
+            Ok(()) => {
+                cx.reveal_path(&dir);
+                // The folder may be new: start watching it now.
+                self.start_style_watcher(cx);
+                self.theme_message = Some(format!("{} folder: {}", kind, dir.display()));
+            }
+            Err(error) => {
+                self.theme_message = Some(format!("Could not create {}: {error}", dir.display()));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Reveal one theme/snippet file in the file manager.
+    pub(crate) fn reveal_style_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        cx.reveal_path(path);
+        cx.notify();
+    }
+
+    /// SHOT_USER_THEMES seed: an in-memory catalog (vault + global
+    /// themes, enabled/warning snippets) over Settings ->
+    /// Appearance, so the browser photographs without seeding a
+    /// real vault. Nothing persists (temp HOME/vault for the shot).
+    pub(super) fn seed_user_themes_shot(&mut self, cx: &mut Context<Self>) {
+        use crate::user_themes::{Catalog, Scope, parse_snippet, parse_user_theme};
+        let theme = |json: &str, name: &str, scope: Scope| {
+            parse_user_theme(
+                json,
+                name,
+                scope,
+                PathBuf::from(format!("/seed/{name}.json")),
+            )
+        };
+        let mut catalog = Catalog::default();
+        if let Ok(midnight) = theme(
+            r##"{"name":"Midnight Violet","author":"MD","version":"1.2",
+                 "description":"Violet accent on a slate-tinted dark base.",
+                 "base_theme":"DBDelve Dark","glass_opacity":65,"radius":12,
+                 "accent_color":"#a78bfa","background_color":"#17141f",
+                 "text_color":"#ece7f5",
+                 "tokens":{"surface":"#1e1a2b","border":"#3b3355",
+                           "syntax.keyword":"#c4b5fd"}}"##,
+            "midnight-violet",
+            Scope::Vault,
+        ) {
+            catalog.themes.push(midnight);
+        }
+        if let Ok(paper) = theme(
+            r##"{"name":"Solar Paper","author":"community","version":"0.9",
+                 "description":"Warm paper light theme with a brass accent.",
+                 "base_theme":"DBDelve Light","radius":6,
+                 "accent_color":"#b45309","background_color":"#faf6ee",
+                 "tokens":{"surface":"#f3ecdd"}}"##,
+            "solar-paper",
+            Scope::Global,
+        ) {
+            catalog.themes.push(paper);
+        }
+        if let Ok(forest) = theme(
+            r##"{"name":"Forest Glass","author":"MD",
+                 "description":"Green-tinted glass for bright rooms.",
+                 "base_theme":"DBDelve Dark Glass","glass_opacity":55,
+                 "accent_color":"#4ade80",
+                 "tokens":{"bg":"#0d1a12","surface":"#14261a"}}"##,
+            "forest-glass",
+            Scope::Global,
+        ) {
+            catalog.themes.push(forest);
+        }
+        catalog.snippets.push(parse_snippet(
+            ":root { --color-accent: #f472b6; --radius: 10px; }",
+            "pink-accent",
+            Scope::Vault,
+            PathBuf::from("/seed/pink-accent.css"),
+        ));
+        catalog.snippets.push(parse_snippet(
+            ".theme-dark { --background-secondary: #1a1626; } \
+             .editor { max-width: 820px; }",
+            "wide-editor",
+            Scope::Vault,
+            PathBuf::from("/seed/wide-editor.css"),
+        ));
+        catalog.snippets.push(parse_snippet(
+            ".cm-line:hover { color: red; } body { transform: none; }",
+            "legacy-obsidian",
+            Scope::Global,
+            PathBuf::from("/seed/legacy-obsidian.css"),
+        ));
+        self.style_catalog = catalog;
+        self.enabled_snippets = vec!["vault:pink-accent".into(), "vault:wide-editor".into()];
+        self.settings.open = true;
+        self.settings.tab = crate::settings::SettingsTab::Appearance;
+        self.enable_user_theme("vault:midnight violet", cx);
+        self.theme_message =
+            Some("Enabled theme \u{201c}Midnight Violet\u{201d} (this vault).".into());
+    }
+
     /// SHOT_THEMES seed: a custom-coloured UI + open editor,
     /// in-memory only (see the hook in `new`).
     pub(super) fn seed_theme_editor_shot(&mut self, cx: &mut Context<Self>) {
@@ -394,6 +826,23 @@ impl NotesApp {
         self.settings.tab = crate::settings::SettingsTab::Appearance;
         let name = self.theme_name;
         self.install_theme_inner(name, cx, false);
+    }
+
+    /// Settings family-card pick: leaves any file theme (which pins
+    /// its own base family); snippets stay enabled. Internal
+    /// applies (glass slider, appearance switch) use `apply_theme`
+    /// and keep the file theme.
+    pub(crate) fn apply_family_theme(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_user_theme.is_some() && crate::themes::find_def(name).is_some() {
+            self.active_user_theme = None;
+            self.active_custom_theme = None;
+        }
+        self.apply_theme(name, window, cx);
     }
 
     pub(crate) fn apply_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -487,7 +936,10 @@ impl NotesApp {
             shell::icon(theme, painter, id, icon, active).id(id)
         };
 
-        titlebar::titlebar("notes-titlebar", false, window)
+        // `true`: reserve the macOS traffic-light inset (78px there,
+        // 0 elsewhere, and stood down in fullscreen). Passing false
+        // painted the sidebar toggle underneath AppKit's lights.
+        titlebar::titlebar("notes-titlebar", true, window)
             .flex_none()
             .bg(theme.sidebar_bg())
             .child(
@@ -654,6 +1106,11 @@ impl NotesApp {
                     }
                 }
                 let controls = window.window_controls();
+                // macOS paints its own traffic lights (left); the
+                // app-painted cluster would duplicate them top-right.
+                // `window_controls` defaults to all-true there, so
+                // gate on the OS, not the controls struct.
+                let app_captions = !cfg!(target_os = "macos");
                 let maximized = window.is_maximized();
                 stack::row()
                     .flex_none()
@@ -684,14 +1141,14 @@ impl NotesApp {
                         })),
                     )
                     .child(gpui::div().w(px(4.0)))
-                    .when(controls.minimize, |row| {
+                    .when(app_captions && controls.minimize, |row| {
                         row.child(
                             shell::caption_button(theme, "window-minimize", glyph::Minus, false)
                                 .tooltip(|window, cx| Tooltip::text("Minimize", window, cx))
                                 .on_click(|_, window, _| window.minimize_window()),
                         )
                     })
-                    .when(controls.maximize, |row| {
+                    .when(app_captions && controls.maximize, |row| {
                         row.child(
                             shell::caption_button(
                                 theme,
@@ -713,13 +1170,15 @@ impl NotesApp {
                             .on_click(|_, window, _| window.zoom_window()),
                         )
                     })
-                    .child(
-                        shell::caption_button(theme, "window-close", glyph::X, true)
-                            .tooltip(|window, cx| Tooltip::text("Close", window, cx))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.request_window_close(window, cx)
-                            })),
-                    )
+                    .when(app_captions, |row| {
+                        row.child(
+                            shell::caption_button(theme, "window-close", glyph::X, true)
+                                .tooltip(|window, cx| Tooltip::text("Close", window, cx))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.request_window_close(window, cx)
+                                })),
+                        )
+                    })
             })
             .into_any_element()
     }
@@ -3853,7 +4312,7 @@ impl NotesApp {
             .children(backlinks_section);
         let content = if self.readable_line_length {
             content
-                .max_w(px(self.custom_theme.line_width))
+                .max_w(px(self.effective_line_width()))
                 .mx_auto()
                 .px(px(34.0))
         } else {
