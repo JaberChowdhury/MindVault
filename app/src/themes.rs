@@ -267,7 +267,7 @@ fn apply_glass(t: &mut Theme, appearance: Appearance, opacity_pct: u8) {
     // declared vibrancy_tone (which tracks bg): titlebar, ribbon
     // and side panes all paint sidebar_bg, so the frost must be
     // that tone or the chrome shifts colour against the panes.
-    t.vibrancy_tone = t.surface;
+    t.vibrancy_tone = theme::mix_oklab(t.surface, t.bg, 0.5);
     t.vibrancy_alpha = vibrancy_alpha;
     // The editor is a full-height page, not Bezel's floating
     // content card, so its fill is the family bg — not the
@@ -1041,6 +1041,22 @@ mod tests {
         let light = build(&find_def("DBDelve Light Glass").unwrap(), 65);
         assert!(light.input_bg.a > light.content_opacity);
         assert!(light.input_bg.a < 1.0);
+    }
+
+    #[test]
+    fn sidebar_tone_stays_one_step_from_page() {
+        // MD bug 2026-12-22: side panes read as a black slab beside
+        // the editor. Sidebar fill must stay close to the page tone
+        // in every family, glass included, with primary text
+        // clearing 4.5:1 on it.
+        for def in all() {
+            let t = build(def, 65);
+            let sidebar = theme::flatten(t.sidebar_bg(), t.bg);
+            let step = theme::contrast_ratio(sidebar, t.bg);
+            assert!(step < 1.45, "{} sidebar/page step {step:.2}", def.name);
+            let ink = theme::contrast_ratio(theme::flatten(t.text, sidebar), sidebar);
+            assert!(ink >= 4.5, "{} text on sidebar {ink:.2}", def.name);
+        }
     }
 
     #[test]

@@ -56,10 +56,21 @@ impl Theme {
     /// A sidebar's fill: the frost where glass is on, [`Self::surface`] where
     /// it is not.
     pub fn sidebar_bg(&self) -> Hsla {
+        // Side panes sit one step from the page, not a slab apart:
+        // family `surface` runs up to ~11/255 darker than `bg`
+        // (DBDelve #1b vs #24), which read as a black panel beside
+        // the editor (MD bug 2026-12-22). Blend halfway to `bg` so
+        // chrome separates by a hairline step in every family,
+        // glass included (the frost tone is `surface` there too).
+        let tone = color::mix_oklab(self.surface, self.bg, 0.5);
         if self.vibrancy {
-            self.vibrancy_tint()
+            if self.vibrancy_alpha >= 1.0 {
+                tone
+            } else {
+                tone.opacity(self.vibrancy_alpha)
+            }
         } else {
-            self.surface
+            tone
         }
     }
 
