@@ -28,6 +28,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+/// Linux window identity: the Wayland `app_id` / X11 `WM_CLASS` every
+/// MindVault window must present, and the `StartupWMClass` of
+/// `mindvault.desktop`. GNOME/KDE match a running window to its
+/// launcher icon (running dot, grouping, pin) by this string alone —
+/// without it the window is an anonymous separate app and the pinned
+/// icon never shows as running. Keep in sync with `install.sh`,
+/// `assets/mindvault.desktop` and `packaging/linux/mindvault.desktop`.
+pub const APP_ID: &str = "mindvault";
+
 /// One parsed, validated `mindvault://` request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UriAction {
@@ -363,7 +372,7 @@ pub fn desktop_entry(exec: &Path) -> String {
          Terminal=false\n\
          Categories=Office;TextEditor;\n\
          MimeType=x-scheme-handler/mindvault;text/markdown;\n\
-         StartupWMClass=mindvault\n"
+         StartupWMClass={APP_ID}\n"
     )
 }
 
@@ -489,6 +498,11 @@ mod tests {
         let entry = desktop_entry(Path::new("/opt/mind vault/markdown-editor"));
         assert!(entry.contains("MimeType=x-scheme-handler/mindvault;"));
         assert!(entry.contains("Exec=\"/opt/mind vault/markdown-editor\" %u"));
+        // Dock/launcher grouping: StartupWMClass must equal the
+        // app_id windows present (APP_ID), or GNOME shows the pinned
+        // icon as not running and the window as a separate app.
+        assert!(entry.contains(&format!("StartupWMClass={APP_ID}\n")));
+        assert!(entry.contains(&format!("Icon={APP_ID}\n")));
         assert_eq!(
             desktop_entry_path(Path::new("/home/u")),
             PathBuf::from("/home/u/.local/share/applications/mindvault.desktop")
