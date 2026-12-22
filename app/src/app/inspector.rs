@@ -1614,6 +1614,44 @@ impl NotesApp {
                 .w(px(22.0))
                 .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
             )
+            .when_some(
+                self.recorder
+                    .as_ref()
+                    .map(|recorder| (recorder.tool.clone(), recorder.elapsed().as_secs())),
+                |bar, (tool, secs)| {
+                    bar.child(
+                        shell::item(theme, "status-recording")
+                            .tooltip(|window, cx| {
+                                Tooltip::text("Recording — click to stop and embed", window, cx)
+                            })
+                            .gap(px(5.0))
+                            .px(px(6.0))
+                            .text_color(theme.danger)
+                            .child(
+                                theme
+                                    .icon(glyph::Mic)
+                                    .size(px(12.0))
+                                    .text_color(theme.danger),
+                            )
+                            .child(format!(
+                                "Recording {}:{:02} via {tool}",
+                                secs / 60,
+                                secs % 60
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| this.stop_recording(cx))),
+                    )
+                },
+            )
+            .when(self.recorder.is_some(), |bar| {
+                bar.child(
+                    shell::icon(theme, painter, "status-recording-discard", glyph::X, false)
+                        .id("status-recording-discard")
+                        .tooltip(|window, cx| Tooltip::text("Discard recording", window, cx))
+                        .h(px(22.0))
+                        .w(px(22.0))
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel_recording(cx))),
+                )
+            })
             .when_some(self.notice.clone(), |bar, notice| {
                 bar.child(
                     shell::item(theme, "status-notice")

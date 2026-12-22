@@ -610,8 +610,8 @@ fn header(
         .into_any_element()
 }
 
-/// An attachment embed: the picture itself for an image, the named
-/// page rendered for a PDF, a card that opens the file for the rest.
+/// An attachment embed: picture for image, rendered page for PDF,
+/// player card for audio/video, open-card for the rest.
 fn attachment_element(
     host: &WeakEntity<NotesApp>,
     target: &markdown::Wikilink,
@@ -690,13 +690,19 @@ fn attachment_element(
         );
     }
     if kind != crate::attachments::Kind::Image {
+        let hint = match kind {
+            crate::attachments::Kind::Audio | crate::attachments::Kind::Video => {
+                "Click to open the player"
+            }
+            _ => "Click to open it in its app",
+        };
         return placeholder(
             host,
             target,
             block,
             theme,
             format!("{} · {name}", kind.label()),
-            "Click to open it in its app",
+            hint,
         );
     }
     let width = image_width(display);

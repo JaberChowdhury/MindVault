@@ -198,12 +198,16 @@ impl NotesApp {
                 self.open_pdf_viewer(path, page, cx);
             }
             Some(path)
-                if crate::attachments::classify(&path) == crate::attachments::Kind::Image =>
+                if matches!(
+                    crate::attachments::classify(&path),
+                    crate::attachments::Kind::Image
+                        | crate::attachments::Kind::Audio
+                        | crate::attachments::Kind::Video
+                ) =>
             {
                 self.history_tab_active = false;
                 self.pdf_viewer = None;
-                self.attachment_preview = Some(path);
-                cx.notify();
+                self.open_media_preview(path, cx);
             }
             Some(path) => self.open_path_in_default_app(&path, cx),
             None => self.show_notice(format!("No file in the vault matches [[{note}]]"), cx),
