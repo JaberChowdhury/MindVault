@@ -1269,7 +1269,11 @@ impl NotesApp {
         let workspace_name_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Workspace name…"));
         let tab_group_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Group name…"));
-        let outline_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Search outline…").with_label("Search outline"));
+        let outline_filter = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Search outline…")
+                .with_label("Search outline")
+        });
         cx.subscribe(&outline_filter, |_, _, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 cx.notify();
@@ -1289,7 +1293,11 @@ impl NotesApp {
             }
         })
         .detach();
-        let graph_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter notes…").with_label("Filter graph notes"));
+        let graph_filter = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Filter notes…")
+                .with_label("Filter graph notes")
+        });
         cx.subscribe(&graph_filter, |this, field, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 let query = field.read(cx).content().to_string();

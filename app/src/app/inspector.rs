@@ -534,20 +534,22 @@ impl NotesApp {
                 ))
                 .child(shell::line(theme, group.label.clone()));
             if let Some(detail) = detail {
-                item = item.child(
-                    shell::text(TextStyle::Caption, theme.text_muted, detail).flex_none(),
-                );
+                item = item
+                    .child(shell::text(TextStyle::Caption, theme.text_muted, detail).flex_none());
             }
             if group.count > 1 {
                 item = item.child(
-                    shell::text(TextStyle::Caption, theme.text_muted, format!("{}", group.count))
-                        .flex_none(),
+                    shell::text(
+                        TextStyle::Caption,
+                        theme.text_muted,
+                        format!("{}", group.count),
+                    )
+                    .flex_none(),
                 );
             }
             if group.kind == OutgoingKind::Unresolved {
-                item = item.child(
-                    shell::text(TextStyle::Caption, theme.accent, "Create").flex_none(),
-                );
+                item =
+                    item.child(shell::text(TextStyle::Caption, theme.accent, "Create").flex_none());
             }
             column = column.child(
                 item.tooltip(move |window, cx| Tooltip::text(tooltip.clone(), window, cx))
@@ -1025,7 +1027,10 @@ impl NotesApp {
                                                             theme.text_muted
                                                         }),
                                                 )
-                                                .child(shell::line(&theme, this.notes[note].title.clone()))
+                                                .child(shell::line(
+                                                    &theme,
+                                                    this.notes[note].title.clone(),
+                                                ))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.show(note, cx)
                                                 }))

@@ -9,7 +9,12 @@
 //! at, draws one frame, and writes what the window would present. Nothing here
 //! is shipped with the binary.
 
-#![allow(clippy::expect_used, clippy::panic, clippy::print_stdout, clippy::print_stderr)] // example binary: fail loudly if rendering fails
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stdout,
+    clippy::print_stderr
+)] // example binary: fail loudly if rendering fails
 
 use std::{path::PathBuf, sync::Arc};
 

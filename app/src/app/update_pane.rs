@@ -504,7 +504,11 @@ impl NotesApp {
                         update: Some(update),
                         ..
                     } => update.notes.clone(),
-                    _ => String::new(),
+                    UpdateState::Idle
+                    | UpdateState::Checking
+                    | UpdateState::Downloading { .. }
+                    | UpdateState::Installing { .. }
+                    | UpdateState::Failed { update: None, .. } => String::new(),
                 };
                 if !notes.trim().is_empty() {
                     let label = if self.updater.show_notes {
@@ -568,7 +572,11 @@ impl NotesApp {
                 update: Some(update),
                 ..
             } => update.notes.clone(),
-            _ => String::new(),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Downloading { .. }
+            | UpdateState::Installing { .. }
+            | UpdateState::Failed { update: None, .. } => String::new(),
         };
         if !self.updater.show_notes || notes.trim().is_empty() {
             return Some(row.into_any_element());

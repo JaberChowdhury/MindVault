@@ -393,7 +393,6 @@ pub(crate) fn startup_breakdown_line(phases: &[(String, u64)]) -> String {
         .join(", ")
 }
 
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {

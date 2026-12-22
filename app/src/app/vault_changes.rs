@@ -3532,7 +3532,7 @@ impl NotesApp {
                 .vault_path
                 .clone()
                 .unwrap_or_else(|| PathBuf::from("."));
-            let suggested = entry_name.clone();
+            let suggested = entry_name;
             let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
             cx.spawn(async move |this, cx| {
                 let Ok(Ok(Some(new_path))) = receiver.await else {

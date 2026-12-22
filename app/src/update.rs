@@ -1580,7 +1580,10 @@ mod tests {
             CheckOutcome::Available(update) => {
                 assert_eq!(update.notes, release.notes);
             }
-            other => panic!("expected Available, got {other:?}"),
+            other @ (CheckOutcome::UpToDate { .. }
+            | CheckOutcome::NoReleases { .. }
+            | CheckOutcome::DevBuild { .. }
+            | CheckOutcome::NoAsset { .. }) => panic!("expected Available, got {other:?}"),
         }
         // A body-less release parses with empty notes.
         let bare = parse_release(r#"{"tag_name":"v0.2.0","assets":[]}"#).unwrap();
