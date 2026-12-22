@@ -957,7 +957,7 @@ fn button(
 
 fn field_label(theme: &Theme, label: &str) -> AnyElement {
     gpui::div()
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(theme.text_faint)
         .child(label.to_uppercase())
         .into_any_element()
@@ -988,7 +988,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 }))
                 .child(
                     ui::icons::icon(if active { glyph::Check } else { glyph::Circle })
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::ICON_14)
                         .text_color(if active {
                             theme.accent
                         } else {
@@ -1002,13 +1002,13 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                         .gap(px(1.0))
                         .child(
                             gpui::div()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(theme.text)
                                 .child(choice.name.clone()),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_muted)
                                 .child(choice.describe()),
                         ),
@@ -1023,7 +1023,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .rounded(px(12.0))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.surface_dialog)
+        .bg(theme.modal_bg())
         .p(px(20.0))
         .flex()
         .flex_col()
@@ -1036,13 +1036,13 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .gap(px(8.0))
                 .child(
                     ui::icons::icon(glyph::Zap)
-                        .size(px(16.0))
+                        .size(crate::ui_tokens::ICON_16)
                         .text_color(theme.accent),
                 )
                 .child(
                     gpui::div()
                         .flex_1()
-                        .text_size(px(15.0))
+                        .text_size(crate::ui_tokens::TEXT_HEADLINE)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child("Quick capture"),
@@ -1061,7 +1061,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                         .on_click(cx.listener(|this, _, _, cx| this.close_quick_capture(cx)))
                         .child(
                             ui::icons::icon(glyph::X)
-                                .size(px(14.0))
+                                .size(crate::ui_tokens::ICON_14)
                                 .text_color(theme.text_muted),
                         ),
                 ),
@@ -1090,7 +1090,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     if let Some(error) = &state.error {
         card = card.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.danger)
                 .child(error.clone()),
         );
@@ -1126,7 +1126,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         )
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(format!(
                     "{modifier}+Enter to capture \u{b7} Enter for a new line \u{b7} Esc to close. \
@@ -1169,13 +1169,13 @@ pub(crate) fn settings_section(
             gpui::div()
                 .pt(px(8.0))
                 .pb(px(4.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child("QUICK CAPTURE"),
         )
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Capture choices for the quick-capture dialog. Formats support \
@@ -1187,7 +1187,7 @@ pub(crate) fn settings_section(
     if app.vault_path().is_none() {
         col = col.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child("Open a vault to configure its capture choices."),
         );
@@ -1211,13 +1211,13 @@ pub(crate) fn settings_section(
                         .gap(px(2.0))
                         .child(
                             gpui::div()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(theme.text)
                                 .child(choice.name.clone()),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_muted)
                                 .child(format!("{} \u{b7} {}", choice.describe(), choice.format)),
                         ),
@@ -1238,7 +1238,7 @@ pub(crate) fn settings_section(
                         }))
                         .child(
                             ui::icons::icon(glyph::Trash)
-                                .size(px(14.0))
+                                .size(crate::ui_tokens::ICON_14)
                                 .text_color(theme.text_muted),
                         ),
                 ),
@@ -1269,7 +1269,7 @@ pub(crate) fn settings_section(
         .child(state.add_target.clone())
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(
                     "Target path: the note for inbox/existing (blank = Inbox.md, or pick \
@@ -1302,13 +1302,13 @@ pub(crate) fn settings_section(
             gpui::div()
                 .pt(px(8.0))
                 .pb(px(4.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child("UNIQUE NOTE"),
         )
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Timestamp-ID (Zettelkasten) notes. The format names the file; \
@@ -1330,7 +1330,7 @@ pub(crate) fn settings_section(
     if let Some(message) = &state.settings_message {
         col = col.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(message.clone()),
         );

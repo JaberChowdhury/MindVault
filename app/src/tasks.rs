@@ -1553,7 +1553,7 @@ fn render_plugin_fence(
         .py(px(10.0))
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_faint)
                 .child(language),
@@ -1561,7 +1561,7 @@ fn render_plugin_fence(
     for line in text.lines() {
         card = card.child(
             div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(color)
                 .child(line.to_string()),
         );
@@ -1643,14 +1643,14 @@ fn query_element(
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text_muted)
                         .child("Tasks"),
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_faint)
                         .child(format!("{}", rows.len())),
                 ),
@@ -1658,7 +1658,7 @@ fn query_element(
     for error in errors {
         card = card.child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.danger)
                 .child(error.clone()),
         );
@@ -1666,7 +1666,7 @@ fn query_element(
     if rows.is_empty() {
         card = card.child(
             div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_faint)
                 .child("No tasks match this query."),
         );
@@ -1679,7 +1679,7 @@ fn query_element(
                 card = card.child(
                     div()
                         .pt(px(6.0))
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text_faint)
                         .child(key.clone()),
@@ -1690,6 +1690,124 @@ fn query_element(
         card = card.child(task_row(host, theme, task, day));
     }
     card.into_any_element()
+}
+
+/// Global tasks view sections (Wave 14): every open task in the
+/// vault bucketed by due date, done/cancelled last. Pure so the
+/// bucketing/sort is unit-tested; the panel below only paints it.
+/// Sort inside a bucket: due, then priority (highest first), then
+/// description — the order a person triages in.
+pub(crate) fn global_sections(tasks: Vec<Task>, day: NaiveDate) -> Vec<(&'static str, Vec<Task>)> {
+    let mut buckets: [Vec<Task>; 5] = Default::default();
+    for task in tasks {
+        let bucket = if task.status.is_done() || task.status == Status::Cancelled {
+            4
+        } else {
+            match task.due {
+                Some(due) if due < day => 0,
+                Some(due) if due == day => 1,
+                Some(_) => 2,
+                None => 3,
+            }
+        };
+        buckets[bucket].push(task);
+    }
+    let labels = ["Overdue", "Today", "Upcoming", "No due date", "Done"];
+    buckets
+        .into_iter()
+        .zip(labels)
+        .filter_map(|(mut rows, label)| {
+            if rows.is_empty() {
+                return None;
+            }
+            rows.sort_by(|a, b| {
+                cmp_dates(a.due, b.due)
+                    .then_with(|| a.priority.rank().cmp(&b.priority.rank()))
+                    .then_with(|| a.description.cmp(&b.description))
+            });
+            Some((label, rows))
+        })
+        .collect()
+}
+
+/// The global tasks panel (right sidebar): all vault tasks grouped
+/// by due bucket, rows toggle/open exactly like ```tasks query rows.
+/// Capped per section so a 10k-task vault cannot paint unbounded.
+pub(crate) fn render_global_panel(
+    host: &WeakEntity<NotesApp>,
+    theme: &Theme,
+    tasks: Vec<Task>,
+    day: NaiveDate,
+) -> AnyElement {
+    const CAP: usize = 200;
+    let sections = global_sections(tasks, day);
+    let open: usize = sections
+        .iter()
+        .filter(|(label, _)| *label != "Done")
+        .map(|(_, rows)| rows.len())
+        .sum();
+    let mut col = div().flex().flex_col().gap(px(2.0)).child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(6.0))
+            .py(px(4.0))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child("Tasks"),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_faint)
+                    .child(format!("{open} open")),
+            ),
+    );
+    if sections.is_empty() {
+        col = col.child(
+            div()
+                .px(px(6.0))
+                .text_size(px(13.0))
+                .text_color(theme.text_faint)
+                .child("No tasks in this vault yet. Add one with Create task, or write - [ ] in a note."),
+        );
+    }
+    for (label, rows) in sections {
+        col = col.child(
+            div()
+                .pt(px(8.0))
+                .px(px(6.0))
+                .text_size(px(11.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(if label == "Overdue" {
+                    theme.danger
+                } else {
+                    theme.text_faint
+                })
+                .child(format!("{label} ({})", rows.len())),
+        );
+        for task in rows.iter().take(CAP) {
+            col = col.child(task_row(host, theme, task, day));
+        }
+        if rows.len() > CAP {
+            col = col.child(
+                div()
+                    .px(px(6.0))
+                    .text_size(px(12.0))
+                    .text_color(theme.text_faint)
+                    .child(format!(
+                        "…and {} more (use a ```tasks query to filter)",
+                        rows.len() - CAP
+                    )),
+            );
+        }
+    }
+    col.into_any_element()
 }
 
 pub(crate) fn task_row(
@@ -1750,7 +1868,7 @@ pub(crate) fn task_row(
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(theme.on_accent)
         .cursor(CursorStyle::PointingHand)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1788,7 +1906,7 @@ pub(crate) fn task_row(
         .child(
             div()
                 .truncate()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if done || cancelled {
                     theme.text_faint
                 } else {
@@ -1803,7 +1921,12 @@ pub(crate) fn task_row(
         );
     let mut meta_row = div().flex().flex_row().flex_wrap().gap(px(8.0));
     for (label, color) in meta {
-        meta_row = meta_row.child(div().text_size(px(11.0)).text_color(color).child(label));
+        meta_row = meta_row.child(
+            div()
+                .text_size(crate::ui_tokens::TEXT_LABEL)
+                .text_color(color)
+                .child(label),
+        );
     }
     text = text.child(meta_row);
 
@@ -1813,7 +1936,7 @@ pub(crate) fn task_row(
         .id(gpui::ElementId::Name(format!("task-edit-{id}").into()))
         .flex_none()
         .px(px(4.0))
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(theme.text_faint)
         .cursor(CursorStyle::PointingHand)
         .hover(|el| el.text_color(theme.accent))
@@ -2103,7 +2226,7 @@ pub(crate) fn render_dialog(
         .rounded(px(12.0))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.surface_dialog)
+        .bg(theme.modal_bg())
         .p(px(20.0))
         .flex()
         .flex_col()
@@ -2111,7 +2234,7 @@ pub(crate) fn render_dialog(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
-                .text_size(px(15.0))
+                .text_size(crate::ui_tokens::TEXT_HEADLINE)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(title),
@@ -2144,7 +2267,7 @@ pub(crate) fn render_dialog(
     if let Some(error) = &dialog.error {
         card = card.child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.danger)
                 .child(error.clone()),
         );
@@ -2440,5 +2563,28 @@ mod tests {
         // Moved line is found by content; vanished line is refused.
         assert!(replace_task_line(body, 0, "- [ ] old", &["- [x] old".into()]).is_some());
         assert!(replace_task_line(body, 1, "- [ ] gone", &["x".into()]).is_none());
+    }
+
+    #[test]
+    fn global_sections_bucket_by_due() {
+        // vault(): Alpha due 23rd, Beta due 21st, Gamma done,
+        // Delta cancelled, Epsilon high-priority no due date.
+        let sections = global_sections(vault(), date("2026-12-22"));
+        let labels: Vec<&str> = sections.iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, ["Overdue", "Upcoming", "No due date", "Done"]);
+        assert_eq!(descriptions(&sections[0].1), ["Beta"]);
+        assert_eq!(descriptions(&sections[1].1), ["Alpha"]);
+        assert_eq!(descriptions(&sections[2].1), ["Epsilon"]);
+        // Done + cancelled share the last bucket.
+        assert_eq!(sections[3].1.len(), 2);
+        // Today bucket + priority order within a day.
+        let today = vec![
+            task("- [ ] Low \u{1f53d} \u{1f4c5} 2026-12-22"),
+            task("- [ ] Urgent \u{1f53a} \u{1f4c5} 2026-12-22"),
+        ];
+        let sections = global_sections(today, date("2026-12-22"));
+        assert_eq!(sections[0].0, "Today");
+        assert_eq!(descriptions(&sections[0].1), ["Urgent", "Low"]);
+        assert!(global_sections(Vec::new(), date("2026-12-22")).is_empty());
     }
 }

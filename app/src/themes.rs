@@ -202,6 +202,48 @@ fn ensure_ring_contrast(t: &mut Theme, appearance: Appearance) {
     t.ring = toward;
 }
 
+/// The family accent doubles as link/icon ink, so it needs the
+/// same 3:1 floor the focus ring gets (Wave 11 measured Ayu
+/// Light's accent at 2.29:1 on its background — links that pale
+/// read as disabled). Only the *family* accent is pushed, toward
+/// white on dark / black on light, hue intact; a custom accent
+/// colour or chroma the user picked is theirs and stays exact
+/// (the ring floor still protects focus visibility there).
+/// `accent_strong`/`on_accent` plates are untouched: darkening a
+/// light accent only helps white plate text, and lightening a
+/// dark one leaves the strong plate as designed.
+fn ensure_accent_contrast(t: &mut Theme, appearance: Appearance) {
+    let toward = match appearance {
+        Appearance::Dark => gpui::hsla(0.0, 0.0, 1.0, 1.0),
+        Appearance::Light => gpui::hsla(0.0, 0.0, 0.0, 1.0),
+    };
+    let surfaces = [t.bg, theme::flatten(t.surface_dialog, t.bg)];
+    let original = t.accent;
+    for step in 0..=20 {
+        let accent = if step == 0 {
+            original
+        } else {
+            theme::mix_oklab(original, toward, step as f32 / 20.0)
+        };
+        if surfaces
+            .iter()
+            .all(|surface| theme::contrast_ratio(theme::flatten(accent, *surface), *surface) >= 3.0)
+        {
+            t.accent = accent;
+            // The caret follows the accent in family palettes;
+            // keep it following rather than stranding it pale.
+            if t.caret == original {
+                t.caret = accent;
+            }
+            return;
+        }
+    }
+    t.accent = toward;
+    if t.caret == original {
+        t.caret = toward;
+    }
+}
+
 fn finalize(t: &mut Theme, def: &ThemeDef, glass_opacity: u8) {
     if def.glass {
         apply_glass(t, def.appearance, glass_opacity);
@@ -217,6 +259,7 @@ fn finalize(t: &mut Theme, def: &ThemeDef, glass_opacity: u8) {
 
 pub fn build(def: &ThemeDef, glass_opacity: u8) -> Theme {
     let mut t = base_theme(def);
+    ensure_accent_contrast(&mut t, def.appearance);
     finalize(&mut t, def, glass_opacity);
     t
 }
@@ -267,7 +310,7 @@ fn apply_glass(t: &mut Theme, appearance: Appearance, opacity_pct: u8) {
     // declared vibrancy_tone (which tracks bg): titlebar, ribbon
     // and side panes all paint sidebar_bg, so the frost must be
     // that tone or the chrome shifts colour against the panes.
-    t.vibrancy_tone = t.surface;
+    t.vibrancy_tone = theme::mix_oklab(t.surface, t.bg, 0.5);
     t.vibrancy_alpha = vibrancy_alpha;
     // The editor is a full-height page, not Bezel's floating
     // content card, so its fill is the family bg — not the
@@ -701,6 +744,9 @@ pub fn build_custom(def: &ThemeDef, glass_opacity: u8, custom: &CustomTheme) -> 
         t.caret = accent;
     }
 
+    if custom.accent_color.is_none() && custom.accent_chroma <= 0.0 {
+        ensure_accent_contrast(&mut t, def.appearance);
+    }
     finalize(&mut t, def, glass_opacity);
     t
 }
@@ -1024,6 +1070,9 @@ mod tests {
         );
         assert!(t.surface_dialog.a > t.content_opacity);
         assert!(t.surface_overlay.a > t.content_opacity);
+        // Modal cards are opaque plates: no editor text ghosts
+        // through a dialog in glass themes (MD, 2026-12-22).
+        assert_eq!(t.modal_bg().a, 1.0);
         assert!(t.surface_card.a > t.content_opacity);
         // Hairlines doubled against the opaque def's.
         let opaque = build(&find_def("DBDelve Dark").unwrap(), 65);
@@ -1038,6 +1087,22 @@ mod tests {
         let light = build(&find_def("DBDelve Light Glass").unwrap(), 65);
         assert!(light.input_bg.a > light.content_opacity);
         assert!(light.input_bg.a < 1.0);
+    }
+
+    #[test]
+    fn sidebar_tone_stays_one_step_from_page() {
+        // MD bug 2026-12-22: side panes read as a black slab beside
+        // the editor. Sidebar fill must stay close to the page tone
+        // in every family, glass included, with primary text
+        // clearing 4.5:1 on it.
+        for def in all() {
+            let t = build(def, 65);
+            let sidebar = theme::flatten(t.sidebar_bg(), t.bg);
+            let step = theme::contrast_ratio(sidebar, t.bg);
+            assert!(step < 1.45, "{} sidebar/page step {step:.2}", def.name);
+            let ink = theme::contrast_ratio(theme::flatten(t.text, sidebar), sidebar);
+            assert!(ink >= 4.5, "{} text on sidebar {ink:.2}", def.name);
+        }
     }
 
     #[test]
@@ -1072,6 +1137,19 @@ mod ring_contrast_tests {
             for surface in [t.bg, theme::flatten(t.surface_dialog, t.bg)] {
                 let ratio = theme::contrast_ratio(theme::flatten(t.ring, surface), surface);
                 assert!(ratio >= 3.0, "{} ring contrast {ratio:.2} < 3", def.name);
+            }
+        }
+    }
+
+    #[test]
+    fn every_bundled_theme_accent_clears_3_to_1() {
+        // Wave 14: family accent is link/icon ink (Ayu Light
+        // measured 2.29:1 in the Wave 11 audit).
+        for def in all() {
+            let t = build(def, 50);
+            for surface in [t.bg, theme::flatten(t.surface_dialog, t.bg)] {
+                let ratio = theme::contrast_ratio(theme::flatten(t.accent, surface), surface);
+                assert!(ratio >= 3.0, "{} accent contrast {ratio:.2} < 3", def.name);
             }
         }
     }

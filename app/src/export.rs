@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 
 use gpui::{AnyElement, Context, SharedString, Window, prelude::*, px};
 use theme::Theme;
+
+use crate::modal;
 use ui::scroll;
 use ui::stack;
 
@@ -2071,7 +2073,7 @@ pub(crate) fn render(
             .gap(px(2.0))
             .child(
                 gpui::div()
-                    .text_size(px(14.0))
+                    .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                     .text_color(if unavailable {
                         theme.text_faint
                     } else {
@@ -2081,14 +2083,14 @@ pub(crate) fn render(
             )
             .child(
                 gpui::div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(format.description()),
             );
         if let Some(note) = note {
             text_col = text_col.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(note),
             );
@@ -2132,13 +2134,13 @@ pub(crate) fn render(
                     .gap(px(2.0))
                     .child(
                         gpui::div()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .text_color(theme.text)
                             .child(label),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(description),
                     ),
@@ -2156,7 +2158,7 @@ pub(crate) fn render(
                     } else {
                         theme.surface_raised
                     })
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text)
                     .cursor_pointer()
                     .child(if on { "On" } else { "Off" })
@@ -2167,37 +2169,10 @@ pub(crate) fn render(
     let mut body = stack::column()
         .p(px(24.0))
         .gap(px(14.0))
-        .child(
-            stack::row()
-                .w_full()
-                .items_center()
-                .child(
-                    gpui::div()
-                        .flex_1()
-                        .text_size(px(18.0))
-                        .text_color(theme.text)
-                        .child("Print & export"),
-                )
-                .child(
-                    gpui::div()
-                        .id("export-close")
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(px(8.0))
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_size(px(12.0))
-                        .text_color(theme.text_muted)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(theme.element_hover))
-                        .child("Close")
-                        .on_click(cx.listener(|this, _, _, cx| this.close_export_dialog(cx))),
-                ),
-        )
         .child(rows)
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child("OPTIONS — SAVED IMMEDIATELY (SETTINGS → GENERAL → EXPORT)"),
         )
@@ -2226,7 +2201,7 @@ pub(crate) fn render(
     if let Some(status) = &state.status {
         body = body.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(status.clone()),
         );
@@ -2234,21 +2209,19 @@ pub(crate) fn render(
     if let Some(error) = &state.error {
         body = body.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .child(error.clone()),
         );
     }
 
-    let card = stack::column()
+    let close = modal::close_button(theme, app.painter(), "export-close", "Close (Esc)")
+        .on_click(cx.listener(|this, _, _, cx| this.close_export_dialog(cx)));
+    let card = modal::card(theme)
         .w(px(640.0))
         .max_w(px(640.0))
         .max_h(px(760.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(theme.border)
-        .overflow_hidden()
-        .bg(theme.surface_overlay)
+        .child(modal::topbar(theme, "Print & export", close))
         .child(
             scroll::pane("export-dialog-content", scroll::Axes::Vertical)
                 .flex_1()
@@ -2256,15 +2229,7 @@ pub(crate) fn render(
                 .child(body),
         );
 
-    gpui::div()
-        .id("export-backdrop")
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(px(24.0))
-        .bg(theme.scrim())
+    modal::backdrop(theme, "export-backdrop")
         .on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| this.close_export_dialog(cx)),

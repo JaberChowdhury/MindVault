@@ -615,7 +615,9 @@ fn inline_spans(line: &str) -> Vec<std::ops::Range<usize>> {
             i = end;
             continue;
         }
-        i += 1;
+        // Advance by a whole char: `line[i..]` above requires `i`
+        // to stay on a UTF-8 boundary (e.g. past a `²`).
+        i += line[i..].chars().next().map_or(1, char::len_utf8);
     }
     spans
 }
@@ -865,6 +867,16 @@ mod tests {
         assert_eq!(mentions[0].line, 1);
         assert_eq!(mentions[2].name, "Plan");
         assert!(mentions[0].context.contains("The Roadmap is here"));
+    }
+
+    #[test]
+    fn mentions_scan_past_multibyte_text() {
+        // Regression: byte-wise scanning panicked slicing inside
+        // `²` when a note mentioned a title after unicode prose.
+        let names = mention_names("Roadmap", &[]);
+        let mentions = find_mentions("Area is 5 m² — see Roadmap, https://x.example/²", &names);
+        assert_eq!(mentions.len(), 1);
+        assert_eq!(mentions[0].matched, "Roadmap");
     }
 
     #[test]

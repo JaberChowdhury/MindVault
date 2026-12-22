@@ -623,7 +623,7 @@ impl NotesApp {
         let header = gpui::div()
             .px(px(16.0))
             .py(px(8.0))
-            .text_size(px(11.0))
+            .text_size(crate::ui_tokens::TEXT_LABEL)
             .text_color(if state.loading {
                 theme.accent
             } else {
@@ -682,7 +682,7 @@ impl NotesApp {
                                             .child(
                                                 gpui::div()
                                                     .text_color(theme.text)
-                                                    .text_size(px(13.0))
+                                                    .text_size(crate::ui_tokens::TEXT_BODY)
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .whitespace_nowrap()
                                                     .overflow_hidden()
@@ -694,7 +694,7 @@ impl NotesApp {
                                                     .flex()
                                                     .gap(px(8.0))
                                                     .text_color(theme.text_muted)
-                                                    .text_size(px(11.0))
+                                                    .text_size(crate::ui_tokens::TEXT_LABEL)
                                                     .whitespace_nowrap()
                                                     .overflow_hidden()
                                                     .child(commit.short_hash.clone())
@@ -717,7 +717,7 @@ impl NotesApp {
                 gpui::div()
                     .px(px(16.0))
                     .py(px(6.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(if not_repo {
                         "This vault is not a git repository, so there is no version history yet."
@@ -730,14 +730,19 @@ impl NotesApp {
                 // here, history re-scans on success.
                 column = column.child(
                     gpui::div().px(px(16.0)).py(px(6.0)).child(
-                        theme
-                            .button(
-                                "Initialise repository",
-                                ui::widgets::ButtonStyle::Prominent,
-                                None,
-                            )
-                            .id("vh-init-repo")
-                            .on_click(cx.listener(|this, _, _, cx| this.git_init_repo(cx))),
+                        self.tab_press(
+                            theme,
+                            "vh-init-repo",
+                            theme
+                                .button(
+                                    "Initialise repository",
+                                    ui::widgets::ButtonStyle::Prominent,
+                                    None,
+                                )
+                                .id("vh-init-repo"),
+                            cx,
+                            |this, _window, cx| this.git_init_repo(cx),
+                        ),
                     ),
                 );
             }
@@ -755,35 +760,30 @@ impl NotesApp {
                     .gap(px(10.0))
                     .child(
                         gpui::div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(theme.text_faint)
                             .child(format!(
                                 "Showing newest {} of {total} commits",
                                 state.commits.len()
                             )),
                     )
-                    .child(
-                        gpui::div()
-                            .id("vh-load-more")
-                            .role(gpui::Role::Button)
-                            .aria_label("Load older commits")
-                            .px(px(10.0))
-                            .py(px(5.0))
-                            .rounded(px(6.0))
-                            .text_size(px(11.0))
-                            .cursor_pointer()
-                            .bg(theme.surface_raised)
-                            .text_color(theme.text_muted)
-                            .hover(|s| s.bg(theme.element_hover))
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.load_more_history_commits(cx)),
-                            )
-                            .child(if state.loading_more {
+                    .child(self.tab_press(
+                        theme,
+                        "vh-load-more",
+                        shell::diff_chip(
+                            theme,
+                            "vh-load-more",
+                            if state.loading_more {
                                 "Loading…"
                             } else {
                                 "Load older commits"
-                            }),
-                    ),
+                            },
+                            "Load older commits for this file",
+                            false,
+                        ),
+                        cx,
+                        |this, _window, cx| this.load_more_history_commits(cx),
+                    )),
             );
         }
         column.into_any_element()
@@ -808,117 +808,87 @@ impl NotesApp {
         let path = state.path.display().to_string();
         let selected_commit = state.selected.and_then(|i| state.commits.get(i));
 
-        let wrap_chip = shell::diff_wrap_chip(theme, self.settings.diff_wrap, cx);
-        let mode_btn = |label: &'static str, m: DiffViewMode, theme: &Theme| {
-            let active = mode == m;
-            gpui::div()
-                .id(SharedString::from(format!("vh-mode-{label}")))
-                .role(gpui::Role::RadioButton)
-                .aria_label(format!("{label} diff"))
-                .aria_selected(active)
-                .px(px(10.0))
-                .py(px(5.0))
-                .rounded(px(6.0))
-                .text_size(px(11.0))
-                .cursor_pointer()
-                .bg(if active {
-                    theme.accent
-                } else {
-                    theme.surface_raised
-                })
-                .text_color(if active {
-                    theme.on_accent
-                } else {
-                    theme.text_muted
-                })
-                .hover(|s| {
-                    s.bg(if active {
-                        theme.accent
-                    } else {
-                        theme.element_hover
-                    })
-                })
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.toggle_version_history_mode(m, cx)),
+        let wrap_chip = self.tab_press(
+            theme,
+            "diff-wrap",
+            shell::diff_wrap_chip(theme, self.settings.diff_wrap),
+            cx,
+            |this, _window, cx| this.toggle_diff_wrap(cx),
+        );
+        let mode_btn =
+            |label: &'static str, m: DiffViewMode, theme: &Theme, cx: &mut Context<Self>| {
+                let active = mode == m;
+                self.tab_press(
+                    theme,
+                    &format!("vh-mode-{label}"),
+                    shell::diff_chip(
+                        theme,
+                        format!("vh-mode-{label}"),
+                        label,
+                        if m == DiffViewMode::Split {
+                            "Split diff"
+                        } else {
+                            "Unified diff"
+                        },
+                        active,
+                    )
+                    .role(gpui::Role::RadioButton)
+                    .aria_label(format!("{label} diff"))
+                    .aria_selected(active),
+                    cx,
+                    move |this, _window, cx| this.toggle_version_history_mode(m, cx),
                 )
-                .child(label)
-        };
+            };
 
-        let commits_toggle = {
-            let active = show_commits;
-            gpui::div()
-                .id("vh-toggle-commits")
-                .role(gpui::Role::Switch)
-                .aria_label("Show commits")
-                .aria_toggled(if active {
-                    gpui::Toggled::True
-                } else {
-                    gpui::Toggled::False
-                })
-                .px(px(10.0))
-                .py(px(5.0))
-                .rounded(px(6.0))
-                .text_size(px(11.0))
-                .cursor_pointer()
-                .bg(if active {
-                    theme.surface_raised
-                } else {
-                    theme.element_hover
-                })
-                .text_color(theme.text_muted)
-                .hover(|s| s.bg(theme.element_hover))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_version_history_commits(cx)))
-                .child(if show_commits {
+        let commits_toggle = self.tab_press(
+            theme,
+            "vh-toggle-commits",
+            shell::diff_chip(
+                theme,
+                "vh-toggle-commits",
+                if show_commits {
                     "Hide commits"
                 } else {
                     "Show commits"
-                })
-        };
+                },
+                "Show or hide the commit list",
+                show_commits,
+            )
+            .role(gpui::Role::Switch)
+            .aria_label("Show commits")
+            .aria_toggled(if show_commits {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            }),
+            cx,
+            |this, _window, cx| this.toggle_version_history_commits(cx),
+        );
 
-        let pane_chip = |target: HistoryPane| {
+        let pane_chip = |target: HistoryPane, cx: &mut Context<Self>| {
             let active = pane == target;
-            gpui::div()
-                .id(SharedString::from(format!("vh-pane-{}", target.label())))
+            self.tab_press(
+                theme,
+                &format!("vh-pane-{}", target.label()),
+                shell::diff_chip(
+                    theme,
+                    format!("vh-pane-{}", target.label()),
+                    target.label(),
+                    match target {
+                        HistoryPane::Diff => "Per-commit diff",
+                        HistoryPane::TimeMachine => {
+                            "Scrub through this note's history (read-only preview)"
+                        }
+                        HistoryPane::Blame => "Who last touched each line",
+                    },
+                    active,
+                )
                 .role(gpui::Role::RadioButton)
                 .aria_label(target.label())
-                .aria_selected(active)
-                .px(px(10.0))
-                .py(px(5.0))
-                .rounded(px(6.0))
-                .text_size(px(11.0))
-                .cursor_pointer()
-                .bg(if active {
-                    theme.accent
-                } else {
-                    theme.surface_raised
-                })
-                .text_color(if active {
-                    theme.on_accent
-                } else {
-                    theme.text_muted
-                })
-                .hover(|s| {
-                    s.bg(if active {
-                        theme.accent
-                    } else {
-                        theme.element_hover
-                    })
-                })
-                .tooltip(move |window, cx| {
-                    Tooltip::text(
-                        match target {
-                            HistoryPane::Diff => "Per-commit diff",
-                            HistoryPane::TimeMachine => {
-                                "Scrub through this note's history (read-only preview)"
-                            }
-                            HistoryPane::Blame => "Who last touched each line",
-                        },
-                        window,
-                        cx,
-                    )
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.set_history_pane(target, cx)))
-                .child(target.label())
+                .aria_selected(active),
+                cx,
+                move |this, _window, cx| this.set_history_pane(target, cx),
+            )
         };
 
         let header = gpui::div()
@@ -932,10 +902,15 @@ impl NotesApp {
             .border_color(theme.border_faint)
             .bg(theme.content_bg())
             .child(
-                shell::icon(theme, self.painter, "vh-back", glyph::ChevronLeft, false)
-                    .id("vh-back")
-                    .tooltip(|window, cx| Tooltip::text("Back to note", window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.close_version_history(cx))),
+                self.tab_press(
+                    theme,
+                    "vh-back",
+                    shell::icon(theme, self.painter, "vh-back", glyph::ChevronLeft, false)
+                        .id("vh-back")
+                        .tooltip(|window, cx| Tooltip::text("Back to note", window, cx)),
+                    cx,
+                    |this, _window, cx| this.close_version_history(cx),
+                ),
             )
             .child(
                 stack::column()
@@ -949,7 +924,7 @@ impl NotesApp {
                             .child(
                                 gpui::div()
                                     .text_color(theme.text)
-                                    .text_size(px(14.0))
+                                    .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .child(format!(
                                         "{} \u{2014} {title}",
@@ -962,20 +937,20 @@ impl NotesApp {
                             )
                             .child(
                                 gpui::div()
-                                    .text_size(px(12.0))
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.success)
                                     .child(format!("+{additions}")),
                             )
                             .child(
                                 gpui::div()
-                                    .text_size(px(12.0))
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.danger)
                                     .child(format!("-{deletions}")),
                             ),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(theme.text_muted)
                             .whitespace_nowrap()
                             .overflow_hidden()
@@ -987,39 +962,27 @@ impl NotesApp {
                             }),
                     ),
             )
-            .child(
-                gpui::div()
-                    .id("vh-restore-version")
-                    .role(gpui::Role::Button)
-                    .aria_label("Restore this version")
-                    .px(px(10.0))
-                    .py(px(5.0))
-                    .rounded(px(6.0))
-                    .text_size(px(11.0))
-                    .cursor_pointer()
-                    .bg(theme.surface_raised)
-                    .text_color(theme.text_muted)
-                    .hover(|s| s.bg(theme.element_hover))
-                    .tooltip(|window, cx| {
-                        Tooltip::text(
-                            "Restore this version (current text is snapshotted first)",
-                            window,
-                            cx,
-                        )
-                    })
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.request_restore_history_version(cx)),
-                    )
-                    .child("Restore this version"),
-            )
+            .child(self.tab_press(
+                theme,
+                "vh-restore-version",
+                shell::diff_chip(
+                    theme,
+                    "vh-restore-version",
+                    "Restore this version",
+                    "Restore this version (current text is snapshotted first)",
+                    false,
+                ),
+                cx,
+                |this, _window, cx| this.request_restore_history_version(cx),
+            ))
             .child(
                 gpui::div()
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(pane_chip(HistoryPane::Diff))
-                    .child(pane_chip(HistoryPane::TimeMachine))
-                    .child(pane_chip(HistoryPane::Blame)),
+                    .child(pane_chip(HistoryPane::Diff, cx))
+                    .child(pane_chip(HistoryPane::TimeMachine, cx))
+                    .child(pane_chip(HistoryPane::Blame, cx)),
             )
             .when(pane != HistoryPane::Blame, |header| {
                 header.child(commits_toggle)
@@ -1030,12 +993,38 @@ impl NotesApp {
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(mode_btn("Split", DiffViewMode::Split, theme))
-                        .child(mode_btn("Unified", DiffViewMode::Unified, theme)),
+                        .child(mode_btn("Split", DiffViewMode::Split, theme, cx))
+                        .child(mode_btn("Unified", DiffViewMode::Unified, theme, cx)),
                 )
             });
 
-        let diff_content = diff_view::render_rows(theme, &state.display, self.settings.diff_wrap);
+        let query = state.search.read(cx).content().to_string();
+        let matches = diff_view::search_match_rows(&state.display, &query);
+        let current = matches
+            .get(state.search_current.min(matches.len().saturating_sub(1)))
+            .copied();
+        let diff_content = diff_view::render_rows_search(
+            theme,
+            &state.display,
+            self.settings.diff_wrap,
+            Some(&query),
+            current,
+        );
+        let toolbar = shell::diff_toolbar(
+            theme,
+            self,
+            shell::DiffTools {
+                prefix: "vh-diff",
+                match_label: shell::diff_match_label(&query, matches.len(), state.search_current),
+                context: state.context,
+                copy_label: selected_commit.map(|commit| commit.short_hash.clone()),
+            },
+            state.search.clone(),
+            cx,
+            Self::step_history_search,
+            Self::expand_history_context,
+            Self::copy_history_hash,
+        );
         let diff_pane = gpui::div()
             .flex_1()
             .min_w_0()
@@ -1056,7 +1045,7 @@ impl NotesApp {
                             .bg(theme.sidebar_bg())
                             .child(
                                 gpui::div()
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui_tokens::TEXT_LABEL)
                                     .text_color(theme.text_muted)
                                     .child(match mode {
                                         DiffViewMode::Split => "Split diff",
@@ -1065,11 +1054,12 @@ impl NotesApp {
                             )
                             .child(
                                 gpui::div()
-                                    .text_size(px(11.0))
+                                    .text_size(crate::ui_tokens::TEXT_LABEL)
                                     .text_color(theme.text_faint)
                                     .child(format!("{} rows", state.display.len())),
                             ),
                     )
+                    .child(toolbar)
                     .child(
                         scroll::pane("vh-diff-scroll", Axes::Both)
                             .flex_1()
@@ -1169,7 +1159,7 @@ impl NotesApp {
                 .px(px(10.0))
                 .py(px(5.0))
                 .rounded(px(6.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .cursor_pointer()
                 .bg(theme.surface_raised)
                 .text_color(theme.text_muted)
@@ -1207,7 +1197,7 @@ impl NotesApp {
                         gpui::div()
                             .w(px(44.0))
                             .flex_none()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(theme.text_faint)
                             .child(format!("{}", index + 1)),
                     )
@@ -1215,7 +1205,7 @@ impl NotesApp {
                         gpui::div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.5))
+                            .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
                             .text_color(theme.text)
                             .child(if line.is_empty() {
                                 " ".to_string()
@@ -1229,7 +1219,7 @@ impl NotesApp {
             lines = lines.child(
                 gpui::div()
                     .pt(px(8.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(format!(
                         "Preview truncated: showing {shown_lines} of {total_lines} lines. Restore still uses the full version."
@@ -1261,7 +1251,7 @@ impl NotesApp {
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(12.0))
+                                            .text_size(crate::ui_tokens::TEXT_SMALL)
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(theme.text)
                                             .child(commit_label),
@@ -1273,7 +1263,7 @@ impl NotesApp {
                                             .py(px(3.0))
                                             .rounded(px(6.0))
                                             .bg(theme.surface_raised)
-                                            .text_size(px(11.0))
+                                            .text_size(crate::ui_tokens::TEXT_LABEL)
                                             .text_color(theme.text_muted)
                                             .child("Read-only preview"),
                                     ),
@@ -1285,14 +1275,14 @@ impl NotesApp {
                                     .child(step_btn("vh-tm-older", "\u{2190} Older", 1))
                                     .child(
                                         gpui::div()
-                                            .text_size(px(11.0))
+                                            .text_size(crate::ui_tokens::TEXT_LABEL)
                                             .text_color(theme.text_faint)
                                             .child("Oldest"),
                                     )
                                     .child(scrub)
                                     .child(
                                         gpui::div()
-                                            .text_size(px(11.0))
+                                            .text_size(crate::ui_tokens::TEXT_LABEL)
                                             .text_color(theme.text_faint)
                                             .child("Newest"),
                                     )
@@ -1322,7 +1312,7 @@ impl NotesApp {
             return gpui::div()
                 .flex_1()
                 .p(px(16.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child("Running git blame\u{2026}")
                 .into_any_element();
@@ -1331,7 +1321,7 @@ impl NotesApp {
             return gpui::div()
                 .flex_1()
                 .p(px(16.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.danger)
                 .child(error.clone())
                 .into_any_element();
@@ -1340,7 +1330,7 @@ impl NotesApp {
             return gpui::div()
                 .flex_1()
                 .p(px(16.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "No blame yet \u{2014} this file has no committed lines (untracked, empty, or not in a git repository).",
@@ -1414,7 +1404,7 @@ impl NotesApp {
                                             .w(px(250.0))
                                             .flex_none()
                                             .truncate()
-                                            .text_size(px(11.0))
+                                            .text_size(crate::ui_tokens::TEXT_LABEL)
                                             .text_color(if line.uncommitted {
                                                 theme.warning
                                             } else {
@@ -1426,7 +1416,7 @@ impl NotesApp {
                                         gpui::div()
                                             .w(px(44.0))
                                             .flex_none()
-                                            .text_size(px(11.0))
+                                            .text_size(crate::ui_tokens::TEXT_LABEL)
                                             .text_color(theme.text_faint)
                                             .child(format!("{}", line.line_no)),
                                     )
@@ -1435,7 +1425,7 @@ impl NotesApp {
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(12.5))
+                                            .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
                                             .text_color(theme.text)
                                             .child(if line.content.is_empty() {
                                                 " ".to_string()
@@ -1462,7 +1452,7 @@ impl NotesApp {
                     .border_b_1()
                     .border_color(theme.border_faint)
                     .bg(theme.sidebar_bg())
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_muted)
                     .child(format!(
                         "{} lines blamed{} \u{b7} click a line to see its commit",
@@ -1529,7 +1519,7 @@ impl NotesApp {
                 .hover(|s| s.bg(theme.element_hover))
                 .cursor_pointer()
                 .text_color(theme.text_muted)
-                .text_size(gpui::px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .child(label)
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1563,7 +1553,7 @@ impl NotesApp {
             .rounded(gpui::px(14.0))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.surface_overlay)
+            .bg(theme.modal_bg())
             .overflow_hidden()
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1582,7 +1572,7 @@ impl NotesApp {
                             .border_color(theme.border)
                             .child(
                                 gpui::div()
-                                    .text_size(gpui::px(13.0))
+                                    .text_size(crate::ui_tokens::TEXT_BODY)
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(theme.text)
                                     .child("Mermaid diagram"),
@@ -1600,7 +1590,7 @@ impl NotesApp {
                                         gpui::div()
                                             .min_w(gpui::px(52.0))
                                             .text_center()
-                                            .text_size(gpui::px(12.0))
+                                            .text_size(crate::ui_tokens::TEXT_SMALL)
                                             .text_color(theme.text_muted)
                                             .child(zoom_label),
                                     )
@@ -1619,7 +1609,7 @@ impl NotesApp {
                                             .hover(|s| s.bg(theme.element_hover))
                                             .cursor_pointer()
                                             .text_color(theme.text_muted)
-                                            .text_size(gpui::px(12.0))
+                                            .text_size(crate::ui_tokens::TEXT_SMALL)
                                             .child("Reset")
                                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
                                                 cx.stop_propagation()
@@ -1640,7 +1630,7 @@ impl NotesApp {
                                             .hover(|s| s.bg(theme.element_hover))
                                             .cursor_pointer()
                                             .text_color(theme.text_muted)
-                                            .text_size(gpui::px(12.0))
+                                            .text_size(crate::ui_tokens::TEXT_SMALL)
                                             .child("Edit")
                                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
                                                 cx.stop_propagation()

@@ -186,6 +186,15 @@ pub(crate) struct GlobalState {
     /// hold still (Settings → Appearance → Accessibility).
     #[serde(default)]
     pub(crate) reduce_motion: bool,
+    /// Follow the OS accent colour (Settings → Appearance).
+    #[serde(default)]
+    pub(crate) use_system_accent: bool,
+    /// Custom app icon path; empty = packaged icon.
+    #[serde(default)]
+    pub(crate) custom_icon: String,
+    /// Hold-Ctrl/Cmd which-key shortcut hints. On by default.
+    #[serde(default = "default_true")]
+    pub(crate) whichkey_hints: bool,
     #[serde(default)]
     pub(crate) pdf: PersistedPdfState,
     /// Hotkey overrides: command id -> canonical chord (`""` = unbound).
@@ -272,6 +281,10 @@ pub(crate) struct GlobalState {
     /// Off by default; local file only, never uploaded.
     #[serde(default)]
     pub(crate) crash_reporting: bool,
+    /// Interface language id (`system`/`en`/`bn`/`es`/`de`,
+    /// Settings -> General; see `i18n.rs`).
+    #[serde(default = "default_locale")]
+    pub(crate) locale: String,
     /// Core plugin ids turned off (Settings -> Core plugins).
     #[serde(default)]
     pub(crate) core_disabled: Vec<String>,
@@ -341,6 +354,9 @@ impl Default for GlobalState {
             diff_show_commits: true,
             diff_wrap: false,
             reduce_motion: false,
+            use_system_accent: false,
+            custom_icon: String::new(),
+            whichkey_hints: true,
             pdf: PersistedPdfState::default(),
             hotkey_overrides: std::collections::BTreeMap::new(),
             hotkey_profiles: Vec::new(),
@@ -366,6 +382,7 @@ impl Default for GlobalState {
             notify_slow_startup: true,
             auto_update_check: true,
             crash_reporting: false,
+            locale: default_locale(),
             core_disabled: Vec::new(),
             canvas_snap_objects: true,
             canvas_card_names: default_canvas_card_names(),
@@ -720,6 +737,10 @@ fn default_glass_opacity() -> u8 {
 fn default_diff_view_mode() -> String {
     "split".to_string()
 }
+fn default_locale() -> String {
+    "system".to_string()
+}
+
 fn default_true() -> bool {
     true
 }
@@ -1465,6 +1486,9 @@ mod tests {
             diff_show_commits: false,
             diff_wrap: true,
             reduce_motion: true,
+            use_system_accent: true,
+            custom_icon: "/home/md/icon.png".to_string(),
+            whichkey_hints: false,
             pdf: PersistedPdfState {
                 theme: Some("github".to_string()),
                 page_size: Some("A3".to_string()),
@@ -1551,6 +1575,7 @@ mod tests {
             notify_slow_startup: false,
             auto_update_check: false,
             crash_reporting: true,
+            locale: "bn".to_string(),
             core_disabled: vec!["graph".to_string(), "canvas".to_string()],
             canvas_snap_objects: false,
             canvas_card_names: "never".to_string(),
@@ -1574,6 +1599,9 @@ mod tests {
         assert!(!loaded.diff_show_commits);
         assert!(loaded.diff_wrap);
         assert!(loaded.reduce_motion);
+        assert!(loaded.use_system_accent);
+        assert_eq!(loaded.custom_icon, "/home/md/icon.png");
+        assert!(!loaded.whichkey_hints);
         assert_eq!(loaded.pdf.theme.as_deref(), Some("github"));
         assert_eq!(loaded.pdf.page_size.as_deref(), Some("A3"));
         assert!(loaded.pdf.toc);
@@ -1593,6 +1621,7 @@ mod tests {
         assert!(!loaded.formatting_toolbar);
         assert!(!loaded.auto_update_check);
         assert!(loaded.crash_reporting);
+        assert_eq!(loaded.locale, "bn");
         assert_eq!(loaded.recent_vaults, vec!["/vaults/notes".to_string()]);
         assert!(!loaded.search_show_context);
         assert!(loaded.search_sort_title);

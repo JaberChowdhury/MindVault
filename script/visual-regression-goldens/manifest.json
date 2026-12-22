@@ -1,0 +1,58 @@
+{
+  "fixture_hash": "d1720bcd085bcd8571b6aa4357401a643b224d58bff243b1a1bb1fb1ae81335c",
+  "window": [
+    1280,
+    800
+  ],
+  "settle_ms": 1500,
+  "renderer": "headless shot example, lavapipe software Vulkan (VK_ICD_FILENAMES=lvp_icd.json when present)",
+  "variants": {
+    "main-dark": {
+      "env": {
+        "SHOT_THEME": "DBDelve Dark"
+      },
+      "sha256": "c6816e3d2ef0f6fe37dee3c94b8395ebaa4c31f7c1eb6dd2b9d17b270abe4729",
+      "bytes": 157257
+    },
+    "main-dark-glass": {
+      "env": {
+        "SHOT_THEME": "DBDelve Dark Glass",
+        "SHOT_GLASS_OPACITY": "65"
+      },
+      "sha256": "4883d382fe58382affe7a401752578730ab3dfc1baefb68206be6d920e105cdd",
+      "bytes": 158633
+    },
+    "main-light": {
+      "env": {
+        "SHOT_THEME": "DBDelve Light"
+      },
+      "sha256": "0d5160e950bd69109ccc49728dfbf9f231065e667be1451205801c1ace73a97f",
+      "bytes": 160295
+    },
+    "main-light-glass": {
+      "env": {
+        "SHOT_THEME": "DBDelve Light Glass",
+        "SHOT_GLASS_OPACITY": "65"
+      },
+      "sha256": "91e4642e4797db766a31363deaefe74f12dc40db3b26939eb219f187f41f25ac",
+      "bytes": 158864
+    },
+    "palette-dark": {
+      "env": {
+        "SHOT_THEME": "DBDelve Dark",
+        "SHOT_PALETTE": "1"
+      },
+      "sha256": "29fa999cdd9095e568b648248f3ac1a5c2c55460c347f668e1ea67ccab3f50fe",
+      "bytes": 153848
+    },
+    "search-dark": {
+      "env": {
+        "SHOT_THEME": "DBDelve Dark",
+        "SHOT_SEARCH": "quixotic"
+      },
+      "sha256": "19e99a89df294a9dc8e6522aca4fb8bb468ef451b559dd0515592d6d0f626835",
+      "bytes": 161666
+    }
+  },
+  "note": "Regenerate with script/visual-regression.py generate; review PNGs before committing. Cross-machine lavapipe/font variance is absorbed by the diff tolerance, not by byte equality."
+}

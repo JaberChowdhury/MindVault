@@ -689,7 +689,7 @@ fn highlighted(theme: &Theme, text: &str, range: &Range<usize>, strike: bool) ->
     gpui::div()
         .flex_1()
         .min_w_0()
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(theme.text_muted)
         .child(gpui::StyledText::new(text.to_string()).with_highlights([(range.clone(), style)]))
         .into_any_element()
@@ -740,7 +740,7 @@ fn checkbox(
         .when(checked, |el| {
             el.child(
                 ui::icons::icon(glyph::Check)
-                    .size(px(11.0))
+                    .size(crate::ui_tokens::ICON_11)
                     .text_color(if enabled {
                         theme.accent
                     } else {
@@ -778,7 +778,7 @@ fn toggle(
         } else {
             theme.surface_raised
         })
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(if active { theme.text } else { theme.text_muted })
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
@@ -816,7 +816,7 @@ fn button(
         } else {
             theme.surface_raised
         })
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(if enabled {
             theme.text
         } else {
@@ -850,7 +850,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             gpui::div()
                 .px(px(4.0))
                 .py(px(10.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Type what to find, then Preview. Every match is listed here, \
@@ -864,7 +864,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             gpui::div()
                 .px(px(4.0))
                 .py(px(10.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(format!(
                     "No matches in {} scanned note{}.",
@@ -919,7 +919,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     gpui::div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(if blocked {
                             theme.text_faint
@@ -931,7 +931,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .child(
                     gpui::div()
                         .flex_none()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.text_muted)
                         .child(format!(
                             "{} match{}",
@@ -944,7 +944,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             group = group.child(
                 gpui::div()
                     .pl(px(24.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(if blocked {
                         theme.danger
                     } else {
@@ -975,7 +975,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                         gpui::div()
                             .flex_none()
                             .w(px(44.0))
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(theme.text_faint)
                             .child(format!("L{}", m.line)),
                     )
@@ -996,7 +996,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                                 .py(px(2.0))
                                 .rounded(px(5.0))
                                 .bg(theme.element_hover)
-                                .text_size(px(10.0))
+                                .text_size(crate::ui_tokens::TEXT_CAPTION)
                                 .text_color(theme.text_muted)
                                 .child(if m.region == Region::Frontmatter {
                                     "frontmatter"
@@ -1037,7 +1037,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         .rounded(px(12.0))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.surface_dialog)
+        .bg(theme.modal_bg())
         .p(px(20.0))
         .flex()
         .flex_col()
@@ -1050,13 +1050,13 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .gap(px(8.0))
                 .child(
                     ui::icons::icon(glyph::Replace)
-                        .size(px(16.0))
+                        .size(crate::ui_tokens::ICON_16)
                         .text_color(theme.accent),
                 )
                 .child(
                     gpui::div()
                         .flex_1()
-                        .text_size(px(15.0))
+                        .text_size(crate::ui_tokens::TEXT_HEADLINE)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child("Search and replace in vault"),
@@ -1081,7 +1081,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                         }))
                         .child(
                             ui::icons::icon(glyph::X)
-                                .size(px(14.0))
+                                .size(crate::ui_tokens::ICON_14)
                                 .text_color(theme.text_muted),
                         ),
                 ),
@@ -1148,7 +1148,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     if let Some(error) = &state.error {
         card = card.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.danger)
                 .child(error.clone()),
         );
@@ -1156,7 +1156,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     if state.skipped_total > 0 {
         card = card.child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.danger)
                 .child(format!(
                     "{} file{} skipped: {}",
@@ -1173,7 +1173,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .py(px(8.0))
                 .rounded(px(8.0))
                 .bg(theme.success.opacity(0.12))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .child(message.clone()),
         );
@@ -1194,7 +1194,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     gpui::div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child(summary),
                 )
@@ -1244,7 +1244,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         )
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(
                     "Enter refreshes the preview · Esc closes. Before any file changes, \

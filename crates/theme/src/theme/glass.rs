@@ -56,10 +56,21 @@ impl Theme {
     /// A sidebar's fill: the frost where glass is on, [`Self::surface`] where
     /// it is not.
     pub fn sidebar_bg(&self) -> Hsla {
+        // Side panes sit one step from the page, not a slab apart:
+        // family `surface` runs up to ~11/255 darker than `bg`
+        // (DBDelve #1b vs #24), which read as a black panel beside
+        // the editor (MD bug 2026-12-22). Blend halfway to `bg` so
+        // chrome separates by a hairline step in every family,
+        // glass included (the frost tone is `surface` there too).
+        let tone = color::mix_oklab(self.surface, self.bg, 0.5);
         if self.vibrancy {
-            self.vibrancy_tint()
+            if self.vibrancy_alpha >= 1.0 {
+                tone
+            } else {
+                tone.opacity(self.vibrancy_alpha)
+            }
         } else {
-            self.surface
+            tone
         }
     }
 
@@ -105,6 +116,14 @@ impl Theme {
             Appearance::Dark => hsla(0.0, 0.0, 1.0, 0.06),
             Appearance::Light => self.surface_card.opacity(0.60),
         }
+    }
+
+    /// Opaque modal card fill. `surface_overlay` is a glass plate
+    /// (alpha < 1 in glass themes) — painting a dialog card with it
+    /// lets editor text ghost through (MD, 2026-12-22). Modals are
+    /// solid plates over the scrim, like Settings.
+    pub fn modal_bg(&self) -> Hsla {
+        self.surface_overlay.alpha(1.0)
     }
 
     /// The standard modal backdrop — see [`scrim`](crate::paint::scrim).

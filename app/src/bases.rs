@@ -2522,7 +2522,7 @@ fn chip(
         .px(px(10.0))
         .py(px(5.0))
         .rounded(px(6.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()
         .bg(bg)
         .text_color(fg)
@@ -2555,7 +2555,7 @@ pub(crate) fn render(
         .border_color(theme.border_faint)
         .child(
             div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.text)
                 .child(pane.name.clone()),
@@ -2732,14 +2732,14 @@ fn group_header(theme: &Theme, label: &str, count: usize) -> AnyElement {
         .py(px(8.0))
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(label.to_string()),
         )
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(count.to_string()),
         )
@@ -2891,7 +2891,7 @@ fn render_cards(
                 .cursor_pointer()
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(row.title.clone()),
@@ -2910,7 +2910,7 @@ fn render_cards(
                         .child(
                             div()
                                 .flex_none()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_faint)
                                 .child(pane.base.display_name(column)),
                         )
@@ -2918,7 +2918,7 @@ fn render_cards(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text_muted)
                                 .child(text),
                         ),
@@ -2992,7 +2992,7 @@ fn render_list(
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme.text)
                             .child(row.title.clone()),
@@ -3002,7 +3002,7 @@ fn render_list(
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(details.join("  ·  ")),
                     )

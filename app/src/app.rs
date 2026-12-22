@@ -255,6 +255,8 @@ enum RightTab {
     /// Local-first AI related notes (see `local_ai.rs`).
     Related,
     Properties,
+    /// Global tasks view: every vault task by due bucket (tasks.rs).
+    Tasks,
 }
 
 /// What the Links pane paints, cached between frames: scanning every
@@ -990,8 +992,11 @@ pub struct NotesApp {
     /// Which-key hint panel: shown while the primary modifier is held
     /// alone past a short delay; `whichkey_generation` invalidates the
     /// pending show timer when the modifier state changes first.
-    whichkey_visible: bool,
+    whichkey: crate::commands::WhichKey,
     whichkey_generation: u64,
+    /// Window-activation watcher: focus loss dismisses which-key
+    /// (the modifier release may happen in another window).
+    whichkey_activation: Option<gpui::Subscription>,
     /// Bezel `ui::pending` which-key overlay for multi-stroke
     /// sequences, created on first render (it needs the window).
     pending_keys: Option<Entity<ui::pending::PendingKeys>>,
@@ -1185,6 +1190,11 @@ struct VersionHistoryState {
     blame_loading: bool,
     blame_error: Option<String>,
     blame_scroll: gpui::UniformListScrollHandle,
+    /// Expand-context width (unchanged lines around hunks).
+    context: u32,
+    /// Search-in-diff field + stepper position within matches.
+    search: Entity<TextField>,
+    search_current: usize,
 }
 
 impl NotesApp {
@@ -1259,7 +1269,7 @@ impl NotesApp {
         let workspace_name_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Workspace name…"));
         let tab_group_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Group name…"));
-        let outline_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Search outline…"));
+        let outline_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Search outline…").with_label("Search outline"));
         cx.subscribe(&outline_filter, |_, _, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 cx.notify();
@@ -1279,7 +1289,7 @@ impl NotesApp {
             }
         })
         .detach();
-        let graph_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter notes…"));
+        let graph_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter notes…").with_label("Filter graph notes"));
         cx.subscribe(&graph_filter, |this, field, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 let query = field.read(cx).content().to_string();
@@ -1891,8 +1901,9 @@ impl NotesApp {
             capturing_command: None,
             hotkey_message: None,
             key_focus: std::cell::RefCell::new(std::collections::HashMap::new()),
-            whichkey_visible: false,
+            whichkey: crate::commands::WhichKey::default(),
             whichkey_generation: 0,
+            whichkey_activation: None,
             pending_keys: None,
             focus_settings_next: false,
             delete_focus_done: false,
@@ -2010,7 +2021,14 @@ impl NotesApp {
         // file, and writing defaults over it first would lose
         // the very settings being restored. A screenshot theme
         // override installs after restore, over this.
+        // Startup breakdown marks (Wave 14): fields/entities so
+        // far, then theme, then vault restore, then the rest.
+        let startup_fields_ms =
+            u64::try_from(startup_started.elapsed().as_millis()).unwrap_or(u64::MAX);
         this.install_theme_inner(&name, cx, false);
+        let startup_theme_ms = u64::try_from(startup_started.elapsed().as_millis())
+            .unwrap_or(u64::MAX)
+            .saturating_sub(startup_fields_ms);
         let global = crate::vault_config::load_global();
         this.recent_vaults = crate::vault_config::recent_vault_paths(&global);
         // Testing default: the repository's `tenp_vault` when it is checked
@@ -2038,6 +2056,14 @@ impl NotesApp {
             // session left in the crash-recovery file.
             this.apply_recovery(cx);
         }
+        let startup_restore_ms = u64::try_from(startup_started.elapsed().as_millis())
+            .unwrap_or(u64::MAX)
+            .saturating_sub(startup_fields_ms + startup_theme_ms);
+        this.settings.startup_breakdown = vec![
+            ("fields & entities".to_string(), startup_fields_ms),
+            ("theme install".to_string(), startup_theme_ms),
+            ("vault restore".to_string(), startup_restore_ms),
+        ];
         // SHOT_THEME=<name> / SHOT_APPEARANCE=dark|light /
         // SHOT_GLASS_OPACITY=<0-100>: photograph that theme, winning
         // over the persisted one restore just installed (the old
@@ -2137,6 +2163,16 @@ impl NotesApp {
                 this.settings.tab = tab;
             }
         }
+        // SHOT_LOCALE=<system|en|bn|es|de>: interface language
+        // seeded in memory (Wave 14 i18n), e.g. with
+        // SHOT_SETTINGS=about. SHOT_CHANGELOG=1 expands the
+        // About changelog. Neither persists.
+        if let Ok(locale) = std::env::var("SHOT_LOCALE") {
+            this.settings.locale = crate::i18n::Locale::from_id(&locale);
+        }
+        if std::env::var_os("SHOT_CHANGELOG").is_some() {
+            this.settings.show_changelog = true;
+        }
         // SHOT_SETTINGS_QUERY=<text>: settings search seeded, for
         // the search-results shot. SHOT_HOTKEY_FILTER=<chip id>
         // seeds the hotkeys filter chip.
@@ -2157,7 +2193,7 @@ impl NotesApp {
         }
         // SHOT_WHICHKEY=1: the hold-the-modifier which-key hint panel.
         if std::env::var_os("SHOT_WHICHKEY").is_some() {
-            this.whichkey_visible = true;
+            this.whichkey = crate::commands::WhichKey::Visible;
         }
         // SHOT_CMD=main|palette|hotkeys: Wave 11 command surfaces
         // seeded in memory (pins on every surface, one macro,
@@ -2585,6 +2621,36 @@ impl NotesApp {
             this.ensure_stacked_open(cx);
             this.stacked_reveal.set(true);
             this.right_open = false;
+        }
+        // SHOT_STACKED_ONE=1 seeds a single in-memory note with
+        // stacked tabs on and readable line length on: the column
+        // must fill the pane and the capped text column must sit
+        // centred in it (MD's 2026-12-22 narrow-column screenshot).
+        if std::env::var_os("SHOT_STACKED_ONE").is_some() {
+            let mut source = String::from("# Stacked, single tab\n");
+            for i in 1..=10 {
+                source.push_str(&format!(
+                    "\nParagraph {i}. One stacked column in a wide pane: it fills the pane, and readable line length centres this text instead of hugging the left edge.\n"
+                ));
+            }
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source,
+                title: "Stacked, single tab".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.tab_state.stacked = true;
+            this.readable_line_length = true;
+            this.right_open = false;
+            this.ensure_stacked_open(cx);
+            this.pending_focus = this.note_id(note);
         }
         // SHOT_CALLOUTS=1 seeds one in-memory note exercising callouts,
         // comments, highlight and raw HTML (Wave 7), so the shot example
@@ -3088,7 +3154,23 @@ impl NotesApp {
             this.open_graph(mode, cx);
             if let Some(state) = &mut this.graph {
                 state.show_controls = true;
+                // SHOT_GRAPH_HOVER=1: park hover on the biggest hub
+                // so hover-dim/neighbour highlight photographs.
+                if std::env::var_os("SHOT_GRAPH_HOVER").is_some() {
+                    state.hovered = state
+                        .graph
+                        .nodes
+                        .iter()
+                        .enumerate()
+                        .max_by_key(|(_, node)| node.degree)
+                        .map(|(index, _)| index);
+                }
             }
+        }
+        // SHOT_TASKS=1: open the global tasks panel (right sidebar).
+        if std::env::var_os("SHOT_TASKS").is_some() {
+            this.right_open = true;
+            this.right_tab = RightTab::Tasks;
         }
         // SHOT_SLIDES=1 / SHOT_MINDMAP=1 / SHOT_CHART=1: seed one
         // in-memory note exercising the Wave 10 visual surfaces and
@@ -3151,6 +3233,10 @@ impl NotesApp {
                     state.run_search(query);
                 }
             }
+        }
+        // SHOT_PDF_EXPORT=1 opens Export PDF on the Style tab.
+        if std::env::var_os("SHOT_PDF_EXPORT").is_some() {
+            this.open_pdf_export(cx);
         }
         // SHOT_PDF_BATCH=1 opens Export PDF on the Batch / Book tab
         // with the Book preset applied, for the shot example.
@@ -3495,6 +3581,7 @@ impl NotesApp {
                     tag: format!("v{version}"),
                     release_name: format!("MindVault v{version}"),
                     html_url: "https://github.com/JaberChowdhury/MindVault/releases".to_string(),
+                    notes: "## What's new in v0.2.0\n\nAll changes since v0.0.1.\n\n### \u{2728} Features\n\n- **cli:** `mindvault open` launches the GUI\n- **wave14:** i18n framework + locales\n\n### \u{1f41b} Bug fixes\n\n- **icon:** dock icon groups with running dot\n- **modal:** unified modal shell, topbar close X\n- **panel:** left/right panel text contrast\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.1...v0.2.0".to_string(),
                     asset: crate::update::Asset {
                         name: platform.asset_name(&version),
                         url: "https://example.invalid/update".to_string(),
@@ -3503,20 +3590,33 @@ impl NotesApp {
                     sums: None,
                     allow_local_urls: false,
                 }));
+            this.updater.show_notes = true;
         }
         // Auto-update: startup check (when the setting is on) plus
         // the 6-hour re-check loop. Never installs without a click.
         this.start_update_loop(cx);
         this.settings.startup_ms =
             u64::try_from(startup_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let accounted: u64 = this
+            .settings
+            .startup_breakdown
+            .iter()
+            .map(|(_, ms)| *ms)
+            .sum();
+        this.settings.startup_breakdown.push((
+            "hooks & update check".to_string(),
+            this.settings.startup_ms.saturating_sub(accounted),
+        ));
         if this.settings.notify_slow_startup
             && this.settings.startup_ms > 3_000
             && std::env::var_os("SHOT_APPEARANCE").is_none()
         {
             let ms = this.settings.startup_ms;
+            let breakdown =
+                crate::diagnostics::startup_breakdown_line(&this.settings.startup_breakdown);
             this.show_notice(
                 format!(
-                    "Startup took {:.1}s (vault restore included).                      Settings \u{2192} General \u{2192} Advanced can turn this notice off.",
+                    "Startup took {:.1}s ({breakdown}). Settings \u{2192} General \u{2192} Advanced can turn this notice off; full breakdown in Settings \u{2192} About.",
                     ms as f64 / 1000.0
                 ),
                 cx,
@@ -4025,6 +4125,10 @@ impl Render for NotesApp {
                 .size_full()
                 .gap(px(0.0))
                 .bg(theme.window_bg())
+                // Global ink floor: bare text anywhere in the shell
+                // inherits primary ink, never GPUI's near-black
+                // default (black-on-dark panel rows, MD 2026-12-22).
+                .text_color(theme.text)
                 .on_action(cx.listener(Self::toggle_left))
                 .on_action(cx.listener(Self::toggle_right))
                 .on_action(cx.listener(Self::new_note))
@@ -4236,7 +4340,7 @@ impl Render for NotesApp {
         if self.settings.show_stats {
             frame = frame.child(self.perf.render(window));
         }
-        if self.whichkey_visible {
+        if self.whichkey.visible() {
             frame = frame.child(crate::commands::render_whichkey(self, &theme));
         }
         if let Some(pending) = self.pending_keys.clone() {
@@ -4253,8 +4357,19 @@ impl Render for NotesApp {
         // Tab traps. Without the traversal handler the globally bound
         // FocusNext/FocusPrev actions dispatched to nobody and
         // keyboard-only flow outside the editor was dead (Wave 11).
+        if self.whichkey_activation.is_none() {
+            self.whichkey_activation =
+                Some(cx.observe_window_activation(window, |this, window, cx| {
+                    if !window.is_window_active() && this.whichkey.focus_lost() {
+                        cx.notify();
+                    }
+                }));
+        }
         let frame = ui::focus::traversal(frame)
             .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
+            .on_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, cx| {
+                this.dismiss_whichkey(cx);
+            }))
             .on_action(cx.listener(|this, _: &ModalFocusNext, window, cx| {
                 let keys = this.modal_focus_keys();
                 this.focus_step_in(&keys, 1, window, cx);

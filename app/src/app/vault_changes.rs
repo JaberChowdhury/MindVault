@@ -640,6 +640,9 @@ impl NotesApp {
             diff_show_commits: self.settings.diff_show_commits,
             diff_wrap: self.settings.diff_wrap,
             reduce_motion: self.settings.reduce_motion,
+            use_system_accent: self.settings.use_system_accent,
+            custom_icon: self.settings.custom_icon.clone(),
+            whichkey_hints: self.settings.whichkey_hints,
             pdf,
             hotkey_overrides: self.hotkey_overrides.clone(),
             hotkey_profiles: self.hotkey_profiles.clone(),
@@ -665,6 +668,7 @@ impl NotesApp {
             notify_slow_startup: self.settings.notify_slow_startup,
             auto_update_check: self.settings.auto_update_check,
             crash_reporting: self.settings.crash_reporting,
+            locale: self.settings.locale.id().to_string(),
             core_disabled: self.settings.core_disabled.iter().cloned().collect(),
             canvas_snap_objects: self.settings.canvas_snap_objects,
             canvas_card_names: self.settings.canvas_card_names.id().to_string(),
@@ -1306,6 +1310,7 @@ impl NotesApp {
         self.settings.auto_update_check = global.auto_update_check;
         self.settings.crash_reporting = global.crash_reporting;
         crate::diagnostics::set_crash_reporting(global.crash_reporting);
+        self.settings.locale = crate::i18n::Locale::from_id(&global.locale);
         self.settings.core_disabled = global
             .core_disabled
             .iter()
@@ -1360,6 +1365,9 @@ impl NotesApp {
         self.settings.diff_show_commits = global.diff_show_commits;
         self.settings.diff_wrap = global.diff_wrap;
         self.settings.reduce_motion = global.reduce_motion;
+        self.settings.use_system_accent = global.use_system_accent;
+        self.settings.custom_icon = global.custom_icon.clone();
+        self.settings.whichkey_hints = global.whichkey_hints;
         <App as motion::AppExt>::set_reduced_motion(cx, global.reduce_motion);
         self.hotkey_overrides = crate::commands::clean_overrides(&global.hotkey_overrides);
         self.hotkey_profiles = crate::obsidian_import::clean_profiles(&global.hotkey_profiles);
@@ -1694,6 +1702,7 @@ impl NotesApp {
             Some("links") => RightTab::Links,
             Some("related") => RightTab::Related,
             Some("properties") => RightTab::Properties,
+            Some("tasks") => RightTab::Tasks,
             _ => RightTab::Outline,
         };
 
@@ -3101,6 +3110,10 @@ impl NotesApp {
         };
         cx.open_window(
             gpui::WindowOptions {
+                // Same launcher identity as the main window (see
+                // uri::APP_ID) so extra windows group under the
+                // MindVault dock icon instead of appearing separate.
+                app_id: Some(crate::uri::APP_ID.to_string()),
                 window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
                 window_decorations: client_frame.then_some(gpui::WindowDecorations::Client),
                 titlebar: Some(gpui::TitlebarOptions {
@@ -4315,7 +4328,7 @@ impl NotesApp {
             .rounded(px(12.0))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.surface_dialog)
+            .bg(theme.modal_bg())
             .p(px(20.0))
             .flex()
             .flex_col()
@@ -4324,14 +4337,14 @@ impl NotesApp {
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(
                 gpui::div()
-                    .text_size(px(15.0))
+                    .text_size(crate::ui_tokens::TEXT_HEADLINE)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
                     .child(title),
             )
             .child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text_muted)
                     .child(body),
             )
@@ -4368,7 +4381,7 @@ impl NotesApp {
                         })
                         .child(
                             gpui::div()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(if checked {
                                     theme.accent
                                 } else {
@@ -4378,7 +4391,7 @@ impl NotesApp {
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text_muted)
                                 .child(format!(
                                     "Also move {count} attachment{} only used here to the trash ({names}). {}",
@@ -4409,7 +4422,7 @@ impl NotesApp {
                                 .border_color(theme.border)
                                 .hover(move |style| style.bg(hover))
                                 .cursor_pointer()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(theme.text)
                                 .child("Cancel")
                                 .on_click(cx.listener(|this, _, _, cx| this.cancel_delete(cx))),
@@ -4432,7 +4445,7 @@ impl NotesApp {
                                 .bg(danger)
                                 .hover(move |style| style.bg(danger_hover))
                                 .cursor_pointer()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(theme.on_accent)
                                 .child(confirm_label)

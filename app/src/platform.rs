@@ -158,6 +158,163 @@ pub(crate) const fn has_posix_signals(os: Os) -> bool {
     !matches!(os, Os::Windows)
 }
 
+// ---- system accent colour (Wave 14) ---------------------------------------
+//
+// GPUI/Bezel exposes no system-accent API, so read each OS's own
+// store. Parsers are pure over the file/command text; `system_accent`
+// is the thin impure shell. Returns `#rrggbb`.
+
+/// KDE: `AccentColor=61,174,233` under `[General]` in kdeglobals.
+pub(crate) fn parse_kde_accent(text: &str) -> Option<String> {
+    for line in text.lines() {
+        if let Some(value) = line.trim().strip_prefix("AccentColor=") {
+            let parts: Vec<u8> = value
+                .split(',')
+                .filter_map(|part| part.trim().parse().ok())
+                .collect();
+            if let [r, g, b] = parts[..] {
+                return Some(format!("#{r:02x}{g:02x}{b:02x}"));
+            }
+        }
+    }
+    None
+}
+
+/// GNOME 47+ accent names (`gsettings get
+/// org.gnome.desktop.interface accent-color` → `'blue'`).
+pub(crate) fn parse_gnome_accent(text: &str) -> Option<String> {
+    let name = text.trim().trim_matches('\'');
+    let hex = match name {
+        "blue" => "#3584e4",
+        "teal" => "#2190a4",
+        "green" => "#3a944a",
+        "yellow" => "#c88800",
+        "orange" => "#ed5b00",
+        "red" => "#e62d42",
+        "pink" => "#d56199",
+        "purple" => "#9141ac",
+        "slate" => "#6f8396",
+        _ => return None,
+    };
+    Some(hex.to_string())
+}
+
+/// macOS `defaults read -g AppleAccentColor`: -1 graphite, 0 red,
+/// 1 orange, 2 yellow, 3 green, 4 blue, 5 purple, 6 pink. Absent
+/// key = multicolour/blue default.
+pub(crate) fn parse_macos_accent(text: &str) -> Option<String> {
+    let hex = match text.trim().parse::<i32>().ok()? {
+        -1 => "#8c8c8c",
+        0 => "#ff5257",
+        1 => "#f7821b",
+        2 => "#ffc600",
+        3 => "#62ba46",
+        4 => "#007aff",
+        5 => "#a550a7",
+        6 => "#f74f9e",
+        _ => return None,
+    };
+    Some(hex.to_string())
+}
+
+/// Windows `reg query HKCU\...\DWM /v AccentColor`: DWORD ABGR
+/// (`0xffd77800` → blue-ish #0078d7).
+pub(crate) fn parse_windows_accent(text: &str) -> Option<String> {
+    let token = text.split_whitespace().find(|t| t.starts_with("0x"))?;
+    let value = u32::from_str_radix(token.trim_start_matches("0x"), 16).ok()?;
+    let (r, g, b) = (value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff);
+    Some(format!("#{r:02x}{g:02x}{b:02x}"))
+}
+
+fn run_capture(program: &str, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The OS accent colour as `#rrggbb`, when the platform exposes one.
+/// Linux: KDE kdeglobals, else GNOME gsettings. Never blocks long:
+/// local file / two quick local commands, called on toggle/install.
+pub(crate) fn system_accent() -> Option<String> {
+    match current_os() {
+        Os::Linux | Os::Other => {
+            if let Some(home) = home_dir() {
+                let kde = home.join(".config/kdeglobals");
+                if let Ok(text) = std::fs::read_to_string(kde)
+                    && let Some(accent) = parse_kde_accent(&text)
+                {
+                    return Some(accent);
+                }
+            }
+            run_capture(
+                "gsettings",
+                &["get", "org.gnome.desktop.interface", "accent-color"],
+            )
+            .and_then(|text| parse_gnome_accent(&text))
+        }
+        Os::MacOs => run_capture("defaults", &["read", "-g", "AppleAccentColor"])
+            .and_then(|text| parse_macos_accent(&text))
+            .or_else(|| Some("#007aff".to_string())),
+        Os::Windows => run_capture(
+            "reg",
+            &[
+                "query",
+                r"HKCU\Software\Microsoft\Windows\DWM",
+                "/v",
+                "AccentColor",
+            ],
+        )
+        .and_then(|text| parse_windows_accent(&text)),
+    }
+}
+
+// ---- custom app icon (Wave 14) --------------------------------------------
+//
+// GPUI has no runtime window/taskbar icon API on any platform, and
+// macOS/Windows take the icon from the app bundle/exe resources.
+// What *is* possible: on Linux a user `.desktop` entry overrides the
+// launcher/taskbar icon. Pure builder + thin writer; the settings
+// row says exactly this instead of pretending.
+
+pub(crate) fn desktop_entry(exec: &str, icon: &str) -> String {
+    format!(
+        "[Desktop Entry]\nType=Application\nName=MindVault\nExec={exec}\nIcon={icon}\nTerminal=false\nCategories=Office;TextEditor;\n"
+    )
+}
+
+/// Write/remove `~/.local/share/applications/mindvault.desktop`.
+/// `icon: None` removes the override (back to the packaged icon).
+pub(crate) fn apply_custom_icon(icon: Option<&str>) -> Result<(), String> {
+    if current_os() != Os::Linux {
+        return Err(
+            "Custom icon applies on Linux (desktop entry); macOS/Windows use the bundle icon"
+                .to_string(),
+        );
+    }
+    let home = home_dir().ok_or("no home directory")?;
+    let dir = home.join(".local/share/applications");
+    let file = dir.join("mindvault.desktop");
+    match icon {
+        None => match std::fs::remove_file(&file) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err.to_string()),
+        },
+        Some(icon) => {
+            std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+            let exec = std::env::current_exe()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|_| "mindvault".to_string());
+            std::fs::write(&file, desktop_entry(&exec, icon)).map_err(|err| err.to_string())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +424,33 @@ mod tests {
         );
         assert_eq!(shell_from(Os::Linux, Some("  "), |_| true), "/bin/bash");
         assert_eq!(shell_from(Os::Linux, None, |_| false), "/bin/sh");
+    }
+
+    #[test]
+    fn system_accent_parsers() {
+        assert_eq!(
+            parse_kde_accent("[General]\nAccentColor=61,174,233\n").as_deref(),
+            Some("#3daee9")
+        );
+        assert_eq!(parse_kde_accent("[General]\n"), None);
+        assert_eq!(parse_gnome_accent("'purple'\n").as_deref(), Some("#9141ac"));
+        assert_eq!(parse_gnome_accent("'bogus'"), None);
+        assert_eq!(parse_macos_accent("4\n").as_deref(), Some("#007aff"));
+        assert_eq!(parse_macos_accent("-1").as_deref(), Some("#8c8c8c"));
+        assert_eq!(parse_macos_accent("nope"), None);
+        assert_eq!(
+            parse_windows_accent("    AccentColor    REG_DWORD    0xffd77800").as_deref(),
+            Some("#0078d7")
+        );
+        assert_eq!(parse_windows_accent("ERROR"), None);
+    }
+
+    #[test]
+    fn desktop_entry_carries_icon() {
+        let entry = desktop_entry("/usr/bin/mindvault", "/home/md/icon.png");
+        assert!(entry.contains("Icon=/home/md/icon.png"));
+        assert!(entry.contains("Exec=/usr/bin/mindvault"));
+        assert!(entry.starts_with("[Desktop Entry]"));
     }
 
     #[test]

@@ -339,7 +339,7 @@ impl NotesApp {
                 .child(
                     theme
                         .icon(glyph::Sparkles)
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::ICON_14)
                         .text_color(theme.accent),
                 )
                 .child(shell::text(
@@ -397,20 +397,22 @@ impl NotesApp {
             let percent = (related.score * 100.0).round() as i32;
             let mut item = shell::item(theme, ("related", row))
                 .h(px(shell::TREE_ROW))
+                .w_full()
+                .min_w_0()
                 .gap(px(6.0))
-                .px(px(6.0))
+                .pl(px(6.0))
+                .pr(px(10.0))
                 .child(
                     theme
                         .icon(glyph::FileText)
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::ICON_14)
                         .text_color(theme.text_muted),
                 )
-                .child(shell::line(related.title.clone()))
-                .child(shell::text(
-                    TextStyle::Caption,
-                    theme.accent,
-                    format!("{percent}%"),
-                ));
+                .child(shell::line(theme, related.title.clone()))
+                .child(
+                    shell::text(TextStyle::Caption, theme.accent, format!("{percent}%"))
+                        .flex_none(),
+                );
             if !related.shared_terms.is_empty() {
                 item = item.tooltip({
                     let terms = related.shared_terms.join(", ");
@@ -420,13 +422,24 @@ impl NotesApp {
             column =
                 column.child(item.on_click(cx.listener(move |this, _, _, cx| this.show(at, cx))));
             if !related.shared_terms.is_empty() {
-                column = column.child(stack::row().pl(px(26.0)).pr(px(6.0)).pb(px(3.0)).child(
-                    shell::text(
-                        TextStyle::Caption,
-                        theme.text_faint,
-                        related.shared_terms.join(" · "),
-                    ),
-                ));
+                column = column.child(
+                    stack::row()
+                        .w_full()
+                        .min_w_0()
+                        .pl(px(26.0))
+                        .pr(px(10.0))
+                        .pb(px(3.0))
+                        .child(
+                            shell::text(
+                                TextStyle::Caption,
+                                theme.text_muted,
+                                related.shared_terms.join(" · "),
+                            )
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                        ),
+                );
             }
         }
         column.into_any_element()
@@ -512,26 +525,29 @@ impl NotesApp {
                 .h(px(shell::TREE_ROW))
                 .gap(px(6.0))
                 .px(px(6.0))
-                .child(theme.icon(icon).size(px(14.0)).text_color(
+                .child(theme.icon(icon).size(crate::ui_tokens::ICON_14).text_color(
                     if group.kind == OutgoingKind::Unresolved {
                         theme.text_faint
                     } else {
                         theme.text_muted
                     },
                 ))
-                .child(shell::line(group.label.clone()));
+                .child(shell::line(theme, group.label.clone()));
             if let Some(detail) = detail {
-                item = item.child(shell::text(TextStyle::Caption, theme.text_faint, detail));
+                item = item.child(
+                    shell::text(TextStyle::Caption, theme.text_muted, detail).flex_none(),
+                );
             }
             if group.count > 1 {
-                item = item.child(shell::text(
-                    TextStyle::Caption,
-                    theme.text_faint,
-                    format!("{}", group.count),
-                ));
+                item = item.child(
+                    shell::text(TextStyle::Caption, theme.text_muted, format!("{}", group.count))
+                        .flex_none(),
+                );
             }
             if group.kind == OutgoingKind::Unresolved {
-                item = item.child(shell::text(TextStyle::Caption, theme.accent, "Create"));
+                item = item.child(
+                    shell::text(TextStyle::Caption, theme.accent, "Create").flex_none(),
+                );
             }
             column = column.child(
                 item.tooltip(move |window, cx| Tooltip::text(tooltip.clone(), window, cx))
@@ -564,10 +580,10 @@ impl NotesApp {
                         .child(
                             theme
                                 .icon(glyph::FileText)
-                                .size(px(14.0))
+                                .size(crate::ui_tokens::ICON_14)
                                 .text_color(theme.text_muted),
                         )
-                        .child(shell::line(self.notes[source].title.clone()))
+                        .child(shell::line(theme, self.notes[source].title.clone()))
                         .child(shell::text(
                             TextStyle::Caption,
                             theme.text_faint,
@@ -592,7 +608,7 @@ impl NotesApp {
                             .min_w_0()
                             .h(px(shell::TREE_ROW))
                             .px(px(6.0))
-                            .child(shell::line(mention.context.clone()))
+                            .child(shell::line(theme, mention.context.clone()))
                             .tooltip(move |window, cx| {
                                 Tooltip::text(
                                     format!("Line {} in {source_title}", mention.line),
@@ -1002,14 +1018,14 @@ impl NotesApp {
                                                 .child(
                                                     theme
                                                         .icon(glyph::FileText)
-                                                        .size(px(14.0))
+                                                        .size(crate::ui_tokens::ICON_14)
                                                         .text_color(if active {
                                                             theme.text
                                                         } else {
                                                             theme.text_muted
                                                         }),
                                                 )
-                                                .child(shell::line(this.notes[note].title.clone()))
+                                                .child(shell::line(&theme, this.notes[note].title.clone()))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.show(note, cx)
                                                 }))
@@ -1141,7 +1157,7 @@ impl NotesApp {
                     .h(px(shell::TREE_ROW))
                     .gap(px(6.0))
                     .px(px(6.0))
-                    .child(shell::line(format!("#{}", tag.label)))
+                    .child(shell::line(theme, format!("#{}", tag.label)))
                     .child(shell::text(
                         TextStyle::Caption,
                         theme.text_faint,
@@ -1288,7 +1304,7 @@ impl NotesApp {
                         stack::column()
                             .flex_1()
                             .min_w_0()
-                            .child(shell::line(first))
+                            .child(shell::line(theme, first))
                             .child(shell::text(
                                 TextStyle::Caption2,
                                 theme.text_faint,
@@ -1444,7 +1460,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::Plus)
-                            .size(px(14.0))
+                            .size(crate::ui_tokens::ICON_14)
                             .text_color(theme.text_muted),
                     )
                     .child(shell::text(
@@ -1713,7 +1729,9 @@ impl NotesApp {
         self.on_note_edited(note, cx);
     }
 
-    /// The help dialog: the app's actual keyboard shortcuts, nothing else.
+    /// The help dialog: the app's actual keyboard shortcuts (registry
+    /// truth, overrides included) plus links to the user docs in
+    /// `docs/` — the ribbon Help button and F1 both land here.
     pub(super) fn render_help(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let painter = self.painter;
         let mut rows = stack::column().gap(px(2.0));
@@ -1733,13 +1751,13 @@ impl NotesApp {
                             .gap(px(2.0))
                             .child(
                                 gpui::div()
-                                    .text_size(px(13.0))
+                                    .text_size(crate::ui_tokens::TEXT_BODY)
                                     .text_color(theme.text)
                                     .child(name),
                             )
                             .child(
                                 gpui::div()
-                                    .text_size(px(12.0))
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.text_muted)
                                     .child(description),
                             ),
@@ -1752,7 +1770,7 @@ impl NotesApp {
                             .bg(theme.surface_raised)
                             .border_1()
                             .border_color(theme.border_faint)
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(chord),
                     ),
@@ -1764,7 +1782,7 @@ impl NotesApp {
             .rounded(px(12.0))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.surface_overlay)
+            .bg(theme.modal_bg())
             .p(px(24.0))
             .gap(px(8.0))
             .child(
@@ -1773,7 +1791,7 @@ impl NotesApp {
                     .child(
                         gpui::div()
                             .flex_1()
-                            .text_size(px(20.0))
+                            .text_size(crate::ui_tokens::TEXT_TITLE)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .child("Keyboard shortcuts"),
@@ -1798,6 +1816,55 @@ impl NotesApp {
                 scroll::pane("help-shortcuts", Axes::Vertical)
                     .max_h(px(560.0))
                     .child(rows),
+            )
+            .child(
+                stack::row()
+                    .items_center()
+                    .gap(px(16.0))
+                    .pt(px(8.0))
+                    .border_t_1()
+                    .border_color(theme.border_faint)
+                    .child(
+                        gpui::div()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child("Documentation:"),
+                    )
+                    .children(
+                        [
+                            (
+                                "help-docs-guide",
+                                "User guide",
+                                "https://github.com/JaberChowdhury/MindVault/blob/main/docs/user-guide.md",
+                            ),
+                            (
+                                "help-docs-shortcuts",
+                                "Shortcut reference",
+                                "https://github.com/JaberChowdhury/MindVault/blob/main/docs/keyboard-shortcuts.md",
+                            ),
+                            (
+                                "help-docs-migration",
+                                "Migrating from Obsidian",
+                                "https://github.com/JaberChowdhury/MindVault/blob/main/docs/migration-from-obsidian.md",
+                            ),
+                            (
+                                "help-docs-index",
+                                "All docs",
+                                "https://github.com/JaberChowdhury/MindVault/blob/main/docs/README.md",
+                            ),
+                        ]
+                        .into_iter()
+                        .map(|(id, label, url)| {
+                            gpui::div()
+                                .id(id)
+                                .text_size(px(12.0))
+                                .text_color(theme.accent)
+                                .cursor_pointer()
+                                .hover(|style| style.underline())
+                                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+                                .child(label)
+                        }),
+                    ),
             );
         gpui::div()
             .id("help-overlay")
@@ -1955,7 +2022,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::Vault)
-                            .size(px(12.0))
+                            .size(crate::ui_tokens::ICON_12)
                             .text_color(theme.text_faint),
                     )
                     .child(
@@ -1967,7 +2034,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::ChevronDown)
-                            .size(px(11.0))
+                            .size(crate::ui_tokens::ICON_11)
                             .text_color(theme.text_faint),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1987,7 +2054,7 @@ impl NotesApp {
                         .child(
                             theme
                                 .icon(glyph::LayoutGrid)
-                                .size(px(12.0))
+                                .size(crate::ui_tokens::ICON_12)
                                 .text_color(theme.text_faint),
                         )
                         .child(gpui::div().max_w(px(140.0)).truncate().child(workspace))
@@ -2053,7 +2120,7 @@ impl NotesApp {
                             .child(
                                 theme
                                     .icon(glyph::Mic)
-                                    .size(px(12.0))
+                                    .size(crate::ui_tokens::ICON_12)
                                     .text_color(theme.danger),
                             )
                             .child(format!(
@@ -2169,13 +2236,16 @@ impl NotesApp {
                             } else {
                                 theme.text_muted
                             })
-                            .child(theme.icon(glyph::RefreshCw).size(px(12.0)).text_color(
-                                if status.is_error() {
-                                    theme.danger
-                                } else {
-                                    theme.text_faint
-                                },
-                            ))
+                            .child(
+                                theme
+                                    .icon(glyph::RefreshCw)
+                                    .size(crate::ui_tokens::ICON_12)
+                                    .text_color(if status.is_error() {
+                                        theme.danger
+                                    } else {
+                                        theme.text_faint
+                                    }),
+                            )
                             .child(status.label())
                             .on_click(cx.listener(|this, _, _, cx| this.open_sync_dialog(cx))),
                     )

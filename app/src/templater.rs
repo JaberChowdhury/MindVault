@@ -2501,7 +2501,7 @@ pub(crate) fn render_prompt(
         .rounded(px(12.0))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.surface_dialog)
+        .bg(theme.modal_bg())
         .p(px(20.0))
         .flex()
         .flex_col()
@@ -2514,13 +2514,13 @@ pub(crate) fn render_prompt(
                 .gap(px(8.0))
                 .child(
                     ui::icons::icon(glyph::Sparkles)
-                        .size(px(16.0))
+                        .size(crate::ui_tokens::ICON_16)
                         .text_color(theme.accent),
                 )
                 .child(
                     gpui::div()
                         .flex_1()
-                        .text_size(px(15.0))
+                        .text_size(crate::ui_tokens::TEXT_HEADLINE)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(format!("Template: {}", pending.template_name)),
@@ -2536,14 +2536,14 @@ pub(crate) fn render_prompt(
                         .on_click(cx.listener(|this, _, _, cx| this.abort_template_prompt(cx)))
                         .child(
                             ui::icons::icon(glyph::X)
-                                .size(px(14.0))
+                                .size(crate::ui_tokens::ICON_14)
                                 .text_color(theme.text_muted),
                         ),
                 ),
         )
         .child(
             gpui::div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text)
                 .child(label),
         )
@@ -2556,7 +2556,7 @@ pub(crate) fn render_prompt(
             list = list.child(
                 gpui::div()
                     .py(px(12.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child("No options match the filter."),
             );
@@ -2573,7 +2573,7 @@ pub(crate) fn render_prompt(
                         gpui::div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .text_color(theme.text)
                             .child(option),
                     ),
@@ -2611,7 +2611,7 @@ pub(crate) fn render_prompt(
         )
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(if is_suggester {
                     "Click an option to choose it · Cancel answers null · Esc abandons the template."

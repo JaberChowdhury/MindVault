@@ -825,6 +825,15 @@ impl NotesApp {
         cx.notify();
     }
 
+    pub(crate) fn toggle_whichkey_hints(&mut self, cx: &mut Context<Self>) {
+        self.settings.whichkey_hints = !self.settings.whichkey_hints;
+        if !self.settings.whichkey_hints {
+            self.dismiss_whichkey(cx);
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     /// Wrap long lines in diff panes (history + Git diff headers and
     /// Settings → Appearance share this one switch).
     pub(crate) fn toggle_diff_wrap(&mut self, cx: &mut Context<Self>) {
@@ -1009,6 +1018,16 @@ impl NotesApp {
             return;
         };
         let title = self.note_title(note);
+        let search = cx.new(|cx| TextField::new(cx).with_placeholder("Search in diff…"));
+        cx.subscribe(&search, |this, _field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                if let Some(state) = this.version_history.as_mut() {
+                    state.search_current = 0;
+                }
+                cx.notify();
+            }
+        })
+        .detach();
         self.version_history = Some(VersionHistoryState {
             _note: note,
             title,
@@ -1043,6 +1062,9 @@ impl NotesApp {
             blame_loading: false,
             blame_error: None,
             blame_scroll: gpui::UniformListScrollHandle::default(),
+            context: 5,
+            search,
+            search_current: 0,
         });
         self.history_tab_active = true;
         self.refresh_diff_display();
@@ -1255,8 +1277,57 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// Expand-context chip: reload the selected commit's diff
+    /// with more unchanged lines around hunks (Wave 14).
+    pub(crate) fn expand_history_context(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.version_history.as_mut() else {
+            return;
+        };
+        let next = diff_view::expanded_context(state.context);
+        if next == state.context {
+            return;
+        }
+        state.context = next;
+        let selected = state.selected;
+        cx.notify();
+        if let Some(index) = selected {
+            self.select_version_history_commit(index, cx);
+        }
+    }
+
+    /// Search-in-diff stepper (prev/next match row).
+    pub(crate) fn step_history_search(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let Some(state) = self.version_history.as_mut() else {
+            return;
+        };
+        let query = state.search.read(cx).content().to_string();
+        let matches = diff_view::search_match_rows(&state.display, &query);
+        if matches.is_empty() {
+            return;
+        }
+        let len = matches.len() as i32;
+        state.search_current =
+            (state.search_current.min(matches.len() - 1) as i32 + delta).rem_euclid(len) as usize;
+        cx.notify();
+    }
+
+    /// Copy-hash chip: the selected commit's full hash.
+    pub(crate) fn copy_history_hash(&mut self, cx: &mut Context<Self>) {
+        let Some(hash) = self
+            .version_history
+            .as_ref()
+            .and_then(|state| state.selected.and_then(|i| state.commits.get(i)))
+            .map(|commit| commit.hash.clone())
+        else {
+            self.show_notice("Select a commit first", cx);
+            return;
+        };
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(hash.clone()));
+        self.show_notice(format!("Copied {hash}"), cx);
+    }
+
     pub(super) fn select_version_history_commit(&mut self, index: usize, cx: &mut Context<Self>) {
-        let (path, hash) = {
+        let (path, hash, context) = {
             let Some(state) = self.version_history.as_mut() else {
                 return;
             };
@@ -1272,7 +1343,7 @@ impl NotesApp {
                 text: "Loading diff…".to_string(),
                 tone: DiffNoticeTone::Loading,
             }];
-            (state.path.clone(), commit.hash.clone())
+            (state.path.clone(), commit.hash.clone(), state.context)
         };
         self.refresh_diff_display();
         if self
@@ -1289,7 +1360,7 @@ impl NotesApp {
             let hash_bg = hash.clone();
             let result = cx
                 .background_spawn(async move {
-                    let diff = crate::git::show_commit_diff(&path_bg, &hash_bg)
+                    let diff = crate::git::show_commit_diff_context(&path_bg, &hash_bg, context)
                         .unwrap_or_else(|| "Could not load this diff from git.".to_string());
                     let (diff, notice) = crate::git::cap_diff(&diff);
                     let mut parsed = diff_view::parse_unified_diff(&diff);
@@ -2026,7 +2097,7 @@ impl NotesApp {
             RightTab::Outline => Some("outline"),
             RightTab::Backlinks => Some("backlinks"),
             RightTab::Properties => Some("properties"),
-            RightTab::Links | RightTab::Related => None,
+            RightTab::Links | RightTab::Related | RightTab::Tasks => None,
         };
         if let Some(core) = core
             && !self.core_plugin_enabled(core)

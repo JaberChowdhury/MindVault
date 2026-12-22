@@ -1,8 +1,11 @@
 //! The headless `mindvault` command-line interface.
 //!
 //! The binary (`src/bin/mindvault.rs`) is a thin shell over [`run`]: it
-//! never initialises GPUI, opens a window, or touches the display, so
-//! every command works over SSH, in scripts, and from other agents.
+//! never initialises GPUI itself. Every command except `open` (and
+//! bare `mindvault`, which means `open`) works over SSH, in scripts,
+//! and from other agents; `open` spawns the sibling GUI binary
+//! detached, or forwards to the already-running instance (see
+//! [`crate::single_instance`]).
 //! All vault work reuses the app's own modules — [`crate::vault_index`]
 //! for search/list/tags/backlinks, [`crate::periodic`] +
 //! [`crate::templates`] for the daily note, [`crate::quick_capture`]'s
@@ -45,6 +48,51 @@ pub const EXIT_ERROR: i32 = 1;
 /// Exit code: the command line itself was wrong.
 pub const EXIT_USAGE: i32 = 2;
 
+/// What `mindvault open` asks the GUI to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LaunchRequest {
+    /// Vault to open/switch to; `None` leaves the running app's
+    /// vault (or its last-vault restore) alone.
+    pub vault: Option<PathBuf>,
+    /// Vault-relative note path to open, when one was named.
+    pub file: Option<String>,
+}
+
+impl LaunchRequest {
+    /// The `mindvault://` URI carrying this request, or `None`
+    /// for a plain focus-the-app request.
+    pub fn uri(&self) -> Option<String> {
+        let encode = crate::uri::percent_encode;
+        match (&self.vault, &self.file) {
+            (Some(vault), Some(file)) => Some(format!(
+                "mindvault://open?vault={}&file={}",
+                encode(&vault.display().to_string()),
+                encode(file)
+            )),
+            (Some(vault), None) => Some(format!(
+                "mindvault://vault?vault={}",
+                encode(&vault.display().to_string())
+            )),
+            (None, Some(file)) => Some(format!("mindvault://open?file={}", encode(file))),
+            (None, None) => None,
+        }
+    }
+}
+
+/// How an `open` request reached the GUI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchOutcome {
+    /// A new GUI process was spawned detached.
+    Spawned,
+    /// The already-running instance accepted the request.
+    Forwarded,
+}
+
+/// Injected GUI launcher for tests; the real one forwards to a
+/// running instance or spawns the sibling `markdown-editor`.
+pub type Launcher =
+    std::sync::Arc<dyn Fn(&LaunchRequest) -> Result<LaunchOutcome, String> + Send + Sync>;
+
 /// Everything the CLI needs from its environment, injected so tests
 /// can run against a temp vault/home/clock without touching globals.
 pub struct Context {
@@ -59,6 +107,11 @@ pub struct Context {
     pub now: NaiveDateTime,
     /// Pre-read stdin for tests; `None` reads the real stdin on demand.
     pub stdin: Option<String>,
+    /// GUI launcher override for tests; `None` uses the real one.
+    pub launcher: Option<Launcher>,
+    /// GUI binary override; `None` finds the sibling
+    /// `markdown-editor` next to this executable, then `PATH`.
+    pub gui_exe: Option<PathBuf>,
 }
 
 impl Context {
@@ -71,6 +124,8 @@ impl Context {
                 .map(PathBuf::from),
             now: chrono::Local::now().naive_local(),
             stdin: None,
+            launcher: None,
+            gui_exe: None,
         }
     }
 
@@ -242,6 +297,7 @@ fn parse_args(
 }
 
 const COMMANDS: &[&str] = &[
+    "open",
     "search",
     "create",
     "daily",
@@ -268,8 +324,14 @@ fn dispatch(
     let mut index = 0;
     let command = loop {
         let Some(arg) = args.get(index) else {
-            let _ = write!(err, "{MAIN_HELP}");
-            return Ok(EXIT_USAGE);
+            // Bare `mindvault` (optionally with --vault/--json)
+            // opens the app itself.
+            let parsed = Parsed {
+                json: global_json,
+                vault: global_vault,
+                ..Parsed::default()
+            };
+            return cmd_open(context, &parsed, out);
         };
         index += 1;
         match arg.as_str() {
@@ -350,9 +412,13 @@ fn dispatch(
     if parsed.vault.is_none() {
         parsed.vault = global_vault;
     }
-    // `uri` parses/registers without a vault.
+    // `uri` parses/registers without a vault; `open` resolves its
+    // vault optionally (bare open must not invent one from cwd).
     if command == "uri" {
         return cmd_uri(context, &parsed, out);
+    }
+    if command == "open" {
+        return cmd_open(context, &parsed, out);
     }
     let vault = resolve_vault(context, parsed.vault.as_deref())?;
     match command.as_str() {
@@ -455,6 +521,231 @@ fn print_json(out: &mut dyn Write, value: &serde_json::Value) {
     if let Ok(text) = serde_json::to_string_pretty(value) {
         let _ = writeln!(out, "{text}");
     }
+}
+
+// ---- open (launch / focus the GUI) ------------------------------------------
+
+/// The vault `open` should name, when one is actually implied:
+/// `--vault`, `$MINDVAULT_VAULT`, a cwd containing `.mindvault/`,
+/// or the last vault the app opened. Unlike [`resolve_vault`] this
+/// never falls back to a bare cwd — `mindvault` typed in a random
+/// directory must focus the app on its own vault, not adopt the
+/// directory as one.
+fn optional_vault(context: &Context, explicit: Option<&Path>) -> CliResult<Option<PathBuf>> {
+    if explicit.is_some() || context.env_vault.is_some() {
+        return resolve_vault(context, explicit).map(Some);
+    }
+    if context.cwd.join(vault_config::CONFIG_DIR_NAME).is_dir() {
+        return resolve_vault(context, None).map(Some);
+    }
+    if let Some(home) = &context.home
+        && let Some(last) = last_vault(home)
+        && last.is_dir()
+    {
+        return Ok(Some(std::fs::canonicalize(&last).unwrap_or(last)));
+    }
+    Ok(None)
+}
+
+/// Turn `mindvault open [target]` into a [`LaunchRequest`]: no
+/// target focuses/opens the app, a directory is the vault, an
+/// existing `.md` file is that note (vault = `--vault`, else the
+/// nearest ancestor holding `.mindvault/`, else its folder), and
+/// anything else is a note title/path/alias in the resolved vault.
+fn resolve_open_request(
+    context: &Context,
+    explicit: Option<&Path>,
+    target: &str,
+) -> CliResult<LaunchRequest> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Ok(LaunchRequest {
+            vault: optional_vault(context, explicit)?,
+            file: None,
+        });
+    }
+    let candidate = if Path::new(target).is_absolute() {
+        PathBuf::from(target)
+    } else {
+        context.cwd.join(target)
+    };
+    if candidate.is_dir() {
+        let dir = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+        if let Some(named) = optional_vault(context, explicit)?
+            && explicit.is_some()
+            && named != dir
+        {
+            return Err(usage(format!(
+                "open target {} is a directory, but --vault names {}",
+                dir.display(),
+                named.display()
+            )));
+        }
+        return Ok(LaunchRequest {
+            vault: Some(dir),
+            file: None,
+        });
+    }
+    if candidate.is_file() {
+        if !target.to_lowercase().ends_with(".md") {
+            return Err(fail(format!(
+                "open target {} is not a markdown note",
+                candidate.display()
+            )));
+        }
+        let file = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+        let vault = match optional_vault(context, explicit)? {
+            Some(vault) if file.starts_with(&vault) => vault,
+            Some(vault) if explicit.is_some() => {
+                return Err(fail(format!(
+                    "note {} is outside the vault {}",
+                    file.display(),
+                    vault.display()
+                )));
+            }
+            _ => file
+                .ancestors()
+                .skip(1)
+                .find(|ancestor| ancestor.join(vault_config::CONFIG_DIR_NAME).is_dir())
+                .map(Path::to_path_buf)
+                .or_else(|| file.parent().map(Path::to_path_buf))
+                .ok_or_else(|| fail(format!("note {} has no parent folder", file.display())))?,
+        };
+        let vault = std::fs::canonicalize(&vault).unwrap_or(vault);
+        return Ok(LaunchRequest {
+            file: Some(relative(&vault, &file)),
+            vault: Some(vault),
+        });
+    }
+    // A note title/path/alias. Here the cwd fallback is right:
+    // `mindvault open Ideas` inside a vault folder means that vault.
+    let vault = match optional_vault(context, explicit)? {
+        Some(vault) => vault,
+        None => resolve_vault(context, None)?,
+    };
+    let index = VaultIndex::build(&vault);
+    match resolve_note(&index, &vault, target) {
+        Resolution::One { path, .. } => Ok(LaunchRequest {
+            file: Some(relative(&vault, &path)),
+            vault: Some(vault),
+        }),
+        Resolution::Ambiguous(paths) => Err(ambiguous_error(&vault, target, &paths)),
+        Resolution::Missing => Err(fail(format!(
+            "note not found: {target} (in vault {})",
+            vault.display()
+        ))),
+    }
+}
+
+fn cmd_open(context: &Context, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i32> {
+    let request = resolve_open_request(context, parsed.vault.as_deref(), &parsed.joined())?;
+    let outcome = launch_gui(context, &request).map_err(fail)?;
+    let forwarded = outcome == LaunchOutcome::Forwarded;
+    if parsed.json {
+        print_json(
+            out,
+            &serde_json::json!({
+                "opened": true,
+                "forwarded": forwarded,
+                "vault": request.vault.as_ref().map(|vault| vault.display().to_string()),
+                "file": request.file,
+            }),
+        );
+    } else {
+        let what = match (&request.vault, &request.file) {
+            (_, Some(file)) => format!(" {file}"),
+            (Some(vault), None) => format!(" {}", vault.display()),
+            (None, None) => String::new(),
+        };
+        if forwarded {
+            let _ = writeln!(
+                out,
+                "MindVault is already running; brought it to front{what}."
+            );
+        } else {
+            let _ = writeln!(out, "Opening MindVault{what}…");
+        }
+    }
+    Ok(EXIT_OK)
+}
+
+/// Forward to the running instance when there is one, else spawn
+/// the GUI detached (its own process group, no inherited stdio,
+/// so the terminal that ran `mindvault` can close freely).
+fn launch_gui(context: &Context, request: &LaunchRequest) -> Result<LaunchOutcome, String> {
+    if let Some(launcher) = &context.launcher {
+        return launcher(request);
+    }
+    let open_request = match request.uri() {
+        Some(uri) => crate::single_instance::OpenRequest::Uri { uri },
+        None => crate::single_instance::OpenRequest::Focus,
+    };
+    if let Some(config_dir) = instance_config_dir(context)
+        && crate::single_instance::forward(&config_dir, &open_request)
+    {
+        return Ok(LaunchOutcome::Forwarded);
+    }
+    let gui = gui_binary(context);
+    let mut command = std::process::Command::new(&gui);
+    if let Some(uri) = request.uri() {
+        command.arg(uri);
+    }
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP.
+        command.creation_flags(0x0000_0008 | 0x0000_0200);
+    }
+    command.spawn().map_err(|error| {
+        format!(
+            "could not launch the MindVault GUI ({}): {error}.              Is `markdown-editor` installed beside `mindvault`?",
+            gui.display()
+        )
+    })?;
+    Ok(LaunchOutcome::Spawned)
+}
+
+/// Where the running instance publishes its handoff state. An
+/// injected home (tests) maps to the Unix config layout; the real
+/// context uses the platform config directory.
+fn instance_config_dir(context: &Context) -> Option<PathBuf> {
+    #[cfg(windows)]
+    let _ = context;
+    #[cfg(not(windows))]
+    if let Some(home) = &context.home {
+        return Some(home.join(".config").join("mindvault"));
+    }
+    crate::platform::config_dir()
+}
+
+/// The GUI binary: explicit override, else the sibling of this
+/// executable (the installed layout), else a `PATH` lookup.
+fn gui_binary(context: &Context) -> PathBuf {
+    if let Some(gui) = &context.gui_exe {
+        return gui.clone();
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        for name in
+            crate::platform::exe_candidates(crate::platform::current_os(), "markdown-editor")
+        {
+            let candidate = dir.join(&name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from("markdown-editor")
 }
 
 // ---- note resolution --------------------------------------------------------
@@ -2019,6 +2310,7 @@ fn cmd_uri(context: &Context, parsed: &Parsed, out: &mut dyn Write) -> CliResult
             crate::uri::UriAction::Open { file, heading, .. } => {
                 serde_json::json!({ "file": file, "heading": heading })
             }
+            crate::uri::UriAction::Vault { .. } => serde_json::json!({}),
             crate::uri::UriAction::Search { query, .. } => {
                 serde_json::json!({ "query": query })
             }
@@ -2052,12 +2344,16 @@ fn cmd_uri(context: &Context, parsed: &Parsed, out: &mut dyn Write) -> CliResult
 }
 
 const MAIN_HELP: &str = "\
-mindvault — headless command line for a MindVault vault
+mindvault — command line for MindVault
 
 USAGE:
-    mindvault [--vault <path>] [--json] <command> [options]
+    mindvault [--vault <path>] [--json] [command] [options]
+    mindvault                     Open the app (same as `open`)
 
 COMMANDS:
+    open [vault|note]    Open the app; a directory opens that vault,
+                         a note title/path opens that note. Focuses
+                         the running app instead of a second copy
     search <query>       Full-text search (title, tags, headings, body)
     create <title>       Create a note (title may contain folders: a/b)
     daily                Create (if needed) and print today's daily note
@@ -2088,6 +2384,9 @@ OUTPUT & EXIT CODES:
     exists, search found nothing), 2 = usage error.
 
 EXAMPLES:
+    mindvault
+    mindvault open ~/notes
+    mindvault open \"Release plan\"
     mindvault --vault ~/notes search release plan
     mindvault create \"Projects/New idea\" --content \"# New idea\"
     mindvault capture \"- [ ] call Sam\" --heading Inbox
@@ -2098,6 +2397,27 @@ EXAMPLES:
 
 fn command_help(command: &str) -> &'static str {
     match command {
+        "open" => {
+            "\
+mindvault open — open the MindVault app
+
+USAGE:
+    mindvault open [vault-dir | note] [--vault <path>] [--json]
+    mindvault                        (bare: same as `open`)
+
+With no target the app opens on the resolved vault (--vault,
+$MINDVAULT_VAULT, a cwd containing .mindvault/, else the last
+vault the app opened). A directory target opens that vault. A
+note target (title, vault-relative path, alias, or an existing
+.md file) opens that note. When MindVault is already running the
+request is forwarded to it and its window is brought to front —
+no second copy is started.
+
+OPTIONS:
+    --json         {opened, forwarded, vault, file}
+    --vault <path> Vault directory
+"
+        }
         "search" => {
             "\\
 mindvault search — ranked search over every note (and PDF) in the vault
@@ -2400,6 +2720,8 @@ mod tests {
                 .and_hms_opt(9, 30, 0)
                 .unwrap(),
             stdin: None,
+            launcher: None,
+            gui_exe: None,
         }
     }
 
@@ -2449,11 +2771,99 @@ mod tests {
         let (code, out, _) = run_cli(&ctx, &["--version"]);
         assert_eq!(code, EXIT_OK);
         assert!(out.starts_with("mindvault "), "{out}");
-        assert_eq!(run_cli(&ctx, &[]).0, EXIT_USAGE);
+        let (code, out, _) = run_cli(&ctx, &["open", "--help"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("already running"), "{out}");
         assert_eq!(run_cli(&ctx, &["bogus"]).0, EXIT_USAGE);
         assert_eq!(run_cli(&ctx, &["search"]).0, EXIT_USAGE);
         assert_eq!(run_cli(&ctx, &["search", "x", "--bogus"]).0, EXIT_USAGE);
         assert_eq!(run_cli(&ctx, &["--vault"]).0, EXIT_USAGE);
+    }
+
+    #[test]
+    fn open_bare_note_directory_and_errors() {
+        use std::sync::{Arc, Mutex};
+        let vault = seeded();
+        std::fs::create_dir_all(vault.0.join(".mindvault")).unwrap();
+        let captured: Arc<Mutex<Vec<LaunchRequest>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = captured.clone();
+        let mut ctx = context(&vault.0);
+        ctx.launcher = Some(Arc::new(move |request| {
+            sink.lock().unwrap().push(request.clone());
+            Ok(LaunchOutcome::Forwarded)
+        }));
+        let vault_canonical = std::fs::canonicalize(&vault.0).unwrap();
+
+        // Bare `mindvault` opens the app on the cwd vault.
+        let (code, out, _) = run_cli(&ctx, &[]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("already running"), "{out}");
+        // Note by title, then by path; directory as vault.
+        let (code, out, _) = run_cli(&ctx, &["open", "Release", "plan", "--json"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["forwarded"], true);
+        assert_eq!(value["file"], "Release plan.md");
+        assert_eq!(run_cli(&ctx, &["open", "Projects/Notes.md"]).0, EXIT_OK);
+        assert_eq!(run_cli(&ctx, &["open", "Projects"]).0, EXIT_OK);
+        // --vault before the subcommand is respected.
+        let elsewhere = TempDir::new("open-elsewhere");
+        let mut ctx_else = context(&elsewhere.0);
+        ctx_else.launcher = ctx.launcher.clone();
+        let (code, _, _) = run_cli(
+            &ctx_else,
+            &["--vault", &vault.0.display().to_string(), "open", "Ideas"],
+        );
+        assert_eq!(code, EXIT_OK);
+        // An existing .md file path opens that note in its vault.
+        let note = vault.0.join("Ideas.md");
+        assert_eq!(
+            run_cli(&ctx_else, &["open", &note.display().to_string()]).0,
+            EXIT_OK
+        );
+
+        let requests = captured.lock().unwrap();
+        assert_eq!(
+            requests[0],
+            LaunchRequest {
+                vault: Some(vault_canonical.clone()),
+                file: None
+            }
+        );
+        assert_eq!(requests[1].file.as_deref(), Some("Release plan.md"));
+        assert_eq!(
+            requests[1].uri().as_deref(),
+            Some(
+                format!(
+                    "mindvault://open?vault={}&file=Release%20plan.md",
+                    crate::uri::percent_encode(&vault_canonical.display().to_string())
+                )
+                .as_str()
+            )
+        );
+        assert_eq!(requests[2].file.as_deref(), Some("Projects/Notes.md"));
+        assert_eq!(
+            requests[3].vault,
+            Some(std::fs::canonicalize(vault.0.join("Projects")).unwrap())
+        );
+        assert_eq!(requests[3].file, None);
+        assert_eq!(requests[4].vault, Some(vault_canonical.clone()));
+        assert_eq!(requests[4].file.as_deref(), Some("Ideas.md"));
+        assert_eq!(requests[5].vault, Some(vault_canonical));
+        assert_eq!(requests[5].file.as_deref(), Some("Ideas.md"));
+        drop(requests);
+
+        // Missing / ambiguous notes error without launching.
+        let before = captured.lock().unwrap().len();
+        assert_eq!(run_cli(&ctx, &["open", "Ghost"]).0, EXIT_ERROR);
+        vault.write("Other/Ideas.md", "# Other ideas\n");
+        assert_eq!(run_cli(&ctx, &["open", "Ideas"]).0, EXIT_ERROR);
+        assert_eq!(captured.lock().unwrap().len(), before);
+
+        // Help/version never launch.
+        assert_eq!(run_cli(&ctx, &["--help"]).0, EXIT_OK);
+        assert_eq!(run_cli(&ctx, &["--version"]).0, EXIT_OK);
+        assert_eq!(captured.lock().unwrap().len(), before);
     }
 
     #[test]

@@ -5,9 +5,10 @@ Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `
 
 ![MindVault](assets/mindvault.webp)
 
-> **Status:** v0.0.1, early but usable daily. 201 of 242 Obsidian-parity roadmap items done
-> ([roadmap](context/obsidian-parity-roadmap.md)). Ecosystem/sync/publish/mobile are in progress;
-> quality + release polish follow. Expect rough edges, and keep backups of important vaults.
+> **Status:** v0.0.2 with Wave 14
+> (release packaging, docs, final polish). 224 of 242 Obsidian-parity roadmap items
+> were done at the Wave 13 close ([roadmap](context/obsidian-parity-roadmap.md)).
+> Early but usable daily — expect rough edges, and keep backups of important vaults.
 
 ## Install
 
@@ -23,11 +24,16 @@ curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/insta
 irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex
 ```
 
-The installer detects your OS/architecture, downloads the latest release from `main`,
-verifies its SHA-256 checksum, and installs the app (Linux: `~/.local/bin` + desktop entry;
-macOS: `~/Applications/MindVault.app`; Windows: `%LOCALAPPDATA%` + Start Menu).
-Prefer manual downloads? Grab an archive from
-[GitHub Releases](https://github.com/JaberChowdhury/MindVault/releases).
+Prebuilt releases: Linux x86_64, macOS arm64, Windows x86_64. The installer
+detects your OS/architecture, downloads the latest release (built from `main`
+only), verifies it against the release's `SHA256SUMS`, and installs the app
+with its icon/entry: Linux to `~/.local/lib/mindvault` (symlinks in
+`~/.local/bin`, desktop entry + icon in `~/.local/share`), macOS to
+`~/Applications/MindVault.app`, Windows to
+`%LOCALAPPDATA%\Programs\MindVault` with a Start Menu shortcut.
+Pin a version with `MINDVAULT_VERSION=v0.0.1`, or preview what the installer
+would do with `MINDVAULT_DRY_RUN=1`. Prefer manual downloads? Grab an archive
+from [GitHub Releases](https://github.com/JaberChowdhury/MindVault/releases).
 
 **Auto-update:** MindVault checks GitHub Releases and shows an update option in-app —
 click to download, it verifies, installs, and restarts for you (Zed-style). Stable
@@ -41,30 +47,25 @@ ranked search, Git, Linter, QuickAdd-style capture, Iconize, Commander — nativ
 format-compatible with your existing vault. Plus a capability-gated plugin runtime,
 an MCP server, and a headless CLI for automation.
 
-## Install
+## No account. No subscription. Open formats.
 
-Prebuilt releases (Linux x86_64, macOS arm64, Windows x86_64) are published on
-[GitHub Releases](https://github.com/JaberChowdhury/MindVault/releases). The
-installers download the latest release, verify it against the release's
-`SHA256SUMS`, and set up the app entry/icon for your platform:
+**MindVault will never ask you to sign up, sign in, or pay a subscription
+to use your own notes.** There is no account system, no telemetry by
+default, and no server your vault depends on — it works fully offline.
 
-Linux / macOS:
+Your data stays in open formats you can take anywhere:
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.sh | sh
-```
+- Notes are plain **markdown** (`.md`) with YAML frontmatter.
+- Boards are **JSON Canvas** (`.canvas`); databases are `.base`-compatible;
+  drawings are `.excalidraw.md`.
+- Import from Obsidian, Notion, Evernote, Bear, Roam, Keep, or Zotero;
+  export to PDF, HTML, DOCX/ODT, or a whole static site — no lock-in in
+  either direction.
+- Sync is your choice: git, Syncthing, iCloud, Dropbox, a USB stick.
+  MindVault watches the folder and handles external edits safely.
 
-Windows (PowerShell):
-
-```powershell
-irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex
-```
-
-Pin a version with `MINDVAULT_VERSION=v0.2.0`, or preview what the installer
-would do with `MINDVAULT_DRY_RUN=1`. Linux installs to `~/.local/lib/mindvault`
-(symlinks in `~/.local/bin`, desktop entry + icon in `~/.local/share`), macOS
-to `~/Applications/MindVault.app`, and Windows to
-`%LOCALAPPDATA%\Programs\MindVault` with a Start Menu shortcut.
+Delete the app and your vault folder is untouched, readable by any
+markdown tool. That's the deal, loudly.
 
 ## Features
 
@@ -102,8 +103,10 @@ to `~/Applications/MindVault.app`, and Windows to
 - Integrated PTY terminal, plugin registry, secrets keychain, MCP server (off by default), CLI
 - Stress-tested: 10k-note vaults, hostile/corrupt files, memory soak with flat RSS
 
-**In progress (honest status):** plugin/theme ecosystem polish, git/S3/WebDAV sync,
-publish, mobile companion, web build, macOS/Windows release hardening (unsigned for now).
+**In progress (honest status):** Wave 14 release packaging (AppImage/deb/rpm/Flatpak,
+signed macOS dmg, Windows installer — unsigned for now), internationalisation,
+native mobile apps (a LAN read/capture companion ships today), visual regression
+tests, and published battery/memory numbers.
 
 ## Examples
 
@@ -131,7 +134,7 @@ TABLE status, due FROM #space WHERE status = "active" SORT due ASC
 Track tasks anywhere:
 
 ```markdown
-- [ ] Ship v0.0.1 📅 2026-12-22 ⏫
+- [ ] Ship v0.0.2 📅 2026-12-30 ⏫
 - [x] Approve the app icon ✅ 2026-12-22
 ```
 
@@ -164,7 +167,7 @@ Automate from the terminal:
 mindvault search "apollo"        # full-text search
 mindvault daily                  # open/create today's note
 mindvault capture "idea…"        # quick capture
-mindvault export --pdf note.md   # vector PDF export
+mindvault export "Apollo" --format pdf   # vector PDF export
 ```
 
 ## Keyboard shortcuts
@@ -181,6 +184,12 @@ mindvault export --pdf note.md   # vector PDF export
 | `Ctrl+1`–`Ctrl+9` | Jump to tab |
 | `Ctrl+,` | Settings |
 | `Ctrl+S` | Save (autosave is on by default) |
+| `F1` | Help / all shortcuts |
+
+Full reference: [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md).
+New here? Start with the [user guide](docs/user-guide.md) or
+[migrating from Obsidian](docs/migration-from-obsidian.md);
+every guide is indexed in [docs/README.md](docs/README.md).
 
 ## Build from source
 
@@ -201,7 +210,9 @@ cargo run -p markdown-editor --example shot -- /tmp/mindvault.png
 ## Roadmap & contributing
 
 Progress lives in [`context/obsidian-parity-roadmap.md`](context/obsidian-parity-roadmap.md)
-(201/242 at v0.0.1) with the wave plan in [`context/waves-plan.md`](context/waves-plan.md).
+(235/242 Wave 14 close) with the wave plan in
+[`context/waves-plan.md`](context/waves-plan.md). User documentation lives in
+[`docs/`](docs/README.md).
 `main` is the stable branch; releases are cut from `main` only.
 See [CONTRIBUTING.md](CONTRIBUTING.md) before sending changes — strict lints, no `unwrap`
 in app code, screenshot-verified UI.
