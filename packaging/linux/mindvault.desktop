@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=MindVault
+Comment=Markdown vault notes
+Exec=markdown-editor %u
+Icon=mindvault
+Terminal=false
+Categories=Office;TextEditor;
+MimeType=x-scheme-handler/mindvault;text/markdown;
+StartupWMClass=mindvault

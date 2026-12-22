@@ -139,6 +139,13 @@ pub(crate) struct GlobalState {
     pub(crate) export_include_title: bool,
     #[serde(default = "default_true")]
     pub(crate) export_open_site: bool,
+    /// Publish (see `publish.rs`): theme id, scope id, preview.
+    #[serde(default = "default_publish_theme")]
+    pub(crate) publish_theme: String,
+    #[serde(default = "default_publish_scope")]
+    pub(crate) publish_scope: String,
+    #[serde(default = "default_true")]
+    pub(crate) publish_open_preview: bool,
     /// Bundled dictionary id (`en_US`, `en_GB`).
     #[serde(default = "default_spellcheck_dictionary")]
     pub(crate) spellcheck_dictionary: String,
@@ -294,6 +301,9 @@ impl Default for GlobalState {
             export_embed_images: true,
             export_include_title: true,
             export_open_site: true,
+            publish_theme: default_publish_theme(),
+            publish_scope: default_publish_scope(),
+            publish_open_preview: true,
             spellcheck_dictionary: default_spellcheck_dictionary(),
             word_goal: 0,
             date_format: default_date_format(),
@@ -684,6 +694,14 @@ fn default_diff_view_mode() -> String {
 }
 fn default_true() -> bool {
     true
+}
+
+fn default_publish_theme() -> String {
+    "auto".to_string()
+}
+
+fn default_publish_scope() -> String {
+    "all".to_string()
 }
 
 fn default_default_view() -> String {
@@ -1453,6 +1471,9 @@ mod tests {
             export_embed_images: false,
             export_include_title: false,
             export_open_site: false,
+            publish_theme: "dark".to_string(),
+            publish_scope: "folder".to_string(),
+            publish_open_preview: false,
             spellcheck_dictionary: "en_GB".to_string(),
             fonts: Some(crate::fonts::FontSettings {
                 editor_family: Some("Geist Mono".to_string()),
@@ -1542,6 +1563,9 @@ mod tests {
         assert!(!loaded.export_embed_images);
         assert!(!loaded.export_include_title);
         assert!(!loaded.export_open_site);
+        assert_eq!(loaded.publish_theme, "dark");
+        assert_eq!(loaded.publish_scope, "folder");
+        assert!(!loaded.publish_open_preview);
         assert_eq!(loaded.spellcheck_dictionary, "en_GB");
         // Font settings round-trip exactly, zoom included.
         assert_eq!(loaded.fonts, state.fonts);

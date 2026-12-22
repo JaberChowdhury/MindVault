@@ -90,6 +90,7 @@ actions!(
         CmdExportHtml,
         CmdExportSite,
         CmdExportWebApp,
+        CmdPublishSite,
         CmdExportDocx,
         CmdExportOdt,
         CmdExportText,
@@ -1061,6 +1062,11 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Globe,
         CmdExportWebApp
+        "publish-site",
+        "Publish static site…",
+        "Publish selected notes / a folder / the vault as a deployable static site with backlinks, graph and search",
+        "publish website deploy static site share",
+        CmdPublishSite
     ),
     command!(
         "export-docx",
@@ -3618,6 +3624,7 @@ where
     let root = on!(root, CmdExportHtml, "export-html");
     let root = on!(root, CmdExportSite, "export-site");
     let root = on!(root, CmdExportWebApp, "export-web-app");
+    let root = on!(root, CmdPublishSite, "publish-site");
     let root = on!(root, CmdExportDocx, "export-docx");
     let root = on!(root, CmdExportOdt, "export-odt");
     let root = on!(root, CmdExportText, "export-text");
