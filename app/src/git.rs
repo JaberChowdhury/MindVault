@@ -957,11 +957,15 @@ pub fn commit(root: &Path, message: &str) -> Result<String, String> {
     run_git(root, &["commit", "-m", message])
 }
 
-/// Pull the current branch. No rebase, no force: a diverged or
-/// conflicting pull stops and git's message (plus the conflict state
-/// on the next snapshot) is what the user sees.
+/// Pull the current branch. Explicit `--no-rebase` (merge): without
+/// it, a diverged pull on a machine with no `pull.rebase` config
+/// fails outright ("Need to specify how to reconcile divergent
+/// branches") instead of merging — found by the Wave 12 git-sync
+/// tests. No force: a conflicting pull stops and git's message
+/// (plus the conflict state on the next snapshot) is what the user
+/// sees.
 pub fn pull(root: &Path) -> Result<String, String> {
-    run_git(root, &["pull", "--no-edit"])
+    run_git(root, &["pull", "--no-rebase", "--no-edit"])
 }
 
 /// Push the current branch. Never forced. With no upstream but an

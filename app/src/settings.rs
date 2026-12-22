@@ -265,6 +265,10 @@ pub struct SettingsState {
     /// Git auto-commit for the open vault (per-vault, off by
     /// default; see `git.rs` / `git_panel.rs`).
     pub git_auto_commit: crate::git::GitAutoCommitSettings,
+    /// Sync strategy for the open vault: git sync + WebDAV/S3 remote
+    /// target (per vault, opt-in, off by default; see `sync.rs`).
+    /// The secret is never here — OS keychain only.
+    pub sync: crate::sync::SyncSettings,
     pub mcp_enabled: bool,
     /// MCP write capability for the open vault; only takes effect
     /// while `mcp_enabled` is on.
@@ -423,6 +427,7 @@ impl Default for SettingsState {
             reduce_motion: false,
             attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
             git_auto_commit: crate::git::GitAutoCommitSettings::default(),
+            sync: crate::sync::SyncSettings::default(),
             mcp_enabled: false,
             mcp_allow_write: false,
             search_show_context: true,
@@ -2331,6 +2336,24 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
             "Minutes between interval auto-commits. Only applies in Interval mode.",
             auto_commit_interval_control(app, theme, cx),
         ))
+        .child(group_title_scoped(theme, "Sync", Scope::Vault))
+        .child(setting_row(
+            theme,
+            "Git sync (this vault)",
+            "Opt-in, per vault, off by default. On a timer: auto-commit the vault, pull, then push (never forced). A conflicting pull pauses and the Sync dialog offers keep mine / theirs / both per file; status shows in the status bar.",
+            sync_git_control(app, theme, cx),
+        ))
+        .child(setting_row(
+            theme,
+            "Remote sync — WebDAV / S3 (this vault)",
+            "Sync this vault's files to a WebDAV server or S3-compatible bucket with a hash manifest and three-way diff (dry-run preview first; both-sides-changed files conflict and are never auto-overwritten). The password/secret key lives only in the OS keychain.",
+            action_button(
+                theme,
+                "open-sync-dialog",
+                "Open Sync dialog…",
+                cx.listener(|this, _, _, cx| this.open_sync_dialog(cx)),
+            ),
+        ))
         .into_any_element()
 }
 
@@ -2419,6 +2442,70 @@ fn auto_commit_interval_control(
                     }))
                     .child(format!("{minutes} min")),
             );
+    }
+    row.into_any_element()
+}
+
+/// Git-sync on/off + interval chips (Settings → General → Sync;
+/// the same setters the Sync dialog uses, write-through).
+fn sync_git_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let git = &app.settings().sync.git;
+    let mut row = stack::row().gap(px(6.0));
+    for (label, enabled) in [("Off", false), ("On", true)] {
+        let active = git.enabled == enabled;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("sync-git-{label}")))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .text_size(px(13.0))
+                .text_color(if active {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(move |style| style.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.set_git_sync_enabled(enabled, cx)))
+                .child(label),
+        );
+    }
+    for minutes in [5_u32, 15, 30, 60] {
+        let active = git.interval_minutes == minutes;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("sync-git-interval-{minutes}")))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .text_size(px(13.0))
+                .text_color(if active {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(move |style| style.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.set_git_sync_interval(minutes, cx)),
+                )
+                .child(format!("{minutes} min")),
+        );
     }
     row.into_any_element()
 }
@@ -4371,7 +4458,15 @@ pub const CORE_PLUGINS: &[CorePlugin] = &[
         id: "git",
         name: "Git",
         description: "Source-control panel, version history and auto-commit.",
-        commands: &["show-git-panel", "git-commit", "git-pull", "git-push"],
+        commands: &[
+            "show-git-panel",
+            "git-commit",
+            "git-pull",
+            "git-push",
+            "open-sync",
+            "git-sync-now",
+            "remote-sync-now",
+        ],
         tab: Some(SettingsTab::General),
     },
     CorePlugin {

@@ -708,6 +708,9 @@ impl NotesApp {
                 self.show_git_panel(cx);
                 self.git_push(cx);
             }
+            "open-sync" => self.open_sync_dialog(cx),
+            "git-sync-now" => self.run_git_sync(cx),
+            "remote-sync-now" => self.run_remote_sync(false, cx),
             "toggle-git-integration" => {
                 self.toggle_git_integration(cx);
                 let state = if self.settings.git_integration_enabled {

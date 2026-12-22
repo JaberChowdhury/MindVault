@@ -61,6 +61,8 @@ mod shell;
 mod slides;
 mod spellcheck;
 mod switcher;
+mod sync;
+mod sync_panel;
 mod tab_state;
 mod tags;
 mod tasks;

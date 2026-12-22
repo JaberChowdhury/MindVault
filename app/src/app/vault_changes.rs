@@ -653,6 +653,7 @@ impl NotesApp {
                     visual: self.visual_settings.clone(),
                     file_icons: self.file_icons.clone(),
                     git_auto_commit: self.settings.git_auto_commit.clone(),
+                    sync: self.settings.sync.clone(),
                     terminal_open: self.terminal.open,
                     terminal_height: self.terminal.height,
                     linter: self.linter.clone(),
@@ -1405,6 +1406,7 @@ impl NotesApp {
             self.spellcheck_ignored.clear();
             self.recent_files.clear();
             self.settings.git_auto_commit = crate::git::GitAutoCommitSettings::default();
+            self.settings.sync = crate::sync::SyncSettings::default();
             self.settings.confirm_before_delete = true;
             self.settings.delete_attachments = crate::settings::DeleteAttachments::default();
             self.settings.always_focus_new_tabs = true;
@@ -1442,6 +1444,8 @@ impl NotesApp {
             self.reload_plugins(cx);
             self.refresh_git_status(cx);
             self.arm_git_auto_commit_timer(cx);
+            self.reset_sync_status();
+            self.arm_sync_timers(cx);
             return;
         };
         self.file_icons = state.file_icons.clone();
@@ -1485,6 +1489,7 @@ impl NotesApp {
             None => Vec::new(),
         };
         self.settings.git_auto_commit = state.git_auto_commit.clone().sanitized();
+        self.settings.sync = state.sync.clone().sanitized();
         self.plugin_settings = state.plugins.clone();
         self.left_open = state.left_open;
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
@@ -1662,6 +1667,9 @@ impl NotesApp {
         self.reload_plugins(cx);
         self.refresh_git_status(cx);
         self.arm_git_auto_commit_timer(cx);
+        self.reset_sync_status();
+        self.sync_fields_from_settings(cx);
+        self.arm_sync_timers(cx);
         if self.left_view == LeftView::Git {
             self.refresh_git_panel(cx);
         }
