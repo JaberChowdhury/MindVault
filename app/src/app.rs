@@ -3360,10 +3360,19 @@ impl Render for NotesApp {
                 .child(self.status_bar(&theme, cx));
         let root = crate::commands::register_handlers(root, cx);
 
-        let mut frame = gpui::div()
-            .relative()
-            .size_full()
-            .child(ui::window::frame(root, window, cx));
+        let mut frame = gpui::div().relative().size_full();
+        // SHOT_BACKDROP=#rrggbb|photo: paint a desktop behind the
+        // window for the headless shot example. The capture is
+        // opaque (alpha flattened over black), so glass over a
+        // bright/saturated backdrop can only be photographed by
+        // putting the backdrop inside the frame, under the
+        // translucent root — exactly the composite a compositor
+        // without behind-window blur presents. Never set outside
+        // screenshot runs.
+        if let Some(backdrop) = shot_backdrop() {
+            frame = frame.child(backdrop);
+        }
+        frame = frame.child(ui::window::frame(root, window, cx));
         if self.settings.open {
             frame = frame.child(crate::settings::render(self, &theme, window, cx));
         }
@@ -3434,6 +3443,48 @@ impl Render for NotesApp {
         frame
     }
 }
+/// The `SHOT_BACKDROP` desktop painted behind the window in
+/// screenshot runs (see the call site in `render`): a solid
+/// `#rrggbb`, or `photo` for a busy saturated checker with a
+/// bright band — the unblurred worst case glass has to survive.
+/// Read once; unset in every real run.
+fn shot_backdrop() -> Option<AnyElement> {
+    static BACKDROP: std::sync::LazyLock<Option<String>> =
+        std::sync::LazyLock::new(|| std::env::var("SHOT_BACKDROP").ok());
+    let spec = BACKDROP.as_deref()?;
+    if spec == "photo" {
+        let mut grid = gpui::div().absolute().top_0().left_0().size_full().flex().flex_col();
+        for row in 0..7 {
+            let mut strip = gpui::div().flex().flex_1();
+            for col in 0..12 {
+                let color = match (row, (row + col) % 3) {
+                    (0, _) => "#87beeb",
+                    (_, 0) => "#28a03c",
+                    (_, 1) => "#e8c832",
+                    _ => "#2040c0",
+                };
+                strip = strip.child(
+                    gpui::div()
+                        .flex_1()
+                        .bg(crate::themes::parse_hex(color).unwrap_or(gpui::hsla(0.0, 0.0, 0.5, 1.0))),
+                );
+            }
+            grid = grid.child(strip);
+        }
+        return Some(grid.into_any_element());
+    }
+    let color = crate::themes::parse_hex(spec)?;
+    Some(
+        gpui::div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(color)
+            .into_any_element(),
+    )
+}
+
 // ---- the vault -----------------------------------------------------------
 
 /// Scan counts + truncation notice, for the scale harness.
