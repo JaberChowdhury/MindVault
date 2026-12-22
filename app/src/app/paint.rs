@@ -804,10 +804,13 @@ impl NotesApp {
                 continue;
             }
             // A tab whose note is gone paints nothing; delete prunes
-            // ids, so this is only a guard against stale state.
-            let Some(note) = self.note_index(id) else {
+            // ids, so this is only a guard against stale state. The
+            // statistics tab is the one note-less tab that paints.
+            let note = self.note_index(id);
+            let is_stats = self.is_stats_tab(id);
+            if note.is_none() && !is_stats {
                 continue;
-            };
+            }
             let key = SharedString::from(format!("note-{pane}-{id}"));
             let state = match (focused_pane, strip.active() == Some(&id)) {
                 (true, true) => tabs::State::Focused,
@@ -816,12 +819,20 @@ impl NotesApp {
             };
             let pinned = pane_state.is_pinned(id);
             let group = pane_state.group_of(id).cloned();
-            let title = if self.conflicts.contains(&note) || self.missing.contains(&note) {
+            let title = if is_stats {
+                "Vault statistics".to_string()
+            } else if let Some(note) = note
+                && (self.conflicts.contains(&note) || self.missing.contains(&note))
+            {
                 format!("! {}", self.notes[note].title)
             } else {
-                self.notes[note].title.clone()
+                note.map(|note| self.notes[note].title.clone())
+                    .unwrap_or_default()
             };
-            let mut label = Label::new(title);
+            let mut label = Label::new(title.clone());
+            if is_stats {
+                label = label.with_icon(glyph::ChartColumn);
+            }
             if pinned {
                 // Pin indicator, and no close button: a pinned tab
                 // can't be closed by a stray click (unpin via the
@@ -831,7 +842,7 @@ impl NotesApp {
             // Group members carry the colour as their border
             // (below), not a lead dot: at the 80px overflow floor
             // a dot would eat the whole label.
-            if self.dirty.contains(&note) {
+            if note.is_some_and(|note| self.dirty.contains(&note)) {
                 label = label.mark(Icon::glyph(glyph::Circle).solid());
             }
             if !pinned {
@@ -850,22 +861,19 @@ impl NotesApp {
                 ))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.focus_pane(visual_second, cx);
-                    this.close(note, cx);
+                    if is_stats {
+                        this.close_stats_tab(cx);
+                    } else if let Some(note) = note {
+                        this.close(note, cx);
+                    }
                 }));
                 label = label.with_close(close);
             }
             let tip = match (&group, pinned) {
-                (Some(group), true) => {
-                    format!(
-                        "{} — pinned, in {} group",
-                        self.notes[note].title, group.name
-                    )
-                }
-                (Some(group), false) => {
-                    format!("{} — {} group", self.notes[note].title, group.name)
-                }
-                (None, true) => format!("{} — pinned", self.notes[note].title),
-                (None, false) => self.notes[note].title.clone(),
+                (Some(group), true) => format!("{title} — pinned, in {} group", group.name),
+                (Some(group), false) => format!("{title} — {} group", group.name),
+                (None, true) => format!("{title} — pinned"),
+                (None, false) => title,
             };
             let menu_key = TabMenuKey { visual_second, id };
             let mut tab = tabs::tab(theme, key, label, state)
@@ -873,7 +881,11 @@ impl NotesApp {
                 .tooltip(move |window, cx| Tooltip::text(tip.clone(), window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.focus_pane(visual_second, cx);
-                    this.show(note, cx);
+                    if is_stats {
+                        this.open_stats_tab(cx);
+                    } else if let Some(note) = note {
+                        this.show(note, cx);
+                    }
                 }))
                 .on_secondary_press(cx.listener(
                     move |this, position: &Point<gpui::Pixels>, window, cx| {
@@ -1426,19 +1438,15 @@ impl NotesApp {
                 item(
                     "ribbon-vault-stats",
                     glyph::ChartColumn,
-                    left_visible && self.left_view == LeftView::Stats,
+                    self.stats_tab_active()
+                        || self
+                            .split
+                            .as_ref()
+                            .is_some_and(|split| split.other.active() == Some(&self.stats_tab_id)),
                     "Vault statistics",
                     Some("show-vault-statistics"),
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.left_open && this.left_view == LeftView::Stats {
-                        this.left_open = false;
-                    } else {
-                        this.show_in_left(LeftView::Stats, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|this, _, _, cx| this.open_stats_tab(cx))),
             );
         // The bottom cluster (workspaces / vaults / settings /
         // help) stays pinned; everything above it scrolls when the
@@ -1524,6 +1532,7 @@ impl NotesApp {
                     titles.insert(id, note.title.clone());
                 }
             }
+            titles.insert(self.stats_tab_id, "Vault statistics".to_string());
         }
         // Drag-a-tab-between-panes: the editor area is a docking
         // surface; each pane inside it is a drop target (see
@@ -1798,7 +1807,6 @@ impl NotesApp {
             LeftView::Calendar => crate::calendar_view::render(self, theme, cx),
             LeftView::Git => self.render_git_panel(theme, cx),
             LeftView::Reports => self.reports_panel(theme, cx),
-            LeftView::Stats => self.stats_panel(theme, cx),
         };
 
         shell::side_pane(theme)
@@ -3432,11 +3440,17 @@ impl NotesApp {
         let find_bar = (self.find.open && self.find.note == self.active_note())
             .then(|| crate::find_replace::render_bar(self, theme, cx));
         let Some(split) = &self.split else {
-            let banner = self
-                .active_note()
-                .and_then(|note| self.conflict_banner(theme, note, cx));
+            let stats_active = self.stats_tab_active() && !self.tab_state.stacked;
+            let banner = if stats_active {
+                None
+            } else {
+                self.active_note()
+                    .and_then(|note| self.conflict_banner(theme, note, cx))
+            };
             let body = if self.tab_state.stacked {
                 self.stacked_area(theme, window, cx, &self.tabs.clone(), true, false)
+            } else if stats_active {
+                self.stats_tab_panel(theme, cx)
             } else {
                 self.document(theme, window, self.active_note(), false, cx)
             };
@@ -3448,12 +3462,17 @@ impl NotesApp {
                     false,
                     px(40.0),
                     shell::page(theme)
-                        .when(self.settings.show_tab_title_bar, |page| {
+                        .when(self.settings.show_tab_title_bar && !stats_active, |page| {
                             page.child(self.editor_nav(theme, window, cx))
                         })
-                        .when_some(self.formatting_bar(theme, cx), |page, bar| {
-                            page.child(bar)
-                        })
+                        .when_some(
+                            if stats_active {
+                                None
+                            } else {
+                                self.formatting_bar(theme, cx)
+                            },
+                            |page, bar| page.child(bar),
+                        )
                         .when_some(banner, |page, banner| page.child(banner))
                         .when_some(find_bar, |page, bar| page.child(bar))
                         .child(body),
@@ -3554,7 +3573,9 @@ impl NotesApp {
                 .on_click(cx.listener(move |this, _, _, cx| this.close_pane_at(visual_second, cx))),
             );
         let note = strip.active().copied().and_then(|id| self.note_index(id));
-        let banner = if focused {
+        let stats_active = strip.active() == Some(&self.stats_tab_id)
+            && !self.tab_state_for(visual_second).stacked;
+        let banner = if focused && !stats_active {
             note.and_then(|note| self.conflict_banner(theme, note, cx))
         } else {
             None
@@ -3569,15 +3590,18 @@ impl NotesApp {
             .when(!focused, |body| {
                 body.on_click(cx.listener(move |this, _, _, cx| this.focus_pane(visual_second, cx)))
             })
-            .when(focused && self.settings.show_tab_title_bar, |body| {
-                body.child(self.editor_nav(theme, window, cx))
-                    .when_some(self.formatting_bar(theme, cx), |body, bar| {
-                        body.child(bar)
-                    })
-            })
+            .when(
+                focused && self.settings.show_tab_title_bar && !stats_active,
+                |body| {
+                    body.child(self.editor_nav(theme, window, cx))
+                        .when_some(self.formatting_bar(theme, cx), |body, bar| body.child(bar))
+                },
+            )
             .when_some(banner, |body, banner| body.child(banner))
             .child(if self.tab_state_for(visual_second).stacked {
                 self.stacked_area(theme, window, cx, strip, focused, visual_second)
+            } else if stats_active {
+                self.stats_tab_panel(theme, cx)
             } else {
                 self.document(theme, window, note, !focused, cx)
             });
@@ -3909,8 +3933,16 @@ impl NotesApp {
             .items_stretch();
         for id in &visible {
             let id = *id;
-            let Some(note) = self.note_index(id) else {
+            let note = self.note_index(id);
+            let is_stats = self.is_stats_tab(id);
+            if note.is_none() && !is_stats {
                 continue;
+            }
+            let tab_title = if is_stats {
+                "Vault statistics".to_string()
+            } else {
+                note.map(|note| self.notes[note].title.clone())
+                    .unwrap_or_default()
             };
             let active = strip.active() == Some(&id);
             let pinned = pane_state.is_pinned(id);
@@ -3922,11 +3954,7 @@ impl NotesApp {
             // Spine: group colour / pin, click to activate. (GPUI
             // has no rotated text, so the title lives in the
             // column header; the spine carries identity marks.)
-            let spine_tip = format!(
-                "{}{}",
-                self.notes[note].title,
-                if pinned { " — pinned" } else { "" }
-            );
+            let spine_tip = format!("{tab_title}{}", if pinned { " — pinned" } else { "" });
             let mut spine = gpui::div()
                 .id(SharedString::from(format!("stacked-spine-{pane}-{id}")))
                 .flex_none()
@@ -3948,7 +3976,11 @@ impl NotesApp {
                 .tooltip(move |window, cx| Tooltip::text(spine_tip.clone(), window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.focus_pane(visual_second, cx);
-                    this.show(note, cx);
+                    if is_stats {
+                        this.open_stats_tab(cx);
+                    } else if let Some(note) = note {
+                        this.show(note, cx);
+                    }
                 }));
             if let Some(group) = &group {
                 spine = spine.child(
@@ -3966,7 +3998,7 @@ impl NotesApp {
                         .text_color(theme.text),
                 );
             }
-            if self.dirty.contains(&note) {
+            if note.is_some_and(|note| self.dirty.contains(&note)) {
                 spine = spine.child(
                     ui::icons::icon(Icon::glyph(glyph::Circle).solid())
                         .size(px(7.0))
@@ -4002,10 +4034,8 @@ impl NotesApp {
                         })
                         .text_color(if active { theme.text } else { theme.text_muted })
                         .child(match &group {
-                            Some(group) => {
-                                format!("{} · {}", self.notes[note].title, group.name)
-                            }
-                            None => self.notes[note].title.clone(),
+                            Some(group) => format!("{tab_title} · {}", group.name),
+                            None => tab_title,
                         }),
                 )
                 .child(
@@ -4024,7 +4054,7 @@ impl NotesApp {
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.focus_pane(visual_second, cx);
-                        this.toggle_pin_tab(note, cx);
+                        this.toggle_pin_tab_id(id, cx);
                     })),
                 );
             if !pinned {
@@ -4044,7 +4074,11 @@ impl NotesApp {
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.focus_pane(visual_second, cx);
-                        this.close(note, cx);
+                        if is_stats {
+                            this.close_stats_tab(cx);
+                        } else if let Some(note) = note {
+                            this.close(note, cx);
+                        }
                     })),
                 );
             }
@@ -4063,14 +4097,18 @@ impl NotesApp {
                         .min_h_0()
                         .h_full()
                         .child(header)
-                        .child(self.document_keyed(
-                            theme,
-                            window,
-                            Some(note),
-                            !focused_pane && active,
-                            SharedString::from(format!("stacked-{pane}-{id}")),
-                            cx,
-                        )),
+                        .child(if is_stats {
+                            self.stats_tab_panel(theme, cx)
+                        } else {
+                            self.document_keyed(
+                                theme,
+                                window,
+                                note,
+                                !focused_pane && active,
+                                SharedString::from(format!("stacked-{pane}-{id}")),
+                                cx,
+                            )
+                        }),
                 );
             columns = columns.child(column);
         }

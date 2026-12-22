@@ -210,9 +210,10 @@ impl NotesApp {
             for filter in crate::commands::HotkeyFilter::ALL {
                 keys.push(format!("hotkey-filter-{}", filter.id()));
             }
-            for command in
-                crate::commands::visible_hotkey_commands(self.settings.hotkey_filter, &self.hotkey_overrides)
-            {
+            for command in crate::commands::visible_hotkey_commands(
+                self.settings.hotkey_filter,
+                &self.hotkey_overrides,
+            ) {
                 keys.push(format!("hotkey-chord-{}", command.id));
                 for surface in crate::commands::PinSurface::ALL {
                     keys.push(format!("hotkey-pin-{}-{}", surface.letter(), command.id));
@@ -359,41 +360,31 @@ impl NotesApp {
                 self.schedule_recovery_sync(cx);
             }
             "close-tab" => {
-                if let Some(note) = self.active_note() {
+                if self.stats_tab_active() {
+                    self.close_stats_tab(cx);
+                } else if let Some(note) = self.active_note() {
                     self.close(note, cx);
                 }
             }
             "close-all-tabs" => self.close_all_tabs(cx),
             "toggle-pin-tab" => self.toggle_pin_active_tab(cx),
             "toggle-stacked-tabs" => self.toggle_stacked_tabs(cx),
-            "close-other-tabs" => {
-                if let Some(note) = self.active_note() {
-                    self.close_other_tabs(note, cx);
-                } else {
-                    self.show_notice("Open a note first", cx);
-                }
-            }
-            "close-tabs-to-right" => {
-                if let Some(note) = self.active_note() {
-                    self.close_tabs_to_right(note, cx);
-                } else {
-                    self.show_notice("Open a note first", cx);
-                }
-            }
-            "add-tab-to-new-group" => {
-                if let Some(note) = self.active_note() {
-                    self.new_group_for_tab(note, cx);
-                } else {
-                    self.show_notice("Open a note first", cx);
-                }
-            }
-            "remove-tab-from-group" => {
-                if let Some(note) = self.active_note() {
-                    self.assign_tab_to_group(note, None, cx);
-                } else {
-                    self.show_notice("Open a note first", cx);
-                }
-            }
+            "close-other-tabs" => match self.active_note_id() {
+                Some(id) => self.close_other_tabs_id(id, cx),
+                None => self.show_notice("Open a tab first", cx),
+            },
+            "close-tabs-to-right" => match self.active_note_id() {
+                Some(id) => self.close_tabs_to_right_id(id, cx),
+                None => self.show_notice("Open a tab first", cx),
+            },
+            "add-tab-to-new-group" => match self.active_note_id() {
+                Some(id) => self.new_group_for_tab_id(id, cx),
+                None => self.show_notice("Open a tab first", cx),
+            },
+            "remove-tab-from-group" => match self.active_note_id() {
+                Some(id) => self.assign_tab_to_group_id(id, None, cx),
+                None => self.show_notice("Open a tab first", cx),
+            },
             "edit-tab-group" => {
                 let group = self
                     .active_note_id()
@@ -485,7 +476,7 @@ impl NotesApp {
             "toggle-backlinks-in-document" => self.toggle_backlinks_in_document(cx),
             "show-properties" => self.show_in_right(RightTab::Properties, cx),
             "show-reports" => self.show_in_left(LeftView::Reports, cx),
-            "show-vault-statistics" => self.show_in_left(LeftView::Stats, cx),
+            "show-vault-statistics" => self.open_stats_tab(cx),
             "random-note" => self.open_random_note(cx),
             "random-note-from-search" => self.open_random_from_search(cx),
             "rename-tag" => match self.selected_tag.clone() {

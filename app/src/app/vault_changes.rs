@@ -1123,7 +1123,9 @@ impl NotesApp {
                 43 => self.toggle_stacked_tabs(cx),
                 44 => {
                     if let Some(note) = self.active_note() {
-                        self.new_group_for_tab(note, cx);
+                        if let Some(id) = self.note_id(note) {
+                            self.new_group_for_tab_id(id, cx);
+                        }
                     }
                 }
                 46 => self.toggle_readable_line_length(cx),
@@ -1562,7 +1564,6 @@ impl NotesApp {
             Some("calendar") => LeftView::Calendar,
             Some("git") => LeftView::Git,
             Some("reports") => LeftView::Reports,
-            Some("stats") => LeftView::Stats,
             _ => LeftView::Files,
         };
         self.right_tab = match state.right_tab.as_deref() {
