@@ -423,6 +423,110 @@ fn keep(source: Source, editor: &Entity<Editor>, base: Option<&Path>, cx: &App) 
     }
 }
 
+/// Attachments that only the deleting notes reference: embedded or
+/// linked by one of `deleting`, and by no other indexed note.
+/// `references` is (note path, link targets as written) from the
+/// vault index; `attachments` are the vault's attachment paths.
+/// A target resolves by vault-relative path, by path suffix, or
+/// by a unique file name — the spellings embeds actually use.
+/// Ambiguous name matches resolve to nothing: deleting the wrong
+/// file is worse than keeping an orphan.
+pub(crate) fn orphan_attachments(
+    vault: &Path,
+    deleting: &[PathBuf],
+    references: &[(PathBuf, Vec<String>)],
+    attachments: &[PathBuf],
+) -> Vec<PathBuf> {
+    let resolve = |target: &str| -> Option<PathBuf> {
+        let target = target.trim().trim_start_matches('/').replace('\\', "/");
+        if target.is_empty() || target.contains("://") {
+            return None;
+        }
+        let mut by_suffix: Vec<&PathBuf> = Vec::new();
+        for attachment in attachments {
+            let Ok(relative) = attachment.strip_prefix(vault) else {
+                continue;
+            };
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            if relative == target {
+                return Some(attachment.clone());
+            }
+            // Suffix and bare-name spellings only resolve when
+            // they name exactly one attachment.
+            if relative.ends_with(&format!("/{target}"))
+                || attachment
+                    .file_name()
+                    .is_some_and(|name| name == target.as_str())
+            {
+                by_suffix.push(attachment);
+            }
+        }
+        match by_suffix.as_slice() {
+            [only] => Some((*only).clone()),
+            _ => None,
+        }
+    };
+    let mut orphans: Vec<PathBuf> = Vec::new();
+    for (note, targets) in references {
+        if !deleting.contains(note) {
+            continue;
+        }
+        for target in targets {
+            if let Some(path) = resolve(target)
+                && !orphans.contains(&path)
+                && !deleting.contains(&path)
+            {
+                orphans.push(path);
+            }
+        }
+    }
+    orphans.retain(|orphan| {
+        !references.iter().any(|(note, targets)| {
+            !deleting.contains(note)
+                && targets
+                    .iter()
+                    .any(|target| resolve(target).as_ref() == Some(orphan))
+        })
+    });
+    orphans.sort();
+    orphans
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod orphan_tests {
+    use super::*;
+
+    #[test]
+    fn only_unshared_attachments_are_orphans() {
+        let vault = Path::new("/vault");
+        let deleting = vec![PathBuf::from("/vault/a.md")];
+        let references = vec![
+            (
+                PathBuf::from("/vault/a.md"),
+                vec![
+                    "pic.png".to_string(),
+                    "shared.png".to_string(),
+                    "attachments/deep.png".to_string(),
+                ],
+            ),
+            (PathBuf::from("/vault/b.md"), vec!["shared.png".to_string()]),
+        ];
+        let attachments = vec![
+            PathBuf::from("/vault/attachments/pic.png"),
+            PathBuf::from("/vault/attachments/shared.png"),
+            PathBuf::from("/vault/attachments/deep.png"),
+            PathBuf::from("/vault/other/pic.png"),
+        ];
+        // pic.png is ambiguous by name (two copies) and deep.png
+        // resolves by path; shared.png is still used by b.md.
+        assert_eq!(
+            orphan_attachments(vault, &deleting, &references, &attachments),
+            vec![PathBuf::from("/vault/attachments/deep.png")]
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

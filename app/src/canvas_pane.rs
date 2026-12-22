@@ -213,17 +213,18 @@ pub(crate) fn note_snippet(source: &str) -> String {
 /// Obsidian's does) instead of only its path, images preview, `f2`
 /// edits the path, and a double-click is handed to the host
 /// (`OpenRequested`) so the app can open the note.
-pub(crate) fn kinds(vault: &Path) -> Kinds {
-    Kinds::new()
-        .with_root(vault.to_path_buf())
-        .with(model::FILE, file_kind(vault.to_path_buf()))
+pub(crate) fn kinds(vault: &Path, show_card_names: bool, zoom_threshold: u8) -> Kinds {
+    Kinds::new().with_root(vault.to_path_buf()).with(
+        model::FILE,
+        file_kind(vault.to_path_buf(), show_card_names, zoom_threshold),
+    )
 }
 
 /// Note snippets by path, keyed also on (length, modified) so an edit
 /// saved elsewhere shows up without re-reading every card every frame.
 type Snippets = Rc<RefCell<HashMap<PathBuf, (u64, Option<SystemTime>, String)>>>;
 
-fn file_kind(vault: PathBuf) -> Kind {
+fn file_kind(vault: PathBuf, show_card_names: bool, zoom_threshold: u8) -> Kind {
     let snippets: Snippets = Rc::default();
     Kind::new(move |node, look, window, cx| {
         let file = node.file.clone().unwrap_or_default();
@@ -258,26 +259,33 @@ fn file_kind(vault: PathBuf) -> Kind {
                             format!("{file}\n\n(not found in this vault)")
                         }
                     });
-                div()
+                // Show card names + zoom threshold (Settings ->
+                // Canvas): name only, or nothing but the card.
+                let hide_content = zoom_threshold > 0 && zoom * 100.0 < f32::from(zoom_threshold);
+                let mut card = div()
                     .w_full()
                     .overflow_hidden()
                     .flex()
                     .flex_col()
-                    .gap(px(6.0 * zoom))
-                    .child(
+                    .gap(px(6.0 * zoom));
+                if show_card_names || hide_content {
+                    card = card.child(
                         div()
                             .text_size(px(12.0 * zoom))
                             .text_color(theme.text_muted)
                             .child(title),
-                    )
-                    .child(
+                    );
+                }
+                if !hide_content {
+                    card = card.child(
                         div()
                             .text_size(px(13.0 * zoom))
                             .line_height(px(18.0 * zoom))
                             .text_color(theme.text)
                             .child(body),
-                    )
-                    .into_any_element()
+                    );
+                }
+                card.into_any_element()
             }
         };
         look.card

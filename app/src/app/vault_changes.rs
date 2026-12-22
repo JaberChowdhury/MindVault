@@ -444,6 +444,7 @@ impl NotesApp {
     }
 
     pub(crate) fn persist_state(&self, cx: &App) {
+        use crate::settings::Choice as _;
         // Never write before the saved state has been restored, and
         // never write half-restored state back during restore: both
         // would stamp defaults over the user's real settings (the
@@ -555,6 +556,20 @@ impl NotesApp {
             saved_themes: self.saved_themes.clone(),
             active_custom_theme: self.active_custom_theme.clone(),
             fonts: Some(self.fonts.clone()),
+            show_ribbon: self.settings.show_ribbon,
+            show_tab_title_bar: self.settings.show_tab_title_bar,
+            default_view: self.settings.default_view.id().to_string(),
+            default_editing_mode: self.settings.default_editing_mode.id().to_string(),
+            inline_title: self.settings.inline_title,
+            properties_in_document: self.settings.properties_in_document.id().to_string(),
+            show_editing_mode_status: self.settings.show_editing_mode_status,
+            use_wikilinks: self.settings.use_wikilinks,
+            link_path_style: self.settings.link_path_style.id().to_string(),
+            notify_slow_startup: self.settings.notify_slow_startup,
+            core_disabled: self.settings.core_disabled.iter().cloned().collect(),
+            canvas_snap_objects: self.settings.canvas_snap_objects,
+            canvas_card_names: self.settings.canvas_card_names.id().to_string(),
+            canvas_zoom_threshold: self.settings.canvas_zoom_threshold,
         });
         // Vault-scoped: workspace + panel state into `<vault>/.mindvault/`.
         if let Some(vault) = self.vault_path.as_deref() {
@@ -605,6 +620,14 @@ impl NotesApp {
                     folds: self.note_folds.clone(),
                     spellcheck_ignored: self.spellcheck_ignored.clone(),
                     recent_files: self.recent_files.iter().map(|p| relativize(p)).collect(),
+                    confirm_before_delete: self.settings.confirm_before_delete,
+                    delete_attachments: self.settings.delete_attachments.id().to_string(),
+                    always_focus_new_tabs: self.settings.always_focus_new_tabs,
+                    default_file_to_open: self.settings.default_file_to_open.id().to_string(),
+                    new_notes_location: self.settings.new_notes_location.id().to_string(),
+                    new_notes_folder: self.settings.new_notes_folder.clone(),
+                    canvas_folder: self.settings.canvas_folder.clone(),
+                    auto_update_links: self.settings.auto_update_links,
                 },
             );
         }
@@ -1022,6 +1045,32 @@ impl NotesApp {
         self.settings.time_format = global.time_format.clone();
         self.settings.datetime_format = global.datetime_format.clone();
         self.settings.emoji_picker_enabled = global.emoji_picker_enabled;
+        self.settings.show_ribbon = global.show_ribbon;
+        self.settings.show_tab_title_bar = global.show_tab_title_bar;
+        self.settings.default_view = crate::settings::Choice::from_id(&global.default_view);
+        self.settings.default_editing_mode =
+            crate::settings::Choice::from_id(&global.default_editing_mode);
+        self.settings.inline_title = global.inline_title;
+        self.settings.properties_in_document =
+            crate::settings::Choice::from_id(&global.properties_in_document);
+        self.settings.show_editing_mode_status = global.show_editing_mode_status;
+        self.settings.use_wikilinks = global.use_wikilinks;
+        self.settings.link_path_style = crate::settings::Choice::from_id(&global.link_path_style);
+        self.settings.notify_slow_startup = global.notify_slow_startup;
+        self.settings.core_disabled = global
+            .core_disabled
+            .iter()
+            .filter(|id| {
+                crate::settings::CORE_PLUGINS
+                    .iter()
+                    .any(|plugin| plugin.id == id.as_str())
+            })
+            .cloned()
+            .collect();
+        self.settings.canvas_snap_objects = global.canvas_snap_objects;
+        self.settings.canvas_card_names =
+            crate::settings::Choice::from_id(&global.canvas_card_names);
+        self.settings.canvas_zoom_threshold = global.canvas_zoom_threshold.min(100);
         // Writing settings fields mirror the restored values; setting
         // the settings first makes each field-change echo a no-op.
         let word_goal = if global.word_goal == 0 {
@@ -1188,6 +1237,14 @@ impl NotesApp {
             self.spellcheck_ignored.clear();
             self.recent_files.clear();
             self.settings.git_auto_commit = crate::git::GitAutoCommitSettings::default();
+            self.settings.confirm_before_delete = true;
+            self.settings.delete_attachments = crate::settings::DeleteAttachments::default();
+            self.settings.always_focus_new_tabs = true;
+            self.settings.default_file_to_open = crate::settings::DefaultFileToOpen::default();
+            self.settings.new_notes_location = crate::settings::NewNotesLocation::default();
+            self.settings.new_notes_folder.clear();
+            self.settings.canvas_folder.clear();
+            self.settings.auto_update_links = true;
             self.graph_settings = crate::graph::GraphSettings::default();
             self.visual_settings = crate::visual::VisualSettings::default();
             self.explorer_sort = crate::explorer_ops::SortMode::default();
@@ -1293,6 +1350,24 @@ impl NotesApp {
         self.settings.drawings_folder = drawings_folder.clone();
         self.drawings_field
             .update(cx, |field, cx| field.set_content(drawings_folder, cx));
+        // Files & links behaviour for this vault.
+        self.settings.confirm_before_delete = state.confirm_before_delete;
+        self.settings.delete_attachments =
+            crate::settings::Choice::from_id(&state.delete_attachments);
+        self.settings.always_focus_new_tabs = state.always_focus_new_tabs;
+        self.settings.default_file_to_open =
+            crate::settings::Choice::from_id(&state.default_file_to_open);
+        self.settings.new_notes_location =
+            crate::settings::Choice::from_id(&state.new_notes_location);
+        self.settings.new_notes_folder = state.new_notes_folder.clone();
+        let new_notes_folder = state.new_notes_folder.clone();
+        self.new_notes_folder_field
+            .update(cx, |field, cx| field.set_content(new_notes_folder, cx));
+        self.settings.canvas_folder = state.canvas_folder.clone();
+        let canvas_folder = state.canvas_folder.clone();
+        self.canvas_folder_field
+            .update(cx, |field, cx| field.set_content(canvas_folder, cx));
+        self.settings.auto_update_links = state.auto_update_links;
         // Templates folder + periodic config, same echo-safe pattern:
         // config first, then the fields that mirror it.
         self.templates_folder = state
@@ -1407,6 +1482,13 @@ impl NotesApp {
 
         self.restoring_state = false;
         self.persist_ready = true;
+        // Default file to open (Files & links): land on a fresh
+        // tab, keeping the restored session's tabs behind it. The
+        // untitled tab has no file, so it never persists into the
+        // saved session.
+        if self.settings.default_file_to_open == crate::settings::DefaultFileToOpen::NewTab {
+            self.add_note(cx);
+        }
         // Plugins load last: onload sees the restored vault, and any
         // settings data it writes persists through the normal path.
         self.reload_plugins(cx);
@@ -1696,8 +1778,15 @@ impl NotesApp {
             kind: PendingDeleteKind::Bulk,
             name: format!("{} selected items", paths.len()),
             path: None,
-            bulk_paths: paths,
+            bulk_paths: paths.clone(),
+            attachments: self.orphan_attachments_for(&paths),
+            delete_attachments: self.settings.delete_attachments
+                != crate::settings::DeleteAttachments::Never,
         });
+        if !self.settings.confirm_before_delete {
+            self.confirm_delete(cx);
+            return;
+        }
         cx.notify();
     }
 
@@ -2423,7 +2512,13 @@ impl NotesApp {
                             name: attachment.name.clone(),
                             path: None,
                             bulk_paths: vec![path],
+                            attachments: Vec::new(),
+                            delete_attachments: false,
                         });
+                        if !self.settings.confirm_before_delete {
+                            self.confirm_delete(cx);
+                            return;
+                        }
                         cx.notify();
                     }
                 }
@@ -2446,7 +2541,7 @@ impl NotesApp {
                 // 14 Open in default app, 15 Show in system explorer,
                 // 16 sep, 17 Rename..., 18 Delete
                 match index {
-                    0 => self.show(note, cx),
+                    0 => self.open_note_new_tab(note, cx),
                     1 => self.open_note_to_right(note, cx),
                     2 => self.open_note_in_new_window(note, window, cx),
                     4 => self.duplicate_note(note, cx),
@@ -3087,16 +3182,48 @@ impl NotesApp {
     /// Ask before deleting a note. Every delete entry point (explorer and
     /// editor context menus) lands here; nothing is removed until the
     /// dialog's Delete button calls [`Self::confirm_delete`].
+    /// Attachments only `deleting` notes reference, under the
+    /// Delete attachments policy. Never means the list is empty
+    /// and nothing is asked or touched.
+    pub(super) fn orphan_attachments_for(&self, deleting: &[PathBuf]) -> Vec<PathBuf> {
+        if self.settings.delete_attachments == crate::settings::DeleteAttachments::Never {
+            return Vec::new();
+        }
+        let Some(vault) = self.vault_path.as_deref() else {
+            return Vec::new();
+        };
+        let references: Vec<(PathBuf, Vec<String>)> = self
+            .index
+            .entries()
+            .map(|entry| {
+                (
+                    entry.path.clone(),
+                    entry.links.iter().map(|link| link.target.clone()).collect(),
+                )
+            })
+            .collect();
+        let attachments: Vec<PathBuf> = self.attachments.iter().map(|a| a.path.clone()).collect();
+        crate::attachments::orphan_attachments(vault, deleting, &references, &attachments)
+    }
+
     pub(super) fn request_delete_note(&mut self, note: usize, cx: &mut Context<Self>) {
         let Some(entry) = self.notes.get(note) else {
             return;
         };
+        let deleting: Vec<PathBuf> = entry.path.clone().into_iter().collect();
         self.pending_delete = Some(PendingDelete {
             kind: PendingDeleteKind::Note(note),
             name: entry.title.clone(),
             path: entry.path.clone(),
             bulk_paths: Vec::new(),
+            attachments: self.orphan_attachments_for(&deleting),
+            delete_attachments: self.settings.delete_attachments
+                != crate::settings::DeleteAttachments::Never,
         });
+        if !self.settings.confirm_before_delete {
+            self.confirm_delete(cx);
+            return;
+        }
         cx.notify();
     }
 
@@ -3109,12 +3236,25 @@ impl NotesApp {
             cx.notify();
             return;
         }
+        let (_, notes) = self.folder_subtree(folder);
+        let deleting: Vec<PathBuf> = notes
+            .iter()
+            .filter_map(|note| self.notes.get(*note))
+            .filter_map(|note| note.path.clone())
+            .collect();
         self.pending_delete = Some(PendingDelete {
             kind: PendingDeleteKind::Folder(folder),
             name: entry.name.clone(),
             path: entry.path.clone(),
             bulk_paths: Vec::new(),
+            attachments: self.orphan_attachments_for(&deleting),
+            delete_attachments: self.settings.delete_attachments
+                != crate::settings::DeleteAttachments::Never,
         });
+        if !self.settings.confirm_before_delete {
+            self.confirm_delete(cx);
+            return;
+        }
         cx.notify();
     }
 
@@ -3161,7 +3301,46 @@ impl NotesApp {
                 self.snapshot_browser = None;
                 self.schedule_recovery_sync(cx);
             }
-            PendingDeleteKind::Bulk => self.delete_bulk(pending.bulk_paths, cx),
+            PendingDeleteKind::Bulk => self.delete_bulk(pending.bulk_paths.clone(), cx),
+        }
+        // Delete-attachments policy: orphan attachments go to the
+        // same trash, named in the status so it is never silent.
+        if pending.delete_attachments && !pending.attachments.is_empty() {
+            let mut trashed = 0usize;
+            for path in &pending.attachments {
+                if !path.exists() {
+                    continue;
+                }
+                self.own_writes.record_removal(path);
+                if crate::trash::move_to_trash(path).is_ok() {
+                    trashed += 1;
+                    self.attachments.retain(|a| &a.path != path);
+                    if self.attachment_preview.as_ref() == Some(path) {
+                        self.attachment_preview = None;
+                    }
+                }
+            }
+            if trashed > 0 {
+                self.set_status(
+                    format!(
+                        "Moved \u{201c}{}\u{201d} and {trashed} attachment{} only it used to the trash",
+                        pending.name,
+                        if trashed == 1 { "" } else { "s" }
+                    ),
+                    false,
+                );
+                self.refresh_git_status(cx);
+                self.persist_state(cx);
+                cx.notify();
+            }
+        }
+    }
+
+    /// The Ask policy's checkbox in the delete dialog.
+    pub(super) fn toggle_pending_delete_attachments(&mut self, cx: &mut Context<Self>) {
+        if let Some(pending) = &mut self.pending_delete {
+            pending.delete_attachments = !pending.delete_attachments;
+            cx.notify();
         }
     }
 
@@ -3721,6 +3900,63 @@ impl NotesApp {
                     .text_color(theme.text_muted)
                     .child(body),
             )
+            .when(!pending.attachments.is_empty(), |card| {
+                let count = pending.attachments.len();
+                let names = pending
+                    .attachments
+                    .iter()
+                    .filter_map(|path| path.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let ask = self.settings.delete_attachments
+                    == crate::settings::DeleteAttachments::Ask;
+                let checked = pending.delete_attachments;
+                card.child(
+                    gpui::div()
+                        .id("delete-attachments-row")
+                        .flex()
+                        .items_start()
+                        .gap(px(8.0))
+                        .px(px(10.0))
+                        .py(px(8.0))
+                        .rounded(px(8.0))
+                        .bg(theme.surface_raised)
+                        .border_1()
+                        .border_color(theme.border_faint)
+                        .when(ask, |row| {
+                            row.cursor_pointer().on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.toggle_pending_delete_attachments(cx)
+                                },
+                            ))
+                        })
+                        .child(
+                            gpui::div()
+                                .text_size(px(13.0))
+                                .text_color(if checked {
+                                    theme.accent
+                                } else {
+                                    theme.text_faint
+                                })
+                                .child(if checked { "\u{2611}" } else { "\u{2610}" }),
+                        )
+                        .child(
+                            gpui::div()
+                                .text_size(px(12.0))
+                                .text_color(theme.text_muted)
+                                .child(format!(
+                                    "Also move {count} attachment{} only used here to the trash ({names}). {}",
+                                    if count == 1 { "" } else { "s" },
+                                    if ask {
+                                        "Files & links \u{2192} Delete attachments asks each time."
+                                    } else {
+                                        "Files & links \u{2192} Delete attachments is set to always."
+                                    }
+                                )),
+                        ),
+                )
+            })
             .child(
                 stack::row()
                     .justify_end()

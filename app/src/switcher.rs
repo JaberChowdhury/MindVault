@@ -817,7 +817,8 @@ impl NotesApp {
                 match target {
                     Target::Note(note) => {
                         match mode {
-                            OpenMode::Current | OpenMode::NewTab => self.show(note, cx),
+                            OpenMode::Current => self.show(note, cx),
+                            OpenMode::NewTab => self.open_note_new_tab(note, cx),
                             OpenMode::SplitRight => self.open_note_to_right(note, cx),
                         }
                         if let Some(heading) = heading {

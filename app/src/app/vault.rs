@@ -196,13 +196,32 @@ impl NotesApp {
         })
         .detach();
         self.apply_font_to_editor(&editor, cx);
+        // Default view / editing mode (Settings -> Editor): a tab
+        // opened for the first time lands on the configured face.
+        // Layout restore re-applies each tab's saved face after
+        // this, so restored sessions keep theirs.
+        let mut view = crate::reading::TabView::new(cx);
+        let edit_mode = match self.settings.default_editing_mode {
+            crate::settings::DefaultEditingMode::LivePreview => {
+                crate::reading::ViewMode::LivePreview
+            }
+            crate::settings::DefaultEditingMode::Source => crate::reading::ViewMode::Source,
+        };
+        view.edit_mode = edit_mode;
+        view.mode = match self.settings.default_view {
+            crate::settings::DefaultView::Editing => edit_mode,
+            crate::settings::DefaultView::Reading => crate::reading::ViewMode::Reading,
+        };
+        if view.mode == crate::reading::ViewMode::Source {
+            editor.update(cx, |editor, cx| editor.set_mode(Mode::Source, cx));
+        }
         self.open.insert(
             note,
             OpenNote {
                 document,
                 editor,
                 scroll,
-                view: crate::reading::TabView::new(cx),
+                view,
             },
         );
         self.refresh_spellcheck(note, cx);
@@ -1822,27 +1841,85 @@ impl NotesApp {
     }
 
     pub(super) fn add_note(&mut self, cx: &mut Context<Self>) {
+        // Default location for new notes (Files & links): the
+        // note is placed in that folder in the explorer and its
+        // file lands there on first save. No vault: an in-memory
+        // buffer at the root, as before.
+        let dir = self
+            .vault_path
+            .clone()
+            .map(|vault| match self.settings.new_notes_location {
+                crate::settings::NewNotesLocation::VaultRoot => vault,
+                crate::settings::NewNotesLocation::SameFolder => self
+                    .active_note()
+                    .and_then(|note| self.notes.get(note))
+                    .and_then(|note| note.path.as_ref())
+                    .and_then(|path| path.parent().map(Path::to_path_buf))
+                    .unwrap_or(vault),
+                crate::settings::NewNotesLocation::SpecifiedFolder => {
+                    let folder = self.settings.new_notes_folder.trim();
+                    if folder.is_empty() {
+                        vault
+                    } else {
+                        crate::quick_capture::resolve_in_vault(&vault, folder).unwrap_or(vault)
+                    }
+                }
+            });
         let mut n = 1;
         let title = loop {
             let title = match n {
                 1 => "Untitled".to_string(),
                 n => format!("Untitled {n}"),
             };
-            if !self.notes.iter().any(|note| note.title == title) {
+            let path_taken = dir
+                .as_ref()
+                .is_some_and(|dir| dir.join(format!("{title}.md")).exists());
+            if !path_taken && !self.notes.iter().any(|note| note.title == title) {
                 break title;
             }
             n += 1;
         };
+        let path = dir.as_ref().map(|dir| dir.join(format!("{title}.md")));
+        let folder = path
+            .as_deref()
+            .and_then(|path| self.ensure_folder_for_path(path));
         let id = self.notes.len();
         self.notes.push(Note {
             id: NoteId::next(),
             title: title.clone(),
             source: format!("# {title}\n\n"),
             frontmatter: None,
-            folder: None,
-            path: None,
+            folder,
+            path,
         });
         self.show(id, cx);
+    }
+
+    /// Open `note` in a new tab honouring Always focus new tabs
+    /// (Files & links): focused, or behind the current tab.
+    pub(crate) fn open_note_new_tab(&mut self, note: usize, cx: &mut Context<Self>) {
+        if self.settings.always_focus_new_tabs {
+            self.show(note, cx);
+            return;
+        }
+        let Some(id) = self.note_id(note) else {
+            self.show(note, cx);
+            return;
+        };
+        if self.tabs.contains(&id) {
+            // Already open: background means leave focus where it is.
+            cx.notify();
+            return;
+        }
+        self.ensure_open(note, cx);
+        let previous = self.tabs.active().copied();
+        self.tabs.open(id);
+        if let Some(previous) = previous {
+            self.tabs.activate(&previous);
+            self.pending_focus = Some(previous);
+        }
+        self.persist_state(cx);
+        cx.notify();
     }
 
     pub(super) fn add_folder(&mut self, cx: &mut Context<Self>) {
@@ -2071,6 +2148,11 @@ impl NotesApp {
         file_renames: &[(PathBuf, PathBuf)],
         cx: &mut Context<Self>,
     ) {
+        // Automatically update internal links (Files & links):
+        // off means renames/moves leave every link spelling alone.
+        if !self.settings.auto_update_links {
+            return;
+        }
         use crate::link_rewrite::LinkRename;
 
         // A bare `[[Old]]` may only be rewritten when no other note shares
