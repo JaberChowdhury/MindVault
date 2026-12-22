@@ -263,7 +263,7 @@ impl NotesApp {
                         {
                             pane.state = WebState::Ready {
                                 article: Box::new(article),
-                                final_url: entry.final_url.clone(),
+                                final_url: entry.final_url,
                                 cached: false,
                             };
                         }

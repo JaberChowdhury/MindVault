@@ -385,24 +385,24 @@ pub(crate) fn deck_to_html(title: &str, deck: &Deck) -> String {
         }
         html.push_str("</section>\n");
     }
-    html.push_str(&format!(
+    html.push_str(
         "</div>\n<div id=\"counter\"></div><div id=\"progress\"></div>\n\
          <script>\n\
          const deck=document.getElementById('deck');\n\
          const slides=[...document.querySelectorAll('section.slide')];\n\
          let at=0;\n\
-         function show(i){{at=Math.max(0,Math.min(slides.length-1,i));\
-         slides[at].scrollIntoView({{behavior:'smooth'}});\
+         function show(i){at=Math.max(0,Math.min(slides.length-1,i));\
+         slides[at].scrollIntoView({behavior:'smooth'});\
          document.getElementById('counter').textContent=(at+1)+' / '+slides.length;\n\
-         document.getElementById('progress').style.width=((at+1)/slides.length*100)+'%';}}\n\
-         addEventListener('keydown',e=>{{\
-         if(['ArrowRight','ArrowDown',' ','PageDown'].includes(e.key)){{e.preventDefault();show(at+1);}}\
-         else if(['ArrowLeft','ArrowUp','PageUp'].includes(e.key)){{e.preventDefault();show(at-1);}}\
+         document.getElementById('progress').style.width=((at+1)/slides.length*100)+'%';}\n\
+         addEventListener('keydown',e=>{\
+         if(['ArrowRight','ArrowDown',' ','PageDown'].includes(e.key)){e.preventDefault();show(at+1);}\
+         else if(['ArrowLeft','ArrowUp','PageUp'].includes(e.key)){e.preventDefault();show(at-1);}\
          else if(e.key==='Home')show(0); else if(e.key==='End')show(slides.length-1);\
-         else if(e.key==='s'||e.key==='S')document.body.classList.toggle('speaker');}});\n\
+         else if(e.key==='s'||e.key==='S')document.body.classList.toggle('speaker');});\n\
          deck.addEventListener('click',()=>show(at+1));\n\
          show(0);\n</script>\n</body>\n</html>\n"
-    ));
+    );
     html
 }
 

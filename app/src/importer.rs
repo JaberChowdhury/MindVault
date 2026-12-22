@@ -317,7 +317,10 @@ pub(crate) fn plan_from_path(
         .components()
         .filter_map(|c| match c {
             Component::Normal(part) => Some(part),
-            _ => None,
+            Component::Prefix(_)
+            | Component::RootDir
+            | Component::CurDir
+            | Component::ParentDir => None,
         })
         .collect();
     if plan.items.is_empty() {
@@ -924,7 +927,10 @@ fn normalise_rel(base_dir: &Path, target: &str) -> String {
         .components()
         .filter_map(|c| match c {
             Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
-            _ => None,
+            Component::Prefix(_)
+            | Component::RootDir
+            | Component::CurDir
+            | Component::ParentDir => None,
         })
         .collect();
     for part in target.split('/') {
@@ -988,7 +994,7 @@ fn plan_markdown_folder(path: &Path) -> Result<ImportPlan, String> {
                             .map(|(_, v)| v.clone())
                     })
             });
-            let mut dest = rel.clone();
+            let mut dest = rel;
             dest.set_extension("md");
             plan.items.push(ImportItem {
                 rel_path: dest,
@@ -1039,7 +1045,10 @@ fn plan_notion(path: &Path) -> Result<ImportPlan, String> {
                 Component::Normal(s) => {
                     Some(sanitize_name(&notion_clean_stem(&s.to_string_lossy())))
                 }
-                _ => None,
+                Component::Prefix(_)
+                | Component::RootDir
+                | Component::CurDir
+                | Component::ParentDir => None,
             })
             .collect();
         let stem = rel.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
@@ -1123,7 +1132,7 @@ fn plan_notion(path: &Path) -> Result<ImportPlan, String> {
                 // Bases-ish: a `.base` table view over the folder the
                 // database rows would live in, so the import opens as
                 // a database, not only as a static table.
-                let mut base_path = dest.clone();
+                let mut base_path = dest;
                 base_path.set_extension("base");
                 plan.items.push(ImportItem {
                     rel_path: base_path,
@@ -1580,7 +1589,7 @@ fn plan_bear(path: &Path) -> Result<ImportPlan, String> {
         for (rel, bytes) in loose {
             let ext = ext_of(&rel);
             if ext == "md" || ext == "txt" {
-                let mut dest = rel.clone();
+                let mut dest = rel;
                 dest.set_extension("md");
                 plan.items.push(ImportItem {
                     rel_path: dest,
@@ -2023,7 +2032,12 @@ fn zotero_json_entries(text: &str) -> Result<Vec<BibEntry>, String> {
     let items: Vec<&serde_json::Value> = match &value {
         serde_json::Value::Array(items) => items.iter().collect(),
         serde_json::Value::Object(_) => vec![&value],
-        _ => return Err("Zotero JSON should be an array of items".to_string()),
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => {
+            return Err("Zotero JSON should be an array of items".to_string());
+        }
     };
     let mut entries = Vec::new();
     for item in items {

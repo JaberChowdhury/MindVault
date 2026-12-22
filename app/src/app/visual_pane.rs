@@ -418,7 +418,7 @@ impl NotesApp {
                 "Sync, publish and mobile. [[Wave 12]]\n",
             )
             .to_string(),
-            title: title.clone(),
+            title,
             frontmatter: Some("---\nslides:\n  theme: dark\n  progress: true\n---\n".to_string()),
             folder: None,
             path: None,

@@ -141,7 +141,7 @@
 ### Canvas & visual
 
 - [x] **Canvas** — infinite board, `.canvas` JSON Canvas format (open standard): text cards, note embeds, images, web pages, groups, edges with labels/colours. Ribbon button exists but is fake. _(L)_ — Wave 4: bezel-canvas pane, explorer create/open, atomic JSON Canvas save + autosave/dirty guard, ribbon + palette commands, minimap. Gaps: pane not a tab, note cards show a text snippet (not live-rendered markdown), no web-page embed rendering, external `.canvas` edits not watched (save-time conflict refusal only).
-- [ ] **Slides** — present note split by `---` as slides, speaker view. _(M)_
+- [x] **Slides** — present note split by `---` as slides, speaker view. _(M)_ — Wave 10: present mode split ---, speaker/overview, HTML+PDF export.
 - [x] **Drawings** — "New drawing" menu items exist (dead): Excalidraw-style sketching saved as `.excalidraw.md`/SVG. _(L)_ — Wave 6: drawing pane (select/rect/ellipse/diamond/line/arrow/text/freedraw/eraser, pan/zoom, undo), Obsidian `.excalidraw.md` + bare `.excalidraw` + compressed-json read, unknown-field-preserving save, SVG/PNG export via excalidraw-render, `![[drawing]]` embeds, ribbon + palette commands, drawings-folder setting. Gaps: no rough.js hand-drawn look in editor (export has it), no resize handles/bindings/container text, Text Elements section not regenerated on save, compressed saves back plain.
 
 ### Editor core gaps
@@ -185,15 +185,15 @@
 
 ### Reading & rendering
 
-- [ ] **True reading view** — menu toggles Blocks mode as "Reading view"; add a real read-only rendered mode distinct from live preview, per-tab mode memory. _(M)_
-- [ ] **PDF viewer** — open PDFs in-app (attachments), page nav, text selection, `![[file.pdf#page=3]]` embeds. _(L)_
-- [ ] **Image viewer** — zoom/pan image files, EXIF info. _(M)_
-- [ ] **Audio/video playback** — play embedded media; audio recorder core-plugin parity (record → attachment). _(M)_
-- [ ] **Web viewer** — open URLs in an in-app tab (Obsidian core plugin). Needs webview decision. _(L)_
-- [ ] **Link preview cards** — bookmark blocks exist; ensure hover/fetch works offline-first and caches. _(verify)_ _(S)_
-- [ ] **Print** — print note / export HTML (single file + whole vault static site). _(M)_
-- [ ] **Export formats** — DOCX/ODT via pandoc detection, plain text, copy as HTML/rich text. _(M)_
-- [ ] **Importers** — Notion, Evernote, OneNote, Bear, Apple Notes, Google Keep, Roam, Markdown folder, Zotero (Obsidian Importer parity). Start with generic markdown + Notion zip. _(L)_
+- [x] **True reading view** — menu toggles Blocks mode as "Reading view"; add a real read-only rendered mode distinct from live preview, per-tab mode memory. _(M)_ — Wave 10: read-only rendered mode, per-tab persisted, Ctrl+E.
+- [x] **PDF viewer** — open PDFs in-app (attachments), page nav, text selection, `![[file.pdf#page=3]]` embeds. _(L)_ — Wave 10: hayro raster viewer, thumbs/search/copy text, ![[pdf#page]] embeds. No drag selection.
+- [x] **Image viewer** — zoom/pan image files, EXIF info. _(M)_ — Wave 10: zoom/pan/EXIF/prev-next.
+- [x] **Audio/video playback** — play embedded media; audio recorder core-plugin parity (record → attachment). _(M)_ — Wave 10: ffplay player UI waveform/seek/speed, recorder via arecord/parecord/ffmpeg.
+- [x] **Web viewer** — open URLs in an in-app tab (Obsidian core plugin). Needs webview decision. _(L)_ — Wave 10: reader-mode (Linux no WebView, decision doc), cache, clip to note.
+- [x] **Link preview cards** — bookmark blocks exist; ensure hover/fetch works offline-first and caches. _(verify)_ _(S)_ — Wave 10: OG fetch cache-first offline, hover/bookmark cards.
+- [x] **Print** — print note / export HTML (single file + whole vault static site). _(M)_ — Wave 10: PDF->lp or viewer fallback, palette command.
+- [x] **Export formats** — DOCX/ODT via pandoc detection, plain text, copy as HTML/rich text. _(M)_ — Wave 10: HTML single, vault site+search, DOCX/ODT pandoc, text, copy HTML/plain.
+- [x] **Importers** — Notion, Evernote, OneNote, Bear, Apple Notes, Google Keep, Roam, Markdown folder, Zotero (Obsidian Importer parity). Start with generic markdown + Notion zip. _(L)_ — Wave 10: markdown/Notion/Evernote/Bear/Roam/Keep/Zotero dry-run wizard, never overwrite. OneNote/Apple pending.
 
 ### Organisation helpers
 
@@ -269,8 +269,8 @@ Obsidian is Electron; MindVault is native Rust/GPUI. Win on speed, safety, and g
 
 - [ ] **Instant everything** — publish benchmarks: cold start, 10k-note vault open, search latency, graph render vs Obsidian. Keep them in CI so it stays true. _(M)_
 - [ ] **Git-native vault** — already ahead: status badges + history diff. Add: commit from app, branch switcher, stash, blame view, "time machine" scrub through note history, auto-commit snapshots. Obsidian needs community plugins for a fraction of this. _(M)_
-- [ ] **Mermaid first-class** — full native renderer already; add live diagram editor, export SVG/PNG, diagram gallery. No plugin needed, works offline. _(M)_
-- [ ] **PDF export quality** — already strong options; add batch export, book/booklet mode, custom Typst/LaTeX templates. _(M)_
+- [x] **Mermaid first-class** — full native renderer already; add live diagram editor, export SVG/PNG, diagram gallery. No plugin needed, works offline. _(M)_ — Wave 10: live editor, gallery 33 types, SVG/PNG export.
+- [x] **PDF export quality** — already strong options; add batch export, book/booklet mode, custom Typst/LaTeX templates. _(M)_ — Wave 10: presets, batch folder/vault, book mode contents+bookmarks.
 - [ ] **Glass/native window chrome** — vibrancy themes Obsidian can't match; per-OS native materials, accent colour from system. _(S)_
 - [ ] **Local-first AI (optional, offline)** — embeddings over vault for semantic search / related notes, fully on-device; no cloud, no account. Obsidian needs plugins + API keys. _(L)_
 - [ ] **Semantic search + auto-tagging suggestions** on top of local embeddings. _(M, after above)_
@@ -317,8 +317,8 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [ ] **Formatting toolbar** — toggleable editor toolbar (Editing Toolbar parity). _(S)_
 - [x] **Icons** — per-file/folder Lucide icons + colors (Iconize parity). _(S-M)_ Wave 5: ui::icon_picker overlay from explorer context menus (notes/folders/attachments), colour swatches, folder inherit-to-contents, persisted per-vault in .mindvault/state.json, rename follows.
 - [x] **Linter** — format-on-save rules for YAML/headings/spacing. _(M)_ Wave 6: built-in `linter.rs`, per-vault config in `.mindvault/state.json`, Settings → Linter with a toggle per rule (YAML title/date/tags, heading spacing/capitalization, blank lines around headings/lists/code, trailing spaces, multiple blank lines + max, ordered-list renumber, emphasis style, file name ⇄ first heading); format-on-save opt-in (off by default), Lint current file + Lint whole vault commands; frontmatter byte-exact except intended YAML edits, code/math untouched, idempotent (tested), kanban boards skipped. Screenshot `SHOT_LINTER=1`.
-- [ ] **Mind map view** — heading tree map, click-to-jump, export. _(M)_
-- [ ] **Chart blocks** — ```chart YAML → native charts; query-fed later. _(M)_
+- [x] **Mind map view** — heading tree map, click-to-jump, export. _(M)_ — Wave 10: heading tree, wikilink toggle, SVG/PNG export.
+- [x] **Chart blocks** — ```chart YAML → native charts; query-fed later. _(M)_ — Wave 10: chart YAML bar/line/pie/doughnut/scatter native+SVG/PDF.
 - [x] **Drawing (Excalidraw-compat)** — render/edit `.excalidraw.md` scenes, SVG/PNG export, embeds. _(L, after Canvas)_ — Wave 6, see Drawings above.
 - [x] **Theme settings UI** — Style Settings-style sliders/colors in Settings → Appearance (tint/accent/radius/font/line-width + colour pickers, saved themes). Theme-*declared* controls remain future work. _(M)_
 - [ ] **Navigator explorer mode** — folder tree + note list with previews. _(M)_
