@@ -200,3 +200,44 @@ jobs:
           name: stress-l0
           path: /tmp/mv-stress/results
           if-no-files-found: ignore
+
+  # Wave 13 perf budgets: seeded L2 vault (10k notes) through the CLI —
+  # process startup, vault scan+index, cold search p50/p95, tags/
+  # backlinks, indexed==generated and data-loss hash, all against the
+  # budgets in script/stress.py. CLI-only for the same lavapipe reason
+  # as stress-smoke; graph shot + idle CPU + RSS run locally via
+  # `script/stress.py perf` (docs/benchmarks.md).
+  perf-10k:
+    name: perf budgets (10k notes, CLI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-ubuntu-latest
+      - name: Install GPUI system dependencies (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake \
+            libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libdbus-1-dev
+      - name: Build CLI binary
+        run: cargo build -p markdown-editor --bin mindvault --locked
+      - name: Perf L2 10k (gen + CLI run, quick)
+        run: |
+          python3 script/stress.py gen --level L2
+          python3 script/stress.py run --level L2 --quick \
+            --no-shot --no-leak --bin-dir target/debug \
+            --out /tmp/mv-stress/results
+      - name: Upload perf results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-l2-10k
+          path: /tmp/mv-stress/results
+          if-no-files-found: ignore
