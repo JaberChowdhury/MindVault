@@ -1160,6 +1160,25 @@ impl NotesApp {
                                     })
                                     .child(
                                         gpui::div()
+                                            .id("mermaid-viewer-edit")
+                                            .ml(gpui::px(8.0))
+                                            .px(gpui::px(10.0))
+                                            .py(gpui::px(5.0))
+                                            .rounded(gpui::px(8.0))
+                                            .hover(|s| s.bg(theme.element_hover))
+                                            .cursor_pointer()
+                                            .text_color(theme.text_muted)
+                                            .text_size(gpui::px(12.0))
+                                            .child("Edit")
+                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation()
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.edit_viewed_diagram(cx)
+                                            })),
+                                    )
+                                    .child(
+                                        gpui::div()
                                             .id("mermaid-viewer-close")
                                             .ml(gpui::px(8.0))
                                             .px(gpui::px(10.0))
