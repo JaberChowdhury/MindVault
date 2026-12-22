@@ -6306,6 +6306,9 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Data safety",
         "Snapshot status",
         "snapshot status recovery file history versions",
+    ),
+    entry(
+        SettingsTab::About,
         "Diagnostics",
         "Log file",
         "log diagnostics error tracing folder",
