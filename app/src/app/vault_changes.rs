@@ -589,6 +589,8 @@ impl NotesApp {
             reduce_motion: self.settings.reduce_motion,
             pdf,
             hotkey_overrides: self.hotkey_overrides.clone(),
+            hotkey_profiles: self.hotkey_profiles.clone(),
+            active_hotkey_profile: self.active_hotkey_profile.clone(),
             pinned_commands: self.commander.ribbon.clone(),
             commander: self.commander.clone(),
             formatting_toolbar: self.formatting_toolbar,
@@ -1258,6 +1260,12 @@ impl NotesApp {
         self.settings.reduce_motion = global.reduce_motion;
         <App as motion::AppExt>::set_reduced_motion(cx, global.reduce_motion);
         self.hotkey_overrides = crate::commands::clean_overrides(&global.hotkey_overrides);
+        self.hotkey_profiles = crate::obsidian_import::clean_profiles(&global.hotkey_profiles);
+        self.active_hotkey_profile = global.active_hotkey_profile.clone().filter(|name| {
+            self.hotkey_profiles
+                .iter()
+                .any(|profile| &profile.name == name)
+        });
         // Commander: migrate legacy ribbon pins when no Commander
         // state was saved yet, then clean against the registry.
         self.commander = global.commander.clone();

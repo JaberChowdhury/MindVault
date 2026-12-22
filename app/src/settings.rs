@@ -18,6 +18,7 @@ pub enum SettingsTab {
     Editor,
     FilesLinks,
     Hotkeys,
+    Migration,
     CorePlugins,
     Templates,
     Canvas,
@@ -27,12 +28,13 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::General,
         Self::Appearance,
         Self::Editor,
         Self::FilesLinks,
         Self::Hotkeys,
+        Self::Migration,
         Self::CorePlugins,
         Self::Templates,
         Self::Canvas,
@@ -52,6 +54,7 @@ impl SettingsTab {
                 Self::Editor,
                 Self::FilesLinks,
                 Self::Hotkeys,
+                Self::Migration,
                 Self::About,
             ],
         ),
@@ -75,6 +78,7 @@ impl SettingsTab {
             Self::Editor => "editor",
             Self::FilesLinks => "files-links",
             Self::Hotkeys => "hotkeys",
+            Self::Migration => "migration",
             Self::CorePlugins => "core-plugins",
             Self::Templates => "templates",
             Self::Canvas => "canvas",
@@ -95,6 +99,7 @@ impl SettingsTab {
             Self::Editor => "Editor",
             Self::FilesLinks => "Files & links",
             Self::Hotkeys => "Hotkeys",
+            Self::Migration => "Migration",
             Self::CorePlugins => "Core plugins",
             Self::Templates => "Templates",
             Self::Canvas => "Canvas",
@@ -111,6 +116,7 @@ impl SettingsTab {
             Self::Editor => glyph::SquarePen,
             Self::FilesLinks => glyph::Link2,
             Self::Hotkeys => glyph::Keyboard,
+            Self::Migration => glyph::ArrowRightLeft,
             Self::CorePlugins => glyph::LayoutGrid,
             Self::Templates => glyph::CopyPlus,
             Self::Canvas => glyph::Frame,
@@ -131,6 +137,9 @@ impl SettingsTab {
                 "Where new files go, how links are written, and what deleting does. Stored per vault."
             }
             Self::Hotkeys => "Keyboard shortcuts: filter, conflicts, rebinding and ribbon pins.",
+            Self::Migration => {
+                "Import an Obsidian vault's configuration and manage named hotkey profiles."
+            }
             Self::CorePlugins => {
                 "Turn built-in feature modules on or off. A disabled module's commands, ribbon buttons and panes go away."
             }
@@ -899,6 +908,7 @@ fn content_body(
         SettingsTab::Linter => crate::linter::settings_section(app, theme, cx),
         SettingsTab::Plugins => plugins_tab(app, theme, cx),
         SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
+        SettingsTab::Migration => crate::app::render_migration(app, theme, cx),
         SettingsTab::About => about_tab(app, theme, cx),
     };
     stack::column()
@@ -3790,6 +3800,24 @@ fn plugin_card(
                 .child(description),
         );
     }
+    if entry
+        .manifest
+        .as_ref()
+        .is_some_and(|manifest| manifest.obsidian_shim)
+    {
+        card = card.child(
+            gpui::div()
+                .py(px(2.0))
+                .text_size(px(12.0))
+                .text_color(theme.warning)
+                .child(
+                    "Obsidian plugin, run through the compatibility shim: commands, ribbon, \
+                     notices, code-block processors and saved data map onto MindVault's \
+                     sandboxed API; DOM, views, editor extensions and network do not. \
+                     The permissions below are the shim's surface, each revocable.",
+                ),
+        );
+    }
 
     // The plugin's own settings, host-rendered (loaded plugins only).
     if entry.status == PluginStatus::Loaded {
@@ -4973,6 +5001,25 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Hotkeys",
         "Reset all hotkeys",
         "hotkey reset defaults",
+    ),
+    // Migration
+    entry(
+        SettingsTab::Migration,
+        "Obsidian import",
+        "Import Obsidian configuration",
+        "obsidian import migrate .obsidian settings hotkeys bookmarks plugins",
+    ),
+    entry(
+        SettingsTab::Migration,
+        "Hotkey profiles",
+        "Hotkey profiles",
+        "hotkey profile switch export import named bindings",
+    ),
+    entry(
+        SettingsTab::Migration,
+        "Hotkey profiles",
+        "Export hotkey profile",
+        "export profile obsidian hotkeys.json",
     ),
     // Templates
     entry(

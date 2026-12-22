@@ -533,10 +533,10 @@ gains items later, assign them here before starting that wave.
 ### Wave 12 (13 items)
 
 - [ ] W12: Plugin registry / browser _(roadmap L226)_
-- [ ] W12: Obsidian plugin compatibility layer _(roadmap L227)_
+- [x] W12: Obsidian plugin compatibility layer (subset shim; feasibility in context/obsidian-compat.md) — muse/wave-12-obsidian
 - [ ] W12: Theme system for users _(roadmap L228)_
 - [ ] W12: CSS snippets equivalent _(roadmap L229)_
-- [ ] W12: Custom hotkey profiles / import Obsidian config _(roadmap L230)_
+- [x] W12: Custom hotkey profiles / import Obsidian config — muse/wave-12-obsidian
 - [ ] W12: Sync strategy _(roadmap L234)_
 - [ ] W12: Publish _(roadmap L235)_
 - [ ] W12: Mobile apps _(roadmap L236)_

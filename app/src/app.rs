@@ -926,6 +926,14 @@ pub struct NotesApp {
     pub(crate) vault_replace: crate::vault_replace::VaultReplaceState,
     /// Persisted hotkey overrides + Commander pins/macros (global).
     hotkey_overrides: crate::commands::Overrides,
+    /// Named hotkey profiles + the active one's name (global;
+    /// Settings → Migration). The live overrides above mirror the
+    /// active profile; switching saves them back first.
+    hotkey_profiles: Vec<crate::obsidian_import::HotkeyProfile>,
+    active_hotkey_profile: Option<String>,
+    /// Obsidian config import state (Settings → Migration): the
+    /// dry-run plan, its report, and the profile-name field.
+    obsidian_import: obsidian_pane::ObsidianImportState,
     commander: crate::commands::Commander,
     /// Formatting toolbar above the editor (global, on by default).
     formatting_toolbar: bool,
@@ -1334,6 +1342,7 @@ impl NotesApp {
         // (persist_state); restore sets the config before the field
         // contents, so the change echo compares equal and is a no-op.
         let macro_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Macro name…"));
+        let obsidian_import = obsidian_pane::ObsidianImportState::new(cx);
         let templates_field =
             cx.new(|cx| TextField::new(cx).with_placeholder(crate::templates::DEFAULT_FOLDER));
         templates_field.update(cx, |field, cx| {
@@ -1680,6 +1689,9 @@ impl NotesApp {
             find,
             vault_replace,
             hotkey_overrides: crate::commands::Overrides::new(),
+            hotkey_profiles: Vec::new(),
+            active_hotkey_profile: None,
+            obsidian_import,
             commander: crate::commands::Commander::default(),
             formatting_toolbar: true,
             macro_name_field,
@@ -1993,6 +2005,17 @@ impl NotesApp {
         // also seeds that source and runs the dry-run preview, so
         // the shot photographs a real plan. Preview only: the shot
         // never confirms, nothing is written.
+        // SHOT_OBSIDIAN=<path>: Settings → Migration with the
+        // dry-run report for that vault/.obsidian seeded (preview
+        // only; the shot never applies). SHOT_OBSIDIAN=1 just opens
+        // the tab.
+        if let Ok(spec) = std::env::var("SHOT_OBSIDIAN") {
+            this.settings.open = true;
+            this.settings.tab = crate::settings::SettingsTab::Migration;
+            if spec != "1" {
+                this.seed_obsidian_import(&spec, cx);
+            }
+        }
         if let Ok(spec) = std::env::var("SHOT_IMPORT") {
             this.open_import_wizard(cx);
             if spec != "1" {
@@ -3403,6 +3426,8 @@ mod import_pane;
 mod inspector;
 mod links_tasks;
 mod media_pane;
+mod obsidian_pane;
+pub(crate) use obsidian_pane::render_migration;
 mod organise;
 mod paint;
 mod panes;

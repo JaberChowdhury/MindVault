@@ -180,6 +180,13 @@ pub(crate) struct GlobalState {
     /// See `commands.rs`; missing entries use the registry default.
     #[serde(default)]
     pub(crate) hotkey_overrides: std::collections::BTreeMap<String, String>,
+    /// Named hotkey profiles (Settings → Migration): saved override
+    /// sets the user can switch between and export. The active
+    /// profile's set is mirrored into `hotkey_overrides` above.
+    #[serde(default)]
+    pub(crate) hotkey_profiles: Vec<crate::obsidian_import::HotkeyProfile>,
+    #[serde(default)]
+    pub(crate) active_hotkey_profile: Option<String>,
     /// Command ids pinned to the ribbon, in ribbon order. Legacy
     /// mirror of `commander.ribbon`, kept for downgrade.
     #[serde(default)]
@@ -293,6 +300,8 @@ impl Default for GlobalState {
             reduce_motion: false,
             pdf: PersistedPdfState::default(),
             hotkey_overrides: std::collections::BTreeMap::new(),
+            hotkey_profiles: Vec::new(),
+            active_hotkey_profile: None,
             pinned_commands: Vec::new(),
             commander: crate::commands::Commander::default(),
             formatting_toolbar: true,
@@ -1360,6 +1369,13 @@ mod tests {
             hotkey_overrides: [("save".to_string(), "ctrl-shift-s".to_string())]
                 .into_iter()
                 .collect(),
+            hotkey_profiles: vec![crate::obsidian_import::HotkeyProfile {
+                name: "Writing".to_string(),
+                overrides: [("toggle-bold".to_string(), "primary-shift-b".to_string())]
+                    .into_iter()
+                    .collect(),
+            }],
+            active_hotkey_profile: Some("Writing".to_string()),
             pinned_commands: vec!["open-daily-note".to_string()],
             commander: crate::commands::Commander {
                 ribbon: vec!["daily-note".to_string()],
@@ -1448,6 +1464,9 @@ mod tests {
             loaded.hotkey_overrides.get("save").map(String::as_str),
             Some("ctrl-shift-s")
         );
+        assert_eq!(loaded.hotkey_profiles.len(), 1);
+        assert_eq!(loaded.hotkey_profiles[0].name, "Writing");
+        assert_eq!(loaded.active_hotkey_profile.as_deref(), Some("Writing"));
         assert_eq!(loaded.pinned_commands, vec!["open-daily-note".to_string()]);
         assert_eq!(loaded.commander.ribbon, vec!["daily-note".to_string()]);
         assert_eq!(loaded.commander.palette, vec!["toggle-bold".to_string()]);
