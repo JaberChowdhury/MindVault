@@ -549,6 +549,55 @@ pub(crate) fn plan_moves(
     (planned, problems)
 }
 
+/// Validate a new folder name (single path component). Returns the
+/// trimmed name or a user-facing reason. Path separators, `.`/`..`,
+/// NUL and trailing dots/spaces (Windows) are rejected; leading dots
+/// are allowed (`.config`-style folders are legitimate in a vault).
+pub(crate) fn validate_folder_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("Folder name cannot be empty".into());
+    }
+    if name == "." || name == ".." {
+        return Err(format!("\u{201c}{name}\u{201d} is not a folder name"));
+    }
+    if name.contains(['/', '\\', '\0']) {
+        return Err("Folder name cannot contain path separators".into());
+    }
+    if name.ends_with('.') {
+        return Err("Folder name cannot end with a dot".into());
+    }
+    Ok(name.to_string())
+}
+
+/// Plan renaming folder `old` to sibling `new_name`. Collision (a
+/// different entry already there, case-insensitively on the caller's
+/// `exists` check) is an error, never an overwrite. Renaming to the
+/// same name is a no-op error the caller can report quietly.
+pub(crate) fn plan_folder_rename(
+    old: &Path,
+    new_name: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> Result<PlannedMove, String> {
+    let name = validate_folder_name(new_name)?;
+    let parent = old
+        .parent()
+        .ok_or_else(|| "That folder has no parent to rename within".to_string())?;
+    let destination = parent.join(&name);
+    if destination == old {
+        return Err(format!("\u{201c}{name}\u{201d} is already its name"));
+    }
+    if exists(&destination) {
+        return Err(format!(
+            "\u{201c}{name}\u{201d} already exists here; nothing was renamed"
+        ));
+    }
+    Ok(PlannedMove {
+        source: old.to_path_buf(),
+        destination,
+    })
+}
+
 // ---- folder notes ------------------------------------------------------
 
 /// The note that represents a folder, if one of `note_titles_in_folder`
@@ -864,5 +913,19 @@ mod tests {
             rel_key(Path::new("/vault"), Path::new("/elsewhere/b.md")),
             None
         );
+    }
+    #[test]
+    fn folder_rename_validation_and_collision() {
+        assert_eq!(validate_folder_name("  Notes  ").unwrap(), "Notes");
+        assert!(validate_folder_name("").is_err());
+        assert!(validate_folder_name("a/b").is_err());
+        assert!(validate_folder_name("..").is_err());
+        assert!(validate_folder_name("trailing.").is_err());
+        assert_eq!(validate_folder_name(".config").unwrap(), ".config");
+        let old = Path::new("/vault/Old");
+        let plan = plan_folder_rename(old, "New", |_| false).unwrap();
+        assert_eq!(plan.destination, PathBuf::from("/vault/New"));
+        assert!(plan_folder_rename(old, "Old", |_| true).is_err());
+        assert!(plan_folder_rename(old, "Taken", |p| p.ends_with("Taken")).is_err());
     }
 }

@@ -37,16 +37,20 @@ banner shows them under "What's new".
 - **icon:** desktop_entry exec quoting type error (`8cf68f5`)
 - **whichkey:** stop Ctrl hint panel sticking/retriggering (`ca9b22c`)
 - **panels:** primary ink for side-panel rows, sidebar tone step, related layout (`8e06abd`)
+- **explorer:** folder rename via context menu and F2 (`8215d09`)
 - **editor:** stacked column fills pane, readable column centres (`a719302`)
+- **explorer:** folder rename borrow + unused mut (`beb7765`)
 
 ### Documentation
 
 - **wave14:** user guide, shortcut reference, help index; README 224/242 + v0.0.2 upcoming; Help dialog links to docs (`7b2a89b`)
 - **wave14:** dedupe roadmap README line (`a6bee60`)
+- README v0.0.2 status (`f972e34`)
 
 ### Other changes
 
 - wave14: visual regression goldens+CI, L0/L1 bench gate, footprint measured (`853def2`)
+- release: v0.0.2 (version bump, changelog, README 235/242) (`a68286c`)
 
 ## [0.0.1] - 2026-12-22
 
