@@ -82,6 +82,7 @@ actions!(
         CmdOpenNoteDefaultApp,
         CmdMergeNote,
         CmdExportPdf,
+        CmdExportPdfBatch,
         CmdVersionHistory,
         CmdFileRecovery,
         CmdOpenVault,
@@ -577,6 +578,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::FileDown,
         CmdExportPdf
+    ),
+    command!(
+        "export-pdf-batch",
+        "Export folder / vault to PDF (batch / book)",
+        "File",
+        "Batch-export notes to PDF, or combine them into one book with a contents page",
+        "print book batch folder vault combine",
+        None,
+        glyph::BookOpen,
+        CmdExportPdfBatch
     ),
     command!(
         "version-history",
@@ -2366,6 +2377,7 @@ where
     let root = on!(root, CmdOpenNoteDefaultApp, "open-note-default-app");
     let root = on!(root, CmdMergeNote, "merge-note");
     let root = on!(root, CmdExportPdf, "export-pdf");
+    let root = on!(root, CmdExportPdfBatch, "export-pdf-batch");
     let root = on!(root, CmdVersionHistory, "version-history");
     let root = on!(root, CmdFileRecovery, "file-recovery");
     let root = on!(root, CmdOpenVault, "open-vault");

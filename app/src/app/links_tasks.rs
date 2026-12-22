@@ -161,7 +161,8 @@ impl NotesApp {
             return;
         }
         if crate::wikilinks::is_attachment(note) {
-            self.open_wikilink_attachment(note, cx);
+            let page = crate::pdf_viewer::page_from_fragment(target.fragment()).unwrap_or(0);
+            self.open_wikilink_attachment(note, page, cx);
             return;
         }
         if note.is_empty() {
@@ -185,13 +186,22 @@ impl NotesApp {
     /// `![[report.pdf]]`): an image opens in the in-app preview, anything
     /// else in its own app, and a name no vault file answers to is a
     /// notice, not silence.
-    pub(super) fn open_wikilink_attachment(&mut self, note: &str, cx: &mut Context<Self>) {
+    pub(super) fn open_wikilink_attachment(
+        &mut self,
+        note: &str,
+        page: usize,
+        cx: &mut Context<Self>,
+    ) {
         let base = self.active_note().and_then(|active| self.note_dir(active));
         match crate::embeds::find_attachment(self, note, base.as_deref()) {
+            Some(path) if crate::attachments::classify(&path) == crate::attachments::Kind::Pdf => {
+                self.open_pdf_viewer(path, page, cx);
+            }
             Some(path)
                 if crate::attachments::classify(&path) == crate::attachments::Kind::Image =>
             {
                 self.history_tab_active = false;
+                self.pdf_viewer = None;
                 self.attachment_preview = Some(path);
                 cx.notify();
             }

@@ -461,6 +461,10 @@ impl NotesApp {
             self.open_base_path(target, cx);
         } else if let Some(note) = self.note_index_for_path(&target) {
             self.show(note, cx);
+        } else if crate::attachments::classify(&target) == crate::attachments::Kind::Pdf
+            && target.is_file()
+        {
+            self.open_pdf_viewer(target, 0, cx);
         } else if crate::attachments::classify(&target) == crate::attachments::Kind::Image
             && target.is_file()
         {

@@ -492,6 +492,13 @@ impl NotesApp {
             margin_right: Some(self.pdf_export.margin_right.read(cx).content().to_string()),
             margin_bottom: Some(self.pdf_export.margin_bottom.read(cx).content().to_string()),
             margin_left: Some(self.pdf_export.margin_left.read(cx).content().to_string()),
+            preset: self
+                .pdf_export
+                .batch
+                .preset
+                .map(|preset| preset.label().to_string()),
+            batch_scope: Some(self.pdf_export.batch.scope.label().to_string()),
+            batch_mode: Some(self.pdf_export.batch.mode.label().to_string()),
         };
         // Global: app-level prefs + last vault + recent vaults.
         crate::vault_config::save_global(&crate::vault_config::GlobalState {
@@ -1089,6 +1096,30 @@ impl NotesApp {
             if !v.trim().is_empty() {
                 self.pdf_export.code_font = v.clone();
             }
+        }
+        if let Some(preset) = global
+            .pdf
+            .preset
+            .as_deref()
+            .and_then(crate::pdf_batch::Preset::from_label)
+        {
+            self.pdf_export.batch.preset = Some(preset);
+        }
+        if let Some(scope) = global
+            .pdf
+            .batch_scope
+            .as_deref()
+            .and_then(crate::pdf_batch::BatchScope::from_label)
+        {
+            self.pdf_export.batch.scope = scope;
+        }
+        if let Some(mode) = global
+            .pdf
+            .batch_mode
+            .as_deref()
+            .and_then(crate::pdf_batch::BatchMode::from_label)
+        {
+            self.pdf_export.batch.mode = mode;
         }
         let pdf = &mut self.pdf_export;
         if let Some(v) = &global.pdf.font_size {
