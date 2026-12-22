@@ -34,8 +34,11 @@ impl NotesApp {
 
     // ---- slides ------------------------------------------------------
 
-    pub(crate) fn slides_state(&self) -> Option<&crate::slides::SlidesState> {
-        self.slides.as_ref()
+    /// Persist the speaker-view preference (the slides child entity
+    /// owns the toggle; the preference lives on the app).
+    pub(crate) fn slides_speaker_pref(&mut self, speaker: bool, cx: &mut Context<Self>) {
+        self.visual_settings.slides_speaker = speaker;
+        self.persist_state(cx);
     }
 
     /// Start presenting the active note (Obsidian: "Start
@@ -48,9 +51,9 @@ impl NotesApp {
         };
         let deck = crate::slides::parse_deck(frontmatter.as_deref(), &body, &title);
         let speaker = deck.options.speaker || self.visual_settings.slides_speaker;
-        self.slides = Some(crate::slides::SlidesState::new(
-            title, deck, speaker, base_dir, cx,
-        ));
+        let state = crate::slides::SlidesState::new(title, deck, speaker, base_dir, cx);
+        let host = cx.entity().downgrade();
+        self.slides = Some(cx.new(|_| crate::slides::SlidesView::new(state, host)));
         self.mindmap = None;
         cx.notify();
     }
@@ -65,50 +68,10 @@ impl NotesApp {
         }
     }
 
-    pub(crate) fn slides_step(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if let Some(state) = &mut self.slides {
-            state.step(delta);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn slides_goto(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(state) = &mut self.slides {
-            state.current = index.min(state.deck.slides.len().saturating_sub(1));
-            state.overview = false;
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn slides_last(&mut self, cx: &mut Context<Self>) {
-        if let Some(state) = &mut self.slides {
-            state.current = state.deck.slides.len().saturating_sub(1);
-            state.overview = false;
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn slides_toggle_speaker(&mut self, cx: &mut Context<Self>) {
-        if let Some(state) = &mut self.slides {
-            state.speaker = !state.speaker;
-            state.overview = false;
-            // The preference writes through immediately.
-            self.visual_settings.slides_speaker = state.speaker;
-            self.persist_state(cx);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn slides_toggle_overview(&mut self, cx: &mut Context<Self>) {
-        if let Some(state) = &mut self.slides {
-            state.overview = !state.overview;
-            cx.notify();
-        }
-    }
-
     /// The deck to export: the presenting one, or the active note's.
-    fn slides_deck_for_export(&self) -> Option<(String, crate::slides::Deck)> {
-        if let Some(state) = &self.slides {
+    fn slides_deck_for_export(&self, cx: &Context<Self>) -> Option<(String, crate::slides::Deck)> {
+        if let Some(view) = &self.slides {
+            let state = &view.read(cx).state;
             return Some((state.note_title.clone(), state.deck.clone()));
         }
         let (_, title, frontmatter, body, _) = self.active_visual_source()?;
@@ -119,19 +82,40 @@ impl NotesApp {
     }
 
     pub(crate) fn slides_export_html(&mut self, cx: &mut Context<Self>) {
-        let Some((title, deck)) = self.slides_deck_for_export() else {
+        let Some((title, deck)) = self.slides_deck_for_export(cx) else {
             self.show_notice("Open a note to export its slides", cx);
             return;
         };
+        self.slides_export_html_deck(title, deck, cx);
+    }
+
+    /// Export a deck the caller already holds. The slides view
+    /// passes its own deck in: reading the view entity back from
+    /// inside its click handler would panic (it is leased then).
+    pub(crate) fn slides_export_html_deck(
+        &mut self,
+        title: String,
+        deck: crate::slides::Deck,
+        cx: &mut Context<Self>,
+    ) {
         let html = crate::slides::deck_to_html(&title, &deck);
         crate::visual::export_file(self, format!("{title} slides.html"), html.into_bytes(), cx);
     }
 
     pub(crate) fn slides_export_pdf(&mut self, cx: &mut Context<Self>) {
-        let Some((title, deck)) = self.slides_deck_for_export() else {
+        let Some((title, deck)) = self.slides_deck_for_export(cx) else {
             self.show_notice("Open a note to export its slides", cx);
             return;
         };
+        self.slides_export_pdf_deck(title, deck, cx);
+    }
+
+    pub(crate) fn slides_export_pdf_deck(
+        &mut self,
+        title: String,
+        deck: crate::slides::Deck,
+        cx: &mut Context<Self>,
+    ) {
         let markdown = crate::slides::deck_to_pdf_markdown(&deck);
         let options = crate::pdf_export::PdfExportOptions {
             orientation: crate::pdf_export::Orientation::Landscape,
@@ -390,6 +374,11 @@ impl NotesApp {
             source: concat!(
                 "# MindVault Roadmap\n\n",
                 "A better Obsidian, built in the open. See [[Vision]] and [[Principles]].\n\n",
+                "```c\n",
+                "pid_t pid; /* process identifier */\n",
+                "long state; /* state of the process */\n",
+                "```\n\n",
+                "Reference: https://example.com/processes\n\n",
                 "---\n\n",
                 "## Where we are\n\n",
                 "- Editor core, graph, canvas and Bases are in\n",

@@ -860,8 +860,11 @@ pub struct NotesApp {
     /// these and every control writes through (see `graph.rs`).
     graph_settings: crate::graph::GraphSettings,
     /// The slides presentation overlay, when presenting (see
-    /// `slides.rs`). Covers the whole window; Esc closes it.
-    slides: Option<crate::slides::SlidesState>,
+    /// `slides.rs`). A child entity, not state rendered inline:
+    /// slide markdown callbacks read this app, which panics while
+    /// the app entity is leased for its own render. Covers the
+    /// whole window; Esc closes it.
+    slides: Option<Entity<crate::slides::SlidesView>>,
     /// The mind map pane, when open (see `mindmap_view.rs`).
     /// Replaces the editor area, like the graph.
     mindmap: Option<crate::mindmap_view::MindMapState>,
@@ -2749,15 +2752,17 @@ impl NotesApp {
             this.seed_visual_shot_note(cx);
             this.slides_start(cx);
             if mode == "speaker"
-                && let Some(state) = &mut this.slides
+                && let Some(view) = &this.slides
             {
-                state.speaker = true;
-                state.current = 1.min(state.deck.slides.len().saturating_sub(1));
+                view.update(cx, |view, _| {
+                    view.state.speaker = true;
+                    view.state.current = 1.min(view.state.deck.slides.len().saturating_sub(1));
+                });
             }
             if mode == "overview"
-                && let Some(state) = &mut this.slides
+                && let Some(view) = &this.slides
             {
-                state.overview = true;
+                view.update(cx, |view, _| view.state.overview = true);
             }
         }
         if std::env::var_os("SHOT_MINDMAP").is_some() {
@@ -3417,6 +3422,9 @@ mod visual_pane;
 mod web_pane;
 impl Render for NotesApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Paint-time host callbacks must not read this entity while
+        // it is leased for render (see wikilinks::host_leased).
+        crate::wikilinks::set_host_leased(true);
         // The editor's Ctrl/Cmd +/-/0 chords move the shared zoom
         // adjustment directly; adopt + persist it here so zoom
         // survives restart however it was changed.
@@ -3459,11 +3467,13 @@ impl Render for NotesApp {
             let handle = pane.focus.clone();
             window.focus(&handle, cx);
         }
-        if let Some(state) = &mut self.slides
-            && std::mem::take(&mut state.focus_next)
-        {
-            let handle = state.focus.clone();
-            window.focus(&handle, cx);
+        if let Some(view) = &self.slides {
+            let handle = view.update(cx, |view, _| {
+                std::mem::take(&mut view.state.focus_next).then(|| view.state.focus.clone())
+            });
+            if let Some(handle) = handle {
+                window.focus(&handle, cx);
+            }
         }
         if let Some(state) = &mut self.mindmap {
             if std::mem::take(&mut state.focus_next) {
@@ -3745,8 +3755,8 @@ impl Render for NotesApp {
         if self.palette_open {
             frame = frame.child(crate::commands::render_palette(self, &theme, cx));
         }
-        if self.slides.is_some() {
-            frame = frame.child(crate::slides::render(self, &theme, window, cx));
+        if let Some(view) = &self.slides {
+            frame = frame.child(view.clone());
         }
         if self.switcher_open {
             frame = frame.child(crate::switcher::render_switcher(self, &theme, cx));
@@ -3795,7 +3805,7 @@ impl Render for NotesApp {
         // Tab traps. Without the traversal handler the globally bound
         // FocusNext/FocusPrev actions dispatched to nobody and
         // keyboard-only flow outside the editor was dead (Wave 11).
-        ui::focus::traversal(frame)
+        let frame = ui::focus::traversal(frame)
             .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
             .on_action(cx.listener(|this, _: &ModalFocusNext, window, cx| {
                 let keys = this.modal_focus_keys();
@@ -3804,7 +3814,9 @@ impl Render for NotesApp {
             .on_action(cx.listener(|this, _: &ModalFocusPrev, window, cx| {
                 let keys = this.modal_focus_keys();
                 this.focus_step_in(&keys, -1, window, cx);
-            }))
+            }));
+        crate::wikilinks::set_host_leased(false);
+        frame
     }
 }
 /// The `SHOT_BACKDROP` desktop painted behind the window in
@@ -3817,7 +3829,13 @@ fn shot_backdrop() -> Option<AnyElement> {
         std::sync::LazyLock::new(|| std::env::var("SHOT_BACKDROP").ok());
     let spec = BACKDROP.as_deref()?;
     if spec == "photo" {
-        let mut grid = gpui::div().absolute().top_0().left_0().size_full().flex().flex_col();
+        let mut grid = gpui::div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .flex_col();
         for row in 0..7 {
             let mut strip = gpui::div().flex().flex_1();
             for col in 0..12 {
@@ -3827,11 +3845,10 @@ fn shot_backdrop() -> Option<AnyElement> {
                     (_, 1) => "#e8c832",
                     _ => "#2040c0",
                 };
-                strip = strip.child(
-                    gpui::div()
-                        .flex_1()
-                        .bg(crate::themes::parse_hex(color).unwrap_or(gpui::hsla(0.0, 0.0, 0.5, 1.0))),
-                );
+                strip =
+                    strip.child(gpui::div().flex_1().bg(
+                        crate::themes::parse_hex(color).unwrap_or(gpui::hsla(0.0, 0.0, 0.5, 1.0)),
+                    ));
             }
             grid = grid.child(strip);
         }

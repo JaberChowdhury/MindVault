@@ -410,6 +410,9 @@ pub(crate) fn element(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
+    if crate::wikilinks::host_leased() {
+        return None;
+    }
     let gathered = host
         .read_with(cx, |app, _| gather(app, &target, base.as_deref()))
         .ok()?;

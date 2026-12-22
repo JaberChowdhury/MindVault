@@ -1577,6 +1577,12 @@ fn render_fence(
     if fence.language == "chart" {
         return crate::chart::render_fence(fence, _window, cx);
     }
+    // Inside NotesApp::render the app entity is leased and every
+    // host read below would panic; paint the plain code block.
+    // (Slides/editor render as child entities and never hit this.)
+    if crate::wikilinks::host_leased() {
+        return None;
+    }
     let host = cx.try_global::<Host>().map(|host| host.0.clone())?;
     if !matches!(fence.language, "tasks" | "dataview" | "dataviewjs") {
         return render_plugin_fence(fence, &host, cx);

@@ -347,6 +347,27 @@ pub(crate) fn host(cx: &App) -> Option<WeakEntity<NotesApp>> {
     cx.try_global::<Host>().map(|host| host.0.clone())
 }
 
+thread_local! {
+    /// True while `NotesApp::render` is on the stack — the app entity
+    /// is leased then, so `read_with` on it panics ("cannot read
+    /// NotesApp while it is already being updated"), it does not
+    /// return `Err`. Paint-time host callbacks (fence renderer, link
+    /// preview, embeds) must check this and decline instead: surfaces
+    /// that render markdown inside the app's own render (reading
+    /// view) degrade to plain code/no preview rather than crash.
+    /// Child entities (editor, slides) render after the app render
+    /// returns, with this clear, and keep the full behaviour.
+    static HOST_LEASED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn host_leased() -> bool {
+    HOST_LEASED.with(|leased| leased.get())
+}
+
+pub(crate) fn set_host_leased(leased: bool) {
+    HOST_LEASED.with(|cell| cell.set(leased));
+}
+
 /// Wire wikilinks into the editor and the link handler. Called from
 /// [`NotesApp::new`], which is the first place the entity exists.
 pub(crate) fn install(app: WeakEntity<NotesApp>, cx: &mut App) {
@@ -362,6 +383,9 @@ pub(crate) fn install(app: WeakEntity<NotesApp>, cx: &mut App) {
 /// chip (`[url](url "chip")` on disk), while a tag must land as the
 /// plain `#tag` text Obsidian and the index read.
 fn tag_suggestions_source(query: &str, cx: &App) -> Vec<editor::TagSuggestion> {
+    if host_leased() {
+        return Vec::new();
+    }
     let Some(host) = cx.try_global::<Host>() else {
         return Vec::new();
     };
@@ -374,6 +398,9 @@ fn tag_suggestions_source(query: &str, cx: &App) -> Vec<editor::TagSuggestion> {
 /// borrowing it mutably and answers empty rather than panicking if the app
 /// is mid-update.
 fn suggestions_source(query: &str, cx: &App) -> Vec<editor::WikilinkSuggestion> {
+    if host_leased() {
+        return Vec::new();
+    }
     let Some(host) = cx.try_global::<Host>() else {
         return Vec::new();
     };
@@ -443,7 +470,7 @@ impl markdown::Links for VaultLinks {
     /// (offline-first; see `web.rs`). `None` paints the host until
     /// the fetch lands and the app notifies.
     fn preview(link: markdown::Link<'_>, cx: &App) -> Option<markdown::Preview> {
-        if !link.is_web() {
+        if host_leased() || !link.is_web() {
             return None;
         }
         let host = cx.try_global::<Host>().map(|host| host.0.clone())?;
@@ -470,6 +497,9 @@ impl markdown::Links for VaultLinks {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<gpui::AnyElement> {
+        if host_leased() {
+            return None;
+        }
         let target = markdown::Wikilink::from_url(link.url)?;
         let host = cx.try_global::<Host>().map(|host| host.0.clone())?;
         crate::embeds::element(
@@ -529,7 +559,7 @@ impl markdown::Links for VaultLinks {
     /// card or a bookmark is a label, not a preview, and keeps the
     /// tooltip's own wait.
     fn hover_delay(link: markdown::Link<'_>, cx: &App) -> std::time::Duration {
-        if markdown::Wikilink::from_url(link.url).is_none() {
+        if host_leased() || markdown::Wikilink::from_url(link.url).is_none() {
             return std::time::Duration::ZERO;
         }
         let Some(host) = cx.try_global::<Host>() else {
@@ -546,6 +576,18 @@ impl markdown::Links for VaultLinks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_leased_flag_round_trips() {
+        // The presentation panic: paint callbacks reading the app
+        // entity during its own render. The flag is what lets them
+        // decline instead.
+        assert!(!host_leased());
+        set_host_leased(true);
+        assert!(host_leased());
+        set_host_leased(false);
+        assert!(!host_leased());
+    }
 
     fn candidate(title: &str, relative: Option<&str>, aliases: &[&str]) -> Candidate {
         Candidate {

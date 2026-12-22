@@ -34,7 +34,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use gpui::{AnyElement, Context, FocusHandle, Window, actions, prelude::*, px};
+use gpui::{AnyElement, Context, FocusHandle, Render, WeakEntity, Window, actions, prelude::*, px};
 use theme::Theme;
 use ui::icons::glyph;
 use ui::stack;
@@ -501,20 +501,97 @@ impl SlidesState {
     }
 }
 
+/// The presentation as its own entity, rendered as a child of the
+/// app window — never inside `NotesApp::render`. That separation is
+/// load-bearing: slide bodies paint through the markdown engine,
+/// whose fence/link/embed callbacks read the app entity; doing that
+/// while the app entity is leased for its own render panics
+/// ("cannot read NotesApp while it is already being updated") on
+/// any slide with a code fence or web link. As a child entity this
+/// renders after the app render returns, so those reads are safe
+/// and tasks/dataview/plugin fences, previews and embeds all work
+/// on slides exactly as in the editor.
+pub(crate) struct SlidesView {
+    pub(crate) state: SlidesState,
+    host: WeakEntity<NotesApp>,
+}
+
+impl SlidesView {
+    pub(crate) fn new(state: SlidesState, host: WeakEntity<NotesApp>) -> Self {
+        Self { state, host }
+    }
+
+    fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
+        self.state.step(delta);
+        cx.notify();
+    }
+
+    fn goto(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.state.current = index.min(self.state.deck.slides.len().saturating_sub(1));
+        self.state.overview = false;
+        cx.notify();
+    }
+
+    fn last(&mut self, cx: &mut Context<Self>) {
+        self.state.current = self.state.deck.slides.len().saturating_sub(1);
+        self.state.overview = false;
+        cx.notify();
+    }
+
+    fn toggle_overview(&mut self, cx: &mut Context<Self>) {
+        self.state.overview = !self.state.overview;
+        cx.notify();
+    }
+
+    fn toggle_speaker(&mut self, cx: &mut Context<Self>) {
+        self.state.speaker = !self.state.speaker;
+        self.state.overview = false;
+        let speaker = self.state.speaker;
+        let host = self.host.clone();
+        host.update(cx, |app, cx| app.slides_speaker_pref(speaker, cx))
+            .ok();
+        cx.notify();
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        let host = self.host.clone();
+        host.update(cx, |app, cx| app.slides_close(cx)).ok();
+    }
+
+    fn export_html(&mut self, cx: &mut Context<Self>) {
+        let (title, deck) = (self.state.note_title.clone(), self.state.deck.clone());
+        let host = self.host.clone();
+        host.update(cx, |app, cx| app.slides_export_html_deck(title, deck, cx))
+            .ok();
+    }
+
+    fn export_pdf(&mut self, cx: &mut Context<Self>) {
+        let (title, deck) = (self.state.note_title.clone(), self.state.deck.clone());
+        let host = self.host.clone();
+        host.update(cx, |app, cx| app.slides_export_pdf_deck(title, deck, cx))
+            .ok();
+    }
+}
+
+impl Render for SlidesView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::of(cx).clone();
+        render(self, &theme, window, cx)
+    }
+}
+
 fn elapsed_label(started: Instant) -> String {
     let seconds = started.elapsed().as_secs();
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-pub(crate) fn render(
-    app: &NotesApp,
+fn render(
+    view: &SlidesView,
     theme: &Theme,
     window: &mut Window,
-    cx: &mut Context<NotesApp>,
+    cx: &mut Context<SlidesView>,
 ) -> AnyElement {
-    let Some(state) = app.slides_state() else {
-        return gpui::div().into_any_element();
-    };
+    let state = &view.state;
     let total = state.deck.slides.len();
     let current = state.current.min(total.saturating_sub(1));
     let options = &state.deck.options;
@@ -542,7 +619,7 @@ pub(crate) fn render(
         None
     };
     let chrome_fg = text_color.unwrap_or(theme.text_muted);
-    let painter = app.painter();
+    let painter = motion::Painter::of(cx);
 
     let top = stack::row()
         .flex_none()
@@ -560,25 +637,25 @@ pub(crate) fn render(
         .child(crate::shell::spacer())
         .child(
             visual::chip(theme, "slides-overview", "Overview (O)", state.overview)
-                .on_click(cx.listener(|this, _, _, cx| this.slides_toggle_overview(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_overview(cx))),
         )
         .child(
             visual::chip(theme, "slides-speaker", "Speaker (S)", state.speaker)
-                .on_click(cx.listener(|this, _, _, cx| this.slides_toggle_speaker(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_speaker(cx))),
         )
         .child(
             visual::chip(theme, "slides-export-html", "Export HTML", false)
-                .on_click(cx.listener(|this, _, _, cx| this.slides_export_html(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.export_html(cx))),
         )
         .child(
             visual::chip(theme, "slides-export-pdf", "Export PDF", false)
-                .on_click(cx.listener(|this, _, _, cx| this.slides_export_pdf(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.export_pdf(cx))),
         )
         .child(
             crate::shell::icon(theme, painter, "slides-close", glyph::X, false)
                 .id("slides-close")
                 .tooltip(|window, cx| Tooltip::text("Close presentation (Esc)", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| this.slides_close(cx))),
+                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
         );
 
     let body: AnyElement = if state.overview {
@@ -617,7 +694,7 @@ pub(crate) fn render(
                     })
                     .bg(theme.surface_card)
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.slides_goto(index, cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.goto(index, cx)))
                     .child(
                         gpui::div()
                             .text_size(px(11.0))
@@ -720,7 +797,7 @@ pub(crate) fn render(
             .items_center()
             .overflow_hidden()
             .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| this.slides_step(1, cx)))
+            .on_click(cx.listener(|this, _, _, cx| this.step(1, cx)))
             .child(
                 gpui::div()
                     .id("slides-stage-scroll")
@@ -747,13 +824,13 @@ pub(crate) fn render(
                 crate::shell::icon(theme, painter, "slides-prev", glyph::ChevronLeft, false)
                     .id("slides-prev")
                     .tooltip(|window, cx| Tooltip::text("Previous slide (←)", window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.slides_step(-1, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.step(-1, cx))),
             )
             .child(
                 crate::shell::icon(theme, painter, "slides-next", glyph::ChevronRight, false)
                     .id("slides-next")
                     .tooltip(|window, cx| Tooltip::text("Next slide (→)", window, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.slides_step(1, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.step(1, cx))),
             );
     }
     footer = footer.child(crate::shell::spacer());
@@ -784,17 +861,20 @@ pub(crate) fn render(
         .id("slides-overlay")
         .absolute()
         .inset_0()
-        .bg(background)
+        // Opaque, always: the glass content background is
+        // translucent, which let the editor bleed through and the
+        // slide title float over it. A presentation is fullscreen.
+        .bg(background.opacity(1.0))
         .font_family(theme.font_sans.clone())
         .key_context(SLIDES_CONTEXT)
         .track_focus(&state.focus)
-        .on_action(cx.listener(|this, _: &SlideNext, _, cx| this.slides_step(1, cx)))
-        .on_action(cx.listener(|this, _: &SlidePrevious, _, cx| this.slides_step(-1, cx)))
-        .on_action(cx.listener(|this, _: &SlideFirst, _, cx| this.slides_goto(0, cx)))
-        .on_action(cx.listener(|this, _: &SlideLast, _, cx| this.slides_last(cx)))
-        .on_action(cx.listener(|this, _: &SlideSpeaker, _, cx| this.slides_toggle_speaker(cx)))
-        .on_action(cx.listener(|this, _: &SlideOverview, _, cx| this.slides_toggle_overview(cx)))
-        .on_action(cx.listener(|this, _: &SlideClose, _, cx| this.slides_close(cx)))
+        .on_action(cx.listener(|this, _: &SlideNext, _, cx| this.step(1, cx)))
+        .on_action(cx.listener(|this, _: &SlidePrevious, _, cx| this.step(-1, cx)))
+        .on_action(cx.listener(|this, _: &SlideFirst, _, cx| this.goto(0, cx)))
+        .on_action(cx.listener(|this, _: &SlideLast, _, cx| this.last(cx)))
+        .on_action(cx.listener(|this, _: &SlideSpeaker, _, cx| this.toggle_speaker(cx)))
+        .on_action(cx.listener(|this, _: &SlideOverview, _, cx| this.toggle_overview(cx)))
+        .on_action(cx.listener(|this, _: &SlideClose, _, cx| this.close(cx)))
         .child(top)
         .child(body)
         .child(footer)
