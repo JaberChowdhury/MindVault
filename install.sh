@@ -131,8 +131,7 @@ if [ "$platform_os" = "linux" ]; then
     lib_dir="$HOME/.local/lib/mindvault"
     run mkdir -p "$lib_dir" "$bin_dir" \
         "$HOME/.local/share/applications" \
-        "$HOME/.local/share/icons/hicolor/scalable/apps" \
-        "$HOME/.local/share/icons/hicolor/256x256/apps"
+        "$HOME/.local/share/icons/hicolor/scalable/apps"
     for bin in markdown-editor mindvault mindvault-mcp; do
         run cp "$src_dir/$bin" "$lib_dir/$bin"
         run chmod +x "$lib_dir/$bin"
@@ -143,10 +142,15 @@ if [ "$platform_os" = "linux" ]; then
         run cp "$src_dir/assets/icon/mindvault.svg" \
             "$HOME/.local/share/icons/hicolor/scalable/apps/mindvault.svg"
     fi
-    if [ "$DRY_RUN" = "1" ] || [ -f "$src_dir/assets/icon/png/mindvault-256.png" ]; then
-        run cp "$src_dir/assets/icon/png/mindvault-256.png" \
-            "$HOME/.local/share/icons/hicolor/256x256/apps/mindvault.png"
-    fi
+    # PNG at every dock/launcher size: some shells/themes fail to render
+    # the scalable SVG in the dock and show no icon at all.
+    for size in 16 24 32 48 64 128 256 512; do
+        if [ "$DRY_RUN" = "1" ] || [ -f "$src_dir/assets/icon/png/mindvault-$size.png" ]; then
+            run mkdir -p "$HOME/.local/share/icons/hicolor/${size}x${size}/apps"
+            run cp "$src_dir/assets/icon/png/mindvault-$size.png" \
+                "$HOME/.local/share/icons/hicolor/${size}x${size}/apps/mindvault.png"
+        fi
+    done
     desktop="$HOME/.local/share/applications/mindvault.desktop"
     if [ "$DRY_RUN" = "1" ]; then
         say "[dry-run] write $desktop (Exec=$bin_dir/markdown-editor %U, Icon=mindvault)"
@@ -157,8 +161,9 @@ Type=Application
 Name=MindVault
 GenericName=Markdown Vault
 Comment=Obsidian-style markdown vault
+TryExec=$bin_dir/markdown-editor
 Exec=$bin_dir/markdown-editor %U
-Icon=mindvault
+Icon=$HOME/.local/share/icons/hicolor/512x512/apps/mindvault.png
 Terminal=false
 Categories=Office;TextEditor;
 MimeType=text/markdown;text/x-markdown;x-scheme-handler/mindvault;
