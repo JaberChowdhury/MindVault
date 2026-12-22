@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=MindVault
+GenericName=Markdown Vault
+Comment=Obsidian-style markdown vault
+Exec=markdown-editor %U
+Icon=mindvault
+Terminal=false
+Categories=Office;TextEditor;
+MimeType=text/markdown;text/x-markdown;
+Keywords=markdown;notes;vault;obsidian;knowledge;
+StartupNotify=true
