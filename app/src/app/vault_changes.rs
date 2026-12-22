@@ -665,6 +665,7 @@ impl NotesApp {
             notify_slow_startup: self.settings.notify_slow_startup,
             auto_update_check: self.settings.auto_update_check,
             crash_reporting: self.settings.crash_reporting,
+            locale: self.settings.locale.id().to_string(),
             core_disabled: self.settings.core_disabled.iter().cloned().collect(),
             canvas_snap_objects: self.settings.canvas_snap_objects,
             canvas_card_names: self.settings.canvas_card_names.id().to_string(),
@@ -1306,6 +1307,7 @@ impl NotesApp {
         self.settings.auto_update_check = global.auto_update_check;
         self.settings.crash_reporting = global.crash_reporting;
         crate::diagnostics::set_crash_reporting(global.crash_reporting);
+        self.settings.locale = crate::i18n::Locale::from_id(&global.locale);
         self.settings.core_disabled = global
             .core_disabled
             .iter()

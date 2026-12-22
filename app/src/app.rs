@@ -2137,6 +2137,16 @@ impl NotesApp {
                 this.settings.tab = tab;
             }
         }
+        // SHOT_LOCALE=<system|en|bn|es|de>: interface language
+        // seeded in memory (Wave 14 i18n), e.g. with
+        // SHOT_SETTINGS=about. SHOT_CHANGELOG=1 expands the
+        // About changelog. Neither persists.
+        if let Ok(locale) = std::env::var("SHOT_LOCALE") {
+            this.settings.locale = crate::i18n::Locale::from_id(&locale);
+        }
+        if std::env::var_os("SHOT_CHANGELOG").is_some() {
+            this.settings.show_changelog = true;
+        }
         // SHOT_SETTINGS_QUERY=<text>: settings search seeded, for
         // the search-results shot. SHOT_HOTKEY_FILTER=<chip id>
         // seeds the hotkeys filter chip.

@@ -1043,10 +1043,13 @@ impl NotesApp {
                     .child(titlebar::grip("notes-grip", &self.drag, window)),
             )
             .child({
+                let locale = self.settings.locale;
                 let tabs_dropdown = ContextMenu::trigger(
                     shell::icon(theme, painter, "tab-list", glyph::ChevronDown, false)
                         .id("tab-list")
-                        .tooltip(|window, cx| Tooltip::text("Tabs", window, cx))
+                        .tooltip(move |window, cx| {
+                            Tooltip::text(crate::i18n::t(locale, "common.tabs"), window, cx)
+                        })
                         .on_click(cx.listener(|this, _, window, cx| {
                             ContextMenu::toggle(
                                 this,
@@ -1144,7 +1147,13 @@ impl NotesApp {
                     .when(app_captions && controls.minimize, |row| {
                         row.child(
                             shell::caption_button(theme, "window-minimize", glyph::Minus, false)
-                                .tooltip(|window, cx| Tooltip::text("Minimize", window, cx))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::text(
+                                        crate::i18n::t(locale, "common.minimize"),
+                                        window,
+                                        cx,
+                                    )
+                                })
                                 .on_click(|_, window, _| window.minimize_window()),
                         )
                     })
@@ -1162,7 +1171,14 @@ impl NotesApp {
                             )
                             .tooltip(move |window, cx| {
                                 Tooltip::text(
-                                    if maximized { "Restore" } else { "Maximize" },
+                                    crate::i18n::t(
+                                        locale,
+                                        if maximized {
+                                            "common.restore"
+                                        } else {
+                                            "common.maximize"
+                                        },
+                                    ),
                                     window,
                                     cx,
                                 )
@@ -1173,7 +1189,13 @@ impl NotesApp {
                     .when(app_captions, |row| {
                         row.child(
                             shell::caption_button(theme, "window-close", glyph::X, true)
-                                .tooltip(|window, cx| Tooltip::text("Close", window, cx))
+                                .tooltip(move |window, cx| {
+                                    Tooltip::text(
+                                        crate::i18n::t(locale, "common.close"),
+                                        window,
+                                        cx,
+                                    )
+                                })
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.request_window_close(window, cx)
                                 })),
@@ -1548,13 +1570,14 @@ impl NotesApp {
 
         // Every ribbon button names itself and, where its command is
         // bound, shows the effective chord (rebinding moves the hint).
+        let locale = self.settings.locale;
         let overrides = &self.hotkey_overrides;
         let core_disabled = self.settings.core_disabled.clone();
         let git_enabled = self.settings.git_integration_enabled;
         let item = move |id: &'static str,
                          icon: &'static [u8],
                          active: bool,
-                         tip: &'static str,
+                         tip: String,
                          command: Option<&'static str>| {
             // Core plugins off: the ribbon button goes away.
             let disabled = command.is_some_and(|command| {
@@ -1588,7 +1611,7 @@ impl NotesApp {
                     "ribbon-files",
                     glyph::Files,
                     files,
-                    "Files",
+                    crate::i18n::t(locale, "ribbon.files").to_string(),
                     Some("show-files"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1607,7 +1630,7 @@ impl NotesApp {
                     "ribbon-search",
                     glyph::Search,
                     search,
-                    "Search",
+                    crate::i18n::t(locale, "ribbon.search").to_string(),
                     Some("show-search"),
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx))),
@@ -1617,7 +1640,7 @@ impl NotesApp {
                     "ribbon-bookmarks",
                     glyph::Bookmark,
                     bookmarks,
-                    "Bookmarks",
+                    crate::i18n::t(locale, "ribbon.bookmarks").to_string(),
                     Some("show-bookmarks"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.show_in_left(LeftView::Bookmarks, cx))),
@@ -1627,7 +1650,7 @@ impl NotesApp {
                     "ribbon-graph",
                     glyph::GitGraph,
                     self.graph.is_some(),
-                    "Graph view",
+                    crate::i18n::t(locale, "ribbon.graph").to_string(),
                     Some("graph-global"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1639,7 +1662,7 @@ impl NotesApp {
                     "ribbon-canvas",
                     glyph::SquareDashed,
                     self.canvas_pane.is_some(),
-                    "New canvas",
+                    crate::i18n::t(locale, "ribbon.canvas").to_string(),
                     Some("new-canvas"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
@@ -1649,7 +1672,7 @@ impl NotesApp {
                     "ribbon-drawing",
                     glyph::Pencil,
                     self.drawing_pane.is_some(),
-                    "New drawing",
+                    crate::i18n::t(locale, "ribbon.drawing").to_string(),
                     Some("new-drawing"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.create_drawing(cx))),
@@ -1659,7 +1682,7 @@ impl NotesApp {
                     "ribbon-daily",
                     glyph::CalendarDays,
                     false,
-                    "Daily note",
+                    crate::i18n::t(locale, "ribbon.daily").to_string(),
                     Some("daily-note"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_daily_note(cx))),
@@ -1669,7 +1692,7 @@ impl NotesApp {
                     "ribbon-quick-capture",
                     glyph::Zap,
                     self.capture.open,
-                    "Quick capture",
+                    crate::i18n::t(locale, "ribbon.quick_capture").to_string(),
                     Some("quick-capture"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_quick_capture(cx))),
@@ -1679,7 +1702,7 @@ impl NotesApp {
                     "ribbon-command",
                     glyph::Command,
                     self.palette_open,
-                    "Command palette",
+                    crate::i18n::t(locale, "ribbon.command_palette").to_string(),
                     Some("open-command-palette"),
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
@@ -1719,11 +1742,14 @@ impl NotesApp {
                         let chord =
                             crate::commands::effective_chord(command, &self.hotkey_overrides)
                                 .map(|chord| chord.display());
+                        let title =
+                            crate::i18n::t_or(locale, &format!("command.{id}"), command.title)
+                                .to_string();
                         move |window, cx| match &chord {
                             Some(chord) => {
-                                Tooltip::with_keystroke(command.title, chord.clone(), window, cx)
+                                Tooltip::with_keystroke(title.clone(), chord.clone(), window, cx)
                             }
-                            None => Tooltip::text(command.title, window, cx),
+                            None => Tooltip::text(title.clone(), window, cx),
                         }
                     })
                     .on_click(
@@ -1764,7 +1790,7 @@ impl NotesApp {
                     "ribbon-calendar",
                     glyph::CalendarRange,
                     calendar,
-                    "Calendar",
+                    crate::i18n::t(locale, "ribbon.calendar").to_string(),
                     Some("show-calendar"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1782,7 +1808,7 @@ impl NotesApp {
                     "ribbon-templates",
                     glyph::CopyPlus,
                     false,
-                    "Insert template",
+                    crate::i18n::t(locale, "ribbon.templates").to_string(),
                     Some("insert-template"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_template_picker(cx))),
@@ -1794,7 +1820,7 @@ impl NotesApp {
                     "ribbon-outline",
                     glyph::ListTree,
                     outline,
-                    "Outline",
+                    crate::i18n::t(locale, "ribbon.outline").to_string(),
                     Some("show-outline"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1812,7 +1838,7 @@ impl NotesApp {
                     "ribbon-backlinks",
                     glyph::Link2,
                     backlinks,
-                    "Backlinks",
+                    crate::i18n::t(locale, "ribbon.backlinks").to_string(),
                     Some("show-backlinks"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1830,7 +1856,7 @@ impl NotesApp {
                     "ribbon-links",
                     glyph::ArrowRight,
                     links,
-                    "Links: outgoing & unlinked mentions",
+                    crate::i18n::t(locale, "ribbon.links").to_string(),
                     None,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1848,7 +1874,7 @@ impl NotesApp {
                     "ribbon-related",
                     glyph::Sparkles,
                     related,
-                    "Related notes (on-device local AI)",
+                    crate::i18n::t(locale, "ribbon.related").to_string(),
                     Some("show-related-notes"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1862,24 +1888,29 @@ impl NotesApp {
                 })),
             )
             .child(
-                item("ribbon-tags", glyph::Tag, tags, "Tags", Some("show-tags")).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        if this.left_open && this.left_view == LeftView::Tags {
-                            this.left_open = false;
-                        } else {
-                            this.show_in_left(LeftView::Tags, cx);
-                        }
-                        this.persist_state(cx);
-                        cx.notify();
-                    }),
-                ),
+                item(
+                    "ribbon-tags",
+                    glyph::Tag,
+                    tags,
+                    crate::i18n::t(locale, "ribbon.tags").to_string(),
+                    Some("show-tags"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.left_open && this.left_view == LeftView::Tags {
+                        this.left_open = false;
+                    } else {
+                        this.show_in_left(LeftView::Tags, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
             )
             .child(
                 item(
                     "ribbon-git",
                     glyph::Merge,
                     left_visible && self.left_view == LeftView::Git,
-                    "Git panel",
+                    crate::i18n::t(locale, "ribbon.git").to_string(),
                     Some("show-git-panel"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_git_panel(cx))),
@@ -1889,7 +1920,7 @@ impl NotesApp {
                     "ribbon-random",
                     glyph::Shuffle,
                     false,
-                    "Open random note",
+                    crate::i18n::t(locale, "ribbon.random").to_string(),
                     Some("random-note"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_random_note(cx))),
@@ -1899,7 +1930,7 @@ impl NotesApp {
                     "ribbon-reports",
                     glyph::ClipboardList,
                     left_visible && self.left_view == LeftView::Reports,
-                    "Vault reports",
+                    crate::i18n::t(locale, "ribbon.reports").to_string(),
                     Some("show-reports"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1917,7 +1948,7 @@ impl NotesApp {
                     "ribbon-ai",
                     glyph::Sparkles,
                     left_visible && self.left_view == LeftView::Ai,
-                    "AI panel: semantic search, chat, tag suggestions",
+                    crate::i18n::t(locale, "ribbon.ai").to_string(),
                     Some("show-ai-panel"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1939,7 +1970,7 @@ impl NotesApp {
                             .split
                             .as_ref()
                             .is_some_and(|split| split.other.active() == Some(&self.stats_tab_id)),
-                    "Vault statistics",
+                    crate::i18n::t(locale, "ribbon.stats").to_string(),
                     Some("show-vault-statistics"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_stats_tab(cx))),
@@ -1960,7 +1991,7 @@ impl NotesApp {
                     "ribbon-workspaces",
                     glyph::LayoutGrid,
                     self.workspace_switcher_open,
-                    "Workspaces",
+                    crate::i18n::t(locale, "ribbon.workspaces").to_string(),
                     Some("manage-workspaces"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
@@ -1970,7 +2001,7 @@ impl NotesApp {
                     "ribbon-vaults",
                     glyph::Vault,
                     false,
-                    "Switch vault",
+                    crate::i18n::t(locale, "ribbon.vaults").to_string(),
                     Some("switch-vault"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_vault_switcher(cx))),
@@ -1980,7 +2011,7 @@ impl NotesApp {
                     "ribbon-settings",
                     glyph::Settings,
                     false,
-                    "Settings",
+                    crate::i18n::t(locale, "ribbon.settings").to_string(),
                     Some("open-settings"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
@@ -1990,7 +2021,7 @@ impl NotesApp {
                     "ribbon-help",
                     glyph::CircleQuestionMark,
                     false,
-                    "Help",
+                    crate::i18n::t(locale, "ribbon.help").to_string(),
                     Some("open-help"),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
