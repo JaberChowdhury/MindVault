@@ -1,0 +1,172 @@
+name: Release
+
+# Release builds come from `main` ONLY (the stable branch; waves land on
+# muse/dev first and are promoted dev -> main when complete + tested).
+#
+# How to cut a release:
+#   1. Promote muse/dev to main and push main.
+#   2. Tag the main commit:  git tag v0.2.0 && git push origin v0.2.0
+#      -> builds Linux/macOS/Windows and publishes a GitHub Release.
+#   Or run this workflow manually from the main branch (Actions tab ->
+#   Release -> Run workflow, branch: main) to get build artifacts without
+#   publishing a release.
+#
+# A tag pointing at a commit that is not on main is rejected by the
+# "Verify ref is on main" step, and manual runs from any other branch
+# are rejected by the job guard.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    name: release build (${{ matrix.name }})
+    # Manual runs only from main; tag runs are verified against main below.
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: linux-x86_64
+            ext: ""
+          - os: macos-latest
+            name: macos-arm64
+            ext: ""
+          - os: windows-latest
+            name: windows-x86_64
+            ext: ".exe"
+    steps:
+      - name: Enable long paths (Windows)
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+        with:
+          # Full history so the tag-on-main ancestry check can run.
+          fetch-depth: 0
+
+      - name: Verify ref is on main
+        shell: bash
+        run: |
+          git fetch --no-tags origin main
+          if git merge-base --is-ancestor HEAD origin/main; then
+            echo "OK: $(git rev-parse --short HEAD) is on main."
+          else
+            echo "::error::Release builds come from main only; this ref is not on main."
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.os }}
+
+      # Same GPUI system dependencies as ci.yml (Linux only; macOS/Windows
+      # runners ship what GPUI links against).
+      - name: Install GPUI system dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake \
+            libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libdbus-1-dev
+
+      - name: Build release binaries
+        run: >-
+          cargo build --release --locked -p markdown-editor
+          --bin markdown-editor --bin mindvault --bin mindvault-mcp
+
+      - name: Package
+        shell: bash
+        env:
+          EXT: ${{ matrix.ext }}
+          PLATFORM: ${{ matrix.name }}
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VERSION="${{ github.ref_name }}"
+          else
+            VERSION="main-$(git rev-parse --short HEAD)"
+          fi
+          PKG="mindvault-${VERSION}-${PLATFORM}"
+          mkdir -p "dist/${PKG}"
+          for bin in markdown-editor mindvault mindvault-mcp; do
+            cp "target/release/${bin}${EXT}" "dist/${PKG}/"
+          done
+          cp README.md LICENSE "dist/${PKG}/" 2>/dev/null || true
+          # Icon, desktop entry and installers ride along so install.sh /
+          # install.ps1 can set up menu entries, shortcuts and icons.
+          mkdir -p "dist/${PKG}/assets/icon/png"
+          cp assets/icon/mindvault.svg assets/icon/mindvault.ico \
+             assets/icon/mindvault.icns "dist/${PKG}/assets/icon/"
+          cp assets/icon/png/*.png "dist/${PKG}/assets/icon/png/"
+          cp assets/mindvault.desktop "dist/${PKG}/assets/"
+          cp install.sh install.ps1 "dist/${PKG}/"
+          python3 - "$PKG" <<'PY'
+          import shutil, sys
+          pkg = sys.argv[1]
+          fmt = "zip" if "windows" in pkg else "gztar"
+          shutil.make_archive(f"dist/{pkg}", fmt, "dist", pkg)
+          PY
+          ls -lh dist/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mindvault-${{ matrix.name }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: publish GitHub Release
+    # Only tagged builds become releases; manual main runs stop at artifacts.
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # install.sh / install.ps1 download this file and refuse to install
+      # an archive whose checksum does not match.
+      - name: Generate SHA256SUMS
+        shell: bash
+        run: |
+          cd dist
+          sha256sum *.tar.gz *.zip > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS
+          generate_release_notes: true
+          fail_on_unmatched_files: true
