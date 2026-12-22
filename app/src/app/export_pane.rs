@@ -122,6 +122,7 @@ impl NotesApp {
             ExportFormat::Docx => self.export_active_via_pandoc(note, PandocFormat::Docx, cx),
             ExportFormat::Odt => self.export_active_via_pandoc(note, PandocFormat::Odt, cx),
             ExportFormat::Site => self.export_vault_site(cx),
+            ExportFormat::WebApp => self.export_vault_web_app(cx),
             ExportFormat::CopyHtml => self.copy_active_as_html(note, cx),
             ExportFormat::CopyPlain => self.copy_active_as_plain(note, cx),
         }
@@ -222,6 +223,11 @@ impl NotesApp {
             self.export_failed("Open a vault first to export it as a site".to_string(), cx);
             return;
         };
+        // Hydrate lazy-loaded notes: unopened notes have empty
+        // in-memory source and would export as blank pages.
+        for note in 0..self.notes.len() {
+            self.ensure_loaded(note);
+        }
         let mut notes = Vec::new();
         let mut skipped = 0usize;
         for note in &self.notes {
@@ -291,6 +297,69 @@ impl NotesApp {
                         cx.open_with_system(&out_dir.join("index.html"));
                     }
                 }
+                Err(message) => this.export_failed(message, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Web version (Wave 12): the whole vault as one self-contained
+    /// HTML file that edits/previews in the browser (see
+    /// `crate::web_app` and `context/web.md`). Unsaved notes are
+    /// included under their title — unlike the site export they have
+    /// no page path to miss, and dropping them would lose work.
+    fn export_vault_web_app(&mut self, cx: &mut Context<Self>) {
+        let vault = self.vault_path.clone();
+        let mut notes = Vec::new();
+        for note in &self.notes {
+            let path = match (&note.path, &vault) {
+                (Some(path), Some(vault)) => path
+                    .strip_prefix(vault)
+                    .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|_| format!("{}.md", note.title)),
+                _ => format!("{}.md", note.title),
+            };
+            notes.push(crate::web_app::WebNote {
+                path,
+                title: note.title.clone(),
+                source: note.full_source(),
+            });
+        }
+        if notes.is_empty() {
+            self.export_failed("This vault has no notes to export".to_string(), cx);
+            return;
+        }
+        let vault_name = self.vault_name.clone();
+        let opts = HtmlOptions {
+            embed_images: self.settings.export_embed_images,
+            include_title: self.settings.export_include_title,
+            base_dir: vault.clone(),
+            vault_root: vault.clone(),
+            md_links_to_html: false,
+        };
+        let dir = vault.unwrap_or_else(|| PathBuf::from("."));
+        let default_name = format!("{}-web.html", export::sanitize_filename(&vault_name));
+        let receiver = cx.prompt_for_new_path(&dir, Some(&default_name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(mut out_path))) = receiver.await else {
+                return;
+            };
+            if out_path.extension().is_none() {
+                out_path.set_extension("html");
+            }
+            let html = crate::web_app::web_app_html(&vault_name, &notes, &opts);
+            let result = crate::save::atomic_write(&out_path, &html)
+                .map_err(|error| format!("could not write {}: {error}", out_path.display()));
+            this.update(cx, |this, cx| match result {
+                Ok(()) => this.export_done(
+                    format!(
+                        "Web app exported: {} notes to {} — open it in any browser",
+                        notes.len(),
+                        out_path.display()
+                    ),
+                    cx,
+                ),
                 Err(message) => this.export_failed(message, cx),
             })
             .ok();

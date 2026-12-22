@@ -756,6 +756,63 @@ pub fn brand_for(built: &Theme, def: &ThemeDef, custom: &CustomTheme) -> Brand {
     }
 }
 
+/// Layer exact token colours (user-theme `tokens`, enabled CSS
+/// snippets — see `user_themes.rs`) over a built palette, in order:
+/// later entries win. Runs inside the palette builder, after
+/// `build_custom`'s glass finalisation, so a token is the exact
+/// colour painted (glass plates do not re-derive from an overridden
+/// `bg`). The focus ring is re-checked afterwards: an override may
+/// set `accent`/`ring` to anything, but the ring must stay visible.
+pub(crate) fn apply_token_overrides(
+    theme: &mut Theme,
+    tokens: &[(String, gpui::Hsla)],
+    appearance: Appearance,
+) {
+    if tokens.is_empty() {
+        return;
+    }
+    for (name, color) in tokens {
+        match name.as_str() {
+            // Not in `tokens_mut` (Brand::ink derives them); the ink
+            // floors in `brand_for` only raise alpha, so an explicit
+            // colour here survives install.
+            "text_muted" => theme.text_muted = *color,
+            "text_faint" => theme.text_faint = *color,
+            _ => {
+                for (known, slot) in theme.tokens_mut() {
+                    if known == name {
+                        *slot = *color;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    // Derivations `build_custom`/`apply_glass` would have made from
+    // the overridden slots, unless the layer sets the derived slot
+    // itself: glass chrome/editor follow surface/bg, the ring and
+    // caret follow the accent, code follows text.
+    let has = |name: &str| tokens.iter().any(|(token, _)| token == name);
+    if has("bg") && !has("content_background") {
+        theme.content_background = theme.bg;
+    }
+    if has("surface") && !has("vibrancy_tone") {
+        theme.vibrancy_tone = theme.surface;
+    }
+    if has("accent") {
+        if !has("ring") {
+            theme.ring = theme.accent;
+        }
+        if !has("caret") {
+            theme.caret = theme.accent;
+        }
+    }
+    if has("text") && !has("code_text") {
+        theme.code_text = theme.text;
+    }
+    ensure_ring_contrast(theme, appearance);
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -960,7 +1017,11 @@ mod tests {
         let def = find_def("DBDelve Dark Glass").unwrap();
         let t = build(&def, 65);
         assert!(t.vibrancy && t.glass);
-        assert!(t.input_bg.a <= 0.12, "wash raised to plate: {}", t.input_bg.a);
+        assert!(
+            t.input_bg.a <= 0.12,
+            "wash raised to plate: {}",
+            t.input_bg.a
+        );
         assert!(t.surface_dialog.a > t.content_opacity);
         assert!(t.surface_overlay.a > t.content_opacity);
         assert!(t.surface_card.a > t.content_opacity);

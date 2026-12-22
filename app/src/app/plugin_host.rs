@@ -38,6 +38,7 @@ impl NotesApp {
     /// decisions, rebuild the host-rendered setting fields, and
     /// surface/persist whatever `onload` produced.
     pub(super) fn reload_plugins(&mut self, cx: &mut Context<Self>) {
+        self.sync_plugin_registry_url_field(cx);
         let effects = self
             .plugins
             .load(self.vault_path.as_deref(), &self.plugin_settings);
@@ -292,6 +293,471 @@ impl NotesApp {
             }
             Err(error) => self.show_notice(error, cx),
         }
+    }
+
+    // ---- plugin registry / browser (Wave 12) ------------------------------
+    //
+    // Install/update/uninstall never run plugin code: packages are
+    // validated and copied by `plugin_registry`, then the host
+    // reloads under the existing decisions (fresh installs start
+    // disabled; updates keep enable + intersect grants with the new
+    // declared set). Downloads and unpacking run on a background
+    // executor; results for a vault the user has since left are
+    // reported, not applied to the new vault's settings.
+
+    pub(crate) fn plugin_search_field(&self) -> Entity<TextField> {
+        self.plugin_search_field.clone()
+    }
+
+    pub(crate) fn plugin_registry_url_field(&self) -> Entity<TextField> {
+        self.plugin_registry_url_field.clone()
+    }
+
+    pub(crate) fn plugin_install_url_field(&self) -> Entity<TextField> {
+        self.plugin_install_url_field.clone()
+    }
+
+    pub(crate) fn plugin_registry_entries(&self) -> &[crate::plugin_registry::RegistryEntry] {
+        &self.plugin_registry_entries
+    }
+
+    pub(crate) fn plugin_registry_status(&self) -> &str {
+        &self.plugin_registry_status
+    }
+
+    pub(crate) fn plugin_registry_busy(&self) -> bool {
+        self.plugin_registry_busy
+    }
+
+    pub(crate) fn plugin_pending_uninstall(&self) -> Option<&str> {
+        self.plugin_pending_uninstall.as_deref()
+    }
+
+    /// Registry entry for an installed plugin, when the last fetch
+    /// listed a newer version: `(available_version, entry)`.
+    pub(crate) fn plugin_update_available(
+        &self,
+        plugin_id: &str,
+        installed_version: &str,
+    ) -> Option<crate::plugin_registry::RegistryEntry> {
+        self.plugin_registry_entries
+            .iter()
+            .find(|entry| {
+                entry.id == plugin_id
+                    && crate::plugin_registry::compare_versions(&entry.version, installed_version)
+                        == std::cmp::Ordering::Greater
+            })
+            .cloned()
+    }
+
+    /// Keep the registry-URL field showing the persisted per-vault
+    /// value (vault switch / restore). The field subscription
+    /// compares equal and does not write back.
+    pub(super) fn sync_plugin_registry_url_field(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.plugin_settings.registry_url.clone();
+        let current = self
+            .plugin_registry_url_field
+            .read(cx)
+            .content()
+            .to_string();
+        if current.trim() != wanted {
+            self.plugin_registry_url_field
+                .update(cx, |field, cx| field.set_content(wanted, cx));
+        }
+    }
+
+    /// Fetch the configured registry index (background) and fill the
+    /// browser. No URL configured is said plainly: MindVault ships
+    /// no default registry yet.
+    pub(crate) fn refresh_plugin_registry(&mut self, cx: &mut Context<Self>) {
+        let url = self.plugin_settings.registry_url.trim().to_string();
+        if url.is_empty() {
+            self.plugin_registry_status =
+                "No registry configured. Paste a registry index URL above, or install \
+                 from a local folder / .zip / URL below."
+                    .to_string();
+            cx.notify();
+            return;
+        }
+        if self.plugin_registry_busy {
+            return;
+        }
+        self.plugin_registry_busy = true;
+        self.plugin_registry_status = format!("Fetching registry from {url}…");
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { crate::plugin_registry::fetch_registry(&url) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.plugin_registry_busy = false;
+                match result {
+                    Ok(index) => {
+                        let skipped = index.skipped.len();
+                        this.plugin_registry_status = if skipped == 0 {
+                            format!("{} plugins in the registry.", index.entries.len())
+                        } else {
+                            format!(
+                                "{} plugins in the registry ({skipped} invalid entries skipped).",
+                                index.entries.len()
+                            )
+                        };
+                        this.plugin_registry_entries = index.entries;
+                    }
+                    Err(error) => {
+                        this.plugin_registry_status = format!("Registry fetch failed: {error}");
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Record a finished install/update: provenance + grant
+    /// reconciliation write through, host reloads, notice says what
+    /// state the plugin is in now.
+    fn finish_plugin_install(
+        &mut self,
+        vault: &Path,
+        outcome: crate::plugin_registry::InstallOutcome,
+        kind: &str,
+        origin: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.vault_path.as_deref() != Some(vault) {
+            self.show_notice(
+                format!(
+                    "Plugin {} {} was installed into the vault you left; \
+                     its settings there were not changed here.",
+                    outcome.manifest.name, outcome.manifest.version
+                ),
+                cx,
+            );
+            return;
+        }
+        let id = outcome.manifest.id.clone();
+        if outcome.replaced_version.is_some() {
+            self.plugin_settings
+                .reconcile_after_update(&id, &outcome.manifest.permissions);
+        }
+        self.plugin_settings.sources.insert(
+            id.clone(),
+            crate::plugins::PluginSource {
+                kind: kind.to_string(),
+                origin: origin.to_string(),
+                version: outcome.manifest.version.clone(),
+            },
+        );
+        self.plugin_pending_uninstall = None;
+        self.persist_state(cx);
+        self.reload_plugins(cx);
+        let enabled = self.plugin_settings.is_enabled(&id);
+        let notice = match &outcome.replaced_version {
+            Some(old) => format!(
+                "Updated {} {old} → {}{}",
+                outcome.manifest.name,
+                outcome.manifest.version,
+                if self.plugin_settings.safe_mode {
+                    " (safe mode is on: no plugin code is running)"
+                } else if enabled {
+                    " (still enabled; new permissions, if any, start ungranted)"
+                } else {
+                    " (still disabled)"
+                }
+            ),
+            None => format!(
+                "Installed {} {}. It is disabled — review its permissions below, \
+                 then enable it to run it.",
+                outcome.manifest.name, outcome.manifest.version
+            ),
+        };
+        self.show_notice(notice, cx);
+    }
+
+    fn spawn_plugin_install(
+        &mut self,
+        vault: PathBuf,
+        kind: &'static str,
+        origin: String,
+        job: impl FnOnce(&Path) -> Result<crate::plugin_registry::InstallOutcome, String>
+        + Send
+        + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.plugin_registry_busy {
+            self.show_notice("A plugin download/install is already running", cx);
+            return;
+        }
+        self.plugin_registry_busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let job_vault = vault.clone();
+            let result = cx.background_spawn(async move { job(&job_vault) }).await;
+            this.update(cx, |this, cx| {
+                this.plugin_registry_busy = false;
+                match result {
+                    Ok(outcome) => this.finish_plugin_install(&vault, outcome, kind, &origin, cx),
+                    Err(error) => this.show_notice(format!("Plugin install failed: {error}"), cx),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Install from a local plugin folder or `.zip` package (file
+    /// picker). An already-installed id is updated in place.
+    pub(crate) fn install_plugin_from_local(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault to install plugins", cx);
+            return;
+        };
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose a plugin folder or .zip package".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(source) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let kind = if source.is_dir() { "folder" } else { "zip" };
+                let origin = source.to_string_lossy().to_string();
+                this.spawn_plugin_install(
+                    vault,
+                    kind,
+                    origin,
+                    move |vault| {
+                        crate::plugin_registry::install_from_path(vault, &source, true, None)
+                    },
+                    cx,
+                );
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Install/update from the `.zip` URL in the install field.
+    pub(crate) fn install_plugin_from_url_field(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault to install plugins", cx);
+            return;
+        };
+        let url = self
+            .plugin_install_url_field
+            .read(cx)
+            .content()
+            .trim()
+            .to_string();
+        if let Err(error) = crate::plugin_registry::validate_fetch_url(&url) {
+            self.show_notice(error, cx);
+            return;
+        }
+        let origin = url.clone();
+        self.spawn_plugin_install(
+            vault,
+            "url",
+            origin,
+            move |vault| crate::plugin_registry::install_from_url(vault, &url, true, None),
+            cx,
+        );
+    }
+
+    /// Install (or update to) one registry entry. The downloaded
+    /// package's manifest id must match the entry the user picked.
+    pub(crate) fn install_registry_plugin(
+        &mut self,
+        entry: crate::plugin_registry::RegistryEntry,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault to install plugins", cx);
+            return;
+        };
+        let origin = entry.download_url.clone();
+        self.spawn_plugin_install(
+            vault,
+            "registry",
+            origin,
+            move |vault| {
+                crate::plugin_registry::install_from_url(
+                    vault,
+                    &entry.download_url,
+                    true,
+                    Some(&entry.id),
+                )
+            },
+            cx,
+        );
+    }
+
+    /// Update one installed plugin from its best known source: a
+    /// newer registry entry first, else re-fetch/re-copy the origin
+    /// it was installed from.
+    pub(crate) fn update_plugin(&mut self, plugin_id: &str, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault to update plugins", cx);
+            return;
+        };
+        let installed_version = self
+            .plugins
+            .entries()
+            .into_iter()
+            .find(|entry| entry.id() == plugin_id)
+            .and_then(|entry| entry.manifest)
+            .map(|manifest| manifest.version)
+            .unwrap_or_default();
+        if let Some(entry) = self.plugin_update_available(plugin_id, &installed_version) {
+            self.install_registry_plugin(entry, cx);
+            return;
+        }
+        let Some(source) = self.plugin_settings.sources.get(plugin_id).cloned() else {
+            self.show_notice(
+                format!(
+                    "{plugin_id} was copied in manually, so there is no source to update \
+                     from. Install a newer folder/.zip/URL over it, or configure a registry."
+                ),
+                cx,
+            );
+            return;
+        };
+        let id = plugin_id.to_string();
+        match source.kind.as_str() {
+            "folder" | "zip" => {
+                let path = PathBuf::from(&source.origin);
+                self.spawn_plugin_install(
+                    vault,
+                    if source.kind == "folder" {
+                        "folder"
+                    } else {
+                        "zip"
+                    },
+                    source.origin.clone(),
+                    move |vault| {
+                        crate::plugin_registry::install_from_path(vault, &path, true, Some(&id))
+                    },
+                    cx,
+                );
+            }
+            "url" | "registry" => {
+                let url = source.origin.clone();
+                self.spawn_plugin_install(
+                    vault,
+                    "url",
+                    source.origin.clone(),
+                    move |vault| {
+                        crate::plugin_registry::install_from_url(vault, &url, true, Some(&id))
+                    },
+                    cx,
+                );
+            }
+            _ => self.show_notice(format!("Unknown install source for {plugin_id}"), cx),
+        }
+    }
+
+    /// First Uninstall click arms, second confirms (the button label
+    /// says so). Confirming deletes the folder, its keychain
+    /// secrets, and every persisted decision about it.
+    pub(crate) fn uninstall_plugin(&mut self, plugin_id: &str, cx: &mut Context<Self>) {
+        if self.plugin_pending_uninstall.as_deref() != Some(plugin_id) {
+            self.plugin_pending_uninstall = Some(plugin_id.to_string());
+            cx.notify();
+            return;
+        }
+        self.plugin_pending_uninstall = None;
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault to uninstall plugins", cx);
+            return;
+        };
+        // Secrets first, while the name index still exists; a
+        // keychain failure is reported but does not strand the
+        // folder (the user asked for it gone).
+        let secret_keys = self
+            .plugin_settings
+            .secret_keys
+            .get(plugin_id)
+            .cloned()
+            .unwrap_or_default();
+        let mut secret_errors: Vec<String> = Vec::new();
+        for key in &secret_keys {
+            if let Err(error) = self.plugins.delete_secret(plugin_id, key) {
+                secret_errors.push(error);
+            }
+        }
+        match crate::plugin_registry::uninstall(&vault, plugin_id) {
+            Ok(()) => {
+                self.plugin_settings.forget(plugin_id);
+                self.persist_state(cx);
+                self.reload_plugins(cx);
+                if secret_errors.is_empty() {
+                    self.show_notice(format!("Uninstalled plugin {plugin_id}"), cx);
+                } else {
+                    self.show_notice(
+                        format!(
+                            "Uninstalled plugin {plugin_id}; some keychain secrets could \
+                             not be deleted: {}",
+                            secret_errors.join("; ")
+                        ),
+                        cx,
+                    );
+                }
+            }
+            Err(error) => self.show_notice(format!("Uninstall failed: {error}"), cx),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_plugin_uninstall(&mut self, cx: &mut Context<Self>) {
+        self.plugin_pending_uninstall = None;
+        cx.notify();
+    }
+
+    /// SHOT_PLUGINS seed: a fetched-registry look (one update, one
+    /// fresh plugin) without any network. In-memory only.
+    pub(super) fn seed_plugin_registry_shot(&mut self, cx: &mut Context<Self>) {
+        use crate::plugins::Permission;
+        self.plugin_settings.registry_url =
+            "https://plugins.example.com/mindvault/plugins.json".to_string();
+        self.sync_plugin_registry_url_field(cx);
+        self.plugin_registry_status = "2 plugins in the registry.".to_string();
+        self.plugin_registry_entries = vec![
+            crate::plugin_registry::RegistryEntry {
+                id: "word-count".to_string(),
+                name: "Word Count".to_string(),
+                version: "1.1.0".to_string(),
+                description:
+                    "Example plugin: count words in the active note, from the palette or the ribbon."
+                        .to_string(),
+                author: Some("MindVault".to_string()),
+                homepage: None,
+                download_url: "https://plugins.example.com/word-count.zip".to_string(),
+                permissions: vec![
+                    Permission::ReadNotes,
+                    Permission::Commands,
+                    Permission::Ribbon,
+                    Permission::Settings,
+                ],
+            },
+            crate::plugin_registry::RegistryEntry {
+                id: "daily-quote".to_string(),
+                name: "Daily Quote".to_string(),
+                version: "0.3.0".to_string(),
+                description: "Insert a quote of the day into the active note.".to_string(),
+                author: Some("Community".to_string()),
+                homepage: None,
+                download_url: "https://plugins.example.com/daily-quote.zip".to_string(),
+                permissions: vec![Permission::WriteNotes, Permission::Commands],
+            },
+        ];
     }
 
     pub(crate) fn set_plugin_setting_toggle(

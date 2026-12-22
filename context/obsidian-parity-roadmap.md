@@ -224,26 +224,26 @@
 
 - [x] **Plugin API design doc** — `context/plugin-api.md` (Wave 6): QuickJS via rquickjs chosen over WASM/dylib (JS authors, tiny embed, gpui-shell pattern without the M0 crate); capability model, sandbox, GPUI Kit decision input (stay Bezel).
 - [x] **Plugin host v1** — Wave 6: `<vault>/.mindvault/plugins/<id>/` manifest+main.js, per-plugin QuickJS runtime, commands (palette), ribbon, host-rendered settings, markdown post-processors + fence handlers, example plugin. Editor extensions/panels are v2 (declarative element protocol first).
-- [ ] **Plugin registry / browser** — discover, install, update, enable/disable, safe mode. _(L)_ Wave 6 landed discover/enable/disable/safe mode + install-example in Settings → Plugins; registry/browser/update remain.
-- [ ] **Obsidian plugin compatibility layer** — run Obsidian's JS plugins unmodified (huge effort, huge payoff; others are attempting this). Evaluate feasibility spike first. _(L)_
-- [ ] **Theme system for users** — user themes as files (CSS-like or TOML tokens), theme browser, install from repo. Bundled themes exist; user themes don't. _(M)_
-- [ ] **CSS snippets equivalent** — user style overrides file(s) with live reload. _(M)_
-- [ ] **Custom hotkey profiles / import Obsidian config** — migrate `.obsidian/` settings, hotkeys, bookmarks, workspaces. _(M)_
+- [x] **Plugin registry / browser** — discover, install, update, enable/disable, safe mode. _(L)_ Wave 12: Settings → Community plugins browser over a user-configured registry index URL (no default registry hosted yet) with search + capability chips + update badges; install from registry / https .zip URL / local folder / local .zip / example, staged atomic swap, manifest validation shared with discovery, provenance-persisted per-plugin update, two-click uninstall (folder + keychain secrets + decisions), fresh installs disabled, updates keep enable and intersect grants. See `context/plugin-api.md` §11. Gaps: hosted default registry, package signatures, `min_app_version` enforcement.
+- [x] **Obsidian plugin compatibility layer (subset)** — Wave 12: feasibility record in `context/obsidian-compat.md` (full unmodified = DOM/Electron/CM6 emulation, not viable in the sandbox); subset shim shipped in the QuickJS host (`obsidian_shim.js`): commands/ribbon/notices/code-block processors/saved data/settings capture/vault markdown IO, synthesized declared permissions shown pre-enable, async onload via microtask pump. Import-time classification: built-in equivalent / shim candidate / not compatible with named blockers. Gaps: DOM/views/editor extensions/network/status-bar, 1 MiB bundle cap. Original: — run Obsidian's JS plugins unmodified (huge effort, huge payoff; others are attempting this). Evaluate feasibility spike first. _(L)_
+- [x] **Theme system for users** — Wave 12 (`muse/wave-12-themes`): JSON theme files in `<vault>/.mindvault/themes` + `~/.config/mindvault/themes` (custom-theme export shape + metadata + exact token map), browser with preview swatches, install-from-file, enable/disable, vault-shadows-global, live reload. No marketplace/install-from-repo (honest scope in `docs/themes.md`). _(M)_
+- [x] **CSS snippets equivalent** — Wave 12: `.css` files in `.mindvault/snippets` + global snippets folder, per-snippet enable/disable write-through, documented variable/selector subset mapped to theme tokens (unsupported pieces warn per snippet), live reload via watcher. Not a CSS engine — subset + gaps in `docs/themes.md`. _(M)_
+- [x] **Custom hotkey profiles / import Obsidian config** — Wave 12: Settings → Migration dry-run import of `.obsidian/` (app/appearance/hotkeys/core-plugins/daily+periodic/templates/bookmarks/community-plugin inventory) with per-item mapped/partial/not-imported report (saveable as markdown), apply write-through, hotkeys land as a named profile with the outgoing bindings saved first; profiles switch/save/delete/export (MindVault JSON + Obsidian hotkeys.json)/import. Workspaces, CSS themes/snippets honestly not imported (see `context/obsidian-compat.md`, `docs/migration-from-obsidian.md`). Original: — migrate `.obsidian/` settings, hotkeys, bookmarks, workspaces. _(M)_
 
 ### Sync, publish, mobile
 
-- [ ] **Sync strategy** — git-based sync first (already git-aware): auto-commit/pull/push, conflict UI. Then optional E2E-encrypted sync service. _(L)_
-- [ ] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. Current "Publish" menu item is clipboard copy. _(L)_
-- [ ] **Mobile apps** — iOS/Android (GPUI mobile story _(verify)_); at minimum a read/capture companion. _(L)_
-- [ ] **Web version** — WASM build of editor/markdown crates for browser vault access. Mermaid crate is already wasm-capable. _(L)_
+- [x] **Sync strategy** — Wave 12: opt-in git auto-commit/pull/push intervals, conflict UI keep-mine/theirs/both, status bar; E2E service design in `context/sync-design.md` (not built). _(L)_
+- [x] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. _(L)_ Wave 12: Publish dialog (vault/folder/selected, `publish: false` gate) + CLI `publish`, backlinks, graph.html/json, search-index.json+search.js, light/dark themes, preview server; docs/publish-uri.md.
+- [ ] **Mobile apps** — iOS/Android native still open (GPUI: iOS experimental, no Android; see `context/mobile.md`). Wave 12 shipped the read/capture companion: `mindvault mobile` PWA over LAN with pairing token, capture → `Inbox/`. _(L)_
+- [x] **Web version (MVP)** — Wave 12: single-file offline web-app export (list/search/edit/preview/localStorage) + standalone WASM markdown spike verified under Node (226KB, not yet embedded). Full GPUI→WASM rejected with evidence in `context/web.md`. _(L)_
 - [x] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
-- [ ] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_
+- [x] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_ Wave 12: open(+heading/block)/search/daily/new(+content/append), x-callback-url params + callbacks, Linux .desktop registration (`mindvault uri --register`); macOS/Windows + single-instance honestly deferred in docs/publish-uri.md.
 
 ### Packaging & platforms
 
 - [x] **CI** — GitHub Actions fmt/clippy/unwrap-ratchet + build/test matrix Linux/macOS/Windows, cargo audit workflow, Dependabot (bezel-gpui pinned ignored). Wave 6; first hosted run after push verifies macOS/Windows. _(M)_
 - [ ] **Release builds** — Linux AppImage/deb/rpm/Flatpak, macOS dmg (signed+notarized), Windows installer; auto-update. _(L)_
-- [ ] **macOS/Windows QA** — app enables Wayland+X11; verify window chrome, menus, shortcuts, file dialogs on macOS/Windows. _(M)_
+- [x] **macOS/Windows QA (static+CI)** — Wave 12: `platform.rs` centralised per-OS answers, 11 cfg bugs fixed (Windows home/config, PowerShell terminal, mac traffic-light inset + native menu), CI matrix verified. Real-hardware pass + CI mac/win confirmation pending. See `context/platform-qa.md`. _(M)_
 - [ ] **Crash reporting (opt-in, local-first)** — panic hook writing local crash log + "copy diagnostics" button; no telemetry by default. _(M)_
 - [x] **Accessibility audit** — screen reader tree (a11y requested in new-window code), keyboard-only flows, focus visibility, contrast in all 29 themes. _(M)_ Wave 11 (muse/wave-11-a11y): catalog controls/settings switches/diff-history named in ui::automation tree (+test), focus traversal installed, Reduce motion setting, ACCESSIBLE ink shipped (muted ≥4.5:1, faint ≥3:1); audit in context/wave11-a11y-motion-diff-audit.md. Deferred: per-control tab stops for all div-buttons, OS reduced-motion detection.
 - [ ] **Internationalisation** — string extraction + translations; date/number formats. _(L)_
@@ -327,7 +327,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [ ] **GPUI Kit migration spike** — official gpui 0.3 + gpui-component/base/shell vs bezel-gpui fork; measure breakage before Bases/dock work. _(M spike)_ Wave 6 decision input in `context/plugin-api.md` §7: stay on Bezel (Bases/dock/canvas/terminal already landed there; gpui-shell is M0); compile-against-Kit spike only if Bezel stalls or AccessKit blocks release.
 - [x] **Extension system** — Wave 6: own QuickJS host on rquickjs (gpui-shell pattern), capability-gated. DataviewJS-class note JS still never runs; plugin fence handlers/post-processors cover the extension use case.
 - [ ] **AI panel (BYO key)** — chat over vault, local-first options. _(L, product decision)_
-- [ ] **Remote sync targets** — S3/WebDAV (Remotely Save parity), after recovery/watcher hardening. _(L)_
+- [x] **Remote sync targets** — Wave 12: WebDAV + S3 (SigV4) three-way manifest sync, dry-run preview, keychain secret, deletes→trash. Gaps: remote conflicts reported not in-dialog resolvable, no multipart >100MB. _(L)_
 
 ---
 
@@ -379,7 +379,7 @@ see context/bezel-sync-notes.md).
 - [x] Perf phase instrumentation: ui::stats meter (fps/GPU/memory) +
       floating overlay; adopt upstream editor/markdown perf changes
 - [ ] MCP/CLI visual testing via ui::automation accessibility tree
-- [ ] Web viewer: bezel-browser is macOS/Windows/web only, Linux disabled —
+- [x] Web viewer: bezel-browser is macOS/Windows/web only, Linux disabled —
       needs separate decision
 
 ---

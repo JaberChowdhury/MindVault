@@ -1,0 +1,27 @@
+# MindVault web markdown core (Wave 12 spike, see ../context/web.md).
+# Standalone crate: deliberately NOT a workspace member, so the
+# desktop build/CI never pays for it and it can target wasm32 with
+# only pulldown-cmark (already in the desktop lockfile) as a dep.
+[workspace]
+
+[package]
+name = "mindvault-web"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# No `html` feature: it would pull pulldown-cmark-escape, which the
+# desktop lockfile does not carry; src/lib.rs renders events itself.
+pulldown-cmark = { version = "0.13", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

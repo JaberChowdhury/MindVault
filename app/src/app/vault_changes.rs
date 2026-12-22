@@ -488,6 +488,11 @@ impl NotesApp {
         if crate::themes::shot_override().is_some() {
             return;
         }
+        // The SHOT_USER_THEMES seed enables an in-memory theme;
+        // never stamp it (or its snippets) over real settings.
+        if std::env::var_os("SHOT_USER_THEMES").is_some() {
+            return;
+        }
         // Vault-scoped paths are stored vault-relative so the config in
         // `<vault>/.mindvault/` travels with the vault folder.
         let relativize = |path: &Path| match self.vault_path.as_deref() {
@@ -572,6 +577,9 @@ impl NotesApp {
             export_embed_images: self.settings.export_embed_images,
             export_include_title: self.settings.export_include_title,
             export_open_site: self.settings.export_open_site,
+            publish_theme: self.settings.publish_theme.id().to_string(),
+            publish_scope: self.settings.publish_scope.id().to_string(),
+            publish_open_preview: self.settings.publish_open_preview,
             spellcheck_enabled: self.settings.spellcheck_enabled,
             spellcheck_dictionary: self.settings.spellcheck_dictionary.id().to_string(),
             word_goal: self.settings.word_goal,
@@ -589,12 +597,16 @@ impl NotesApp {
             reduce_motion: self.settings.reduce_motion,
             pdf,
             hotkey_overrides: self.hotkey_overrides.clone(),
+            hotkey_profiles: self.hotkey_profiles.clone(),
+            active_hotkey_profile: self.active_hotkey_profile.clone(),
             pinned_commands: self.commander.ribbon.clone(),
             commander: self.commander.clone(),
             formatting_toolbar: self.formatting_toolbar,
             custom_theme: self.custom_theme.clone(),
             saved_themes: self.saved_themes.clone(),
             active_custom_theme: self.active_custom_theme.clone(),
+            active_user_theme: self.active_user_theme.clone(),
+            enabled_snippets: self.enabled_snippets.clone(),
             fonts: Some(self.fonts.clone()),
             show_ribbon: self.settings.show_ribbon,
             show_tab_title_bar: self.settings.show_tab_title_bar,
@@ -654,6 +666,7 @@ impl NotesApp {
                     visual: self.visual_settings.clone(),
                     file_icons: self.file_icons.clone(),
                     git_auto_commit: self.settings.git_auto_commit.clone(),
+                    sync: self.settings.sync.clone(),
                     terminal_open: self.terminal.open,
                     terminal_height: self.terminal.height,
                     linter: self.linter.clone(),
@@ -1191,6 +1204,9 @@ impl NotesApp {
         self.settings.export_embed_images = global.export_embed_images;
         self.settings.export_include_title = global.export_include_title;
         self.settings.export_open_site = global.export_open_site;
+        self.settings.publish_theme = crate::export::SiteTheme::from_id(&global.publish_theme);
+        self.settings.publish_scope = crate::publish::PublishScope::from_id(&global.publish_scope);
+        self.settings.publish_open_preview = global.publish_open_preview;
         <App as markdown::AppExt>::set_parse_options(
             cx,
             markdown::ParseOptions {
@@ -1262,6 +1278,12 @@ impl NotesApp {
         self.settings.reduce_motion = global.reduce_motion;
         <App as motion::AppExt>::set_reduced_motion(cx, global.reduce_motion);
         self.hotkey_overrides = crate::commands::clean_overrides(&global.hotkey_overrides);
+        self.hotkey_profiles = crate::obsidian_import::clean_profiles(&global.hotkey_profiles);
+        self.active_hotkey_profile = global.active_hotkey_profile.clone().filter(|name| {
+            self.hotkey_profiles
+                .iter()
+                .any(|profile| &profile.name == name)
+        });
         // Commander: migrate legacy ribbon pins when no Commander
         // state was saved yet, then clean against the registry.
         self.commander = global.commander.clone();
@@ -1277,6 +1299,16 @@ impl NotesApp {
             saved.sanitize();
         }
         self.active_custom_theme = global.active_custom_theme.clone();
+        self.active_user_theme = global.active_user_theme.clone();
+        self.enabled_snippets = global.enabled_snippets.clone();
+        // User themes + snippets for this vault (and global): scan
+        // before the install below so the active file theme and
+        // enabled snippets layer onto the restored palette, and
+        // start watching the folders for live reload. An active
+        // file theme re-applies from disk here, so edits made while
+        // the app was closed take effect on launch.
+        self.reload_style_catalog(cx, false);
+        self.start_style_watcher(cx);
         // Fonts before the theme install below, so the palette is
         // stamped with the restored reading/mono faces and the
         // zoom adjustment lands with it. Legacy files migrate
@@ -1409,6 +1441,7 @@ impl NotesApp {
             self.spellcheck_ignored.clear();
             self.recent_files.clear();
             self.settings.git_auto_commit = crate::git::GitAutoCommitSettings::default();
+            self.settings.sync = crate::sync::SyncSettings::default();
             self.settings.confirm_before_delete = true;
             self.settings.delete_attachments = crate::settings::DeleteAttachments::default();
             self.settings.always_focus_new_tabs = true;
@@ -1446,6 +1479,8 @@ impl NotesApp {
             self.reload_plugins(cx);
             self.refresh_git_status(cx);
             self.arm_git_auto_commit_timer(cx);
+            self.reset_sync_status();
+            self.arm_sync_timers(cx);
             return;
         };
         self.file_icons = state.file_icons.clone();
@@ -1489,6 +1524,7 @@ impl NotesApp {
             None => Vec::new(),
         };
         self.settings.git_auto_commit = state.git_auto_commit.clone().sanitized();
+        self.settings.sync = state.sync.clone().sanitized();
         self.plugin_settings = state.plugins.clone();
         self.left_open = state.left_open;
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
@@ -1665,6 +1701,9 @@ impl NotesApp {
         self.reload_plugins(cx);
         self.refresh_git_status(cx);
         self.arm_git_auto_commit_timer(cx);
+        self.reset_sync_status();
+        self.sync_fields_from_settings(cx);
+        self.arm_sync_timers(cx);
         if self.left_view == LeftView::Git {
             self.refresh_git_panel(cx);
         }

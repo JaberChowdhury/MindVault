@@ -198,18 +198,11 @@ fn read_loop(reader: &mut (dyn std::io::Read + Send), sender: &Sender<TermEvent>
     let _ = sender.send(TermEvent::Exit);
 }
 
-/// The shell to spawn: `$SHELL`, else the first of bash/sh that
-/// exists. Pure over its inputs so it can be tested.
+/// The shell to spawn: `$SHELL`, else bash/sh on Unix and
+/// PowerShell on Windows (see `platform::shell_from`). Pure over
+/// its inputs so it can be tested; this wrapper pins the host OS.
 pub(crate) fn shell_from(env_shell: Option<&str>, exists: impl Fn(&str) -> bool) -> String {
-    if let Some(shell) = env_shell.filter(|shell| !shell.trim().is_empty()) {
-        return shell.to_string();
-    }
-    for candidate in ["/bin/bash", "/bin/sh"] {
-        if exists(candidate) {
-            return candidate.to_string();
-        }
-    }
-    "/bin/sh".to_string()
+    crate::platform::shell_from(crate::platform::current_os(), env_shell, exists)
 }
 
 fn default_shell() -> String {
@@ -299,8 +292,8 @@ impl NotesApp {
         let cwd = self
             .vault_path
             .clone()
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-            .unwrap_or_else(|| PathBuf::from("/"));
+            .or_else(crate::platform::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."));
         let id = self.terminal.next_id;
         self.terminal.next_id += 1;
         match TermTab::spawn(id, &cwd) {
@@ -618,6 +611,7 @@ impl NotesApp {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn shell_selection_prefers_env_then_bash_then_sh() {
         assert_eq!(
