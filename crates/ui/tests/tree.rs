@@ -81,3 +81,15 @@ fn an_empty_tree_answers_nothing_rather_than_panicking() {
         assert_eq!(step(&rows(), 99, direction), None, "cursor off the end");
     }
 }
+
+#[test]
+fn deep_nesting_indent_is_capped_but_ordered() {
+    assert_eq!(indent_px(0), 0.0);
+    assert_eq!(indent_px(3), 3.0 * INDENT);
+    // Full steps to the threshold, compressed steps after, then cap.
+    assert_eq!(guide_widths(FULL_INDENT_LEVELS).len(), FULL_INDENT_LEVELS);
+    assert!(indent_px(14) < 14.0 * INDENT, "deep rows must compress");
+    assert!(indent_px(14) > indent_px(13), "deeper still sits right");
+    assert_eq!(indent_px(40), indent_px(15), "indent caps");
+    assert!(indent_px(40) <= 140.0, "label stays in a 342px sidebar");
+}

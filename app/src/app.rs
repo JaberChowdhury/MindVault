@@ -443,6 +443,9 @@ struct PropEdit {
     key: String,
     kind: crate::properties::PropKind,
     field: Entity<TextField>,
+    /// Date properties edit through the shared Bezel picker as well
+    /// as the text field; picking a day commits immediately.
+    date_picker: Option<Entity<ui::date::Calendar>>,
 }
 
 /// The add-property form in the properties pane.
@@ -453,6 +456,8 @@ struct PropAdd {
     checked: bool,
     key_field: Entity<TextField>,
     value_field: Entity<TextField>,
+    /// Shown when `kind` is Date; picking a day fills `value_field`.
+    date_picker: Entity<ui::date::Calendar>,
 }
 
 /// The tag rename/merge dialog (see `app/organise.rs`): the tag
@@ -601,6 +606,12 @@ pub struct NotesApp {
     /// see `explorer_ops`).
     explorer_sort: crate::explorer_ops::SortMode,
     explorer_manual_order: Vec<String>,
+    /// Explorer presentation (tree / navigator), per vault,
+    /// write-through like the sort mode.
+    explorer_mode: crate::explorer_ops::ExplorerMode,
+    /// Navigator mode's selected folder (`None` = vault root). View
+    /// state only; the mode itself persists.
+    navigator_folder: Option<usize>,
     /// Show unsupported files (archives/unknown) in the explorer.
     show_unsupported_files: bool,
     /// Reveal the active file in the explorer on navigation.
@@ -894,6 +905,9 @@ pub struct NotesApp {
     /// Which month the calendar pane shows, and whether the template
     /// picker overlay is up.
     calendar: crate::calendar_view::CalendarState,
+    /// The calendar pane's jump-to-date picker (Bezel
+    /// `ui::date::Calendar`, shared with date properties).
+    calendar_jump: Entity<ui::date::Calendar>,
     template_picker_open: bool,
     /// Dynamic-template (`<% tp.* %>`) state: whether templates in
     /// this vault may run shell commands (per-vault, off by
@@ -1025,6 +1039,19 @@ impl NotesApp {
         cx.subscribe(&outline_filter, |_, _, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 cx.notify();
+            }
+        })
+        .detach();
+        let calendar_jump = crate::calendar_view::make_picker(None, "Pick a date…", cx);
+        cx.subscribe(&calendar_jump, |this, _, event, cx| {
+            if let ui::date::CalendarEvent::Selected(date) = event
+                && let Some(date) = crate::calendar_view::naive_date(*date)
+            {
+                this.calendar = crate::calendar_view::CalendarState {
+                    year: chrono::Datelike::year(&date),
+                    month: chrono::Datelike::month(&date),
+                };
+                this.open_daily_for_date(date, cx);
             }
         })
         .detach();
@@ -1392,6 +1419,8 @@ impl NotesApp {
             search_cursor: 0,
             explorer_sort: crate::explorer_ops::SortMode::default(),
             explorer_manual_order: Vec::new(),
+            explorer_mode: crate::explorer_ops::ExplorerMode::default(),
+            navigator_folder: None,
             show_unsupported_files: true,
             auto_reveal_active_file: false,
             excluded_files: Vec::new(),
@@ -1534,6 +1563,7 @@ impl NotesApp {
             periodic_fields,
             periodic_template_boxes,
             calendar: crate::calendar_view::CalendarState::default(),
+            calendar_jump,
             template_picker_open: false,
             templater_allow_execution: false,
             template_prompt: None,
@@ -1787,6 +1817,50 @@ impl NotesApp {
         if std::env::var_os("SHOT_PROPERTIES").is_some() {
             this.right_open = true;
             this.right_tab = RightTab::Properties;
+        }
+        // SHOT_NAV=navigator|calendar|prop-date: Wave 11 navigation
+        // surfaces (navigator explorer, calendar pane with the
+        // jump-to-date picker, a date property being edited).
+        // In-memory only; nothing persists.
+        if let Ok(mode) = std::env::var("SHOT_NAV") {
+            match mode.as_str() {
+                "navigator" => {
+                    this.left_open = true;
+                    this.left_view = LeftView::Files;
+                    this.explorer_mode = crate::explorer_ops::ExplorerMode::Navigator;
+                    // Select the first folder with notes so the
+                    // preview list is populated in the shot.
+                    this.navigator_folder = this
+                        .folders
+                        .iter()
+                        .position(|folder| folder.parent.is_none())
+                        .filter(|folder| this.notes.iter().any(|note| note.folder == Some(*folder)))
+                        .or_else(|| this.notes.iter().find_map(|note| note.folder));
+                }
+                "calendar" => {
+                    this.left_open = true;
+                    this.left_view = LeftView::Calendar;
+                    this.right_open = true;
+                    this.right_tab = RightTab::Properties;
+                }
+                "prop-date" => {
+                    this.right_open = true;
+                    this.right_tab = RightTab::Properties;
+                    if let Some(note) = this.active_note() {
+                        let date_index = this.notes.get(note).and_then(|current| {
+                            crate::properties::parse(current.frontmatter.as_deref())
+                                .iter()
+                                .position(|prop| {
+                                    matches!(prop.value, crate::properties::PropValue::Date(_))
+                                })
+                        });
+                        if let Some(index) = date_index {
+                            this.start_edit_property(note, index, cx);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
         if std::env::var_os("SHOT_REPORTS").is_some() {
             this.left_open = true;

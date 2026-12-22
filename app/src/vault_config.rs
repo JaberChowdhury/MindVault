@@ -299,6 +299,11 @@ pub(crate) struct VaultState {
     /// before sort modes: restore falls back to `sort_alpha`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) explorer_sort: Option<String>,
+    /// Explorer presentation id (`tree` / `navigator`, see
+    /// `explorer_ops::ExplorerMode`). `None` in older state files:
+    /// restore falls back to the tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) explorer_mode: Option<String>,
     /// Manual explorer order: vault-relative keys in the user's
     /// order (see `explorer_ops::manual_reorder`).
     #[serde(default)]
@@ -424,6 +429,7 @@ impl Default for VaultState {
             right_tab: None,
             sort_alpha: false,
             explorer_sort: None,
+            explorer_mode: None,
             explorer_manual_order: Vec::new(),
             show_unsupported_files: true,
             auto_reveal_active_file: false,
