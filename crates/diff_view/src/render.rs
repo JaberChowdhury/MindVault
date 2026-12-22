@@ -137,37 +137,31 @@ fn code_cell(
     text: &str,
     kind: DiffLineKind,
     highlights: &[std::ops::Range<usize>],
+    wrap: bool,
 ) -> AnyElement {
-    let color = fg(theme, kind);
+    // Wrap on: the whole line is reachable (soft-wrap, no ellipsis).
+    // Wrap off: one line per row, ellipsised — the tail needs the
+    // horizontal scroll pane (scenario audit, Wave 11).
+    let cell = div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .text_size(px(12.0))
+        .font_family(theme.font_mono.clone())
+        .text_color(fg(theme, kind))
+        .when(wrap, |d| d.whitespace_normal())
+        .when(!wrap, |d| d.whitespace_nowrap().text_ellipsis());
     if highlights.is_empty() {
-        div()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .text_size(px(12.0))
-            .font_family(theme.font_mono.clone())
-            .text_color(color)
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(text.to_string())
-            .into_any_element()
+        cell.child(text.to_string()).into_any_element()
     } else {
-        div()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
-            .text_size(px(12.0))
-            .font_family(theme.font_mono.clone())
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .child(styled_code(
-                theme,
-                text,
-                color,
-                highlights,
-                word_bg(theme, kind),
-            ))
-            .into_any_element()
+        cell.child(styled_code(
+            theme,
+            text,
+            fg(theme, kind),
+            highlights,
+            word_bg(theme, kind),
+        ))
+        .into_any_element()
     }
 }
 
@@ -214,6 +208,8 @@ fn unified_row(
     new: Option<u32>,
     kind: DiffLineKind,
     text: &str,
+    highlights: &[std::ops::Range<usize>],
+    wrap: bool,
 ) -> AnyElement {
     let bg = row_bg(theme, kind);
     let color = fg(theme, kind);
@@ -237,11 +233,11 @@ fn unified_row(
                 .text_color(color)
                 .child(marker(kind)),
         )
-        .child(code_cell(theme, text, kind, &[]))
+        .child(code_cell(theme, text, kind, highlights, wrap))
         .into_any_element()
 }
 
-fn split_side(theme: &Theme, side: Option<&DiffSide>) -> AnyElement {
+fn split_side(theme: &Theme, side: Option<&DiffSide>, wrap: bool) -> AnyElement {
     let (bg, no, kind, text, highlights) = match side {
         Some(s) => (
             row_bg(theme, s.kind),
@@ -280,7 +276,7 @@ fn split_side(theme: &Theme, side: Option<&DiffSide>) -> AnyElement {
                 .text_color(color)
                 .child(mark),
         )
-        .child(code_cell(theme, text, kind, highlights))
+        .child(code_cell(theme, text, kind, highlights, wrap))
         .into_any_element()
 }
 
@@ -289,15 +285,16 @@ fn split_row(
     ix: usize,
     left: Option<&DiffSide>,
     right: Option<&DiffSide>,
+    wrap: bool,
 ) -> AnyElement {
     div()
         .id(("diff-s", ix))
         .min_w_full()
         .flex()
         .items_stretch()
-        .child(split_side(theme, left))
+        .child(split_side(theme, left, wrap))
         .child(div().w(px(1.0)).flex_shrink_0().bg(theme.border))
-        .child(split_side(theme, right))
+        .child(split_side(theme, right, wrap))
         .into_any_element()
 }
 
@@ -361,7 +358,7 @@ fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) 
                         .text_color(color)
                         .child(mark),
                 )
-                .child(code_cell(theme, text, kind, highlights)),
+                .child(code_cell(theme, text, kind, highlights, false)),
         );
         // right
         let (bg, no, kind, text, highlights) = match r {
@@ -403,7 +400,7 @@ fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) 
                         .text_color(color)
                         .child(mark),
                 )
-                .child(code_cell(theme, text, kind, highlights)),
+                .child(code_cell(theme, text, kind, highlights, false)),
         );
     }
 
@@ -486,7 +483,10 @@ fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) 
         .into_any_element()
 }
 
-pub fn render_rows(theme: &Theme, rows: &[DiffDisplayRow]) -> AnyElement {
+/// Paint display rows. `wrap` soft-wraps long lines instead of
+/// ellipsising them; a wrapped split block pairs its rows without
+/// the Bezier connector (its height is no longer rows x row_h).
+pub fn render_rows(theme: &Theme, rows: &[DiffDisplayRow], wrap: bool) -> AnyElement {
     let mut col = stack::column().min_w_full();
     // Budget painted *lines*, not display rows: one SplitBlock can hold
     // hundreds of lines, so counting rows alone let a 10k-line rewrite
@@ -529,9 +529,17 @@ pub fn render_rows(theme: &Theme, rows: &[DiffDisplayRow]) -> AnyElement {
                 new,
                 kind,
                 text,
-            } => unified_row(theme, ix, *old, *new, *kind, text),
+                highlights,
+            } => unified_row(theme, ix, *old, *new, *kind, text, highlights, wrap),
             DiffDisplayRow::Split { left, right } => {
-                split_row(theme, ix, left.as_ref(), right.as_ref())
+                split_row(theme, ix, left.as_ref(), right.as_ref(), wrap)
+            }
+            DiffDisplayRow::SplitBlock { left, right } if wrap => {
+                let mut block = stack::column().min_w_full();
+                for j in 0..left.len().max(right.len()) {
+                    block = block.child(split_row(theme, ix, left.get(j), right.get(j), true));
+                }
+                block.into_any_element()
             }
             DiffDisplayRow::SplitBlock { left, right } => split_block(theme, ix, left, right),
         };

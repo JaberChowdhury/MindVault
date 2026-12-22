@@ -341,6 +341,32 @@ impl NotesApp {
         }
     }
 
+    /// Reduce motion (Settings → Appearance → Accessibility):
+    /// applied live to gpui's flag, which motion/hover/pulse/caret
+    /// all honour, and written through like every setting.
+    /// Re-open version history for its note (after git init from the
+    /// non-git CTA, so the pane re-scans instead of staying empty).
+    pub(crate) fn reopen_version_history(&mut self, cx: &mut Context<Self>) {
+        if let Some(note) = self.version_history.as_ref().map(|state| state._note) {
+            self.open_version_history_for_note(note, cx);
+        }
+    }
+
+    pub(crate) fn toggle_reduce_motion(&mut self, cx: &mut Context<Self>) {
+        self.settings.reduce_motion = !self.settings.reduce_motion;
+        <gpui::App as motion::AppExt>::set_reduced_motion(cx, self.settings.reduce_motion);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Wrap long lines in diff panes (history + Git diff headers and
+    /// Settings → Appearance share this one switch).
+    pub(crate) fn toggle_diff_wrap(&mut self, cx: &mut Context<Self>) {
+        self.settings.diff_wrap = !self.settings.diff_wrap;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     pub(crate) fn toggle_git_integration(&mut self, cx: &mut Context<Self>) {
         self.settings.git_integration_enabled = !self.settings.git_integration_enabled;
         self.refresh_git_status(cx);
@@ -474,6 +500,25 @@ impl NotesApp {
                 format!("{}{}", status.label(), if staged { "●" } else { "○" })
             }
             S::Untracked | S::Conflict | S::Ignored => status.label().to_string(),
+        }
+    }
+
+    /// The badge in words, for its tooltip / accessible name.
+    pub(super) fn git_status_explain(status: crate::git::GitFileStatus, staged: bool) -> String {
+        use crate::git::GitFileStatus as S;
+        let what = match status {
+            S::Modified => "Modified",
+            S::Added => "Added",
+            S::Deleted => "Deleted",
+            S::Renamed => "Renamed",
+            S::Untracked => return "Untracked by git".to_string(),
+            S::Conflict => return "Git merge conflict".to_string(),
+            S::Ignored => return "Ignored by git".to_string(),
+        };
+        if staged {
+            format!("{what} — staged (●)")
+        } else {
+            format!("{what} — not staged (○)")
         }
     }
 

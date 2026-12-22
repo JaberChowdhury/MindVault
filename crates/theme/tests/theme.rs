@@ -121,9 +121,11 @@ fn text_roles_step_down() {
     }
 }
 
-/// The shipped palettes carry the default brand's ink.
+/// The shipped palettes carry the default brand's ink, and that ink is
+/// the accessible one (Wave 11: APPKIT faint was ~2:1).
 #[test]
 fn palettes_ship_the_default_ink() {
+    assert_eq!(Brand::default().ink, Ink::ACCESSIBLE);
     for appearance in [Appearance::Dark, Appearance::Light] {
         let (shipped, branded) = (
             Theme::for_appearance(appearance),

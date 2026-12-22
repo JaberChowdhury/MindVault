@@ -394,6 +394,37 @@ impl NotesApp {
                 )
                 .into_any_element(),
             )
+        } else if self.git_status_for_note(note).map(|(status, _)| status)
+            == Some(crate::git::GitFileStatus::Conflict)
+            || self
+                .notes
+                .get(note)
+                .is_some_and(|n| crate::git::has_conflict_markers(&n.source))
+        {
+            // Git merge conflict: markers render mangled in live
+            // preview, so say what they are and route to the Git
+            // panel instead of letting edits corrupt the merge.
+            Some(
+                bar.child(
+                    shell::text(
+                        TextStyle::Callout,
+                        theme.danger,
+                        format!(
+                            "\u{201c}{title}\u{201d} has unresolved git merge conflicts. \
+                             Resolve the \u{3c}\u{3c}\u{3c}\u{3c}\u{3c}\u{3c}\u{3c} / \
+                             \u{3e}\u{3e}\u{3e}\u{3e}\u{3e}\u{3e}\u{3e} sections, then stage it."
+                        ),
+                    )
+                    .flex_1(),
+                )
+                .child(
+                    theme
+                        .button("Open Git panel", ButtonStyle::Prominent, None)
+                        .id("git-conflict-open-panel")
+                        .on_click(cx.listener(|this, _, _, cx| this.show_git_panel(cx))),
+                )
+                .into_any_element(),
+            )
         } else if self.missing.contains(&note) {
             Some(
                 bar.child(
@@ -554,6 +585,8 @@ impl NotesApp {
             git_integration_enabled: self.settings.git_integration_enabled,
             diff_view_mode: self.settings.diff_view_mode.clone(),
             diff_show_commits: self.settings.diff_show_commits,
+            diff_wrap: self.settings.diff_wrap,
+            reduce_motion: self.settings.reduce_motion,
             pdf,
             hotkey_overrides: self.hotkey_overrides.clone(),
             pinned_commands: self.commander.ribbon.clone(),
@@ -1221,6 +1254,9 @@ impl NotesApp {
         self.settings.git_integration_enabled = global.git_integration_enabled;
         self.settings.diff_view_mode = global.diff_view_mode.clone();
         self.settings.diff_show_commits = global.diff_show_commits;
+        self.settings.diff_wrap = global.diff_wrap;
+        self.settings.reduce_motion = global.reduce_motion;
+        <App as motion::AppExt>::set_reduced_motion(cx, global.reduce_motion);
         self.hotkey_overrides = crate::commands::clean_overrides(&global.hotkey_overrides);
         // Commander: migrate legacy ribbon pins when no Commander
         // state was saved yet, then clean against the registry.

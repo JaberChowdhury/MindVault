@@ -61,14 +61,21 @@ pub trait Buttons: ThemeExt {
     /// A labeled button in one of the shipped styles. `fade` matters only for
     /// [`ButtonStyle::Ghost`]: `Some` animates the hover wash per instance,
     /// `None` is the plain ghost with the hover left to the caller.
+    /// Stateful so it can carry its accessible role + name: the id
+    /// defaults to the label, callers chaining `.id(..)` replace it.
     fn button(
         &self,
         label: impl Into<SharedString>,
         style: ButtonStyle,
         fade: Option<Fade>,
-    ) -> Div {
+    ) -> Stateful<Div> {
+        let label: SharedString = label.into();
         let (button, _) = appearance(self.theme(), frame(), style, None, fade, true);
-        button.child(label.into())
+        button
+            .id(label.clone())
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
+            .child(label)
     }
 
     /// A button that is only a glyph — SwiftUI's toolbar `Button` over an icon
@@ -79,8 +86,9 @@ pub trait Buttons: ThemeExt {
     /// off that element's own style and paints **nothing** when it is unset, so
     /// a colour set on this button would silently not reach it.
     ///
-    /// An icon carries no accessible name — reach for
-    /// [`crate::tooltip`] on the way past.
+    /// An icon carries no accessible name — the caller must add
+    /// `.aria_label(..)` (and usually a [`crate::tooltip`]) on the way
+    /// past; the role alone would announce an unnamed button.
     fn icon_button(&self, icon: impl Into<Icon>, style: ButtonStyle, fade: Option<Fade>) -> Div {
         self.icon_button_at(icon, ICON_GLYPH, style, fade)
     }
@@ -153,8 +161,11 @@ pub trait Buttons: ThemeExt {
     ) -> SplitButton {
         let theme = self.theme();
         let pad = size.pad_x();
+        let label: SharedString = label.into();
         let main = div()
             .id(main)
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
             .flex()
             .items_center()
             .gap(px(pad / 2.0 + 1.0))
@@ -163,9 +174,11 @@ pub trait Buttons: ThemeExt {
             .cursor_pointer()
             .hover(|el| el.bg(theme.element_hover))
             .child(icon)
-            .child(label.into());
+            .child(label);
         let more = div()
             .id(more)
+            .role(gpui::Role::Button)
+            .aria_label("More actions")
             .flex()
             .items_center()
             .px(px(pad / 2.0))
