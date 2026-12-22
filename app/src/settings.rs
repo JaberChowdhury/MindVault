@@ -645,6 +645,7 @@ pub fn render(
             stack::row()
                 .flex_1()
                 .min_h_0()
+                .gap(px(0.0))
                 .items_stretch()
                 .child(nav)
                 .child(content),
