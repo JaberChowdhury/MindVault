@@ -465,12 +465,15 @@ impl NotesApp {
             && target.is_file()
         {
             self.open_pdf_viewer(target, 0, cx);
-        } else if crate::attachments::classify(&target) == crate::attachments::Kind::Image
-            && target.is_file()
+        } else if matches!(
+            crate::attachments::classify(&target),
+            crate::attachments::Kind::Image
+                | crate::attachments::Kind::Audio
+                | crate::attachments::Kind::Video
+        ) && target.is_file()
         {
             if self.leave_panes(cx) {
-                self.attachment_preview = Some(target);
-                cx.notify();
+                self.open_media_preview(target, cx);
             }
         } else if target.is_file() {
             self.open_path_in_default_app(&target, cx);

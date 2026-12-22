@@ -477,6 +477,15 @@ pub struct NotesApp {
     /// PDF (see `pdf_viewer.rs`); `attachment_preview` stays the
     /// pane-open marker so rename/delete/close logic is shared.
     pdf_viewer: Option<crate::pdf_viewer::PdfViewerState>,
+    /// Image viewer / media player state for `attachment_preview`
+    /// (Wave 10; see `app/media_pane.rs`).
+    media_pane: Option<media_pane::MediaPaneState>,
+    /// ffplay-backed playback (Wave 10).
+    player: crate::media::Player,
+    /// Live audio recording, when the recorder is running (Wave 10).
+    recorder: Option<crate::media::Recorder>,
+    /// Generation guard for the playback/recording repaint tick.
+    media_tick_gen: u64,
     /// Settings text field for the attachments folder.
     attachments_field: Entity<TextField>,
     /// Settings text field for the drawings folder.
@@ -1322,6 +1331,10 @@ impl NotesApp {
             attachments: Vec::new(),
             attachment_preview: None,
             pdf_viewer: None,
+            media_pane: None,
+            player: crate::media::Player::new(),
+            recorder: None,
+            media_tick_gen: 0,
             attachments_field,
             drawings_field,
             word_goal_field,
@@ -2532,6 +2545,17 @@ impl NotesApp {
             this.pdf_export.batch.mode = crate::pdf_batch::BatchMode::Book;
             this.open_pdf_export_batch(cx);
         }
+        // Headless screenshot hooks (Wave 10): MINDVAULT_OPEN_IMAGE=
+        // /path/to/pic.jpg opens the image viewer (zoom toolbar +
+        // EXIF/info panel); MINDVAULT_OPEN_MEDIA=/path/to/song.mp3
+        // opens the audio/video player.
+        if let Some(path) = std::env::var_os("MINDVAULT_OPEN_IMAGE")
+            .or_else(|| std::env::var_os("MINDVAULT_OPEN_MEDIA"))
+        {
+            this.left_open = false;
+            this.right_open = false;
+            this.open_media_preview(PathBuf::from(path), cx);
+        }
         // SHOT_EXPLORER=1 seeds an in-memory explorer (Wave 9):
         // folders with a folder note, a multi-selection, manual sort
         // and an unsupported file, for the explorer screenshot.
@@ -3086,6 +3110,7 @@ mod graph_kanban;
 mod import_pane;
 mod inspector;
 mod links_tasks;
+mod media_pane;
 mod organise;
 mod paint;
 mod panes;

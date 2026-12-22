@@ -2299,6 +2299,7 @@ impl NotesApp {
     pub(super) fn render_attachment_preview(
         &self,
         theme: &Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(path) = self.attachment_preview.clone() else {
@@ -2319,7 +2320,20 @@ impl NotesApp {
         }
         let exists = path.is_file();
         let open_path = path.clone();
-        let body: AnyElement = if exists && kind == crate::attachments::Kind::Pdf {
+        let body: AnyElement = if exists
+            && matches!(
+                kind,
+                crate::attachments::Kind::Image
+                    | crate::attachments::Kind::Audio
+                    | crate::attachments::Kind::Video
+            )
+            && self
+                .media_pane
+                .as_ref()
+                .is_some_and(|pane| pane.path == path)
+        {
+            self.render_media_body(theme, window, cx)
+        } else if exists && kind == crate::attachments::Kind::Pdf {
             // PDFs preview as their extracted text (the same text
             // search indexes); the button above opens the real file.
             let rel = crate::search::rel_path(self.vault_path.as_deref(), &path);
@@ -2651,7 +2665,7 @@ impl NotesApp {
             return self.render_version_history(theme, window, cx);
         }
         if self.attachment_preview.is_some() {
-            return self.render_attachment_preview(theme, cx);
+            return self.render_attachment_preview(theme, window, cx);
         }
         let find_bar = (self.find.open && self.find.note == self.active_note())
             .then(|| crate::find_replace::render_bar(self, theme, cx));
