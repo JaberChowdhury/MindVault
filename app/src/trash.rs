@@ -227,4 +227,30 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn trashing_one_note_leaves_its_siblings() {
+        let dir = scratch_dir("siblings");
+        let gone = dir.join("gone.md");
+        let kept = dir.join("kept.md");
+        std::fs::write(&gone, "gone").unwrap();
+        std::fs::write(&kept, "kept").unwrap();
+        move_to_trash(&gone).unwrap();
+        assert!(!gone.exists());
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "kept");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn trash_errors_name_the_path() {
+        let missing = Path::new("/definitely/not/here.md");
+        let message = TrashError::NotFound(missing.to_path_buf()).to_string();
+        assert!(message.contains("/definitely/not/here.md"), "{message}");
+        let message = TrashError::Failed {
+            path: missing.to_path_buf(),
+            message: "permission denied".to_string(),
+        }
+        .to_string();
+        assert!(message.contains("permission denied"), "{message}");
+    }
 }
