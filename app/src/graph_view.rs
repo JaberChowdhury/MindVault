@@ -42,7 +42,7 @@ use ui::widgets::{Content as _, Controls as _};
 use crate::app::NotesApp;
 use crate::graph::{
     Graph, GraphNode, GraphSettings, GroupBy, NodeKind, Simulation, WORLD, arrow_head,
-    color_groups, group_key, label_alpha,
+    color_groups, group_key, label_alpha, middle_truncate,
 };
 use crate::shell;
 
@@ -98,6 +98,9 @@ pub(crate) struct GraphState {
     /// Node indices hub-first, the reveal order.
     pub(crate) reveal_order: Vec<usize>,
     pub(crate) reveal_generation: u64,
+    /// Frame the whole graph once the layout settles (fresh open /
+    /// mode switch), so Fit's framing is the default view.
+    pub(crate) fit_pending: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -130,6 +133,7 @@ impl GraphState {
             reveal: None,
             reveal_order: Vec::new(),
             reveal_generation: 0,
+            fit_pending: false,
         }
     }
 
@@ -154,6 +158,25 @@ impl GraphState {
                 + self.pan.1
                 + pos.1 * scale,
         )
+    }
+
+    /// Layout position under a screen point (inverse of `screen`),
+    /// for dragging a node with the pointer.
+    pub(crate) fn layout_at(&self, position: Point<Pixels>) -> Option<(f32, f32)> {
+        let bounds = self.bounds.get()?;
+        let scale = self.scale(bounds);
+        Some((
+            (f32::from(position.x)
+                - f32::from(bounds.origin.x)
+                - f32::from(bounds.size.width) / 2.0
+                - self.pan.0)
+                / scale,
+            (f32::from(position.y)
+                - f32::from(bounds.origin.y)
+                - f32::from(bounds.size.height) / 2.0
+                - self.pan.1)
+                / scale,
+        ))
     }
 
     fn scale(&self, bounds: Bounds<Pixels>) -> f32 {
@@ -656,7 +679,15 @@ fn render_canvas(
             let labelled =
                 alpha > 0.04 && (!many || node.degree >= 2 || state.zoom >= 1.6 || alpha >= 1.0);
             let label = labelled.then(|| {
-                let title: String = node.title.chars().take(28).collect();
+                // Hovered/centre nodes always show the full title;
+                // the rest truncate with an ellipsis so a cut label
+                // never reads as the whole name.
+                let title: String = if is_hovered || is_center || node.title.chars().count() <= 28 {
+                    node.title.clone()
+                } else {
+                    let head: String = node.title.chars().take(27).collect();
+                    format!("{head}…")
+                };
                 let base = if is_hovered || is_center {
                     theme.text
                 } else if dimmed {
@@ -927,7 +958,9 @@ fn value_of(fraction: f32, lo: f32, hi: f32) -> f32 {
 }
 
 fn legend_row(theme: &Theme, color: gpui::Hsla, label: String, count: usize) -> AnyElement {
+    let full = label.clone();
     stack::row()
+        .id(SharedString::from(format!("graph-legend-{label}")))
         .items_center()
         .gap(px(7.0))
         .py(px(2.0))
@@ -946,8 +979,9 @@ fn legend_row(theme: &Theme, color: gpui::Hsla, label: String, count: usize) -> 
                 .overflow_hidden()
                 .text_size(px(12.0))
                 .text_color(theme.text)
-                .child(label),
+                .child(middle_truncate(&label, 34)),
         )
+        .tooltip(move |window, cx| Tooltip::text(full.clone(), window, cx))
         .child(
             gpui::div()
                 .text_size(px(11.0))

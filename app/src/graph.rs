@@ -933,31 +933,78 @@ pub(crate) fn arrow_head(
     ])
 }
 
+/// Middle-truncate a long group key (folder path) for the legend:
+/// keep the head and the leaf, elide the middle
+/// (`Academic/6th…/preparation`). The full path stays in the tooltip.
+pub(crate) fn middle_truncate(text: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars || max_chars < 5 {
+        return text.to_string();
+    }
+    let keep = max_chars - 1;
+    let head = keep / 2;
+    let tail = keep - head;
+    let head: String = chars[..head].iter().collect();
+    let tail: String = chars[chars.len() - tail..].iter().collect();
+    format!("{head}…{tail}")
+}
+
 // ---- force-directed layout ----------------------------------------------
 
-/// Layout space is a square this many units across, centred on the
-/// origin; the view scales it to fit its pane.
+/// Layout space is roughly a square this many units across, centred
+/// on the origin; the view scales it to fit its pane. The simulation
+/// is *not* clamped to it (see [`Simulation`]) — Fit frames whatever
+/// bounding box the forces produce.
 pub(crate) const WORLD: f32 = 1000.0;
+/// Alpha decays 1 -> ~0 over this many ticks (d3-force style), then
+/// the view's settle loop stops and idle CPU is zero.
 const MAX_ITERATIONS: usize = 300;
-/// Weak pull toward the centre, so disconnected components and orphans
-/// stay in frame instead of drifting off under pure repulsion.
-const GRAVITY: f32 = 0.012;
+/// Many-body charge at repel = 1 (d3-force `forceManyBody` form:
+/// acceleration = delta * charge * alpha / max(d^2, d_min^2)).
+const CHARGE: f32 = -60.0;
+/// Repulsion cutoff: beyond this, clusters stop shoving each other
+/// across the canvas (the old sim's long-range push plus bounds
+/// clamping pinned whole clusters in rows along the edges).
+const CHARGE_CUTOFF: f32 = 450.0;
+/// Preferred link length at link_distance = 1.
+const LINK_LENGTH: f32 = 55.0;
+/// Centering gravity at center = 1: acceleration toward the origin
+/// proportional to distance, strong enough to keep disconnected
+/// clusters and orphans in frame, weak enough not to collapse them.
+const GRAVITY: f32 = 0.03;
+/// Velocity retained per tick (d3-force velocityDecay 0.4).
+const VELOCITY_KEEP: f32 = 0.6;
+/// Barnes–Hut opening angle.
+const THETA: f32 = 0.9;
 
-/// A Fruchterman–Reingold simulation over one graph. Positions are in
-/// layout units (see [`WORLD`]).
+/// A d3-force-style velocity-Verlet simulation over one graph:
+/// Barnes–Hut many-body repulsion, degree-weighted link springs,
+/// centering gravity and a collision pass. Positions are layout
+/// units (see [`WORLD`]).
+///
+/// This replaces a Fruchterman–Reingold step that normalised every
+/// displacement to a large temperature cap and hard-clamped nodes
+/// into the world square: force magnitudes were discarded, nodes
+/// slammed into the bounds on the first frames and stayed pinned
+/// there in straight rows along the edges with an empty centre
+/// (MD's 235-note vault, 2026-12-22).
 pub(crate) struct Simulation {
     positions: Vec<(f32, f32)>,
-    /// Reused per-step displacement buffer (allocating it every
-    /// step churned 500 tuples x 300 steps per settle).
-    displacement: Vec<(f32, f32)>,
+    velocities: Vec<(f32, f32)>,
+    /// Collision radius per node (degree-scaled).
+    radii: Vec<f32>,
     pinned: Option<usize>,
+    /// Node held by an in-progress drag (fixed at the pointer).
+    dragged: Option<usize>,
     iteration: usize,
     max_iterations: usize,
+    alpha: f32,
     forces: Forces,
 }
 
 impl Simulation {
-    /// Seed positions deterministically: a golden-angle spiral,
+    /// Seed positions deterministically: a phyllotaxis spiral
+    /// (radius grows with sqrt(index), so density is uniform),
     /// jittered by a hash of each node's path. `pinned` (the local
     /// graph's centre) starts — and stays — at the origin.
     pub(crate) fn new(graph: &Graph, pinned: Option<usize>) -> Self {
@@ -974,18 +1021,25 @@ impl Simulation {
                 if Some(i) == pinned || n <= 1 {
                     return (0.0, 0.0);
                 }
-                let frac = (i as f32 + 0.5) / n as f32;
-                let radius = (WORLD * 0.42) * frac.sqrt();
-                let angle = i as f32 * 2.399_963 + hash_jitter(&node.path);
+                let radius = 12.0 * (i as f32 + 0.5).sqrt();
+                let angle = i as f32 * 2.399_963 + hash_jitter(&node.path) * 0.15;
                 (radius * angle.cos(), radius * angle.sin())
             })
             .collect();
+        let radii = graph
+            .nodes
+            .iter()
+            .map(|node| (7.0 + 2.5 * (node.degree as f32).sqrt()).min(20.0))
+            .collect();
         Self {
-            displacement: vec![(0.0, 0.0); n],
+            velocities: vec![(0.0, 0.0); n],
             positions,
+            radii,
             pinned: pinned.filter(|&p| p < n),
+            dragged: None,
             iteration: 0,
             max_iterations: if n <= 1 { 0 } else { MAX_ITERATIONS },
+            alpha: 1.0,
             forces,
         }
     }
@@ -995,7 +1049,14 @@ impl Simulation {
     /// instead of restarting (or doing nothing once settled).
     pub(crate) fn set_forces(&mut self, forces: Forces) {
         self.forces = forces;
+        self.reheat(0.5);
+    }
+
+    /// Raise alpha to at least `alpha` and reopen the tick budget,
+    /// so a settled layout animates again (forces slider, node drag).
+    pub(crate) fn reheat(&mut self, alpha: f32) {
         if self.max_iterations > 0 {
+            self.alpha = self.alpha.max(alpha.clamp(0.0, 1.0));
             self.iteration = self.iteration.min(self.max_iterations / 3);
         }
     }
@@ -1008,7 +1069,18 @@ impl Simulation {
         self.iteration >= self.max_iterations
     }
 
-    /// Run up to `iterations` more steps; returns whether the layout
+    /// Hold `node` at a layout position while the user drags it;
+    /// neighbours keep simulating around it. `None` releases it.
+    pub(crate) fn drag_to(&mut self, node: Option<usize>, pos: (f32, f32)) {
+        self.dragged = node.filter(|&i| i < self.positions.len());
+        if let Some(i) = self.dragged {
+            self.positions[i] = pos;
+            self.velocities[i] = (0.0, 0.0);
+            self.reheat(0.3);
+        }
+    }
+
+    /// Run up to `iterations` more ticks; returns whether the layout
     /// has settled. The view calls this once per frame with a chunk
     /// sized to the graph, so settling is animated and bounded.
     pub(crate) fn step(&mut self, graph: &Graph, iterations: usize) -> bool {
@@ -1033,91 +1105,280 @@ impl Simulation {
         if n <= 1 || graph.nodes.len() != n {
             return;
         }
-        // Optimal pairwise distance for this many nodes in the world.
-        let k = (WORLD * WORLD / n as f32).sqrt() * 0.9;
-        // Linear cooling: large moves early, fine settling late.
-        let progress = self.iteration as f32 / self.max_iterations.max(1) as f32;
-        let temperature = (WORLD / 8.0) * (1.0 - progress).max(0.0) + 0.05;
+        // Alpha cooling toward 0 over the tick budget.
+        let decay = 1.0 - 0.001f32.powf(1.0 / MAX_ITERATIONS as f32);
+        self.alpha += (0.0 - self.alpha) * decay;
+        let alpha = self.alpha;
 
-        if self.displacement.len() != n {
-            self.displacement = vec![(0.0, 0.0); n];
-        }
-        for slot in &mut self.displacement {
-            *slot = (0.0, 0.0);
-        }
-        // Split borrows: positions read, displacement written.
-        let positions = &self.positions;
-        let displacement = &mut self.displacement;
-
-        // Repulsion between every pair: k²/d along the unit vector,
-        // i.e. delta * k²/d² — no sqrt or division by d per pair
-        // (125k pairs per step at the 500-node cap).
-        let repel = k * k * self.forces.repel;
-        for i in 0..n {
-            for j in (i + 1)..n {
-                let dx = positions[i].0 - positions[j].0;
-                let dy = positions[i].1 - positions[j].1;
-                let dist2 = dx * dx + dy * dy;
-                let (dx, dy, factor) = if dist2 > 0.0001 && dist2.is_finite() {
-                    (dx, dy, repel / dist2)
-                } else {
-                    // Coincident nodes: deterministic fallback
-                    // direction at the old minimum distance.
-                    let angle = ((i * 31 + j * 17) % 360) as f32 * std::f32::consts::PI / 180.0;
-                    (angle.cos(), angle.sin(), repel / 0.01)
-                };
-                displacement[i].0 += dx * factor;
-                displacement[i].1 += dy * factor;
-                displacement[j].0 -= dx * factor;
-                displacement[j].1 -= dy * factor;
+        // Many-body repulsion (Barnes–Hut).
+        let charge = CHARGE * self.forces.repel.max(0.0);
+        if charge != 0.0 {
+            let tree = QuadTree::build(&self.positions);
+            for i in 0..n {
+                let (ax, ay) = tree.accel(&self.positions, i, charge, alpha);
+                self.velocities[i].0 += ax;
+                self.velocities[i].1 += ay;
             }
         }
 
-        // Attraction along edges: d²/k.
+        // Link springs (d3 forceLink): strength 1/min(degree),
+        // displacement split by degree bias so hubs move less.
+        let rest = LINK_LENGTH * self.forces.link_distance.max(0.05);
         for &(a, b) in &graph.edges {
             if a >= n || b >= n {
                 continue;
             }
             let (dx, dy) = (
-                positions[a].0 - positions[b].0,
-                positions[a].1 - positions[b].1,
+                self.positions[b].0 + self.velocities[b].0
+                    - self.positions[a].0
+                    - self.velocities[a].0,
+                self.positions[b].1 + self.velocities[b].1
+                    - self.positions[a].1
+                    - self.velocities[a].1,
             );
-            let (dx, dy, dist) = direction(dx, dy, a, b);
-            let force = (dist * dist) / (k * self.forces.link_distance.max(0.05))
-                * self.forces.link_strength;
-            displacement[a].0 -= dx * force;
-            displacement[a].1 -= dy * force;
-            displacement[b].0 += dx * force;
-            displacement[b].1 += dy * force;
+            let (ux, uy, dist) = direction(dx, dy, a, b);
+            let (da, db) = (
+                graph.nodes[a].degree.max(1) as f32,
+                graph.nodes[b].degree.max(1) as f32,
+            );
+            let strength = self.forces.link_strength / da.min(db);
+            let force = (dist - rest) * alpha * strength;
+            let bias = da / (da + db);
+            self.velocities[b].0 -= ux * force * bias;
+            self.velocities[b].1 -= uy * force * bias;
+            self.velocities[a].0 += ux * force * (1.0 - bias);
+            self.velocities[a].1 += uy * force * (1.0 - bias);
         }
 
-        // Gravity toward the centre, proportional to distance.
-        for i in 0..n {
-            displacement[i].0 -= positions[i].0 * GRAVITY * self.forces.center;
-            displacement[i].1 -= positions[i].1 * GRAVITY * self.forces.center;
-        }
-        let displacement = &self.displacement;
-        let positions = &mut self.positions;
+        // Centering gravity + integrate (velocity Verlet flavour:
+        // forces already applied to velocity above).
+        let gravity = GRAVITY * self.forces.center.max(0.0);
         for i in 0..n {
             if Some(i) == self.pinned {
-                positions[i] = (0.0, 0.0);
+                self.positions[i] = (0.0, 0.0);
+                self.velocities[i] = (0.0, 0.0);
                 continue;
             }
-            let (dx, dy) = displacement[i];
-            let length = (dx * dx + dy * dy).sqrt();
-            if length > 0.0 && length.is_finite() {
-                let capped = length.min(temperature);
-                positions[i].0 += dx / length * capped;
-                positions[i].1 += dy / length * capped;
+            if Some(i) == self.dragged {
+                self.velocities[i] = (0.0, 0.0);
+                continue;
             }
-            // Keep every node inside the world, whatever the forces did.
-            let half = WORLD / 2.0;
-            positions[i].0 = positions[i].0.clamp(-half, half);
-            positions[i].1 = positions[i].1.clamp(-half, half);
-            if !positions[i].0.is_finite() || !positions[i].1.is_finite() {
-                positions[i] = (0.0, 0.0);
+            self.velocities[i].0 -= self.positions[i].0 * gravity * alpha;
+            self.velocities[i].1 -= self.positions[i].1 * gravity * alpha;
+            self.velocities[i].0 *= VELOCITY_KEEP;
+            self.velocities[i].1 *= VELOCITY_KEEP;
+            self.positions[i].0 += self.velocities[i].0;
+            self.positions[i].1 += self.velocities[i].1;
+            if !self.positions[i].0.is_finite() || !self.positions[i].1.is_finite() {
+                self.positions[i] = (0.0, 0.0);
+                self.velocities[i] = (0.0, 0.0);
             }
         }
+
+        self.collide();
+    }
+
+    /// Positional collision pass over a uniform grid: overlapping
+    /// nodes are pushed apart by half the overlap each (pinned /
+    /// dragged nodes don't move; the other node takes the full push).
+    fn collide(&mut self) {
+        use std::collections::HashMap;
+        let n = self.positions.len();
+        let cell = 40.0f32;
+        let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        for (i, &(x, y)) in self.positions.iter().enumerate() {
+            grid.entry(((x / cell).floor() as i32, (y / cell).floor() as i32))
+                .or_default()
+                .push(i);
+        }
+        for i in 0..n {
+            let (x, y) = self.positions[i];
+            let (cx, cy) = ((x / cell).floor() as i32, (y / cell).floor() as i32);
+            for gx in (cx - 1)..=(cx + 1) {
+                for gy in (cy - 1)..=(cy + 1) {
+                    let Some(bucket) = grid.get(&(gx, gy)) else {
+                        continue;
+                    };
+                    for &j in bucket {
+                        if j <= i {
+                            continue;
+                        }
+                        let (dx, dy) = (
+                            self.positions[j].0 - self.positions[i].0,
+                            self.positions[j].1 - self.positions[i].1,
+                        );
+                        let min = self.radii[i] + self.radii[j];
+                        let dist2 = dx * dx + dy * dy;
+                        if dist2 >= min * min {
+                            continue;
+                        }
+                        let (ux, uy, dist) = direction(dx, dy, i, j);
+                        let push = (min - dist) / 2.0;
+                        let i_fixed = Some(i) == self.pinned || Some(i) == self.dragged;
+                        let j_fixed = Some(j) == self.pinned || Some(j) == self.dragged;
+                        if !i_fixed {
+                            let p = if j_fixed { push * 2.0 } else { push };
+                            self.positions[i].0 -= ux * p;
+                            self.positions[i].1 -= uy * p;
+                        }
+                        if !j_fixed {
+                            let p = if i_fixed { push * 2.0 } else { push };
+                            self.positions[j].0 += ux * p;
+                            self.positions[j].1 += uy * p;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Barnes–Hut quadtree over the current positions: each cell stores
+/// its point count and centre of mass; a cell far enough away
+/// (size / distance < THETA) acts as one body. Keeps repulsion
+/// O(n log n) so a 2,000-node graph ticks in well under a frame.
+struct QuadTree {
+    cells: Vec<QuadCell>,
+}
+
+struct QuadCell {
+    cx: f32,
+    cy: f32,
+    half: f32,
+    count: usize,
+    /// Centre of mass.
+    mx: f32,
+    my: f32,
+    /// Leaf point index, or `usize::MAX` for internal/empty cells.
+    point: usize,
+    children: [Option<usize>; 4],
+}
+
+impl QuadTree {
+    fn build(positions: &[(f32, f32)]) -> Self {
+        let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
+        let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
+        for &(x, y) in positions {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        let half = ((max_x - min_x).max(max_y - min_y) / 2.0).max(1.0) + 1.0;
+        let mut tree = Self {
+            cells: vec![QuadCell {
+                cx: (min_x + max_x) / 2.0,
+                cy: (min_y + max_y) / 2.0,
+                half,
+                count: 0,
+                mx: 0.0,
+                my: 0.0,
+                point: usize::MAX,
+                children: [None; 4],
+            }],
+        };
+        for i in 0..positions.len() {
+            tree.insert(0, i, positions, 0);
+        }
+        tree
+    }
+
+    fn insert(&mut self, cell: usize, point: usize, positions: &[(f32, f32)], depth: usize) {
+        let (x, y) = positions[point];
+        {
+            let c = &mut self.cells[cell];
+            let total = c.count as f32;
+            c.mx = (c.mx * total + x) / (total + 1.0);
+            c.my = (c.my * total + y) / (total + 1.0);
+            c.count += 1;
+        }
+        if depth > 40 {
+            return; // coincident points: aggregate only
+        }
+        if self.cells[cell].count == 1 {
+            self.cells[cell].point = point;
+            return;
+        }
+        // Internal cell: push any resident leaf point down first.
+        let resident = self.cells[cell].point;
+        if resident != usize::MAX {
+            self.cells[cell].point = usize::MAX;
+            let child = self.child_for(cell, positions[resident]);
+            self.insert(child, resident, positions, depth + 1);
+        }
+        let child = self.child_for(cell, (x, y));
+        self.insert(child, point, positions, depth + 1);
+    }
+
+    fn child_for(&mut self, cell: usize, pos: (f32, f32)) -> usize {
+        let (cx, cy, half) = {
+            let c = &self.cells[cell];
+            (c.cx, c.cy, c.half)
+        };
+        let quadrant = usize::from(pos.0 >= cx) + 2 * usize::from(pos.1 >= cy);
+        if let Some(child) = self.cells[cell].children[quadrant] {
+            return child;
+        }
+        let quarter = half / 2.0;
+        let child = self.cells.len();
+        self.cells.push(QuadCell {
+            cx: if pos.0 >= cx {
+                cx + quarter
+            } else {
+                cx - quarter
+            },
+            cy: if pos.1 >= cy {
+                cy + quarter
+            } else {
+                cy - quarter
+            },
+            half: quarter,
+            count: 0,
+            mx: 0.0,
+            my: 0.0,
+            point: usize::MAX,
+            children: [None; 4],
+        });
+        self.cells[cell].children[quadrant] = Some(child);
+        child
+    }
+
+    /// Repulsion acceleration on point `i` from the whole tree.
+    fn accel(&self, positions: &[(f32, f32)], i: usize, charge: f32, alpha: f32) -> (f32, f32) {
+        let (x, y) = positions[i];
+        let mut stack = vec![0usize];
+        let (mut ax, mut ay) = (0.0f32, 0.0f32);
+        while let Some(idx) = stack.pop() {
+            let cell = &self.cells[idx];
+            if cell.count == 0 || cell.point == i {
+                continue;
+            }
+            let (dx, dy) = (cell.mx - x, cell.my - y);
+            let dist2 = dx * dx + dy * dy;
+            let is_leaf = cell.point != usize::MAX;
+            // Aggregate when far enough (Barnes–Hut criterion) or leaf.
+            if is_leaf || (cell.half * 2.0) * (cell.half * 2.0) < THETA * THETA * dist2 {
+                if dist2 > CHARGE_CUTOFF * CHARGE_CUTOFF {
+                    continue;
+                }
+                // d3 form, softened below 10 units so coincident
+                // nodes get a bounded push (collision separates them).
+                let w = charge * alpha * cell.count as f32 / dist2.max(100.0);
+                if dist2 > 0.0001 {
+                    ax += dx * w;
+                    ay += dy * w;
+                } else {
+                    let angle = (i % 360) as f32 * std::f32::consts::PI / 180.0;
+                    ax += angle.cos() * charge.abs() * alpha * 0.1;
+                    ay += angle.sin() * charge.abs() * alpha * 0.1;
+                }
+            } else {
+                for child in cell.children.into_iter().flatten() {
+                    stack.push(child);
+                }
+            }
+        }
+        (ax, ay)
     }
 }
 
@@ -1372,7 +1633,7 @@ mod tests {
         assert!(first.settled());
         for &(x, y) in first.positions() {
             assert!(x.is_finite() && y.is_finite(), "({x}, {y})");
-            assert!(x.abs() <= WORLD / 2.0 && y.abs() <= WORLD / 2.0);
+            assert!(x.abs() <= WORLD && y.abs() <= WORLD);
         }
         // Linked nodes end up closer than the world is wide, and not
         // stacked on one point.
@@ -1403,6 +1664,178 @@ mod tests {
         let mut sim = Simulation::new(&graph, Some(1));
         sim.settle(&graph);
         assert_eq!(sim.positions()[1], (0.0, 0.0));
+    }
+
+    /// MD-like synthetic vault graph: hub clusters + chains +
+    /// orphans, deterministic (no RNG): cluster sizes cycle, links
+    /// follow a fixed pattern, the last ~15% are orphans.
+    fn synthetic_graph(n: usize) -> Graph {
+        let mut edges: Vec<(usize, usize)> = Vec::new();
+        let mut i = 0;
+        let mut cluster_no = 0;
+        while i < n {
+            let size = [3usize, 5, 8, 12, 20, 30][cluster_no % 6].min(n - i);
+            let hub = i;
+            for j in (i + 1)..(i + size) {
+                if j % 5 != 4 {
+                    edges.push((hub, j));
+                }
+                if j > i + 1 && j % 3 == 0 {
+                    edges.push((j - 1, j));
+                }
+            }
+            i += size;
+            cluster_no += 1;
+        }
+        let orphan_from = n * 85 / 100;
+        edges.retain(|&(a, b)| a < orphan_from && b < orphan_from);
+        edges.sort_unstable();
+        edges.dedup();
+        let mut degree = vec![0usize; n];
+        for &(a, b) in &edges {
+            degree[a] += 1;
+            degree[b] += 1;
+        }
+        let nodes = (0..n)
+            .map(|i| GraphNode {
+                path: PathBuf::from(format!("folder{}/note{i}.md", i % 8)),
+                title: format!("note{i}"),
+                degree: degree[i],
+                kind: NodeKind::Note,
+                tags: Vec::new(),
+                folder: format!("folder{}", i % 8),
+            })
+            .collect();
+        Graph {
+            nodes,
+            directed_edges: edges.clone(),
+            edges,
+            adjacency: vec![Vec::new(); n],
+            unresolved: 0,
+            total_notes: n,
+        }
+    }
+
+    fn layout_metrics(graph: &Graph, sim: &Simulation) -> (f32, f32, f32, f32, f32) {
+        let pos = sim.positions();
+        let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
+        let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
+        for &(x, y) in pos {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+        let mut edge_lens: Vec<f32> = graph
+            .edges
+            .iter()
+            .map(|&(a, b)| {
+                let (dx, dy) = (pos[a].0 - pos[b].0, pos[a].1 - pos[b].1);
+                (dx * dx + dy * dy).sqrt()
+            })
+            .collect();
+        edge_lens.sort_by(|a, b| a.total_cmp(b));
+        let edge_median = edge_lens.get(edge_lens.len() / 2).copied().unwrap_or(0.0);
+        let center_frac = pos
+            .iter()
+            .filter(|&&(x, y)| x * x + y * y < 250.0 * 250.0)
+            .count() as f32
+            / pos.len().max(1) as f32;
+        // Fraction of nodes pinned near the bounding-box border
+        // (the old clamp bug put whole clusters in edge rows).
+        let border = pos
+            .iter()
+            .filter(|&&(x, y)| {
+                x - min_x < 2.0 || max_x - x < 2.0 || y - min_y < 2.0 || max_y - y < 2.0
+            })
+            .count() as f32
+            / pos.len().max(1) as f32;
+        (
+            max_x - min_x,
+            max_y - min_y,
+            edge_median,
+            center_frac,
+            border,
+        )
+    }
+
+    #[test]
+    fn layout_235_nodes_is_organic_not_edge_pinned() {
+        // MD's vault size. Regression: nodes clumped in straight
+        // rows along the bounds, huge empty centre.
+        let graph = synthetic_graph(235);
+        let mut sim = Simulation::new(&graph, None);
+        sim.settle(&graph);
+        assert!(sim.settled());
+        let (w, h, edge_median, center_frac, border) = layout_metrics(&graph, &sim);
+        assert!((450.0..1500.0).contains(&w), "bbox width {w}");
+        assert!((450.0..1500.0).contains(&h), "bbox height {h}");
+        assert!(
+            (25.0..120.0).contains(&edge_median),
+            "median edge {edge_median}"
+        );
+        assert!(center_frac > 0.06, "empty centre: {center_frac}");
+        assert!(border < 0.12, "edge-pinned rows: {border}");
+        // No two nodes stacked.
+        let pos = sim.positions();
+        let mut min_pair = f32::MAX;
+        for i in 0..pos.len() {
+            for j in (i + 1)..pos.len() {
+                let (dx, dy) = (pos[i].0 - pos[j].0, pos[i].1 - pos[j].1);
+                min_pair = min_pair.min((dx * dx + dy * dy).sqrt());
+            }
+        }
+        assert!(min_pair > 6.0, "stacked nodes: {min_pair}");
+    }
+
+    #[test]
+    fn layout_50_and_2000_nodes_settle() {
+        for n in [50usize, 2000] {
+            let graph = synthetic_graph(n);
+            let started = std::time::Instant::now();
+            let mut sim = Simulation::new(&graph, None);
+            sim.settle(&graph);
+            let elapsed = started.elapsed();
+            assert!(sim.settled());
+            assert!(
+                sim.positions()
+                    .iter()
+                    .all(|&(x, y)| x.is_finite() && y.is_finite())
+            );
+            let (w, h, edge_median, _, border) = layout_metrics(&graph, &sim);
+            assert!(w > 200.0 && h > 200.0, "n={n} bbox {w}x{h}");
+            assert!(edge_median < 160.0, "n={n} median edge {edge_median}");
+            assert!(border < 0.12, "n={n} edge-pinned {border}");
+            // Barnes-Hut keeps 2,000 nodes interactive; generous
+            // bound for debug builds on a shared VM.
+            assert!(elapsed.as_secs() < 30, "n={n} settle took {elapsed:?}");
+        }
+    }
+
+    #[test]
+    fn drag_holds_node_and_reheats() {
+        let graph = synthetic_graph(50);
+        let mut sim = Simulation::new(&graph, None);
+        sim.settle(&graph);
+        assert!(sim.settled());
+        sim.drag_to(Some(3), (400.0, -300.0));
+        assert!(!sim.settled(), "drag reheats the layout");
+        sim.step(&graph, 10);
+        assert_eq!(sim.positions()[3], (400.0, -300.0));
+        sim.drag_to(None, (0.0, 0.0));
+        sim.settle(&graph);
+        assert!(sim.settled());
+    }
+
+    #[test]
+    fn middle_truncate_keeps_head_and_leaf() {
+        assert_eq!(middle_truncate("Rust/projects", 34), "Rust/projects");
+        let long = "Academic/6th semister/Data Communication/final/preparation";
+        let cut = middle_truncate(long, 34);
+        assert_eq!(cut.chars().count(), 34);
+        assert!(cut.starts_with("Academic/6th"), "{cut}");
+        assert!(cut.ends_with("preparation"), "{cut}");
+        assert!(cut.contains('…'));
     }
 
     #[test]
