@@ -5,9 +5,9 @@ use theme::{Appearance, Theme};
 use ui::icons::glyph;
 use ui::scroll::{self, Axes};
 use ui::stack;
-use ui::widgets::Controls;
 
 use crate::app::NotesApp;
+use crate::i18n::{self, Locale};
 use crate::shell;
 use crate::themes;
 
@@ -158,6 +158,65 @@ impl SettingsTab {
             Self::Plugins => "Sandboxed JavaScript plugins for this vault, capability-gated.",
             Self::About => "Version, config locations and app information.",
         }
+    }
+
+    /// Nav/header name in the chosen interface language
+    /// (`settings.tab.*` in `app/locales/`); `name()` stays the
+    /// English registry name search and tests key on.
+    pub fn name_localized(self, locale: Locale) -> &'static str {
+        i18n::t(
+            locale,
+            match self {
+                Self::General => "settings.tab.general",
+                Self::Appearance => "settings.tab.appearance",
+                Self::Editor => "settings.tab.editor",
+                Self::FilesLinks => "settings.tab.files_links",
+                Self::Hotkeys => "settings.tab.hotkeys",
+                Self::Migration => "settings.tab.migration",
+                Self::CorePlugins => "settings.tab.core_plugins",
+                Self::Templates => "settings.tab.templates",
+                Self::Canvas => "settings.tab.canvas",
+                Self::Linter => "settings.tab.linter",
+                Self::Ai => "settings.tab.ai",
+                Self::Plugins => "settings.tab.plugins",
+                Self::About => "settings.tab.about",
+            },
+        )
+    }
+
+    /// Header description in the chosen interface language.
+    pub fn description_localized(self, locale: Locale) -> &'static str {
+        i18n::t(
+            locale,
+            match self {
+                Self::General => "settings.tab.general.desc",
+                Self::Appearance => "settings.tab.appearance.desc",
+                Self::Editor => "settings.tab.editor.desc",
+                Self::FilesLinks => "settings.tab.files_links.desc",
+                Self::Hotkeys => "settings.tab.hotkeys.desc",
+                Self::Migration => "settings.tab.migration.desc",
+                Self::CorePlugins => "settings.tab.core_plugins.desc",
+                Self::Templates => "settings.tab.templates.desc",
+                Self::Canvas => "settings.tab.canvas.desc",
+                Self::Linter => "settings.tab.linter.desc",
+                Self::Ai => "settings.tab.ai.desc",
+                Self::Plugins => "settings.tab.plugins.desc",
+                Self::About => "settings.tab.about.desc",
+            },
+        )
+    }
+}
+
+/// The language picker is a `Choice` like every other
+/// choice-valued setting; labels are each language's own name,
+/// except System, which the picker localises at paint time.
+impl Choice for Locale {
+    const ALL: &'static [Self] = Locale::ALL;
+    fn id(self) -> &'static str {
+        Locale::id(self)
+    }
+    fn label(self) -> &'static str {
+        Locale::label(self)
     }
 }
 
@@ -451,6 +510,10 @@ pub struct SettingsState {
     /// default). While on, a panic appends to the local crash file;
     /// nothing is ever uploaded (see `diagnostics.rs`).
     pub crash_reporting: bool,
+    /// Interface language (global, write-through; see `i18n.rs`).
+    pub locale: Locale,
+    /// About → Changelog expanded (session only).
+    pub show_changelog: bool,
 }
 
 impl Default for SettingsState {
@@ -532,6 +595,8 @@ impl Default for SettingsState {
             auto_update_check: true,
             ai: crate::ai::AiSettings::default(),
             crash_reporting: false,
+            locale: Locale::System,
+            show_changelog: false,
         }
     }
 }
@@ -571,7 +636,7 @@ pub fn render(
                     .text_color(theme.text)
                     .text_size(px(18.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Settings"),
+                    .child(i18n::t(app.settings().locale, "settings.title")),
             )
             .child(app.settings_search_field());
     }
@@ -579,7 +644,15 @@ pub fn render(
         let mut col = stack::column().gap(px(4.0));
         for (group, tabs) in SettingsTab::GROUPS {
             if !narrow {
-                col = col.child(section_label(theme, group));
+                let label = i18n::t(
+                    app.settings().locale,
+                    match group {
+                        "Core plugins" => "settings.group.core",
+                        "Community plugins" => "settings.group.community",
+                        _ => "settings.group.options",
+                    },
+                );
+                col = col.child(section_label(theme, label));
             }
             for tab in tabs {
                 col = col.child(nav_item(
@@ -769,6 +842,7 @@ fn search_header(
     painter: motion::Painter,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
+    let locale = app.settings().locale;
     stack::row()
         .flex_none()
         .w_full()
@@ -785,7 +859,7 @@ fn search_header(
                         .text_size(px(24.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
-                        .child("Search settings"),
+                        .child(i18n::t(locale, "settings.search")),
                 )
                 .child(
                     gpui::div()
@@ -808,8 +882,8 @@ fn search_header(
                     .id("settings-close")
                     .border_1()
                     .border_color(gpui::transparent_black())
-                    .tooltip(|window, cx| {
-                        ui::tooltip::Tooltip::text("Close settings (Esc)", window, cx)
+                    .tooltip(move |window, cx| {
+                        ui::tooltip::Tooltip::text(i18n::t(locale, "settings.close"), window, cx)
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
             )
@@ -845,6 +919,7 @@ fn nav_item(
     };
     let text = if active { theme.text } else { theme.text_muted };
     let icon_color = if active { theme.text } else { theme.text_muted };
+    let locale = app.settings().locale;
     let handle = app.key_focus_handle(&format!("settings-nav-{}", tab.name()), cx);
     let mut item = gpui::div()
         .id(SharedString::from(format!("settings-tab-{}", tab.id())))
@@ -859,7 +934,9 @@ fn nav_item(
         .bg(bg)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
-        .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tab.name(), window, cx))
+        .tooltip(move |window, cx| {
+            ui::tooltip::Tooltip::text(tab.name_localized(locale), window, cx)
+        })
         .on_click(cx.listener(move |this, _, _, cx| {
             this.jump_to_setting(tab, cx);
         }))
@@ -873,7 +950,7 @@ fn nav_item(
             gpui::div()
                 .text_size(px(13.0))
                 .text_color(text)
-                .child(tab.name()),
+                .child(tab.name_localized(locale)),
         );
     }
     ui::focus::focusable(theme, &handle, item)
@@ -890,6 +967,7 @@ fn content_header(
     painter: motion::Painter,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
+    let locale = app.settings().locale;
     stack::row()
         .flex_none()
         .w_full()
@@ -906,13 +984,13 @@ fn content_header(
                         .text_size(px(24.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
-                        .child(tab.name()),
+                        .child(tab.name_localized(app.settings().locale)),
                 )
                 .child(
                     gpui::div()
                         .text_size(px(13.0))
                         .text_color(theme.text_muted)
-                        .child(tab.description()),
+                        .child(tab.description_localized(app.settings().locale)),
                 ),
         )
         .child(gpui::div().flex_1())
@@ -924,8 +1002,8 @@ fn content_header(
                     .id("settings-close")
                     .border_1()
                     .border_color(gpui::transparent_black())
-                    .tooltip(|window, cx| {
-                        ui::tooltip::Tooltip::text("Close settings (Esc)", window, cx)
+                    .tooltip(move |window, cx| {
+                        ui::tooltip::Tooltip::text(i18n::t(locale, "settings.close"), window, cx)
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
             )
@@ -2486,6 +2564,51 @@ fn explorer_mode_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
     row.into_any_element()
 }
 
+/// Language chips: System (localised) + each language's own name.
+/// Picking one repaints the chrome immediately and persists.
+fn locale_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let current = app.settings().locale;
+    let mut row = stack::row().gap(px(6.0)).flex_wrap();
+    for choice in Locale::ALL {
+        let choice = *choice;
+        let active = choice == current;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        let label = if choice == Locale::System {
+            i18n::t(current, "general.language.system")
+        } else {
+            choice.label()
+        };
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("locale-{}", choice.id())))
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .border_1()
+                .border_color(theme.border_faint)
+                .text_size(px(13.0))
+                .text_color(if active {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(move |s| s.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.set_locale(choice, cx)))
+                .child(label),
+        );
+    }
+    row.into_any_element()
+}
+
 fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let git_enabled = app.settings().git_integration_enabled;
     let vault_path = app
@@ -2493,8 +2616,44 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "No vault opened".to_string());
     let autosave_enabled = app.settings().autosave_enabled;
+    let locale = app.settings().locale;
+    let (translated, total) = i18n::coverage(locale);
+    let language_desc = format!(
+        "{} {} {}",
+        i18n::t(locale, "general.language.desc"),
+        i18n::tf(
+            locale,
+            "general.language.coverage",
+            &[
+                (
+                    "translated",
+                    &i18n::format_integer(locale, translated as i64)
+                ),
+                ("total", &i18n::format_integer(locale, total as i64)),
+            ],
+        ),
+        i18n::tf(
+            locale,
+            "general.language.example",
+            &[
+                ("date", &i18n::format_date(locale, 2026, 12, 22)),
+                ("number", &i18n::format_decimal(locale, 1234567.89, 2)),
+            ],
+        ),
+    );
     let mut col = stack::column()
         .gap(px(6.0))
+        .child(group_title_scoped(
+            theme,
+            i18n::t(locale, "general.language"),
+            Scope::Global,
+        ))
+        .child(setting_row(
+            theme,
+            i18n::t(locale, "general.language"),
+            &language_desc,
+            locale_picker(app, theme, cx),
+        ))
         .child(group_title_scoped(theme, "Vault", Scope::Vault))
         .child(info_row(theme, "Vault name", "The name of this vault.", app.vault_name()))
         .child(info_row(theme, "Vault path", "The folder this vault is loaded from.", &vault_path))
@@ -3725,9 +3884,11 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
 }
 
 fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let locale = app.settings().locale;
+    let t = |key: &'static str| i18n::t(locale, key);
     let global_path = crate::vault_config::global_state_file()
         .map(|path| path.display().to_string())
-        .unwrap_or_else(|| "Unavailable (no home directory)".to_string());
+        .unwrap_or_else(|| format!("{} (no home directory)", t("about.unavailable")));
     let vault_config = app
         .vault_path()
         .map(|vault| {
@@ -3735,59 +3896,116 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 .display()
                 .to_string()
         })
-        .unwrap_or_else(|| "No vault opened".to_string());
+        .unwrap_or_else(|| t("about.no_vault").to_string());
     let startup = app.settings().startup_ms;
-    stack::column()
+    // The real build version (Cargo.toml via update.rs), never a
+    // literal typed here: a release bump is the only edit needed.
+    let version = format!("v{}", crate::update::current_version());
+    let update_status = app.update_status_text();
+    let show_changelog = app.settings().show_changelog;
+    let mut column = stack::column()
         .gap(px(6.0))
-        .child(group_title(theme, "App"))
-        .child(info_row(theme, "Name", "Application name.", "MindVault"))
+        .child(group_title(theme, t("about.app")))
         .child(info_row(
             theme,
-            "Version",
-            "Application version. MindVault checks GitHub Releases for updates (General \u{2192} Advanced) and installs only after your click, verified against the release SHA256SUMS.",
-            env!("CARGO_PKG_VERSION"),
+            t("about.name"),
+            t("about.name.desc"),
+            "MindVault",
         ))
-        .child(info_row(theme, "Engine", "UI framework.", "GPUI + Bezel"))
         .child(info_row(
             theme,
-            "Last startup",
-            "Time from launch to the vault being restored and interactive, this session.",
+            t("about.version"),
+            t("about.version.desc"),
+            &version,
+        ))
+        .child(info_row(
+            theme,
+            t("about.engine"),
+            t("about.engine.desc"),
+            "GPUI + Bezel",
+        ))
+        .child(info_row(
+            theme,
+            t("about.last_startup"),
+            t("about.last_startup.desc"),
             &if startup == 0 {
-                "Measuring\u{2026}".to_string()
+                t("about.measuring").to_string()
             } else {
-                format!("{startup} ms")
+                format!("{} ms", i18n::format_integer(locale, startup as i64))
             },
         ))
-        .child(data_safety_section(app, theme))
-        .child(group_title(theme, "Diagnostics"))
-        .child(info_row(
+        .child(group_title(theme, t("about.updates")))
+        .child(setting_row(
             theme,
-            "Log file",
-            "Errors and warnings are logged here (tracing, rotated at 2 MB). Open the folder to read or attach it to a bug report.",
-            &crate::diagnostics::log_file()
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "Unavailable (no config directory)".to_string()),
-        ))
-        .child(info_row(
-            theme,
-            "Crash log",
-            "Written only while crash reporting is on (General \u{2192} Advanced, off by default). Local only \u{2014} MindVault never uploads it.",
-            &crate::diagnostics::crash_file()
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "Unavailable (no config directory)".to_string()),
-        ))
-        .child(info_row(
-            theme,
-            "Windows",
-            "Open windows sharing this vault model/index (multi-window hub).",
-            &format!(
-                "{} open",
-                crate::multi_window::window_infos().len()
+            t("about.update_status"),
+            &update_status,
+            action_button(
+                theme,
+                "about-check-updates",
+                if app.update_busy() {
+                    t("about.checking")
+                } else {
+                    t("about.check_updates")
+                },
+                cx.listener(|this, _, _, cx| this.check_for_updates(cx)),
             ),
         ))
         .child(setting_row(
             theme,
-            "Diagnostics actions",
+            t("about.changelog"),
+            t("about.changelog.desc"),
+            action_button(
+                theme,
+                "about-toggle-changelog",
+                if show_changelog {
+                    t("about.changelog.hide")
+                } else {
+                    t("about.changelog.show")
+                },
+                cx.listener(|this, _, _, cx| this.toggle_changelog(cx)),
+            ),
+        ));
+    if show_changelog {
+        column = column.child(changelog_section(app, theme));
+    }
+    column
+        .child(data_safety_section(app, theme))
+        .child(group_title(theme, t("about.diagnostics")))
+        .child(info_row(
+            theme,
+            t("about.log_file"),
+            "Errors and warnings are logged here (tracing, rotated at 2 MB). Open the folder to read or attach it to a bug report.",
+            &crate::diagnostics::log_file()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| format!("{} (no config directory)", t("about.unavailable"))),
+        ))
+        .child(info_row(
+            theme,
+            t("about.crash_log"),
+            "Written only while crash reporting is on (General \u{2192} Advanced, off by default). Local only \u{2014} MindVault never uploads it.",
+            &crate::diagnostics::crash_file()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| format!("{} (no config directory)", t("about.unavailable"))),
+        ))
+        .child(info_row(
+            theme,
+            t("about.windows"),
+            "Open windows sharing this vault model/index (multi-window hub).",
+            &i18n::tf(
+                locale,
+                "about.windows_open",
+                &[(
+                    "count",
+                    &i18n::format_integer(
+                        locale,
+                        crate::multi_window::window_infos().len() as i64,
+                    ),
+                )],
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            t("about.diagnostics_actions"),
             "Open the log folder, or copy a short summary (version, platform, log locations, last error, recent log lines \u{2014} no note names or contents) to paste into a bug report.",
             stack::row()
                 .items_center()
@@ -3795,27 +4013,27 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 .child(action_button(
                     theme,
                     "about-open-log-folder",
-                    "Open log folder\u{2026}",
+                    t("about.open_log_folder"),
                     cx.listener(|this, _, _, cx| this.open_log_folder(cx)),
                 ))
                 .child(action_button(
                     theme,
                     "about-copy-diagnostics",
-                    "Copy diagnostics",
+                    t("about.copy_diagnostics"),
                     cx.listener(|this, _, _, cx| this.copy_diagnostics(cx)),
                 ))
                 .into_any_element(),
         ))
-        .child(group_title(theme, "Config locations"))
+        .child(group_title(theme, t("about.config_locations")))
         .child(info_row(
             theme,
-            "All-vaults settings",
+            t("about.all_vaults_settings"),
             "Global preferences: theme, fonts, editor and interface settings, hotkeys.",
             &global_path,
         ))
         .child(setting_row(
             theme,
-            "This vault's settings",
+            t("about.this_vault_settings"),
             "Per-vault state: tabs, bookmarks, files & links behaviour, plugin decisions. Travels with the vault folder.",
             stack::row()
                 .items_center()
@@ -3835,7 +4053,7 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 .child(action_button(
                     theme,
                     "about-open-vault-config",
-                    "Open folder\u{2026}",
+                    t("about.open_folder"),
                     cx.listener(|this, _, _, cx| this.open_vault_config_folder(cx)),
                 ))
                 .into_any_element(),
@@ -3846,10 +4064,97 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 .text_size(px(12.0))
                 .text_color(theme.text_muted)
                 .child(
-                    "Hardware acceleration is not a switch MindVault can offer:                      GPUI renders on the GPU where one is available and falls back                      to software rendering where it is not, with no setting in                      between. The performance overlay (General \u{2192} Developer)                      shows which you got.",
+                    "Hardware acceleration is not a switch MindVault can offer: \
+                     GPUI renders on the GPU where one is available and falls back \
+                     to software rendering where it is not, with no setting in \
+                     between. The performance overlay (General \u{2192} Developer) \
+                     shows which you got.",
                 ),
         )
         .into_any_element()
+}
+
+/// About → Changelog: the embedded `CHANGELOG.md` (see
+/// `about.rs`), newest first, dates in the interface language.
+/// Capped at the three newest releases so About stays a summary;
+/// the full history ships in the repo file.
+fn changelog_section(app: &NotesApp, theme: &Theme) -> AnyElement {
+    let locale = app.settings().locale;
+    let mut column = stack::column()
+        .gap(px(10.0))
+        .py(px(8.0))
+        .px(px(14.0))
+        .rounded(px(10.0))
+        .bg(theme.surface_raised)
+        .border_1()
+        .border_color(theme.border_faint);
+    for release in crate::about::releases().into_iter().take(3) {
+        let heading = if release.version == "Unreleased" {
+            i18n::t(locale, "about.changelog.unreleased").to_string()
+        } else {
+            format!("v{}", release.version)
+        };
+        let date = release.date.as_deref().map(|date| {
+            crate::about::iso_date_parts(date)
+                .map(|(year, month, day)| i18n::format_date(locale, year, month, day))
+                .unwrap_or_else(|| date.to_string())
+        });
+        let mut block = stack::column().gap(px(4.0)).child(
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    gpui::div()
+                        .text_size(px(14.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(heading),
+                )
+                .when_some(date, |row, date| {
+                    row.child(
+                        gpui::div()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_faint)
+                            .child(date),
+                    )
+                }),
+        );
+        for (section, bullets) in &release.sections {
+            if !section.is_empty() {
+                block = block.child(
+                    gpui::div()
+                        .pt(px(4.0))
+                        .text_size(px(11.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text_faint)
+                        .child(section.to_uppercase()),
+                );
+            }
+            for bullet in bullets {
+                block = block.child(
+                    stack::row()
+                        .items_start()
+                        .gap(px(8.0))
+                        .child(
+                            gpui::div()
+                                .text_size(px(13.0))
+                                .text_color(theme.text_faint)
+                                .child("\u{2022}"),
+                        )
+                        .child(
+                            gpui::div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.0))
+                                .text_color(theme.text_muted)
+                                .child(bullet.clone()),
+                        ),
+                );
+            }
+        }
+        column = column.child(block);
+    }
+    column.into_any_element()
 }
 
 /// Settings -> About -> Data safety: the guarantees from
@@ -3887,7 +4192,7 @@ fn data_safety_section(app: &NotesApp, theme: &Theme) -> AnyElement {
     };
     let mut column = stack::column()
         .gap(px(6.0))
-        .child(group_title(theme, "Data safety"))
+        .child(group_title(theme, i18n::t(app.settings().locale, "about.data_safety")))
         .child(info_row(
             theme,
             "Snapshot status",
@@ -5587,6 +5892,12 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "semantic search embeddings related offline local",
     ),
     // General
+    entry(
+        SettingsTab::General,
+        "Language",
+        "Language",
+        "language locale i18n translation english bengali bangla spanish german interface",
+    ),
     entry(SettingsTab::General, "Vault", "Vault name", "vault"),
     entry(
         SettingsTab::General,
@@ -6298,6 +6609,18 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
     ),
     // About
     entry(SettingsTab::About, "App", "Version", "version about update"),
+    entry(
+        SettingsTab::About,
+        "Updates",
+        "Check for updates",
+        "update upgrade version release download changelog whats new",
+    ),
+    entry(
+        SettingsTab::About,
+        "Updates",
+        "Changelog",
+        "changelog release notes whats new version history",
+    ),
     entry(
         SettingsTab::About,
         "App",

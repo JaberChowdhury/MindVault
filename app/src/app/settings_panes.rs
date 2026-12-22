@@ -772,6 +772,21 @@ impl NotesApp {
         self.set_settings_tab(tab, cx);
     }
 
+    /// Settings → General language picker (Wave 14 i18n):
+    /// repaint the chrome in the new language immediately,
+    /// persist write-through like every other preference.
+    pub(crate) fn set_locale(&mut self, locale: crate::i18n::Locale, cx: &mut Context<Self>) {
+        self.settings.locale = locale;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// About → Changelog expand/collapse (session only).
+    pub(crate) fn toggle_changelog(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_changelog = !self.settings.show_changelog;
+        cx.notify();
+    }
+
     pub(crate) fn toggle_show_ribbon(&mut self, cx: &mut Context<Self>) {
         self.settings.show_ribbon = !self.settings.show_ribbon;
         self.persist_state(cx);
