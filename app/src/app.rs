@@ -668,6 +668,10 @@ pub struct NotesApp {
     mermaid_viewer_zoom: f32,
     mermaid_viewer_pan: gpui::Point<gpui::Pixels>,
     mermaid_viewer_drag: Option<(gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>)>,
+    /// Import wizard overlay state (Wave 10; see `app/import_pane.rs`).
+    import_wizard: Option<import_pane::ImportWizard>,
+    /// Mermaid diagram editor overlay state (Wave 10).
+    diagram_editor: Option<import_pane::DiagramEditor>,
     explorer_menu: ContextMenu<Self, ExplorerMenu>,
     editor_menu: ContextMenu<Self, ()>,
     tabs_menu: ContextMenu<Self, ()>,
@@ -1425,6 +1429,8 @@ impl NotesApp {
             mermaid_viewer_zoom: 1.0,
             mermaid_viewer_pan: gpui::Point::default(),
             mermaid_viewer_drag: None,
+            import_wizard: None,
+            diagram_editor: None,
             explorer_menu: ContextMenu::default(),
             editor_menu: ContextMenu::default(),
             tabs_menu: ContextMenu::default(),
@@ -1745,6 +1751,22 @@ impl NotesApp {
         // without flipping the persisted toggle.
         if std::env::var_os("SHOT_STATS").is_some() {
             this.settings.show_stats = true;
+        }
+        // SHOT_IMPORT=1 opens the import wizard; SHOT_IMPORT=<path>
+        // also seeds that source and runs the dry-run preview, so
+        // the shot photographs a real plan. Preview only: the shot
+        // never confirms, nothing is written.
+        if let Ok(spec) = std::env::var("SHOT_IMPORT") {
+            this.open_import_wizard(cx);
+            if spec != "1" {
+                this.seed_import_source(&spec, cx);
+            }
+        }
+        // SHOT_MERMAID_EDITOR=1 opens the diagram editor on the
+        // flowchart template with the gallery open.
+        if std::env::var_os("SHOT_MERMAID_EDITOR").is_some() {
+            this.open_diagram_editor(crate::mermaid_editor::TEMPLATES[0].source, cx);
+            this.seed_diagram_gallery(cx);
         }
         // SHOT_PROPERTIES=1 / SHOT_REPORTS=1 / SHOT_VAULT_STATS=1:
         // the Wave 9 organisation panes (properties view, reports,
@@ -3061,6 +3083,7 @@ mod canvas_drawings;
 mod commands_pane;
 mod export_pane;
 mod graph_kanban;
+mod import_pane;
 mod inspector;
 mod links_tasks;
 mod organise;
@@ -3331,6 +3354,12 @@ impl Render for NotesApp {
         }
         if self.mermaid_viewer.is_some() {
             frame = frame.child(self.render_mermaid_viewer(&theme, window, cx));
+        }
+        if self.import_wizard.is_some() {
+            frame = frame.child(self.render_import_wizard(&theme, window, cx));
+        }
+        if self.diagram_editor.is_some() {
+            frame = frame.child(self.render_diagram_editor(&theme, window, cx));
         }
         if self.help_open {
             frame = frame.child(self.render_help(&theme, cx));

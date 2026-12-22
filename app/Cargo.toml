@@ -12,6 +12,9 @@ terminal.workspace = true
 # Host PTY for bezel-terminal (the crate is emulator+paint only).
 portable-pty = "0.9"
 markdown = { workspace = true, features = ["mermaid"] }
+# bezel-mermaid directly: the diagram editor validates with error
+# line/column and enumerates diagram kinds for the gallery.
+mermaid.workspace = true
 motion.workspace = true
 theme.workspace = true
 # Bundled Geist/Geist Mono, registered at startup so the font

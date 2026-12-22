@@ -361,6 +361,16 @@ impl NotesApp {
             "insert-mermaid" => {
                 self.insert_text_at_caret("```mermaid\ngraph TD\n    A --> B\n```\n", 24..25, cx)
             }
+            "import-notes" => self.open_import_wizard(cx),
+            "open-diagram-editor" => {
+                self.open_diagram_editor(crate::mermaid_editor::TEMPLATES[0].source, cx)
+            }
+            "diagram-gallery" => {
+                self.open_diagram_editor(crate::mermaid_editor::TEMPLATES[0].source, cx);
+                self.seed_diagram_gallery(cx);
+            }
+            "export-diagram-svg" => self.diagram_export_command(false, cx),
+            "export-diagram-png" => self.diagram_export_command(true, cx),
             "insert-dataview-query" => {
                 self.insert_text_at_caret("```dataview\nLIST\nFROM \"\"\n```\n", 24..24, cx)
             }
