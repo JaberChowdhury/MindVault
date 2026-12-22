@@ -37,6 +37,9 @@ pub(crate) enum BookmarkTarget {
     Search { query: String },
     /// A vault folder: opening it reveals the folder in the explorer.
     Folder { path: String },
+    /// A web page: opening it shows the reader-mode web viewer
+    /// (see `web.rs`); the row is enriched from the preview cache.
+    Url { url: String },
 }
 
 impl BookmarkTarget {
@@ -48,7 +51,7 @@ impl BookmarkTarget {
             | Self::Heading { path, .. }
             | Self::Block { path, .. }
             | Self::Folder { path } => Some(path),
-            Self::Search { .. } => None,
+            Self::Search { .. } | Self::Url { .. } => None,
         }
     }
 
@@ -58,7 +61,7 @@ impl BookmarkTarget {
             | Self::Heading { path, .. }
             | Self::Block { path, .. }
             | Self::Folder { path } => Some(path),
-            Self::Search { .. } => None,
+            Self::Search { .. } | Self::Url { .. } => None,
         }
     }
 
@@ -70,6 +73,7 @@ impl BookmarkTarget {
             Self::Block { .. } => "Block",
             Self::Search { .. } => "Search",
             Self::Folder { .. } => "Folder",
+            Self::Url { .. } => "Web",
         }
     }
 
@@ -87,6 +91,9 @@ impl BookmarkTarget {
                 .filter(|name| !name.is_empty())
                 .unwrap_or(path.as_str())
                 .to_string(),
+            // The preview cache supplies the page title at paint;
+            // the host is the honest fallback (see bookmarks pane).
+            Self::Url { url } => crate::web::host_of(url).to_string(),
         }
     }
 
@@ -97,6 +104,7 @@ impl BookmarkTarget {
             Self::Heading { path, .. } => format!("{} · heading", file_stem(path)),
             Self::Block { path, .. } => format!("{} · block", file_stem(path)),
             Self::Search { .. } => "Saved search".to_string(),
+            Self::Url { url } => url.clone(),
         }
     }
 
@@ -108,6 +116,7 @@ impl BookmarkTarget {
             Self::Heading { path, heading } => bounded(path) && bounded(heading),
             Self::Block { path, block_id } => bounded(path) && is_block_id(block_id),
             Self::Search { query } => bounded(query),
+            Self::Url { url } => bounded(url) && crate::web::is_web_url(url),
         }
     }
 }
@@ -352,7 +361,8 @@ impl BookmarkStore {
                 BookmarkTarget::Heading { .. }
                 | BookmarkTarget::Block { .. }
                 | BookmarkTarget::Search { .. }
-                | BookmarkTarget::Folder { .. } => None,
+                | BookmarkTarget::Folder { .. }
+                | BookmarkTarget::Url { .. } => None,
             })
             .collect()
     }

@@ -523,6 +523,8 @@ impl NotesApp {
             page_preview_require_ctrl: self.settings.page_preview_require_ctrl,
             page_preview_delay_ms: self.settings.page_preview_delay_ms,
             backlinks_in_document: self.settings.backlinks_in_document,
+            web_ctrl_click_viewer: self.settings.web_ctrl_click_viewer,
+            link_previews_enabled: self.settings.link_previews_enabled,
             spellcheck_enabled: self.settings.spellcheck_enabled,
             spellcheck_dictionary: self.settings.spellcheck_dictionary.id().to_string(),
             word_goal: self.settings.word_goal,
@@ -977,6 +979,8 @@ impl NotesApp {
         self.settings.page_preview_delay_ms =
             crate::link_intel::preview_delay_choice(global.page_preview_delay_ms);
         self.settings.backlinks_in_document = global.backlinks_in_document;
+        self.settings.web_ctrl_click_viewer = global.web_ctrl_click_viewer;
+        self.settings.link_previews_enabled = global.link_previews_enabled;
         <App as markdown::AppExt>::set_parse_options(
             cx,
             markdown::ParseOptions {

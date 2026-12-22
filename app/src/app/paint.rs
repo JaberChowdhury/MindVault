@@ -2567,6 +2567,9 @@ impl NotesApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.web_pane.is_some() {
+            return self.render_web_pane(theme, cx);
+        }
         if self.canvas_pane.is_some() {
             return crate::canvas_pane::render(self, theme, window, cx);
         }

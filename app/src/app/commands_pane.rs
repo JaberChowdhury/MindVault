@@ -213,6 +213,8 @@ impl NotesApp {
             },
             "extract-selection-to-note" => self.extract_selection_to_note(cx),
             "split-note-by-headings" => self.split_note_by_headings(cx),
+            "open-web-viewer" => self.open_web_viewer(None, window, cx),
+            "save-web-clip" => self.web_save_clip(cx),
             "graph-global" => self.open_graph(crate::graph_view::GraphMode::Global, cx),
             "graph-local" => self.open_graph(crate::graph_view::GraphMode::Local, cx),
             "graph-controls" => self.graph_toggle_controls(cx),
