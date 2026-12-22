@@ -416,6 +416,8 @@ impl NotesApp {
         self.drain_created_attachments(cx);
         // Navigating to a note leaves the graph pane behind it.
         self.graph = None;
+        self.mindmap = None;
+        self.slides = None;
         self.ensure_open(note, cx);
         self.pending_focus = self.note_id(note);
         if let Some(id) = self.pending_focus {
@@ -455,6 +457,8 @@ impl NotesApp {
         self.history_tab_active = false;
         self.attachment_preview = None;
         self.graph = None;
+        self.mindmap = None;
+        self.slides = None;
         self.ensure_open(note, cx);
         self.pending_focus = self.note_id(note);
         if let Some(id) = self.pending_focus {

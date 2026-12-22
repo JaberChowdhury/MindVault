@@ -1308,6 +1308,25 @@ fn render_fence(
     if lang.is_empty() {
         return None;
     }
+    if lang == "chart" {
+        // Vector chart, same path as mermaid; a chart that does not
+        // parse falls through to the highlighted-code rendering, so
+        // the YAML itself is what lands on paper.
+        if let Some((svg, w, h)) = crate::chart::svg_for_code(code)
+            && let Some((svg_pdf, svg_w_pt, svg_h_pt)) =
+                convert_svg(&svg, &theme.font_sans, &theme.font_mono)
+        {
+            return Some(mermaid_vector_images(
+                svg_pdf,
+                (svg_w_pt, svg_h_pt),
+                w,
+                h,
+                max_code_width_pt,
+                max_code_height_pt,
+                base_index,
+            ));
+        }
+    }
     if lang == "mermaid" {
         let label_px = (font_size * 96.0 / 72.0).max(10.0);
         if let Some((svg, w, h)) = mermaid_svg(code, label_px, theme)
@@ -2014,6 +2033,8 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
             } => {
                 let alt = if lang == "mermaid" {
                     "Mermaid diagram"
+                } else if lang == "chart" {
+                    "Chart"
                 } else {
                     "Code block"
                 };
