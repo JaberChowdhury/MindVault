@@ -916,14 +916,18 @@ pub(crate) fn render(
                 .when(active, |el| el.bg(active_plate))
                 .hover(move |s| s.bg(gpui::rgb(0xececec)))
                 .tooltip(move |window: &mut Window, cx| Tooltip::text(tip.clone(), window, cx))
-                .child(ui::icons::icon(icon).size(px(19.0)).text_color(ink))
+                .child(
+                    ui::icons::icon(icon)
+                        .size(crate::ui_tokens::ICON_19)
+                        .text_color(ink),
+                )
                 .when(!letter.is_empty(), |el| {
                     el.child(
                         div()
                             .absolute()
                             .right(px(4.0))
                             .bottom(px(2.0))
-                            .text_size(px(8.0))
+                            .text_size(crate::ui_tokens::TEXT_MICRO)
                             .text_color(muted)
                             .child(letter),
                     )
@@ -1135,7 +1139,7 @@ pub(crate) fn render(
                         .items_center()
                         .rounded(px(9.0))
                         .cursor_pointer()
-                        .text_size(px(15.0))
+                        .text_size(crate::ui_tokens::TEXT_HEADLINE)
                         .text_color(ink)
                         .hover(move |s| s.bg(gpui::rgb(0xececec)))
                         .tooltip(|window: &mut Window, cx| {
@@ -1160,7 +1164,7 @@ pub(crate) fn render(
                 .py(px(8.0))
                 .rounded(px(8.0))
                 .cursor_pointer()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(ink)
                 .hover(move |s| s.bg(gpui::rgb(0xececec)))
                 .child(label)
@@ -1188,7 +1192,7 @@ pub(crate) fn render(
                         div()
                             .px(px(14.0))
                             .py(px(6.0))
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(muted)
                             .child(if pane.dirty {
                                 format!("{} • unsaved", pane.name)
@@ -1257,7 +1261,7 @@ pub(crate) fn render(
                 .justify_center()
                 .child(
                     div()
-                        .text_size(px(15.0))
+                        .text_size(crate::ui_tokens::TEXT_HEADLINE)
                         .text_color(gpui::rgb(0x333333))
                         .child(
                             "To move canvas, hold Scroll wheel or Space while dragging, or use the hand tool",
@@ -1375,7 +1379,7 @@ pub(crate) fn render(
                         .py(px(6.0))
                         .rounded(px(8.0))
                         .cursor_pointer()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .bg(active_plate)
                         .text_color(ink)
                         .on_click(

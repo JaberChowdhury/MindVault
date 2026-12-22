@@ -922,7 +922,7 @@ pub(crate) fn render_switcher(
             gpui::div()
                 .px(px(10.0))
                 .py(px(8.0))
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_muted)
                 .child(if query.trim().is_empty() {
                     "No files in this vault yet — type a name and press Shift+Enter to create a note"
@@ -956,7 +956,7 @@ pub(crate) fn render_switcher(
                 .on_click(cx.listener(|this, _, _, cx| this.close_switcher(cx)))
                 .child(
                     ui::icons::icon(glyph::X)
-                        .size(px(15.0))
+                        .size(crate::ui_tokens::ICON_15)
                         .text_color(theme.text_muted),
                 ),
         );
@@ -986,7 +986,7 @@ pub(crate) fn render_switcher(
             gpui::div()
                 .w_full()
                 .text_center()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(footer),
         );
@@ -1076,7 +1076,7 @@ fn switcher_row(
         .on_click(cx.listener(move |this, _, window, cx| this.switcher_click(index, window, cx)))
         .child(
             ui::icons::icon(icon)
-                .size(px(15.0))
+                .size(crate::ui_tokens::ICON_15)
                 .flex_none()
                 .text_color(if is_active {
                     theme.accent
@@ -1093,14 +1093,14 @@ fn switcher_row(
                 .child(
                     gpui::div()
                         .truncate()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .text_color(theme.text)
                         .child(title),
                 )
                 .child(
                     gpui::div()
                         .truncate()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.text_faint)
                         .child(detail),
                 ),
@@ -1115,7 +1115,7 @@ fn switcher_row(
                     .bg(theme.surface_raised)
                     .border_1()
                     .border_color(theme.border_faint)
-                    .text_size(px(10.0))
+                    .text_size(crate::ui_tokens::TEXT_CAPTION)
                     .text_color(theme.text_muted)
                     .child(badge),
             )

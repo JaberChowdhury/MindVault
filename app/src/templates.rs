@@ -416,7 +416,7 @@ pub(crate) fn render_picker(
         list = list.child(
             gpui::div()
                 .py(px(16.0))
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_muted)
                 .child(format!(
                     "No templates found in {folder}. Add markdown files there, \
@@ -445,7 +445,7 @@ pub(crate) fn render_picker(
                 .hover(move |style| style.bg(hover))
                 .child(
                     ui::icons::icon(glyph::FileText)
-                        .size(px(15.0))
+                        .size(crate::ui_tokens::ICON_15)
                         .text_color(theme.text_muted),
                 )
                 .child(
@@ -455,13 +455,13 @@ pub(crate) fn render_picker(
                         .gap(px(1.0))
                         .child(
                             gpui::div()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(theme.text)
                                 .child(template.name.clone()),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_faint)
                                 .child(template.relative.clone()),
                         ),
@@ -502,14 +502,14 @@ pub(crate) fn render_picker(
                 .child(
                     gpui::div()
                         .flex_1()
-                        .text_size(px(20.0))
+                        .text_size(crate::ui_tokens::TEXT_TITLE)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child("Templates"),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_faint)
                         .child(folder),
                 )
@@ -524,7 +524,7 @@ pub(crate) fn render_picker(
         )
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Insert expands {{title}}, {{date}}, {{time}} and dynamic \
@@ -582,7 +582,7 @@ fn picker_button(
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(theme.text)
         .hover(move |style| style.bg(hover))
         .cursor_pointer()

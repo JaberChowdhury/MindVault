@@ -514,7 +514,7 @@ pub(crate) fn render(
         .border_color(theme.border_faint)
         .child(
             gpui::div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.text)
                 .child(format!("Mind map — {}", state.title)),

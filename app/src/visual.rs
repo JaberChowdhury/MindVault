@@ -71,7 +71,7 @@ pub(crate) fn chip(
         .px(px(10.0))
         .py(px(5.0))
         .rounded(px(6.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()
         .bg(bg)
         .text_color(fg)

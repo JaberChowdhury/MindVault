@@ -569,7 +569,7 @@ pub fn render(
                     .px(px(8.0))
                     .py(px(10.0))
                     .text_color(theme.text)
-                    .text_size(px(18.0))
+                    .text_size(crate::ui_tokens::TEXT_TITLE_SM)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Settings"),
             )
@@ -692,7 +692,7 @@ fn search_results(
         return col
             .child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text_muted)
                     .child(format!(
                         "No settings match \u{201c}{}\u{201d}. Try a shorter word, like \u{201c}font\u{201d} or \u{201c}delete\u{201d}.",
@@ -731,7 +731,7 @@ fn search_results(
                 }))
                 .child(
                     ui::icons::icon(tab.icon())
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::ICON_14)
                         .text_color(theme.text_muted),
                 )
                 .child(
@@ -741,20 +741,20 @@ fn search_results(
                         .gap(px(2.0))
                         .child(
                             gpui::div()
-                                .text_size(px(14.0))
+                                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                                 .text_color(theme.text)
                                 .child(entry.title),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text_muted)
                                 .child(format!("{} \u{b7} {}", tab.name(), entry.group)),
                         ),
                 )
                 .child(
                     ui::icons::icon(glyph::ChevronRight)
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::ICON_14)
                         .text_color(theme.text_faint),
                 ),
         );
@@ -782,14 +782,14 @@ fn search_header(
                 .gap(px(4.0))
                 .child(
                     gpui::div()
-                        .text_size(px(24.0))
+                        .text_size(crate::ui_tokens::TEXT_TITLE_LG)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child("Search settings"),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .text_color(theme.text_muted)
                         .child(format!(
                             "{} matching setting{} for \u{201c}{}\u{201d} \u{2014} pick one to jump to its tab.",
@@ -823,7 +823,7 @@ fn section_label(theme: &Theme, label: &str) -> AnyElement {
         .px(px(8.0))
         .pt(px(10.0))
         .pb(px(4.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(theme.text_faint)
         .child(label.to_uppercase())
         .into_any_element()
@@ -865,13 +865,13 @@ fn nav_item(
         }))
         .child(
             ui::icons::icon(tab.icon())
-                .size(px(14.0))
+                .size(crate::ui_tokens::ICON_14)
                 .text_color(icon_color),
         );
     if !narrow {
         item = item.child(
             gpui::div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .child(tab.name()),
         );
@@ -903,14 +903,14 @@ fn content_header(
                 .gap(px(4.0))
                 .child(
                     gpui::div()
-                        .text_size(px(24.0))
+                        .text_size(crate::ui_tokens::TEXT_TITLE_LG)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(tab.name()),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .text_color(theme.text_muted)
                         .child(tab.description()),
                 ),
@@ -1033,7 +1033,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         .child(slider)
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(format!("{}%", app.settings().glass_opacity)),
         );
@@ -1060,7 +1060,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         .child(group_title_scoped(theme, "Themes", Scope::Global))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child("Bezel themes + DBDelve themes (normal / glass)."),
         );
@@ -1147,7 +1147,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
         .child(group_title_scoped(theme, "Fonts", Scope::Global))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Editor is source mode, reading is live preview, monospace is code. \
@@ -1184,7 +1184,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                 .child(
                     gpui::div()
                         .min_w(px(120.0))
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text)
                         .child(zoom_label),
                 )
@@ -1252,13 +1252,13 @@ fn font_slot_row(
                         .gap(px(3.0))
                         .child(
                             gpui::div()
-                                .text_size(px(14.0))
+                                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                                 .text_color(theme.text)
                                 .child(slot.label()),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text_muted)
                                 .child(slot.description()),
                         ),
@@ -1277,7 +1277,7 @@ fn font_slot_row(
                         } else {
                             theme.border_faint
                         })
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .text_color(theme.text)
                         .hover(move |s| s.bg(hover))
                         .cursor_pointer()
@@ -1391,7 +1391,7 @@ fn font_picker_list(
             gpui::div()
                 .px(px(8.0))
                 .py(px(6.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(format!("No font family matches \u{201c}{query}\u{201d}.")),
         );
@@ -1406,7 +1406,7 @@ fn font_picker_list(
         .bg(theme.surface_raised)
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .child(format!(
                     "Choose the {} family \u{2014} {} installed, bundled faces first",
@@ -1426,7 +1426,7 @@ fn font_picker_list(
         .when(shown.len() >= SHOWN, |col| {
             col.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(format!(
                         "Showing the first {SHOWN} \u{2014} filter to narrow."
@@ -1464,7 +1464,7 @@ fn font_picker_row(
             gpui::transparent_black()
         })
         .hover(move |s| s.bg(hover))
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(if active { theme.accent } else { theme.text })
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1493,7 +1493,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
         .child(group_title_scoped(theme, "User themes", Scope::Vault))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Theme files (JSON) from this vault's .mindvault/themes and the global \
@@ -1536,7 +1536,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
     if catalog.themes.is_empty() {
         col = col.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(
                     "No user themes yet. Install one from a file, or drop a theme JSON \
@@ -1604,21 +1604,21 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
             .min_w_0()
             .child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .when(active, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                     .text_color(text)
                     .child(user_theme.name.clone()),
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(faint)
                     .child(meta),
             );
         if !user_theme.description.is_empty() {
             info = info.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(muted)
                     .child(user_theme.description.clone()),
             );
@@ -1626,7 +1626,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
         for warning in &user_theme.warnings {
             info = info.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.warning)
                     .child(warning.clone()),
             );
@@ -1682,7 +1682,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
     for error in &catalog.errors {
         col = col.child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.danger)
                 .child(format!("{}: {}", error.path.display(), error.message)),
         );
@@ -1697,7 +1697,7 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
         .child(group_title_scoped(theme, "CSS snippets", Scope::Vault))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Snippet files (.css) from .mindvault/snippets and the global snippets \
@@ -1721,7 +1721,7 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
     if catalog.snippets.is_empty() {
         col = col.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child("No snippets yet. Drop a .css file into the snippets folder."),
         );
@@ -1745,20 +1745,20 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
             .min_w_0()
             .child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text)
                     .child(snippet.name.clone()),
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(meta),
             );
         for warning in &snippet.warnings {
             info = info.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.warning)
                     .child(warning.clone()),
             );
@@ -1813,7 +1813,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
     let mut col = stack::column().gap(px(4.0));
     col = col.child(group_title_scoped(theme, "Custom theme", Scope::Global)).child(
         gpui::div()
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_muted)
             .child(match app.active_custom_theme() {
                 Some(name) => format!(
@@ -1914,13 +1914,13 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
                         .min_w_0()
                         .child(
                             gpui::div()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(theme.text)
                                 .child(name.clone()),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_faint)
                                 .child(if saved.base_theme.is_empty() {
                                     "Current family".to_string()
@@ -1948,7 +1948,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
     if let Some(message) = app.theme_message() {
         col = col.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(message.to_string()),
         );
@@ -1958,7 +1958,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
     let mut presets = stack::row().items_center().gap(px(6.0)).py(px(4.0)).child(
         gpui::div()
             .w(px(180.0))
-            .text_size(px(13.0))
+            .text_size(crate::ui_tokens::TEXT_BODY)
             .text_color(theme.text)
             .child("Base colour"),
     );
@@ -2073,7 +2073,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
     ))
     .child(
         gpui::div()
-            .text_size(px(11.0))
+            .text_size(crate::ui_tokens::TEXT_LABEL)
             .text_color(theme.text_faint)
             .child(
                 "Line width caps the editor column while Readable line length is on \
@@ -2115,14 +2115,14 @@ fn theme_slider(
         .child(
             gpui::div()
                 .w(px(180.0))
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text)
                 .child(label),
         )
         .child(slider)
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(value),
         )
@@ -2156,7 +2156,7 @@ fn color_row(
             .child(
                 gpui::div()
                     .w(px(180.0))
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text)
                     .child(slot.label()),
             )
@@ -2177,7 +2177,7 @@ fn color_row(
             )
             .child(
                 gpui::div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(
                         override_hex
@@ -2230,7 +2230,7 @@ fn small_button(
         })
         .border_1()
         .border_color(theme.border_faint)
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(if active { theme.on_accent } else { theme.text })
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
@@ -2342,14 +2342,14 @@ fn theme_card(
                 .gap(px(2.0))
                 .child(
                     gpui::div()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .when(active, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                         .text_color(text)
                         .child(name),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(10.0))
+                        .text_size(crate::ui_tokens::TEXT_CAPTION)
                         .text_color(preview.text_muted)
                         .child(kind),
                 ),
@@ -2391,7 +2391,7 @@ fn mode_button(
         .py(px(6.0))
         .rounded(px(8.0))
         .bg(bg)
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(text)
         .hover(move |s| s.bg(if active { bg } else { hover }))
         .cursor_pointer()
@@ -2435,7 +2435,7 @@ fn explorer_sort_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .hover(move |s| s.bg(if active { bg } else { hover }))
                 .cursor_pointer()
@@ -2475,7 +2475,7 @@ fn explorer_mode_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .hover(move |s| s.bg(if active { bg } else { hover }))
                 .cursor_pointer()
@@ -2535,21 +2535,21 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .child(
             gpui::div()
                 .py(px(8.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(format!(
                     "Client setup: point your MCP client at the mindvault-mcp binary with this vault as its argument — {{\"command\": \"mindvault-mcp\", \"args\": [\"{vault_path}\"]}} — see docs/mcp.md for Claude Desktop/Code examples."
                 )),
         )
         .child(group_title_scoped(theme, "Recent vaults", Scope::Global))
-        .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child(
+        .child(gpui::div().text_size(crate::ui_tokens::TEXT_SMALL).text_color(theme.text_muted).child(
             "Switch between vaults. Each vault keeps its own tabs, bookmarks and panel layout in its .mindvault folder; switching saves unsaved notes first.",
         ));
     if app.recent_vaults().is_empty() {
         col = col.child(
             gpui::div()
                 .py(px(8.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child("No recent vaults yet."),
         );
@@ -2689,7 +2689,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.surface_raised)
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .cursor_pointer()
                 .child(app.settings().publish_theme.label())
@@ -2708,7 +2708,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.surface_raised)
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .cursor_pointer()
                 .child(app.settings().publish_scope.label())
@@ -2847,7 +2847,7 @@ fn auto_commit_mode_control(
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if active {
                     theme.on_accent
                 } else {
@@ -2889,7 +2889,7 @@ fn auto_commit_interval_control(
                     .py(px(6.0))
                     .rounded(px(8.0))
                     .bg(bg)
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(if active {
                         theme.on_accent
                     } else {
@@ -2926,7 +2926,7 @@ fn sync_git_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if active {
                     theme.on_accent
                 } else {
@@ -2953,7 +2953,7 @@ fn sync_git_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if active {
                     theme.on_accent
                 } else {
@@ -3021,7 +3021,7 @@ fn vault_row(
         })
         .child(
             ui::icons::icon(glyph::Vault)
-                .size(px(16.0))
+                .size(crate::ui_tokens::ICON_16)
                 .text_color(theme.text_muted),
         )
         .child(
@@ -3031,13 +3031,13 @@ fn vault_row(
                 .gap(px(2.0))
                 .child(
                     gpui::div()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .text_color(name_color)
                         .child(name),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.text_faint)
                         .overflow_hidden()
                         .text_ellipsis()
@@ -3052,7 +3052,7 @@ fn vault_row(
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(if is_current {
                     theme.accent
                 } else {
@@ -3081,7 +3081,7 @@ fn vault_row(
                 }))
                 .child(
                     ui::icons::icon(glyph::X)
-                        .size(px(12.0))
+                        .size(crate::ui_tokens::ICON_12)
                         .text_color(theme.text_muted),
                 ),
         );
@@ -3114,7 +3114,7 @@ fn action_button(
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(theme.text)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
@@ -3176,7 +3176,7 @@ fn tab_width_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .hover(move |s| s.bg(if active { bg } else { hover }))
                 .cursor_pointer()
@@ -3422,7 +3422,7 @@ fn links_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .hover(move |s| s.bg(if active { bg } else { hover }))
                 .cursor_pointer()
@@ -3636,7 +3636,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .hover(move |s| s.bg(if active { bg } else { hover }))
                 .cursor_pointer()
@@ -3662,7 +3662,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
     if ignored.is_empty() {
         col = col.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "No ignored words yet. Right-click a misspelled word \
@@ -3686,7 +3686,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
                     .bg(theme.surface_raised)
                     .border_1()
                     .border_color(theme.border_faint)
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text)
                     .child(word.clone())
                     .child(
@@ -3702,7 +3702,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
                             }))
                             .child(
                                 ui::icons::icon(glyph::X)
-                                    .size(px(12.0))
+                                    .size(crate::ui_tokens::ICON_12)
                                     .text_color(theme.text_muted),
                             ),
                     ),
@@ -3712,7 +3712,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
         if ignored.len() > SHOWN {
             col = col.child(
                 gpui::div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(format!(
                         "Showing the first {SHOWN} of {} ignored words.",
@@ -3828,7 +3828,7 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                         .bg(theme.surface_raised)
                         .border_1()
                         .border_color(theme.border_faint)
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child(vault_config),
                 )
@@ -3843,7 +3843,7 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
         .child(
             gpui::div()
                 .py(px(8.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Hardware acceleration is not a switch MindVault can offer:                      GPUI renders on the GPU where one is available and falls back                      to software rendering where it is not, with no setting in                      between. The performance overlay (General \u{2192} Developer)                      shows which you got.",
@@ -3915,7 +3915,7 @@ fn group_title(theme: &Theme, title: &str) -> AnyElement {
     gpui::div()
         .pt(px(14.0))
         .pb(px(4.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_faint)
         .child(title.to_uppercase())
@@ -3934,7 +3934,7 @@ fn group_title_scoped(theme: &Theme, title: &str, scope: Scope) -> AnyElement {
         .pb(px(4.0))
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_faint)
                 .child(title.to_uppercase()),
@@ -3947,7 +3947,7 @@ fn group_title_scoped(theme: &Theme, title: &str, scope: Scope) -> AnyElement {
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(10.0))
+                .text_size(crate::ui_tokens::TEXT_CAPTION)
                 .text_color(theme.text_muted)
                 .child(scope.label()),
         )
@@ -3998,7 +3998,7 @@ fn choice_control<T: Choice + 'static>(
                 .bg(bg)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if active {
                     theme.on_accent
                 } else {
@@ -4029,13 +4029,13 @@ fn setting_row(theme: &Theme, title: &str, description: &str, control: AnyElemen
                 .gap(px(3.0))
                 .child(
                     gpui::div()
-                        .text_size(px(14.0))
+                        .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                         .text_color(theme.text)
                         .child(title.to_string()),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child(description.to_string()),
                 ),
@@ -4056,7 +4056,7 @@ fn info_row(theme: &Theme, title: &str, description: &str, value: &str) -> AnyEl
             .bg(theme.surface_raised)
             .border_1()
             .border_color(theme.border_faint)
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_muted)
             .child(value.to_string())
             .into_any_element(),
@@ -4088,7 +4088,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
         ))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(match template_count {
                     0 => "No templates found in that folder yet.".to_string(),
@@ -4220,7 +4220,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .child(
             gpui::div()
                 .py(px(4.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Plugins live in this vault's .mindvault/plugins folder and run \
@@ -4237,7 +4237,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
             .child(
                 gpui::div()
                     .py(px(8.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child("Open a vault to manage its plugins."),
             )
@@ -4281,7 +4281,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         col = col.child(
             gpui::div()
                 .py(px(2.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(status.to_string()),
         );
@@ -4292,7 +4292,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         col = col.child(
             gpui::div()
                 .py(px(4.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(
                     "Nothing fetched yet. Refresh the registry, or install a plugin \
@@ -4303,7 +4303,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         col = col.child(
             gpui::div()
                 .py(px(4.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(format!("No registry plugins match {query:?}.")),
         );
@@ -4370,7 +4370,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         col = col.child(
             gpui::div()
                 .py(px(8.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(
                     "No plugins in this vault yet. Install one above, or copy a plugin \
@@ -4406,7 +4406,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
     col = col.child(
         gpui::div()
             .py(px(4.0))
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(status_color)
             .child(status_text),
     );
@@ -4434,7 +4434,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         col = col.child(
             gpui::div()
                 .py(px(4.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child("No plugin secrets stored for this vault."),
         );
@@ -4461,7 +4461,7 @@ fn action_button_tip(
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(theme.text)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
@@ -4485,7 +4485,7 @@ fn capability_chips(
     if permissions.is_empty() {
         return gpui::div()
             .py(px(2.0))
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_faint)
             .child("Declares no permissions.")
             .into_any_element();
@@ -4511,7 +4511,7 @@ fn capability_chips(
                 })
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(if is_granted {
                     theme.on_accent
                 } else {
@@ -4568,14 +4568,14 @@ fn registry_card(
                         .gap(px(2.0))
                         .child(
                             gpui::div()
-                                .text_size(px(14.0))
+                                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.text)
                                 .child(format!("{} {}", entry.name, entry.version)),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_faint)
                                 .child(match (&installed_version, author.is_empty()) {
                                     (Some(version), true) => {
@@ -4597,7 +4597,7 @@ fn registry_card(
                         .bg(theme.surface_raised)
                         .border_1()
                         .border_color(theme.border_faint)
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.success)
                         .child("Installed")
                         .into_any_element()
@@ -4624,7 +4624,7 @@ fn registry_card(
         card = card.child(
             gpui::div()
                 .py(px(2.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(entry.description.clone()),
         );
@@ -4693,7 +4693,7 @@ fn plugin_card(
                 .gap(px(2.0))
                 .child(
                     gpui::div()
-                        .text_size(px(14.0))
+                        .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(if version.is_empty() {
@@ -4704,7 +4704,7 @@ fn plugin_card(
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.text_faint)
                         .child(if author.is_empty() {
                             plugin_id.clone()
@@ -4721,7 +4721,7 @@ fn plugin_card(
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(status_color)
                 .child(entry.status.label()),
         );
@@ -4740,7 +4740,7 @@ fn plugin_card(
         card = card.child(
             gpui::div()
                 .py(px(2.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(description),
         );
@@ -4753,7 +4753,7 @@ fn plugin_card(
         card = card.child(
             gpui::div()
                 .py(px(2.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.warning)
                 .child(
                     "Obsidian plugin, run through the compatibility shim: commands, ribbon, \
@@ -4779,7 +4779,7 @@ fn plugin_card(
         card = card.child(
             gpui::div()
                 .py(px(2.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(match &update_available {
                     Some(version) => format!("{source_line} · update {version} available"),
@@ -4853,7 +4853,7 @@ fn plugin_card(
                 SettingKind::Text => match app.plugin_setting_field(&def.plugin_id, &def.key) {
                     Some(field) => gpui::div().w(px(220.0)).child(field).into_any_element(),
                     None => gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_faint)
                         .child(
                             entry
@@ -4876,7 +4876,7 @@ fn plugin_card(
             card = card.child(
                 gpui::div()
                     .py(px(2.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child("Declares no permissions."),
             );
@@ -4906,7 +4906,7 @@ fn plugin_card(
             card = card.child(
                 gpui::div()
                     .py(px(2.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(
                         "Enabling grants the declared permissions above except                          network/secrets, which always need their own toggles.",
@@ -4937,7 +4937,7 @@ fn plugin_card(
             card = card.child(
                 gpui::div()
                     .py(px(2.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child(registered.join("  ·  ")),
             );
@@ -4955,7 +4955,7 @@ fn plugin_card(
         for line in entry.log.iter().rev().take(6).rev() {
             log = log.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_muted)
                     .child(line.clone()),
             );
@@ -5189,7 +5189,7 @@ fn canvas_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 .child(
                     gpui::div()
                         .min_w(px(48.0))
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text)
                         .child(format!("{threshold}%")),
                 )
@@ -5205,7 +5205,7 @@ fn canvas_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
         .child(
             gpui::div()
                 .py(px(8.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Mouse wheel zooms and dragging the background pans; that is the \
@@ -5477,7 +5477,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
         .child(
             gpui::div()
                 .py(px(4.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Built-in feature modules. Turning one off removes its commands \
@@ -5509,7 +5509,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                     }))
                     .child(
                         ui::icons::icon(glyph::Settings)
-                            .size(px(14.0))
+                            .size(crate::ui_tokens::ICON_14)
                             .text_color(theme.text_muted),
                     ),
             );

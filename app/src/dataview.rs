@@ -1631,14 +1631,14 @@ fn error_element(theme: &Theme, message: &str) -> AnyElement {
     card(theme)
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
                 .child("Dataview"),
         )
         .child(
             div()
-                .text_size(px(12.5))
+                .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
                 .text_color(theme.danger)
                 .child(message.to_string()),
         )
@@ -1653,14 +1653,14 @@ fn header_element(theme: &Theme, total: usize, noun: &str) -> AnyElement {
         .gap(px(8.0))
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
                 .child("Dataview"),
         )
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(format!("{total} {noun}")),
         )
@@ -1671,7 +1671,7 @@ fn group_header(theme: &Theme, label: &str) -> AnyElement {
     div()
         .pt(px(8.0))
         .pb(px(2.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_faint)
         .child(label.to_string())
@@ -1791,7 +1791,7 @@ fn results_element(host: &WeakEntity<NotesApp>, theme: &Theme, results: &Results
 
 fn empty_element(theme: &Theme) -> AnyElement {
     div()
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(theme.text_faint)
         .child("No results match this query.")
         .into_any_element()
@@ -1863,7 +1863,7 @@ fn list_row(host: &WeakEntity<NotesApp>, theme: &Theme, row: &Row, with_field: b
         .items_center()
         .gap(px(8.0))
         .py(px(2.0))
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .child(div().text_color(theme.text_faint).child("\u{2022}"))
         .child(note_link(
             host,

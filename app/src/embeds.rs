@@ -558,7 +558,7 @@ fn note_element(
         .child(body)
         .children((truncated || blocks_cut).then(|| {
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(format!(
                     "Embed preview truncated ({} of {title} shown). Click the header to open it in full.",
@@ -592,7 +592,7 @@ fn header(
         .items_center()
         .gap(px(8.0))
         .cursor(CursorStyle::PointingHand)
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_muted)
         .hover(|el| el.text_color(theme.accent))
@@ -674,7 +674,7 @@ fn attachment_element(
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child(format!(
                             "{name} · page {} — click to open in viewer",
@@ -747,7 +747,7 @@ fn attachment_element(
         )
         .children(caption.map(|caption| {
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(caption)
         }))
@@ -852,7 +852,7 @@ fn placeholder(
         .child(div().text_color(theme.text).child(title))
         .child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(hint),
         )
@@ -1101,7 +1101,7 @@ fn preview_card(
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_faint)
                         .child("Open ↗"),
                 ),
@@ -1113,7 +1113,7 @@ fn preview_card(
                 .py(px(8.0))
                 .border_t_1()
                 .border_color(theme.border_faint)
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(note.unwrap_or_else(|| {
                     "Read-only preview — click the title to open and edit.".to_string()

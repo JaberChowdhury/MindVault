@@ -202,6 +202,48 @@ fn ensure_ring_contrast(t: &mut Theme, appearance: Appearance) {
     t.ring = toward;
 }
 
+/// The family accent doubles as link/icon ink, so it needs the
+/// same 3:1 floor the focus ring gets (Wave 11 measured Ayu
+/// Light's accent at 2.29:1 on its background — links that pale
+/// read as disabled). Only the *family* accent is pushed, toward
+/// white on dark / black on light, hue intact; a custom accent
+/// colour or chroma the user picked is theirs and stays exact
+/// (the ring floor still protects focus visibility there).
+/// `accent_strong`/`on_accent` plates are untouched: darkening a
+/// light accent only helps white plate text, and lightening a
+/// dark one leaves the strong plate as designed.
+fn ensure_accent_contrast(t: &mut Theme, appearance: Appearance) {
+    let toward = match appearance {
+        Appearance::Dark => gpui::hsla(0.0, 0.0, 1.0, 1.0),
+        Appearance::Light => gpui::hsla(0.0, 0.0, 0.0, 1.0),
+    };
+    let surfaces = [t.bg, theme::flatten(t.surface_dialog, t.bg)];
+    let original = t.accent;
+    for step in 0..=20 {
+        let accent = if step == 0 {
+            original
+        } else {
+            theme::mix_oklab(original, toward, step as f32 / 20.0)
+        };
+        if surfaces
+            .iter()
+            .all(|surface| theme::contrast_ratio(theme::flatten(accent, *surface), *surface) >= 3.0)
+        {
+            t.accent = accent;
+            // The caret follows the accent in family palettes;
+            // keep it following rather than stranding it pale.
+            if t.caret == original {
+                t.caret = accent;
+            }
+            return;
+        }
+    }
+    t.accent = toward;
+    if t.caret == original {
+        t.caret = toward;
+    }
+}
+
 fn finalize(t: &mut Theme, def: &ThemeDef, glass_opacity: u8) {
     if def.glass {
         apply_glass(t, def.appearance, glass_opacity);
@@ -217,6 +259,7 @@ fn finalize(t: &mut Theme, def: &ThemeDef, glass_opacity: u8) {
 
 pub fn build(def: &ThemeDef, glass_opacity: u8) -> Theme {
     let mut t = base_theme(def);
+    ensure_accent_contrast(&mut t, def.appearance);
     finalize(&mut t, def, glass_opacity);
     t
 }
@@ -701,6 +744,9 @@ pub fn build_custom(def: &ThemeDef, glass_opacity: u8, custom: &CustomTheme) -> 
         t.caret = accent;
     }
 
+    if custom.accent_color.is_none() && custom.accent_chroma <= 0.0 {
+        ensure_accent_contrast(&mut t, def.appearance);
+    }
     finalize(&mut t, def, glass_opacity);
     t
 }
@@ -1072,6 +1118,19 @@ mod ring_contrast_tests {
             for surface in [t.bg, theme::flatten(t.surface_dialog, t.bg)] {
                 let ratio = theme::contrast_ratio(theme::flatten(t.ring, surface), surface);
                 assert!(ratio >= 3.0, "{} ring contrast {ratio:.2} < 3", def.name);
+            }
+        }
+    }
+
+    #[test]
+    fn every_bundled_theme_accent_clears_3_to_1() {
+        // Wave 14: family accent is link/icon ink (Ayu Light
+        // measured 2.29:1 in the Wave 11 audit).
+        for def in all() {
+            let t = build(def, 50);
+            for surface in [t.bg, theme::flatten(t.surface_dialog, t.bg)] {
+                let ratio = theme::contrast_ratio(theme::flatten(t.accent, surface), surface);
+                assert!(ratio >= 3.0, "{} accent contrast {ratio:.2} < 3", def.name);
             }
         }
     }

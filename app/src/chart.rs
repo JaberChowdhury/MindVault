@@ -1566,20 +1566,20 @@ pub(crate) fn render_fence(
                 .py(px(10.0))
                 .child(
                     gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.danger)
                         .child("Chart error"),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text)
                         .child(error),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.text_faint)
                         .child(
                             "Expected YAML like:  type: bar · labels: [Q1, Q2] · \
@@ -1759,7 +1759,7 @@ fn render_spec(spec: &ChartSpec, fence_height: Option<u32>, theme: &Theme) -> An
     for warning in &warnings {
         card = card.child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(format!("Chart: {warning}")),
         );

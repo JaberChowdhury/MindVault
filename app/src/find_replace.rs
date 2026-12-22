@@ -671,7 +671,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
             } else {
                 theme.surface_raised
             })
-            .text_size(px(11.0))
+            .text_size(crate::ui_tokens::TEXT_LABEL)
             .text_color(if active { theme.text } else { theme.text_muted })
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
@@ -700,7 +700,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
             .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
             .child(
                 ui::icons::icon(icon)
-                    .size(px(14.0))
+                    .size(crate::ui_tokens::ICON_14)
                     .text_color(theme.text_muted),
             )
     };
@@ -720,14 +720,14 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
                 .gap(px(8.0))
                 .child(
                     ui::icons::icon(glyph::Search)
-                        .size(px(15.0))
+                        .size(crate::ui_tokens::ICON_15)
                         .text_color(theme.text_muted),
                 )
                 .child(gpui::div().flex_1().min_w_0().child(state.query.clone()))
                 .child(
                     gpui::div()
                         .flex_none()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(if state.error.is_some() {
                             theme.danger
                         } else {
@@ -807,7 +807,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
@@ -836,7 +836,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
             bar = bar.child(
                 gpui::div()
                     .pl(px(23.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.danger)
                     .child(error.clone()),
             );

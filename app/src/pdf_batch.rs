@@ -720,7 +720,7 @@ fn chip(theme: &Theme, label: &str, active: bool) -> gpui::Div {
         .bg(bg)
         .border_1()
         .border_color(border)
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(text)
         .cursor_pointer()
         .child(label.to_string())
@@ -728,7 +728,7 @@ fn chip(theme: &Theme, label: &str, active: bool) -> gpui::Div {
 
 fn section(theme: &Theme, title: &str) -> gpui::Div {
     gpui::div()
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_faint)
         .child(title.to_uppercase())
@@ -755,7 +755,7 @@ pub(crate) fn preset_row(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
         .child(row)
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .child(
                     active
@@ -831,7 +831,7 @@ pub(crate) fn render_batch_tab(
     for path in &preview {
         list = list.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(path.clone()),
         );
@@ -839,7 +839,7 @@ pub(crate) fn render_batch_tab(
     if total > preview.len() {
         list = list.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(format!("… and {} more", total - preview.len())),
         );
@@ -847,7 +847,7 @@ pub(crate) fn render_batch_tab(
     if total == 0 {
         list = list.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child("No notes in this scope yet."),
         );
@@ -863,7 +863,7 @@ pub(crate) fn render_batch_tab(
                 .child(scope_row)
                 .child(
                     gpui::div()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.text_muted)
                         .child("Current folder includes its subfolders."),
                 ),
@@ -873,7 +873,7 @@ pub(crate) fn render_batch_tab(
                 .gap(px(6.0))
                 .child(section(theme, "Output"))
                 .child(mode_row)
-                .child(gpui::div().text_size(px(11.0)).text_color(theme.text_muted).child(
+                .child(gpui::div().text_size(crate::ui_tokens::TEXT_LABEL).text_color(theme.text_muted).child(
                     match mode {
                         BatchMode::Separate => {
                             "One PDF per note in a folder you pick; vault folders are mirrored."

@@ -6,7 +6,7 @@ use theme::Theme;
 use ui::stack;
 
 use crate::bezier::{Connector, connector_gutter};
-use crate::model::{DiffDisplayRow, DiffLineKind, DiffSide, DiffViewMode};
+use crate::model::{DiffDisplayRow, DiffLineKind, DiffSide, DiffViewMode, match_ranges};
 
 #[derive(Clone, Debug)]
 pub struct DiffViewState {
@@ -65,7 +65,8 @@ fn word_bg(theme: &Theme, kind: DiffLineKind) -> Hsla {
         } else {
             0.22
         }),
-        DiffLineKind::Context => gpui::transparent_black(),
+        // Context rows carry highlights only from search-in-diff.
+        DiffLineKind::Context => theme.accent.opacity(0.35),
     }
 }
 fn marker(kind: DiffLineKind) -> &'static str {
@@ -130,6 +131,29 @@ fn styled_code(
         runs.push(run(0, color, None));
     }
     StyledText::new(SharedString::from(text.to_string())).with_runs(runs)
+}
+
+/// Word highlights plus search hits, merged and sorted for
+/// `styled_code` (which walks ranges left to right).
+fn merged_highlights(
+    text: &str,
+    highlights: &[std::ops::Range<usize>],
+    query: Option<&str>,
+) -> Vec<std::ops::Range<usize>> {
+    let Some(query) = query.filter(|q| !q.trim().is_empty()) else {
+        return highlights.to_vec();
+    };
+    let mut all: Vec<std::ops::Range<usize>> = highlights.to_vec();
+    all.extend(match_ranges(text, query));
+    all.sort_by_key(|range| range.start);
+    let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+    for range in all {
+        match merged.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => merged.push(range),
+        }
+    }
+    merged
 }
 
 fn code_cell(
@@ -210,8 +234,15 @@ fn unified_row(
     text: &str,
     highlights: &[std::ops::Range<usize>],
     wrap: bool,
+    query: Option<&str>,
+    current: bool,
 ) -> AnyElement {
-    let bg = row_bg(theme, kind);
+    let bg = if current {
+        theme.accent.opacity(0.22)
+    } else {
+        row_bg(theme, kind)
+    };
+    let highlights = merged_highlights(text, highlights, query);
     let color = fg(theme, kind);
     div()
         .id(("diff-u", ix))
@@ -233,11 +264,16 @@ fn unified_row(
                 .text_color(color)
                 .child(marker(kind)),
         )
-        .child(code_cell(theme, text, kind, highlights, wrap))
+        .child(code_cell(theme, text, kind, &highlights, wrap))
         .into_any_element()
 }
 
-fn split_side(theme: &Theme, side: Option<&DiffSide>, wrap: bool) -> AnyElement {
+fn split_side(
+    theme: &Theme,
+    side: Option<&DiffSide>,
+    wrap: bool,
+    query: Option<&str>,
+) -> AnyElement {
     let (bg, no, kind, text, highlights) = match side {
         Some(s) => (
             row_bg(theme, s.kind),
@@ -276,7 +312,13 @@ fn split_side(theme: &Theme, side: Option<&DiffSide>, wrap: bool) -> AnyElement 
                 .text_color(color)
                 .child(mark),
         )
-        .child(code_cell(theme, text, kind, highlights, wrap))
+        .child(code_cell(
+            theme,
+            text,
+            kind,
+            &merged_highlights(text, highlights, query),
+            wrap,
+        ))
         .into_any_element()
 }
 
@@ -286,19 +328,29 @@ fn split_row(
     left: Option<&DiffSide>,
     right: Option<&DiffSide>,
     wrap: bool,
+    query: Option<&str>,
+    current: bool,
 ) -> AnyElement {
     div()
         .id(("diff-s", ix))
         .min_w_full()
         .flex()
         .items_stretch()
-        .child(split_side(theme, left, wrap))
+        .when(current, |d| d.bg(theme.accent.opacity(0.22)))
+        .child(split_side(theme, left, wrap, query))
         .child(div().w(px(1.0)).flex_shrink_0().bg(theme.border))
-        .child(split_side(theme, right, wrap))
+        .child(split_side(theme, right, wrap, query))
         .into_any_element()
 }
 
-fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) -> AnyElement {
+fn split_block(
+    theme: &Theme,
+    ix: usize,
+    left: &[DiffSide],
+    right: &[DiffSide],
+    query: Option<&str>,
+    current: bool,
+) -> AnyElement {
     let row_h = 24.0f32;
     let rows = left.len().max(right.len()).max(1);
     let total_h = rows as f32 * row_h;
@@ -358,7 +410,13 @@ fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) 
                         .text_color(color)
                         .child(mark),
                 )
-                .child(code_cell(theme, text, kind, highlights, false)),
+                .child(code_cell(
+                    theme,
+                    text,
+                    kind,
+                    &merged_highlights(text, highlights, query),
+                    false,
+                )),
         );
         // right
         let (bg, no, kind, text, highlights) = match r {
@@ -400,7 +458,13 @@ fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) 
                         .text_color(color)
                         .child(mark),
                 )
-                .child(code_cell(theme, text, kind, highlights, false)),
+                .child(code_cell(
+                    theme,
+                    text,
+                    kind,
+                    &merged_highlights(text, highlights, query),
+                    false,
+                )),
         );
     }
 
@@ -475,6 +539,7 @@ fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) 
         .min_w_full()
         .flex()
         .items_stretch()
+        .when(current, |d| d.bg(theme.accent.opacity(0.22)))
         .border_b_1()
         .border_color(theme.border_faint.opacity(0.25))
         .child(left_col)
@@ -487,6 +552,20 @@ fn split_block(theme: &Theme, ix: usize, left: &[DiffSide], right: &[DiffSide]) 
 /// ellipsising them; a wrapped split block pairs its rows without
 /// the Bezier connector (its height is no longer rows x row_h).
 pub fn render_rows(theme: &Theme, rows: &[DiffDisplayRow], wrap: bool) -> AnyElement {
+    render_rows_search(theme, rows, wrap, None, None)
+}
+
+/// [`render_rows`] with search-in-diff: hits in `query` are
+/// highlighted in place, and the `current` display row (the
+/// stepper's landing row) is tinted so it can be found after
+/// stepping. Rows are not filtered — context stays readable.
+pub fn render_rows_search(
+    theme: &Theme,
+    rows: &[DiffDisplayRow],
+    wrap: bool,
+    query: Option<&str>,
+    current: Option<usize>,
+) -> AnyElement {
     let mut col = stack::column().min_w_full();
     // Budget painted *lines*, not display rows: one SplitBlock can hold
     // hundreds of lines, so counting rows alone let a 10k-line rewrite
@@ -530,18 +609,45 @@ pub fn render_rows(theme: &Theme, rows: &[DiffDisplayRow], wrap: bool) -> AnyEle
                 kind,
                 text,
                 highlights,
-            } => unified_row(theme, ix, *old, *new, *kind, text, highlights, wrap),
-            DiffDisplayRow::Split { left, right } => {
-                split_row(theme, ix, left.as_ref(), right.as_ref(), wrap)
-            }
+            } => unified_row(
+                theme,
+                ix,
+                *old,
+                *new,
+                *kind,
+                text,
+                highlights,
+                wrap,
+                query,
+                current == Some(ix),
+            ),
+            DiffDisplayRow::Split { left, right } => split_row(
+                theme,
+                ix,
+                left.as_ref(),
+                right.as_ref(),
+                wrap,
+                query,
+                current == Some(ix),
+            ),
             DiffDisplayRow::SplitBlock { left, right } if wrap => {
                 let mut block = stack::column().min_w_full();
                 for j in 0..left.len().max(right.len()) {
-                    block = block.child(split_row(theme, ix, left.get(j), right.get(j), true));
+                    block = block.child(split_row(
+                        theme,
+                        ix,
+                        left.get(j),
+                        right.get(j),
+                        true,
+                        query,
+                        current == Some(ix),
+                    ));
                 }
                 block.into_any_element()
             }
-            DiffDisplayRow::SplitBlock { left, right } => split_block(theme, ix, left, right),
+            DiffDisplayRow::SplitBlock { left, right } => {
+                split_block(theme, ix, left, right, query, current == Some(ix))
+            }
         };
         col = col.child(el);
     }
