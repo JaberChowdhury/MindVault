@@ -3264,6 +3264,7 @@ fn toggle_switch(
     id: impl Into<gpui::ElementId>,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
+    use ui::widgets::Controls as _;
     let id: gpui::ElementId = id.into();
     // Switch role + name + state for the a11y tree (Wave 11): the id
     // is a descriptive slug ("readable-line-length-toggle").
