@@ -143,8 +143,8 @@ wheel/Ctrl-drag gestures.
    tab-list/tab-context menus iconed + disabled-with-reason.
    Explorer rows show no shortcuts (registry chords act on the
    active note — printing them would document a lie).
-6. Palette inventory gaps. → `create-note-to-right`
-   (Ctrl+Shift+N), `close-tab-group`, `close-window`
+6. Palette inventory gaps. → `create-note-to-right` (unbound;
+   Ctrl+Shift+N is Obsidian's create-note-in-new-tab), `close-tab-group`, `close-window`
    (Ctrl+Shift+W), formatting commands; registry 175→194.
 7. Switcher rows didn't truncate. → Truncated, create-row keys
    stated. Ribbon Calendar glyph distinct from Daily note.

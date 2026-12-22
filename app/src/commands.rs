@@ -2655,7 +2655,9 @@ pub(crate) const COMMANDS: &[Command] = &[
         "File",
         "Create a new note in a split to the right",
         "new split pane",
-        Some("primary-shift-n"),
+        // Unbound: primary-shift-n is Obsidian's create-note-in-new-tab
+        // (keys audit); cmd worker had claimed it for this command.
+        None,
         glyph::PanelRight,
         CmdCreateNoteToRight
     ),
