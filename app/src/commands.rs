@@ -189,6 +189,15 @@ actions!(
         CmdRenameTag,
         CmdExtractSelection,
         CmdSplitNote,
+        CmdMediaZoomIn,
+        CmdMediaZoomOut,
+        CmdMediaZoomFit,
+        CmdMediaZoomActual,
+        CmdMediaNext,
+        CmdMediaPrevious,
+        CmdMediaCopyPath,
+        CmdMediaPlayPause,
+        CmdRecordAudio,
     ]
 );
 
@@ -766,6 +775,96 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Split,
         CmdSplitNote
+    ),
+    command!(
+        "image-zoom-in",
+        "Image: zoom in",
+        "Media",
+        "Zoom the open image in (or scroll over it)",
+        "image viewer magnify",
+        None,
+        glyph::ZoomIn,
+        CmdMediaZoomIn
+    ),
+    command!(
+        "image-zoom-out",
+        "Image: zoom out",
+        "Media",
+        "Zoom the open image out",
+        "image viewer shrink",
+        None,
+        glyph::ZoomOut,
+        CmdMediaZoomOut
+    ),
+    command!(
+        "image-zoom-fit",
+        "Image: fit to pane",
+        "Media",
+        "Fit the whole image inside the pane",
+        "image viewer fit",
+        None,
+        glyph::Maximize,
+        CmdMediaZoomFit
+    ),
+    command!(
+        "image-zoom-actual",
+        "Image: actual size (100%)",
+        "Media",
+        "Show the image at one pixel per screen pixel",
+        "image viewer 100% actual",
+        None,
+        glyph::Image,
+        CmdMediaZoomActual
+    ),
+    command!(
+        "media-next-in-folder",
+        "Media: next file in folder",
+        "Media",
+        "Open the next image/audio/video file beside this one",
+        "image audio video next",
+        None,
+        glyph::ChevronRight,
+        CmdMediaNext
+    ),
+    command!(
+        "media-previous-in-folder",
+        "Media: previous file in folder",
+        "Media",
+        "Open the previous image/audio/video file beside this one",
+        "image audio video previous",
+        None,
+        glyph::ChevronLeft,
+        CmdMediaPrevious
+    ),
+    command!(
+        "media-copy-path",
+        "Media: copy file path",
+        "Media",
+        "Copy the open image/media file's path to the clipboard",
+        "image audio video clipboard path",
+        None,
+        glyph::Copy,
+        CmdMediaCopyPath
+    ),
+    command!(
+        "media-play-pause",
+        "Media: play / pause",
+        "Media",
+        "Play or pause the open audio/video file (via ffplay)",
+        "audio video player play pause",
+        None,
+        glyph::Play,
+        CmdMediaPlayPause
+    ),
+    command!(
+        "record-audio",
+        "Start/stop audio recording",
+        "Media",
+        "Record from the microphone into the attachments folder and embed it in the active note",
+        "audio recorder microphone voice memo",
+        None,
+        glyph::Mic,
+        CmdRecordAudio
     ),
     command!(
         "graph-global",
@@ -2269,6 +2368,15 @@ where
     let root = on!(root, CmdRenameTag, "rename-tag");
     let root = on!(root, CmdExtractSelection, "extract-selection-to-note");
     let root = on!(root, CmdSplitNote, "split-note-by-headings");
+    let root = on!(root, CmdMediaZoomIn, "image-zoom-in");
+    let root = on!(root, CmdMediaZoomOut, "image-zoom-out");
+    let root = on!(root, CmdMediaZoomFit, "image-zoom-fit");
+    let root = on!(root, CmdMediaZoomActual, "image-zoom-actual");
+    let root = on!(root, CmdMediaNext, "media-next-in-folder");
+    let root = on!(root, CmdMediaPrevious, "media-previous-in-folder");
+    let root = on!(root, CmdMediaCopyPath, "media-copy-path");
+    let root = on!(root, CmdMediaPlayPause, "media-play-pause");
+    let root = on!(root, CmdRecordAudio, "record-audio");
     let root = on!(root, CmdGraphGlobal, "graph-global");
     let root = on!(root, CmdGraphLocal, "graph-local");
     let root = on!(root, CmdGraphControls, "graph-controls");

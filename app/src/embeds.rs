@@ -611,8 +611,8 @@ fn header(
 }
 
 /// An attachment embed: the picture itself for an image, a card that opens
-/// the file for everything else (a PDF has no viewer to embed yet, and
-/// saying so beats painting a broken frame).
+/// the file for everything else — audio/video/PDF open in the in-app
+/// player/preview (Wave 10), the rest in their own app.
 fn attachment_element(
     host: &WeakEntity<NotesApp>,
     target: &markdown::Wikilink,
@@ -633,13 +633,20 @@ fn attachment_element(
             .and_then(|fragment| fragment.strip_prefix("page="))
             .map(|page| format!(" · page {page}"))
             .unwrap_or_default();
+        let hint = match kind {
+            crate::attachments::Kind::Audio | crate::attachments::Kind::Video => {
+                "Click to open the player"
+            }
+            crate::attachments::Kind::Pdf => "Click to preview",
+            _ => "Click to open it in its app",
+        };
         return placeholder(
             host,
             target,
             block,
             theme,
             format!("{} · {name}{page}", kind.label()),
-            "Click to open it in its app",
+            hint,
         );
     }
     let width = image_width(display);

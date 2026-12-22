@@ -307,16 +307,19 @@ impl NotesApp {
             self.open_canvas_path(path, cx);
         } else if attachment.kind == crate::attachments::Kind::Base {
             self.open_base_path(path, cx);
-        } else if attachment.kind == crate::attachments::Kind::Image
-            || attachment.kind == crate::attachments::Kind::Pdf
-        {
+        } else if matches!(
+            attachment.kind,
+            crate::attachments::Kind::Image
+                | crate::attachments::Kind::Pdf
+                | crate::attachments::Kind::Audio
+                | crate::attachments::Kind::Video
+        ) {
             if !self.leave_panes(cx) {
                 return;
             }
             self.base_pane = None;
             self.history_tab_active = false;
-            self.attachment_preview = Some(path);
-            cx.notify();
+            self.open_media_preview(path, cx);
         } else {
             self.open_path_in_default_app(&path, cx);
         }
@@ -334,6 +337,8 @@ impl NotesApp {
     }
 
     pub(super) fn close_attachment_preview(&mut self, cx: &mut Context<Self>) {
+        self.player.stop();
+        self.media_pane = None;
         if self.attachment_preview.take().is_some() {
             cx.notify();
         }

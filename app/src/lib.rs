@@ -33,6 +33,7 @@ mod links_pane;
 mod linter;
 mod math;
 pub mod mcp;
+mod media;
 mod note_id;
 mod organise;
 pub mod pdf_export;

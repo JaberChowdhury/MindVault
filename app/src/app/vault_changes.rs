@@ -1844,6 +1844,11 @@ impl NotesApp {
         if let Some(preview) = self.attachment_preview.clone()
             && let Some(new_path) = remap(&preview)
         {
+            if let Some(pane) = &mut self.media_pane
+                && pane.path == preview
+            {
+                pane.path = new_path.clone();
+            }
             self.attachment_preview = Some(new_path);
         }
         self.disk_hashes = std::mem::take(&mut self.disk_hashes)
