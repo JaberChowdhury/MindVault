@@ -82,6 +82,15 @@ actions!(
         CmdOpenNoteDefaultApp,
         CmdMergeNote,
         CmdExportPdf,
+        CmdPrintNote,
+        CmdExportDialog,
+        CmdExportHtml,
+        CmdExportSite,
+        CmdExportDocx,
+        CmdExportOdt,
+        CmdExportText,
+        CmdCopyAsHtml,
+        CmdCopyAsPlain,
         CmdVersionHistory,
         CmdFileRecovery,
         CmdOpenVault,
@@ -566,6 +575,96 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::FileDown,
         CmdExportPdf
+    ),
+    command!(
+        "print-note",
+        "Print note",
+        "File",
+        "Print the active note via PDF and the system print route (Ctrl+P opens the palette, as in Obsidian)",
+        "printer paper hardcopy",
+        None,
+        glyph::Printer,
+        CmdPrintNote
+    ),
+    command!(
+        "export-dialog",
+        "Print & export…",
+        "File",
+        "Open the print and export dialog (PDF, HTML, site, DOCX, ODT, text)",
+        "share publish convert",
+        None,
+        glyph::Share,
+        CmdExportDialog
+    ),
+    command!(
+        "export-html",
+        "Export to HTML",
+        "File",
+        "Export the active note as one self-contained HTML file",
+        "web page publish share",
+        None,
+        glyph::FileCode,
+        CmdExportHtml
+    ),
+    command!(
+        "export-site",
+        "Export vault as static site",
+        "File",
+        "Export every note as a linked HTML site with navigation and search",
+        "website publish web html",
+        None,
+        glyph::Globe,
+        CmdExportSite
+    ),
+    command!(
+        "export-docx",
+        "Export to DOCX",
+        "File",
+        "Export the active note as a Word document via pandoc",
+        "word document pandoc",
+        None,
+        glyph::FileText,
+        CmdExportDocx
+    ),
+    command!(
+        "export-odt",
+        "Export to ODT",
+        "File",
+        "Export the active note as an OpenDocument text via pandoc",
+        "libreoffice document pandoc",
+        None,
+        glyph::FileText,
+        CmdExportOdt
+    ),
+    command!(
+        "export-text",
+        "Export as plain text",
+        "File",
+        "Export the active note as a plain-text file",
+        "txt strip markup",
+        None,
+        glyph::FileText,
+        CmdExportText
+    ),
+    command!(
+        "copy-as-html",
+        "Copy as HTML",
+        "File",
+        "Copy the active note's HTML source to the clipboard",
+        "clipboard rich text web",
+        None,
+        glyph::Copy,
+        CmdCopyAsHtml
+    ),
+    command!(
+        "copy-as-plain-text",
+        "Copy as plain text",
+        "File",
+        "Copy the active note as plain text to the clipboard",
+        "clipboard strip markup",
+        None,
+        glyph::Copy,
+        CmdCopyAsPlain
     ),
     command!(
         "version-history",
@@ -2245,6 +2344,15 @@ where
     let root = on!(root, CmdOpenNoteDefaultApp, "open-note-default-app");
     let root = on!(root, CmdMergeNote, "merge-note");
     let root = on!(root, CmdExportPdf, "export-pdf");
+    let root = on!(root, CmdPrintNote, "print-note");
+    let root = on!(root, CmdExportDialog, "export-dialog");
+    let root = on!(root, CmdExportHtml, "export-html");
+    let root = on!(root, CmdExportSite, "export-site");
+    let root = on!(root, CmdExportDocx, "export-docx");
+    let root = on!(root, CmdExportOdt, "export-odt");
+    let root = on!(root, CmdExportText, "export-text");
+    let root = on!(root, CmdCopyAsHtml, "copy-as-html");
+    let root = on!(root, CmdCopyAsPlain, "copy-as-plain-text");
     let root = on!(root, CmdVersionHistory, "version-history");
     let root = on!(root, CmdFileRecovery, "file-recovery");
     let root = on!(root, CmdOpenVault, "open-vault");
