@@ -111,6 +111,7 @@ actions!(
         CmdShowRelatedNotes,
         CmdToggleBacklinksInDocument,
         CmdShowProperties,
+        CmdShowTasks,
         CmdGraphGlobal,
         CmdGraphLocal,
         CmdGraphControls,
@@ -1281,6 +1282,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::SquarePen,
         CmdShowProperties
+    ),
+    command!(
+        "show-tasks",
+        "Show tasks",
+        "Tasks",
+        "Show every task in the vault, grouped by due date",
+        "todo global overdue due checklist",
+        None,
+        glyph::ListTodo,
+        CmdShowTasks
     ),
     command!(
         "show-reports",
@@ -3753,6 +3764,7 @@ where
     );
     let root = on!(root, CmdShowRelatedNotes, "show-related-notes");
     let root = on!(root, CmdShowProperties, "show-properties");
+    let root = on!(root, CmdShowTasks, "show-tasks");
     let root = on!(root, CmdShowReports, "show-reports");
     let root = on!(root, CmdShowAiPanel, "show-ai-panel");
     let root = on!(root, CmdSemanticSearch, "semantic-search");

@@ -906,6 +906,59 @@ pub(crate) fn label_alpha(zoom: f32, fade: f32, degree: usize) -> f32 {
     ((zoom + hub_bonus - (threshold - 0.35)) / 0.7).clamp(0.0, 1.0)
 }
 
+/// How a node paints while another (or itself) is hovered:
+/// Obsidian parity — hovered + neighbours stay bright, the rest dim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HoverEmphasis {
+    Normal,
+    Focused,
+    Neighbour,
+    Dimmed,
+}
+
+pub(crate) fn hover_emphasis(
+    hovered: Option<usize>,
+    node: usize,
+    is_neighbour: bool,
+) -> HoverEmphasis {
+    match hovered {
+        None => HoverEmphasis::Normal,
+        Some(h) if h == node => HoverEmphasis::Focused,
+        Some(_) if is_neighbour => HoverEmphasis::Neighbour,
+        Some(_) => HoverEmphasis::Dimmed,
+    }
+}
+
+impl HoverEmphasis {
+    /// Node fill opacity under this emphasis.
+    pub(crate) fn fill_opacity(self) -> f32 {
+        match self {
+            Self::Dimmed => 0.18,
+            Self::Normal | Self::Focused | Self::Neighbour => 1.0,
+        }
+    }
+    /// Edge opacity: incident edges brighten, unrelated fade hard.
+    pub(crate) fn edge_opacity(self) -> f32 {
+        match self {
+            Self::Focused | Self::Neighbour => 0.9,
+            Self::Dimmed => 0.10,
+            Self::Normal => 0.45,
+        }
+    }
+}
+
+/// Graph label text: focused nodes show the full title; others cap
+/// at 56 chars (the painter wraps to ~110px / 3 lines) with an
+/// ellipsis so a cut label never reads as the whole name.
+pub(crate) fn label_text(title: &str, focused: bool) -> String {
+    if focused || title.chars().count() <= 56 {
+        title.to_string()
+    } else {
+        let head: String = title.chars().take(55).collect();
+        format!("{head}\u{2026}")
+    }
+}
+
 /// Arrowhead triangle `[tip, wing, wing]` for a directed link drawn
 /// from `from` to `to` (screen coordinates), stopping at the target
 /// node's edge (`target_radius` + gap). `None` when the nodes are
@@ -1953,6 +2006,27 @@ mod tests {
         // Monotonic in zoom; hubs visible earlier than leaves.
         assert!(label_alpha(1.0, 0.5, 0) < label_alpha(1.4, 0.5, 0));
         assert!(label_alpha(0.8, 0.5, 9) > label_alpha(0.8, 0.5, 0));
+    }
+
+    #[test]
+    fn hover_emphasis_dims_non_neighbours() {
+        assert_eq!(hover_emphasis(None, 3, false), HoverEmphasis::Normal);
+        assert_eq!(hover_emphasis(Some(3), 3, false), HoverEmphasis::Focused);
+        assert_eq!(hover_emphasis(Some(3), 4, true), HoverEmphasis::Neighbour);
+        assert_eq!(hover_emphasis(Some(3), 5, false), HoverEmphasis::Dimmed);
+        assert!(HoverEmphasis::Dimmed.fill_opacity() < 0.25);
+        assert!(HoverEmphasis::Dimmed.edge_opacity() < HoverEmphasis::Normal.edge_opacity());
+        assert!(HoverEmphasis::Focused.edge_opacity() > HoverEmphasis::Normal.edge_opacity());
+    }
+
+    #[test]
+    fn label_text_caps_unfocused_titles() {
+        assert_eq!(label_text("Short", false), "Short");
+        let long = "x".repeat(80);
+        assert_eq!(label_text(&long, true), long);
+        let capped = label_text(&long, false);
+        assert_eq!(capped.chars().count(), 56);
+        assert!(capped.ends_with('\u{2026}'));
     }
 
     #[test]

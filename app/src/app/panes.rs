@@ -543,6 +543,7 @@ impl NotesApp {
             RightTab::Links => "links",
             RightTab::Related => "related",
             RightTab::Properties => "properties",
+            RightTab::Tasks => "tasks",
         }
     }
 

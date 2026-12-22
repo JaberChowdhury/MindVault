@@ -321,6 +321,15 @@ pub struct SettingsState {
     pub open: bool,
     pub tab: SettingsTab,
     pub glass_opacity: u8,
+    /// Follow the OS accent colour (global, write-through; see
+    /// `platform::system_accent`). Overrides the custom accent.
+    pub use_system_accent: bool,
+    /// Custom app icon path (global; Linux desktop-entry override,
+    /// see `platform::apply_custom_icon`). Empty = packaged icon.
+    pub custom_icon: String,
+    /// Startup phase breakdown this session, ms per phase
+    /// (session only; About tab + slow-startup notice).
+    pub startup_breakdown: Vec<(String, u64)>,
     pub autosave_enabled: bool,
     /// Developer performance overlay (see `perf.rs`). Persisted in
     /// the global state; written through on toggle.
@@ -522,6 +531,9 @@ impl Default for SettingsState {
             open: false,
             tab: SettingsTab::Appearance,
             glass_opacity: 65,
+            use_system_accent: false,
+            custom_icon: String::new(),
+            startup_breakdown: Vec::new(),
             autosave_enabled: true,
             show_stats: false,
             git_integration_enabled: true,
@@ -1038,6 +1050,52 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
                 "Select a Glass theme to enable this slider."
             },
             slider_row.into_any_element(),
+        ));
+
+    // System accent + custom icon (Wave 14 platform chrome).
+    let detected_accent = crate::platform::system_accent();
+    col = col
+        .child(group_title_scoped(theme, "Platform", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Use system accent colour",
+            &match &detected_accent {
+                Some(hex) => format!(
+                    "Follow the OS accent ({hex}: KDE/GNOME on Linux, AppleAccentColor on macOS, DWM on Windows) instead of the theme accent. A user-theme accent token still wins."
+                ),
+                None => "Follow the OS accent colour instead of the theme accent. None detected on this desktop right now.".to_string(),
+            },
+            toggle_switch(
+                theme,
+                app.settings().use_system_accent,
+                "system-accent-toggle",
+                cx.listener(|this, _, window, cx| this.toggle_system_accent(window, cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Custom app icon",
+            &if app.settings().custom_icon.is_empty() {
+                "Use your own launcher/taskbar icon image. Linux writes a user desktop entry; macOS/Windows take the icon from the app bundle, so there it cannot change at runtime. Native menus: macOS menu bar is installed; Linux/Windows keep in-app chrome. Translucent window: pick a Glass theme above.".to_string()
+            } else {
+                format!("Current: {}. Linux desktop-entry override; restart may be needed.", app.settings().custom_icon)
+            },
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .child(action_button(
+                    theme,
+                    "custom-icon-pick",
+                    "Choose\u{2026}",
+                    cx.listener(|this, _, _, cx| this.pick_custom_icon(cx)),
+                ))
+                .child(action_button(
+                    theme,
+                    "custom-icon-clear",
+                    "Reset",
+                    cx.listener(|this, _, _, cx| this.clear_custom_icon(cx)),
+                ))
+                .into_any_element(),
         ));
 
     col = col
@@ -3840,6 +3898,12 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 format!("{} ms", i18n::format_integer(locale, startup as i64))
             },
         ))
+        .child(info_row(
+            theme,
+            "Startup breakdown",
+            "Where this session's startup time went, slowest first. No hardware-acceleration toggle by design: GPUI picks the GPU with software fallback and exposes no switch; the performance overlay (View) shows the live GPU/CPU split.",
+            &crate::diagnostics::startup_breakdown_line(&app.settings().startup_breakdown),
+        ))
         .child(group_title(theme, t("about.updates")))
         .child(setting_row(
             theme,
@@ -5938,6 +6002,18 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Glass opacity",
         "Glass intensity",
         "glass translucent opacity blur",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Platform",
+        "Use system accent colour",
+        "accent system os kde gnome macos windows colour color",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Platform",
+        "Custom app icon",
+        "icon app launcher taskbar desktop native menu translucent",
     ),
     entry(
         SettingsTab::Appearance,
