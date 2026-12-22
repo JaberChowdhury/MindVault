@@ -1091,6 +1091,21 @@ pub struct NotesApp {
     /// Auto-update state (see `update.rs` / `app/update_pane.rs`):
     /// the banner, download progress and the dismissed version.
     updater: crate::update::Updater,
+    /// This window's id in the multi-window registry (Wave 13;
+    /// see `crate::multi_window`).
+    pub(crate) window_id: crate::multi_window::AppWindowId,
+    /// The shared vault hub for the open vault, if any: one
+    /// watcher/index-snapshot/dirty-buffer set per vault, shared
+    /// by every window on it.
+    pub(crate) shared_vault: Option<std::sync::Arc<crate::multi_window::SharedVault>>,
+    /// True while applying a sibling window's broadcast change:
+    /// suppresses re-broadcast (echo) and the link rewriting the
+    /// originating window already did.
+    applying_shared_change: bool,
+    /// Broadcasts queued by paths with no `cx` at hand (link
+    /// rewrites write files from `&mut self` helpers); flushed
+    /// on the next render / watcher drain.
+    pending_shared_broadcasts: Vec<crate::watcher::VaultChange>,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -1820,7 +1835,19 @@ impl NotesApp {
             plugin_pending_uninstall: None,
             closed_tabs: Vec::new(),
             updater: crate::update::Updater::default(),
+            // Placeholder, replaced by registration below before
+            // `new` returns; the registry is the only minter.
+            window_id: crate::multi_window::AppWindowId(0),
+            shared_vault: None,
+            applying_shared_change: false,
+            pending_shared_broadcasts: Vec::new(),
         };
+        this.window_id = crate::multi_window::register_window(cx.entity().downgrade());
+        // Release = window gone (close guard already ran, or the
+        // entity was dropped headless): unregister + promote a
+        // sibling to watcher owner. Idempotent with the guard.
+        cx.on_release(|this, cx| this.unregister_from_registry(cx))
+            .detach();
         // PDF export numeric fields write through on every change,
         // like every other setting; the restore echo is swallowed by
         // the `restoring_state` guard in `persist_state`.
@@ -1839,29 +1866,12 @@ impl NotesApp {
             })
             .detach();
         }
-        let handle = cx.entity().downgrade();
-        let wikilink_handle = handle.clone();
-        markdown::fence::mermaid::set_viewer(cx, move |code, _, cx| {
-            if let Some(app) = handle.upgrade() {
-                app.update(cx, |this, cx| {
-                    this.mermaid_viewer = Some(code);
-                    this.mermaid_viewer_zoom = 1.0;
-                    this.mermaid_viewer_pan = gpui::Point::default();
-                    this.mermaid_viewer_drag = None;
-                    cx.notify();
-                });
-            }
-        });
-        // Wikilink clicks and the `[[` popup reach this app through here.
-        // The ```tasks fence renderer, which claims the one
-        // block-renderer slot and chains dataview to dataview.rs;
-        // other languages paint as code.
-        crate::tasks::install(wikilink_handle.clone(), cx);
-        crate::wikilinks::install(wikilink_handle.clone(), cx);
-        // The `:` emoji picker and the app's slash rows.
-        crate::writing::install(wikilink_handle.clone(), cx);
-        // Spellcheck suggestions/ignore reach this app through here.
-        crate::spellcheck::install(wikilink_handle, cx);
+        // Process-global host slots (wikilinks, tasks fence,
+        // mermaid viewer, writing, spellcheck): single slots, so
+        // the active window owns them and re-claims on activation
+        // (see `install_global_hosts` / `multi_window`).
+        crate::multi_window::claim_global_host(this.window_id);
+        this.install_global_hosts(cx);
         // While Settings → Hotkeys is capturing a chord, keystrokes are
         // intercepted before any binding can fire them (rebinding Ctrl+S
         // must not save). Inert the rest of the time.
@@ -3562,6 +3572,7 @@ mod import_pane;
 mod inspector;
 mod links_tasks;
 mod media_pane;
+mod multi_window;
 mod obsidian_pane;
 pub(crate) use obsidian_pane::render_migration;
 mod organise;
@@ -3587,6 +3598,12 @@ impl Render for NotesApp {
         // adjustment directly; adopt + persist it here so zoom
         // survives restart however it was changed.
         self.sync_zoom_from_editor(cx);
+        self.flush_shared_broadcasts(cx);
+        if window.is_window_active()
+            && crate::multi_window::claim_global_host(self.window_id)
+        {
+            self.install_global_hosts(cx);
+        }
         self.apply_pending_uri(window, cx);
         // SHOT_MENU=file|export|editor|bottom: open that menu on
         // first render for the headless shot example (menus need a
