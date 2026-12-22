@@ -261,7 +261,7 @@ impl NotesApp {
         let dir = self
             .vault_path
             .clone()
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .or_else(crate::platform::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| {
@@ -487,7 +487,10 @@ impl NotesApp {
             shell::icon(theme, painter, id, icon, active).id(id)
         };
 
-        titlebar::titlebar("notes-titlebar", false, window)
+        // `true`: reserve the macOS traffic-light inset (78px there,
+        // 0 elsewhere, and stood down in fullscreen). Passing false
+        // painted the sidebar toggle underneath AppKit's lights.
+        titlebar::titlebar("notes-titlebar", true, window)
             .flex_none()
             .bg(theme.sidebar_bg())
             .child(
@@ -654,6 +657,11 @@ impl NotesApp {
                     }
                 }
                 let controls = window.window_controls();
+                // macOS paints its own traffic lights (left); the
+                // app-painted cluster would duplicate them top-right.
+                // `window_controls` defaults to all-true there, so
+                // gate on the OS, not the controls struct.
+                let app_captions = !cfg!(target_os = "macos");
                 let maximized = window.is_maximized();
                 stack::row()
                     .flex_none()
@@ -684,14 +692,14 @@ impl NotesApp {
                         })),
                     )
                     .child(gpui::div().w(px(4.0)))
-                    .when(controls.minimize, |row| {
+                    .when(app_captions && controls.minimize, |row| {
                         row.child(
                             shell::caption_button(theme, "window-minimize", glyph::Minus, false)
                                 .tooltip(|window, cx| Tooltip::text("Minimize", window, cx))
                                 .on_click(|_, window, _| window.minimize_window()),
                         )
                     })
-                    .when(controls.maximize, |row| {
+                    .when(app_captions && controls.maximize, |row| {
                         row.child(
                             shell::caption_button(
                                 theme,
@@ -713,13 +721,15 @@ impl NotesApp {
                             .on_click(|_, window, _| window.zoom_window()),
                         )
                     })
-                    .child(
-                        shell::caption_button(theme, "window-close", glyph::X, true)
-                            .tooltip(|window, cx| Tooltip::text("Close", window, cx))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.request_window_close(window, cx)
-                            })),
-                    )
+                    .when(app_captions, |row| {
+                        row.child(
+                            shell::caption_button(theme, "window-close", glyph::X, true)
+                                .tooltip(|window, cx| Tooltip::text("Close", window, cx))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.request_window_close(window, cx)
+                                })),
+                        )
+                    })
             })
             .into_any_element()
     }
@@ -3451,9 +3461,7 @@ impl NotesApp {
                         .when(self.settings.show_tab_title_bar, |page| {
                             page.child(self.editor_nav(theme, window, cx))
                         })
-                        .when_some(self.formatting_bar(theme, cx), |page, bar| {
-                            page.child(bar)
-                        })
+                        .when_some(self.formatting_bar(theme, cx), |page, bar| page.child(bar))
                         .when_some(banner, |page, banner| page.child(banner))
                         .when_some(find_bar, |page, bar| page.child(bar))
                         .child(body),
@@ -3571,9 +3579,7 @@ impl NotesApp {
             })
             .when(focused && self.settings.show_tab_title_bar, |body| {
                 body.child(self.editor_nav(theme, window, cx))
-                    .when_some(self.formatting_bar(theme, cx), |body, bar| {
-                        body.child(bar)
-                    })
+                    .when_some(self.formatting_bar(theme, cx), |body, bar| body.child(bar))
             })
             .when_some(banner, |body, banner| body.child(banner))
             .child(if self.tab_state_for(visual_second).stacked {

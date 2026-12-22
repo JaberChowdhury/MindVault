@@ -366,16 +366,11 @@ pub struct RecoveryFile {
     pub entries: Vec<RecoveryEntry>,
 }
 
-/// `~/.config/mindvault/recovery.json`, beside `state.json` (same
-/// HOME-based resolution the state file uses).
+/// `recovery.json` beside the global `state.json` (same platform
+/// config-dir resolution: `%APPDATA%\MindVault` on Windows,
+/// `~/.config/mindvault` elsewhere).
 pub fn recovery_file_path() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(
-        PathBuf::from(home)
-            .join(".config")
-            .join("mindvault")
-            .join("recovery.json"),
-    )
+    crate::platform::config_dir().map(|dir| dir.join("recovery.json"))
 }
 
 /// How a vault is keyed in the recovery file: canonicalized when

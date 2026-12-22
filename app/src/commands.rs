@@ -89,6 +89,7 @@ actions!(
         CmdExportDialog,
         CmdExportHtml,
         CmdExportSite,
+        CmdExportWebApp,
         CmdExportDocx,
         CmdExportOdt,
         CmdExportText,
@@ -1047,6 +1048,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Globe,
         CmdExportSite
+    ),
+    command!(
+        "export-web-app",
+        "Export vault as web app",
+        "File",
+        "Export the vault as one HTML file that edits and previews notes in the browser (localStorage persistence)",
+        "web app browser publish html wasm",
+        None,
+        glyph::Globe,
+        CmdExportWebApp
     ),
     command!(
         "export-docx",
@@ -3387,6 +3398,42 @@ pub(crate) fn menu_keystroke(
 
 /// Bind every command's effective chord, plus the palette's navigation
 /// keys. Called once from `NotesApp::init` with the persisted overrides.
+/// Native menu bar (macOS). Without this the app had no menu bar at
+/// all on macOS — no Settings/Quit discoverability, and AppKit's
+/// default menu is empty for a GPUI app. Items dispatch the same
+/// command actions the palette/chords use, so behaviour cannot
+/// drift. Linux/Windows keep the in-app chrome only (no native
+/// menu bar is expected there for this app shape).
+// Compiled on every platform (only *called* on macOS) so Linux CI
+// type-checks it; a cfg'd-out body would rot until a macOS run.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn install_menus(cx: &mut App) {
+    use gpui::{Menu, MenuItem};
+    cx.set_menus([
+        Menu::new("MindVault").items([
+            MenuItem::action("Settings…", CmdOpenSettings),
+            MenuItem::separator(),
+            MenuItem::action("Close Window", CmdCloseWindow),
+        ]),
+        Menu::new("File").items([
+            MenuItem::action("New Note", CmdNewNote),
+            MenuItem::action("Open Vault…", CmdOpenVault),
+            MenuItem::separator(),
+            MenuItem::action("Save", CmdSaveNote),
+            MenuItem::action("Export…", CmdExportDialog),
+            MenuItem::action("Print…", CmdPrintNote),
+        ]),
+        Menu::new("View").items([
+            MenuItem::action("Command Palette", CmdOpenPalette),
+            MenuItem::action("Quick Switcher", CmdQuickSwitcher),
+            MenuItem::separator(),
+            MenuItem::action("Toggle Left Sidebar", CmdToggleLeftSidebar),
+            MenuItem::action("Toggle Right Sidebar", CmdToggleRightSidebar),
+        ]),
+        Menu::new("Window").items([MenuItem::action("Close Window", CmdCloseWindow)]),
+    ]);
+}
+
 pub(crate) fn bind_all(cx: &mut App, overrides: &Overrides) {
     let mut bindings: Vec<KeyBinding> = Vec::new();
     for command in COMMANDS {
@@ -3455,6 +3502,8 @@ pub(crate) fn bind_all(cx: &mut App, overrides: &Overrides) {
         KeyBinding::new("tab", PaletteNext, ctx),
         KeyBinding::new("shift-tab", PalettePrevious, ctx),
     ]);
+    #[cfg(target_os = "macos")]
+    install_menus(cx);
 }
 
 /// Apply one command's chord change at runtime: bind the new chord to its
@@ -3535,6 +3584,7 @@ where
     let root = on!(root, CmdExportDialog, "export-dialog");
     let root = on!(root, CmdExportHtml, "export-html");
     let root = on!(root, CmdExportSite, "export-site");
+    let root = on!(root, CmdExportWebApp, "export-web-app");
     let root = on!(root, CmdExportDocx, "export-docx");
     let root = on!(root, CmdExportOdt, "export-odt");
     let root = on!(root, CmdExportText, "export-text");
@@ -4570,7 +4620,11 @@ pub(crate) fn render_hotkeys(
     let conflicts = hotkey_conflicts(overrides);
     let active_filter = app.hotkey_filter();
     let query = app.hotkey_filter_query(cx);
-    let mut chips = stack::row().flex_wrap().gap(px(6.0)).pt(px(6.0)).pb(px(2.0));
+    let mut chips = stack::row()
+        .flex_wrap()
+        .gap(px(6.0))
+        .pt(px(6.0))
+        .pb(px(2.0));
     for filter in HotkeyFilter::ALL {
         let count = hotkey_filter_count(filter, overrides);
         let selected = filter == active_filter;
@@ -4654,9 +4708,7 @@ pub(crate) fn render_hotkeys(
                 .text_size(px(13.0))
                 .text_color(theme.text_muted)
                 .child(
-                    if active_filter == HotkeyFilter::Conflicts
-                        && query.trim().is_empty()
-                    {
+                    if active_filter == HotkeyFilter::Conflicts && query.trim().is_empty() {
                         "No conflicts \u{2014} every shortcut is unique."
                     } else {
                         "No commands match this filter."
@@ -4741,8 +4793,7 @@ fn hotkey_row(
     for surface in PinSurface::ALL {
         let on = app.commander().is_pinned(surface, id);
         let hover = theme.element_hover;
-        let handle =
-            app.key_focus_handle(&format!("hotkey-pin-{}-{id}", surface.letter()), cx);
+        let handle = app.key_focus_handle(&format!("hotkey-pin-{}-{id}", surface.letter()), cx);
         controls = controls.child(
             ui::focus::focusable(
                 theme,

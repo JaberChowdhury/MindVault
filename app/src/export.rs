@@ -1312,13 +1312,8 @@ fn site_nav(notes: &[&SiteNote], current_page: &str, vault_name: &str) -> String
 /// can point it at a fixture directory.
 pub(crate) fn find_program_in(name: &str, path_var: &str) -> Option<PathBuf> {
     for dir in std::env::split_paths(path_var) {
-        let candidate = dir.join(name);
-        if is_executable(&candidate) {
-            return Some(candidate);
-        }
-        #[cfg(windows)]
-        {
-            let candidate = dir.join(format!("{name}.exe"));
+        for candidate_name in crate::platform::exe_candidates(crate::platform::current_os(), name) {
+            let candidate = dir.join(candidate_name);
             if is_executable(&candidate) {
                 return Some(candidate);
             }
@@ -1353,13 +1348,16 @@ pub(crate) fn find_program(name: &str) -> Option<PathBuf> {
         PathBuf::from("/usr/bin"),
         PathBuf::from("/bin"),
     ];
-    if let Some(home) = std::env::var_os("HOME") {
-        extra.push(PathBuf::from(home).join(".local/bin"));
+    if let Some(home) = crate::platform::home_dir() {
+        extra.push(home.join(".local/bin"));
     }
-    extra
-        .into_iter()
-        .map(|dir| dir.join(name))
-        .find(|candidate| is_executable(candidate))
+    let names = crate::platform::exe_candidates(crate::platform::current_os(), name);
+    extra.into_iter().find_map(|dir| {
+        names
+            .iter()
+            .map(|candidate_name| dir.join(candidate_name))
+            .find(|candidate| is_executable(candidate))
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1388,8 +1386,8 @@ impl PandocFormat {
 pub(crate) fn pandoc_missing_notice() -> String {
     "DOCX/ODT export needs pandoc, which was not found on this system. \
      Install it (e.g. `sudo apt install pandoc`, `sudo pacman -S pandoc`, \
-     or `brew install pandoc`) and try again — HTML, PDF and plain-text \
-     export work without it."
+     `brew install pandoc`, or `winget install pandoc` on Windows) and try \
+     again — HTML, PDF and plain-text export work without it."
         .to_string()
 }
 
@@ -1435,7 +1433,9 @@ pub(crate) fn run_pandoc(
         .map(|dir| dir.to_string_lossy().into_owned())
         .collect();
     if !resource_paths.is_empty() {
-        command.arg("--resource-path").arg(resource_paths.join(":"));
+        command.arg("--resource-path").arg(resource_paths.join(
+            crate::platform::path_list_separator(crate::platform::current_os()),
+        ));
     }
     let mut child = command
         .spawn()
@@ -1516,6 +1516,19 @@ pub(crate) fn print_pdf_bytes(title: &str, bytes: &[u8], path_var: &str) -> Prin
 }
 
 fn open_in_viewer(pdf: PathBuf, path_var: &str, why: String) -> PrintOutcome {
+    // Windows has neither `lp` nor xdg-open/open: `cmd /C start`
+    // hands the PDF to its registered viewer, whose print dialog
+    // is the fallback (same honesty rule as the Unix route).
+    #[cfg(windows)]
+    {
+        let spawned = std::process::Command::new("cmd")
+            .args(["/C", "start", ""])
+            .arg(&pdf)
+            .spawn();
+        if spawned.is_ok() {
+            return PrintOutcome::OpenedInViewer { pdf, why };
+        }
+    }
     for opener in ["xdg-open", "open"] {
         if let Some(program) = find_program_in(opener, path_var) {
             match std::process::Command::new(&program).arg(&pdf).spawn() {
@@ -1541,6 +1554,7 @@ pub(crate) enum ExportFormat {
     Pdf,
     Html,
     Site,
+    WebApp,
     Docx,
     Odt,
     Text,
@@ -1549,11 +1563,12 @@ pub(crate) enum ExportFormat {
 }
 
 impl ExportFormat {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Print,
         Self::Pdf,
         Self::Html,
         Self::Site,
+        Self::WebApp,
         Self::Docx,
         Self::Odt,
         Self::Text,
@@ -1567,6 +1582,7 @@ impl ExportFormat {
             Self::Pdf => "Export to PDF…",
             Self::Html => "Export to HTML (single file)",
             Self::Site => "Export vault as static site…",
+            Self::WebApp => "Export vault as web app (single file)…",
             Self::Docx => "Export to DOCX (pandoc)",
             Self::Odt => "Export to ODT (pandoc)",
             Self::Text => "Export as plain text",
@@ -1589,6 +1605,10 @@ impl ExportFormat {
             Self::Site => {
                 "Every note as a linked HTML page, with navigation, \
                  an index and a search index"
+            }
+            Self::WebApp => {
+                "One HTML file that is a working MindVault in the browser: \
+                 search, edit, preview; edits persist in localStorage"
             }
             Self::Docx => "Word document, converted by the pandoc program",
             Self::Odt => "OpenDocument text, converted by the pandoc program",
@@ -1643,6 +1663,7 @@ pub(crate) fn render(
             ExportFormat::Pdf
             | ExportFormat::Html
             | ExportFormat::Site
+            | ExportFormat::WebApp
             | ExportFormat::Text
             | ExportFormat::CopyHtml
             | ExportFormat::CopyPlain => None,
