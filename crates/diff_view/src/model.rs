@@ -295,7 +295,12 @@ fn unified_rows(rows: &[DiffRow]) -> Vec<DiffDisplayRow> {
                     text,
                     ..
                 } => adds.push((i, text.clone())),
-                _ => break,
+                DiffRow::Hunk { .. }
+                | DiffRow::Notice { .. }
+                | DiffRow::Line {
+                    kind: DiffLineKind::Context,
+                    ..
+                } => break,
             }
             i += 1;
         }
@@ -673,11 +678,16 @@ mod tests {
         let display = display_rows(&rows, DiffViewMode::Unified);
         let lit: Vec<(&str, Vec<Range<usize>>)> = display
             .iter()
-            .filter_map(|row| match row {
-                DiffDisplayRow::Unified {
+            .filter_map(|row| {
+                if let DiffDisplayRow::Unified {
                     text, highlights, ..
-                } if !highlights.is_empty() => Some((text.as_ref(), highlights.clone())),
-                _ => None,
+                } = row
+                    && !highlights.is_empty()
+                {
+                    Some((text.as_ref(), highlights.clone()))
+                } else {
+                    None
+                }
             })
             .collect();
         assert_eq!(lit.len(), 2, "both sides of the pair light up: {lit:?}");

@@ -1581,6 +1581,7 @@ impl NotesApp {
             return gpui::div().into_any_element();
         };
         let mode = diff.mode;
+        let wrap_chip = crate::shell::diff_wrap_chip(theme, self.settings().diff_wrap, cx);
         let mode_btn = |label: &'static str, target: DiffViewMode| {
             let active = mode == target;
             gpui::div()
@@ -1672,11 +1673,7 @@ impl NotesApp {
                         this.open_git_history_for_path(history_path.clone(), cx)
                     })),
             )
-            .child(crate::shell::diff_wrap_chip(
-                theme,
-                self.settings().diff_wrap,
-                cx,
-            ))
+            .child(wrap_chip)
             .child(
                 stack::row()
                     .gap(px(6.0))

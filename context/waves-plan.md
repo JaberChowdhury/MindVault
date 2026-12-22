@@ -528,7 +528,7 @@ gains items later, assign them here before starting that wave.
 - [ ] W11: Glass/native window chrome _(roadmap L273)_
 - [ ] W11: Keyboard-first power UX _(roadmap L278)_
 - [ ] W11: Obsidian-identical default keyboard bindings _(roadmap L346)_
-- [ ] W11: Accessibility audit _(roadmap L247)_
+- [x] W11: Accessibility audit _(roadmap L247)_ — muse/wave-11-a11y
 
 ### Wave 12 (13 items)
 

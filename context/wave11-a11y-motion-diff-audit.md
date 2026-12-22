@@ -77,3 +77,15 @@ Base `35b1f5e` (muse/wave-11). UI/UX only. Shots in `wave11-shots/`
   the setting is the control.
 - Diff expand-context / prev-next change / search-in-diff /
   whitespace toggle / copy-hash: functional, out of UI-only scope.
+
+## Verification
+
+- BEFORE/AFTER shots (dark, seeded vaults): `wave11-shots/a11y-shell-*`,
+  `a11y-settings-*` (Accessibility group appears), `a11y-conflict-*`
+  (banner appears), `diff-history-longline-*` (before: split+ellipsis;
+  after: unified+wrap+word highlights, Wrap chip), `diff-nongit-history-*`
+  (after retaken with a vault truly outside any repo — first seed sat
+  inside the worktree, so git saw the parent repo; CTA verified).
+- Tests: bezel-ui automation 6/6 (new catalog-controls tree walk),
+  diff-view 6/6 (new unified word highlights), bezel-theme 49/49
+  (accessible ink floors + shipped-ink assert).
