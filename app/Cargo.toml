@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
+# GUI is the default binary so plain `cargo run -p markdown-editor` works
+# (mindvault = CLI, mindvault-mcp = MCP server).
+default-run = "markdown-editor"
 
 [dependencies]
 editor.workspace = true
