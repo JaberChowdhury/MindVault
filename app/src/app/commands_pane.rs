@@ -12,8 +12,126 @@ impl NotesApp {
         &self.hotkey_overrides
     }
 
-    pub(crate) fn pinned_commands(&self) -> &[String] {
-        &self.pinned_commands
+    pub(crate) fn commander(&self) -> &crate::commands::Commander {
+        &self.commander
+    }
+
+    pub(crate) fn macro_name_field(&self) -> &Entity<TextField> {
+        &self.macro_name_field
+    }
+
+    pub(crate) fn macro_draft_steps(&self) -> &[String] {
+        &self.macro_draft_steps
+    }
+
+    pub(crate) fn formatting_toolbar(&self) -> bool {
+        self.formatting_toolbar
+    }
+
+    /// Pin/unpin on one Commander surface; caps and unknown ids
+    /// surface in the Hotkeys message line, never silently.
+    pub(crate) fn toggle_pin(
+        &mut self,
+        surface: crate::commands::PinSurface,
+        id: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        match self.commander.toggle_pin(surface, id) {
+            Ok(_) => self.hotkey_message = None,
+            Err(message) => self.hotkey_message = Some(message),
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn move_pin(
+        &mut self,
+        surface: crate::commands::PinSurface,
+        index: usize,
+        delta: isize,
+        cx: &mut Context<Self>,
+    ) {
+        if self.commander.move_pin(surface, index, delta) {
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn macro_draft_add(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if self.macro_draft_steps.len() >= crate::commands::MAX_MACRO_STEPS {
+            self.hotkey_message = Some(format!(
+                "A macro holds at most {} steps.",
+                crate::commands::MAX_MACRO_STEPS
+            ));
+        } else {
+            self.macro_draft_steps.push(id.to_string());
+            self.hotkey_message = None;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn macro_draft_remove(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.macro_draft_steps.len() {
+            self.macro_draft_steps.remove(index);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn macro_draft_clear(&mut self, cx: &mut Context<Self>) {
+        self.macro_draft_steps.clear();
+        let field = self.macro_name_field.clone();
+        field.update(cx, |field, cx| field.set_content("", cx));
+        self.hotkey_message = None;
+        cx.notify();
+    }
+
+    pub(crate) fn save_macro_draft(&mut self, cx: &mut Context<Self>) {
+        let name = self.macro_name_field.read(cx).content().to_string();
+        let steps = self.macro_draft_steps.clone();
+        match self.commander.add_macro(&name, &steps) {
+            Ok(()) => {
+                self.hotkey_message = Some(format!(
+                    "Macro “{}” saved — run it from the command palette.",
+                    name.trim()
+                ));
+                self.macro_draft_steps.clear();
+                let field = self.macro_name_field.clone();
+                field.update(cx, |field, cx| field.set_content("", cx));
+                self.persist_state(cx);
+            }
+            Err(message) => self.hotkey_message = Some(message),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn delete_macro(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.commander
+            .macros
+            .retain(|held| !held.name.eq_ignore_ascii_case(name));
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Run a macro's steps in order. Steps were validated on save
+    /// (real commands, no nested macros), so this cannot recurse.
+    pub(crate) fn run_macro(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(steps) = self
+            .commander
+            .macro_named(name)
+            .map(|held| held.steps.clone())
+        else {
+            self.show_notice(format!("No macro named “{name}”"), cx);
+            return;
+        };
+        for step in &steps {
+            self.run_command(step, window, cx);
+        }
+    }
+
+    pub(crate) fn toggle_formatting_toolbar(&mut self, cx: &mut Context<Self>) {
+        self.formatting_toolbar = !self.formatting_toolbar;
+        self.persist_state(cx);
+        cx.notify();
     }
 
     pub(crate) fn capturing_command(&self) -> Option<&'static str> {
@@ -58,6 +176,11 @@ impl NotesApp {
         // Plugin commands: `plugin:<plugin-id>:<command-id>` (see
         // `plugins.rs`). The palette and ribbon dispatch through here
         // exactly like built-in commands.
+        if let Some(name) = id.strip_prefix("macro:") {
+            let name = name.to_string();
+            self.run_macro(&name, window, cx);
+            return;
+        }
         if let Some(rest) = id.strip_prefix("plugin:") {
             if let Some((plugin_id, command_id)) = rest.split_once(':') {
                 let (plugin_id, command_id) = (plugin_id.to_string(), command_id.to_string());
@@ -445,6 +568,38 @@ impl NotesApp {
             "save-workspace-layout" | "load-workspace-layout" | "manage-workspaces" => {
                 self.open_workspace_switcher(cx)
             }
+            "toggle-bold"
+            | "toggle-italic"
+            | "toggle-strikethrough"
+            | "toggle-highlight"
+            | "toggle-inline-code"
+            | "toggle-underline"
+            | "heading-1"
+            | "heading-2"
+            | "heading-3"
+            | "toggle-bullet-list"
+            | "toggle-numbered-list"
+            | "toggle-task-list"
+            | "toggle-blockquote" => self.format_command(id, cx),
+            "toggle-formatting-toolbar" => self.toggle_formatting_toolbar(cx),
+            "create-note-to-right" => {
+                // Split first (or focus the right pane), then create
+                // there — Obsidian's Ctrl+Shift+N.
+                match &self.split {
+                    None => self.split_pane(crate::layout::SplitAxis::Right, cx),
+                    Some(split) if !split.focused_second => self.focus_pane(true, cx),
+                    Some(_) => {}
+                }
+                self.add_note(cx);
+            }
+            "close-tab-group" => self.close_tab_group(cx),
+            "close-window" => self.request_window_close(window, cx),
+            "copy-path-app-url" => self.with_active_note(cx, |this, note, cx| {
+                this.copy_path_variant(note, crate::commands::CopyPath::AppUrl, cx)
+            }),
+            "copy-path-vault" => self.with_active_note(cx, |this, note, cx| {
+                this.copy_path_variant(note, crate::commands::CopyPath::Vault, cx)
+            }),
             other => self.show_notice(format!("Unknown command: {other}"), cx),
         }
     }
@@ -611,6 +766,113 @@ impl NotesApp {
             ));
         }
         self.show_notice(message, cx);
+    }
+
+    /// Formatting commands (toolbar + palette): the same Bezel
+    /// editor operations the editor chords run, so toolbar, menu
+    /// and keys can never disagree. Honest about the modes where
+    /// formatting does not apply instead of silently no-oping.
+    pub(super) fn format_command(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(note) = self.active_note() else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        let Some(open) = self.open.get(&note) else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        if open.view.mode.is_reading() {
+            self.show_notice("Switch to live preview to format", cx);
+            return;
+        }
+        let editor = open.editor.clone();
+        if editor.read(cx).mode() == Mode::Source {
+            self.show_notice("Formatting applies in live preview, not source mode", cx);
+            return;
+        }
+        let mark = match id {
+            "toggle-bold" => Some(markdown::Mark::Bold),
+            "toggle-italic" => Some(markdown::Mark::Italic),
+            "toggle-strikethrough" => Some(markdown::Mark::Strike),
+            "toggle-highlight" => Some(markdown::Mark::Custom(editor::HIGHLIGHT_MARK.to_string())),
+            "toggle-inline-code" => Some(markdown::Mark::Code),
+            "toggle-underline" => Some(markdown::Mark::Underline),
+            _ => None,
+        };
+        if let Some(mark) = mark {
+            editor.update(cx, |editor, cx| editor.toggle_mark(mark, cx));
+        } else if id == "toggle-blockquote" {
+            let block = editor.read(cx).selection().head.block;
+            editor.update(cx, |editor, cx| editor.toggle_quote(block, None, cx));
+        } else {
+            // Block turns toggle back to plain text, like the
+            // slash/block menus' vocabulary (editor::turns).
+            let label = match id {
+                "heading-1" => "Heading 1",
+                "heading-2" => "Heading 2",
+                "heading-3" => "Heading 3",
+                "toggle-bullet-list" => "Bullet",
+                "toggle-numbered-list" => "Numbered",
+                "toggle-task-list" => "Task",
+                _ => return,
+            };
+            let current = editor.read(cx).formatting().block;
+            let target = if current.as_deref() == Some(label) {
+                "Text"
+            } else {
+                label
+            };
+            let Some((_, kind)) = editor::turns()
+                .into_iter()
+                .find(|(held, _)| &**held == target)
+            else {
+                return;
+            };
+            let block = editor.read(cx).selection().head.block;
+            editor.update(cx, |editor, cx| editor.set_block(block, kind, cx));
+        }
+        self.pending_focus = self.note_id(note);
+        cx.notify();
+    }
+
+    /// Copy one spelling of a note's path (reference #18), with a
+    /// notice saying which — and an honest refusal for an unsaved
+    /// note or a file outside the vault.
+    pub(super) fn copy_path_variant(
+        &mut self,
+        note: usize,
+        kind: crate::commands::CopyPath,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.note_path(note) else {
+            self.show_notice("Save the note first — it has no path yet", cx);
+            return;
+        };
+        self.copy_path_text(kind, &path, cx);
+    }
+
+    /// The shared tail for notes, attachments and folders.
+    pub(super) fn copy_path_text(
+        &mut self,
+        kind: crate::commands::CopyPath,
+        path: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) {
+        match crate::commands::copy_path_text(
+            kind,
+            &self.vault_name,
+            self.vault_path.as_deref(),
+            path,
+        ) {
+            Some(text) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                self.show_notice(format!("Path copied {}", kind.label()), cx);
+            }
+            None => self.show_notice(
+                "That file is outside the vault — only the system path exists",
+                cx,
+            ),
+        }
     }
 
     pub(super) fn with_active_note(

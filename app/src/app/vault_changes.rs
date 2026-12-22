@@ -551,7 +551,9 @@ impl NotesApp {
             diff_show_commits: self.settings.diff_show_commits,
             pdf,
             hotkey_overrides: self.hotkey_overrides.clone(),
-            pinned_commands: self.pinned_commands.clone(),
+            pinned_commands: self.commander.ribbon.clone(),
+            commander: self.commander.clone(),
+            formatting_toolbar: self.formatting_toolbar,
             custom_theme: self.custom_theme.clone(),
             saved_themes: self.saved_themes.clone(),
             active_custom_theme: self.active_custom_theme.clone(),
@@ -633,6 +635,9 @@ impl NotesApp {
         }
     }
 
+    /// Tab-list dropdown, reference #20's order: stack/bookmark/
+    /// close-all first, then pane actions, then the open tabs
+    /// (active checked, pinned/group marked by icon + suffix).
     pub(super) fn tabs_menu_items(&self) -> Vec<menu::Item> {
         let count = self.tabs.tabs().len();
         let split = self.split.is_some();
@@ -640,19 +645,55 @@ impl NotesApp {
             .tabs
             .active()
             .is_some_and(|id| self.tab_state.is_pinned(*id));
+        let all_pinned = count > 0
+            && self
+                .tabs
+                .tabs()
+                .iter()
+                .all(|id| self.tab_state.is_pinned(*id));
+        let key = |item: menu::Item, id: &str| {
+            crate::commands::menu_keystroke(item, id, &self.hotkey_overrides)
+        };
         let mut items = vec![
-            menu::Item::action("Split right").with_icon(glyph::PanelRight),
-            menu::Item::action("Split down").with_icon(glyph::PanelBottom),
+            key(
+                menu::Item::action("Stacked tabs")
+                    .with_icon(glyph::Layers)
+                    .checked(self.tab_state.stacked),
+                "toggle-stacked-tabs",
+            ),
+            menu::Item::action(format!(
+                "Bookmark {} tab{}",
+                count,
+                if count == 1 { "" } else { "s" }
+            ))
+            .with_icon(glyph::Bookmark)
+            .disabled(count == 0),
+            key(
+                menu::Item::action("Close all")
+                    .with_icon(glyph::X)
+                    .disabled(count == 0 || all_pinned)
+                    .with_tooltip(if all_pinned {
+                        "Every tab is pinned — unpin to close"
+                    } else {
+                        "Close every tab (pinned tabs stay)"
+                    }),
+                "close-all-tabs",
+            ),
+            menu::Item::Separator,
+            key(
+                menu::Item::action("Split right").with_icon(glyph::PanelRight),
+                "split-right",
+            ),
+            key(
+                menu::Item::action("Split down").with_icon(glyph::PanelBottom),
+                "split-down",
+            ),
             menu::Item::action("Focus other pane")
                 .with_icon(glyph::ArrowRightLeft)
                 .disabled(!split),
             menu::Item::action("Close pane")
                 .with_icon(glyph::X)
                 .disabled(!split),
-            menu::Item::Separator,
-            menu::Item::action("Stacked tabs")
-                .with_icon(glyph::Layers)
-                .checked(self.tab_state.stacked),
             menu::Item::action(if active_pinned {
                 "Unpin active tab"
             } else {
@@ -664,30 +705,24 @@ impl NotesApp {
                 glyph::Pin
             })
             .disabled(count == 0),
-            menu::Item::action(format!(
-                "Bookmark {} tab{}",
-                count,
-                if count == 1 { "" } else { "s" }
-            ))
-            .with_icon(glyph::Bookmark)
-            .disabled(count == 0),
-            menu::Item::action("Close all"),
             menu::Item::Separator,
         ];
         for &id in self.tabs.tabs() {
             let active = self.tabs.active() == Some(&id);
+            let pinned = self.tab_state.is_pinned(id);
             let mut title = self
                 .note_index(id)
                 .and_then(|note| self.notes.get(note))
                 .map(|n| n.title.clone())
                 .unwrap_or_else(|| "Untitled".to_string());
-            if self.tab_state.is_pinned(id) {
-                title.push_str(" (pinned)");
-            }
             if let Some(group) = self.tab_state.group_of(id) {
                 title.push_str(&format!(" — {}", group.name));
             }
-            items.push(menu::Item::action(title).checked(active));
+            items.push(
+                menu::Item::action(title)
+                    .with_icon(if pinned { glyph::Pin } else { glyph::FileText })
+                    .checked(active),
+            );
         }
         if count == 0 {
             items.push(menu::Item::action("No open tabs").disabled(true));
@@ -700,15 +735,15 @@ impl NotesApp {
             return;
         };
         match index {
-            0 => self.split_pane(crate::layout::SplitAxis::Right, cx),
-            1 => self.split_pane(crate::layout::SplitAxis::Down, cx),
-            2 => self.focus_other_pane(cx),
-            3 => self.close_pane(cx),
-            5 => self.toggle_stacked_tabs(cx),
-            6 => self.toggle_pin_active_tab(cx),
-            7 => self.bookmark_all_tabs(cx),
+            0 => self.toggle_stacked_tabs(cx),
+            1 => self.bookmark_all_tabs(cx),
             // Close all (both panes, pinned tabs kept)
-            8 => self.close_all_tabs(cx),
+            2 => self.close_all_tabs(cx),
+            4 => self.split_pane(crate::layout::SplitAxis::Right, cx),
+            5 => self.split_pane(crate::layout::SplitAxis::Down, cx),
+            6 => self.focus_other_pane(cx),
+            7 => self.close_pane(cx),
+            8 => self.toggle_pin_active_tab(cx),
             i if i >= 10 => {
                 let tab_index = i - 10;
                 if let Some(note) = self
@@ -725,6 +760,11 @@ impl NotesApp {
         }
     }
 
+    /// The note ⋮ menu, in reference #16's order and grouping:
+    /// view, split/window, file, find, copy path, history/linked,
+    /// system, delete, create, tabs, view toggles, print & export.
+    /// Shortcuts print the effective chord; rows that cannot act
+    /// are disabled with the reason, never enabled-and-mute.
     pub(super) fn editor_menu_items(&self, _cx: &App) -> Vec<menu::Item> {
         let has_note = self.active_note().is_some();
         let has_path = self
@@ -736,8 +776,166 @@ impl NotesApp {
             .active_note_id()
             .is_some_and(|id| self.bookmarked.contains(&id));
         let view_mode = self.active_view_mode();
-        let _ = (has_note, has_path);
+        let split = self.split.is_some();
+        let key = |item: menu::Item, id: &str| {
+            crate::commands::menu_keystroke(item, id, &self.hotkey_overrides)
+        };
+        let gated = |item: menu::Item, ok: bool, why: &'static str| {
+            if ok {
+                item
+            } else {
+                item.disabled(true).with_tooltip(why)
+            }
+        };
+        let note = |item: menu::Item| gated(item, has_note, "Open a note first");
+        let saved = |item: menu::Item| gated(item, has_path, "Save the note first");
         vec![
+            key(
+                menu::Item::action("Backlinks in document")
+                    .with_icon(glyph::Link2)
+                    .checked(self.settings.backlinks_in_document),
+                "toggle-backlinks-in-document",
+            ),
+            key(
+                note(
+                    menu::Item::action("Reading view")
+                        .with_icon(glyph::BookOpen)
+                        .checked(view_mode == crate::reading::ViewMode::Reading),
+                ),
+                "toggle-reading-view",
+            ),
+            note(
+                menu::Item::action("Live preview")
+                    .with_icon(glyph::SquarePen)
+                    .checked(view_mode == crate::reading::ViewMode::LivePreview),
+            ),
+            key(
+                note(
+                    menu::Item::action("Source mode")
+                        .with_icon(glyph::Code)
+                        .checked(view_mode == crate::reading::ViewMode::Source),
+                ),
+                "toggle-source-mode",
+            ),
+            key(
+                menu::Item::action("Formatting toolbar")
+                    .with_icon(glyph::Pilcrow)
+                    .checked(self.formatting_toolbar),
+                "toggle-formatting-toolbar",
+            ),
+            menu::Item::Separator,
+            key(
+                menu::Item::action("Split right").with_icon(glyph::PanelRight),
+                "split-right",
+            ),
+            key(
+                menu::Item::action("Split down").with_icon(glyph::PanelBottom),
+                "split-down",
+            ),
+            note(menu::Item::action("Open in new window").with_icon(glyph::ExternalLink)),
+            gated(
+                menu::Item::action("Focus other pane").with_icon(glyph::ArrowRightLeft),
+                split,
+                "Split the pane first",
+            ),
+            gated(
+                menu::Item::action("Close pane").with_icon(glyph::X),
+                split,
+                "Only one pane is open",
+            ),
+            menu::Item::Separator,
+            key(
+                note(menu::Item::action("Rename...").with_icon(glyph::Pencil)),
+                "rename-note",
+            ),
+            saved(menu::Item::action("Move file to...").with_icon(glyph::FolderInput)),
+            key(
+                note(
+                    menu::Item::action("Bookmark")
+                        .with_icon(glyph::Bookmark)
+                        .checked(bookmarked),
+                ),
+                "toggle-bookmark",
+            ),
+            saved(menu::Item::action("Merge entire file with...").with_icon(glyph::Merge)),
+            note(menu::Item::action("Add file property").with_icon(glyph::Plus)),
+            key(
+                note(menu::Item::action("Export to PDF...").with_icon(glyph::FileDown)),
+                "export-pdf",
+            ),
+            menu::Item::Separator,
+            key(
+                note(menu::Item::action("Find...").with_icon(glyph::Search)),
+                "find-in-note",
+            ),
+            key(
+                note(menu::Item::action("Replace...").with_icon(glyph::Replace)),
+                "replace-in-note",
+            ),
+            menu::Item::Separator,
+            copy_path_submenu(has_path),
+            note(menu::Item::action("Copy markdown to clipboard").with_icon(glyph::Copy)),
+            menu::Item::Separator,
+            key(
+                saved(menu::Item::action("Open version history").with_icon(glyph::Clock)),
+                "version-history",
+            ),
+            saved(menu::Item::action("File recovery (snapshots)...").with_icon(glyph::RotateCcw)),
+            menu::Item::submenu(
+                "Open linked view",
+                vec![
+                    menu::Item::action("Backlinks").with_icon(glyph::Link2),
+                    menu::Item::action("Outgoing links").with_icon(glyph::ArrowRight),
+                    menu::Item::action("Outline").with_icon(glyph::ListTree),
+                    menu::Item::action("Properties").with_icon(glyph::List),
+                ],
+            )
+            .with_icon(glyph::PanelRight),
+            menu::Item::Separator,
+            saved(menu::Item::action("Open in default app").with_icon(glyph::AppWindow)),
+            saved(menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen)),
+            note(menu::Item::action("Reveal file in navigation").with_icon(glyph::FolderSearch)),
+            menu::Item::Separator,
+            key(
+                note(
+                    menu::Item::action("Delete file")
+                        .with_icon(glyph::Trash)
+                        .danger(),
+                ),
+                "delete-note",
+            ),
+            menu::Item::Separator,
+            key(
+                menu::Item::action("New drawing").with_icon(glyph::Pencil),
+                "new-drawing",
+            ),
+            note(menu::Item::action("Insert template...").with_icon(glyph::CopyPlus)),
+            menu::Item::action("New note from template...").with_icon(glyph::FilePlus),
+            key(
+                menu::Item::action("Open daily note").with_icon(glyph::CalendarDays),
+                "daily-note",
+            ),
+            menu::Item::action("Previous period note").with_icon(glyph::ChevronLeft),
+            menu::Item::action("Next period note").with_icon(glyph::ChevronRight),
+            menu::Item::Separator,
+            note(
+                menu::Item::action(
+                    if self
+                        .active_note_id()
+                        .is_some_and(|id| self.tab_state.is_pinned(id))
+                    {
+                        "Unpin tab"
+                    } else {
+                        "Pin tab"
+                    },
+                )
+                .with_icon(glyph::Pin),
+            ),
+            menu::Item::action("Stacked tabs")
+                .with_icon(glyph::Layers)
+                .checked(self.tab_state.stacked),
+            note(menu::Item::action("Add tab to new group").with_icon(glyph::Group)),
+            menu::Item::Separator,
             menu::Item::action("Readable line length")
                 .with_icon(glyph::TextWrap)
                 .checked(self.readable_line_length),
@@ -748,84 +946,21 @@ impl NotesApp {
                 .with_icon(glyph::ListOrdered)
                 .checked(self.settings.line_numbers),
             menu::Item::Separator,
-            menu::Item::action("Backlinks in document")
-                .with_icon(glyph::Link2)
-                .checked(self.settings.backlinks_in_document),
-            menu::Item::action("Add file property").with_icon(glyph::Plus),
-            menu::Item::action("Reading view")
-                .with_icon(glyph::BookOpen)
-                .checked(view_mode == crate::reading::ViewMode::Reading),
-            menu::Item::action("Live preview")
-                .with_icon(glyph::SquarePen)
-                .checked(view_mode == crate::reading::ViewMode::LivePreview),
-            menu::Item::action("Source mode")
-                .with_icon(glyph::Code)
-                .checked(view_mode == crate::reading::ViewMode::Source),
-            menu::Item::Separator,
-            menu::Item::action("Open in new window").with_icon(glyph::ExternalLink),
-            menu::Item::action("Split right").with_icon(glyph::PanelRight),
-            menu::Item::action("Split down").with_icon(glyph::PanelBottom),
-            menu::Item::action("Focus other pane")
-                .with_icon(glyph::ArrowRightLeft)
-                .disabled(self.split.is_none()),
-            menu::Item::action("Close pane")
-                .with_icon(glyph::X)
-                .disabled(self.split.is_none()),
-            menu::Item::Separator,
-            menu::Item::action("Rename...").with_icon(glyph::Pencil),
-            menu::Item::action("Move file to...").with_icon(glyph::FolderInput),
-            menu::Item::action("Bookmark")
-                .with_icon(glyph::Bookmark)
-                .checked(bookmarked),
-            menu::Item::action("Merge entire file with...").with_icon(glyph::Merge),
-            menu::Item::action("Copy markdown to clipboard").with_icon(glyph::Copy),
-            menu::Item::action("Export to PDF...").with_icon(glyph::FileDown),
-            menu::Item::Separator,
-            menu::Item::action("Search notes...").with_icon(glyph::Search),
-            menu::Item::Separator,
-            menu::Item::action("Copy path").with_icon(glyph::Copy),
-            menu::Item::action("Open version history").with_icon(glyph::Clock),
-            menu::Item::action("File recovery (snapshots)...").with_icon(glyph::RotateCcw),
-            menu::Item::action("Open in default app").with_icon(glyph::AppWindow),
-            menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
-            menu::Item::action("Reveal file in navigation").with_icon(glyph::FolderSearch),
-            menu::Item::Separator,
-            menu::Item::action("Delete file").with_icon(glyph::Trash),
-            menu::Item::Separator,
-            menu::Item::action("Insert template...").with_icon(glyph::CopyPlus),
-            menu::Item::action("New note from template...").with_icon(glyph::FilePlus),
-            menu::Item::action("Open daily note").with_icon(glyph::CalendarDays),
-            menu::Item::action("Previous period note").with_icon(glyph::ChevronLeft),
-            menu::Item::action("Next period note").with_icon(glyph::ChevronRight),
-            menu::Item::Separator,
-            menu::Item::action(
-                if self
-                    .active_note_id()
-                    .is_some_and(|id| self.tab_state.is_pinned(id))
-                {
-                    "Unpin tab"
-                } else {
-                    "Pin tab"
-                },
+            menu::Item::submenu(
+                "Print & export",
+                vec![
+                    menu::Item::action("Print note...").with_icon(glyph::Printer),
+                    menu::Item::action("Print & export...").with_icon(glyph::Share),
+                    menu::Item::action("Export to HTML...").with_icon(glyph::FileCode),
+                    menu::Item::action("Export vault as static site...").with_icon(glyph::Globe),
+                    menu::Item::action("Export to DOCX (pandoc)...").with_icon(glyph::FileText),
+                    menu::Item::action("Export to ODT (pandoc)...").with_icon(glyph::FileText),
+                    menu::Item::action("Export as plain text...").with_icon(glyph::FileText),
+                    menu::Item::action("Copy as HTML").with_icon(glyph::Copy),
+                    menu::Item::action("Copy as plain text").with_icon(glyph::Copy),
+                ],
             )
-            .with_icon(glyph::Pin)
-            .disabled(!has_note),
-            menu::Item::action("Stacked tabs")
-                .with_icon(glyph::Layers)
-                .checked(self.tab_state.stacked),
-            menu::Item::action("Add tab to new group")
-                .with_icon(glyph::Group)
-                .disabled(!has_note),
-            menu::Item::Separator,
-            menu::Item::action("Print note...").with_icon(glyph::Printer),
-            menu::Item::action("Print & export...").with_icon(glyph::Share),
-            menu::Item::action("Export to HTML...").with_icon(glyph::FileCode),
-            menu::Item::action("Export vault as static site...").with_icon(glyph::Globe),
-            menu::Item::action("Export to DOCX (pandoc)...").with_icon(glyph::FileText),
-            menu::Item::action("Export to ODT (pandoc)...").with_icon(glyph::FileText),
-            menu::Item::action("Export as plain text...").with_icon(glyph::FileText),
-            menu::Item::action("Copy as HTML").with_icon(glyph::Copy),
-            menu::Item::action("Copy as plain text").with_icon(glyph::Copy),
+            .with_icon(glyph::Share),
         ]
     }
 
@@ -835,144 +970,129 @@ impl NotesApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = path.first().copied() else {
-            return;
-        };
-        match index {
-            // One toggle path for menu, command and Settings alike.
-            0 => self.toggle_readable_line_length(cx),
-            1 => self.toggle_focus_mode(cx),
-            2 => self.toggle_line_numbers(cx),
-            4 => self.toggle_backlinks_in_document(cx),
-            5 => {
-                self.start_add_property(cx);
-            }
-            6 => {
-                self.set_view_mode(crate::reading::ViewMode::Reading, cx);
-            }
-            7 => {
-                self.set_view_mode(crate::reading::ViewMode::LivePreview, cx);
-            }
-            8 => {
-                self.set_view_mode(crate::reading::ViewMode::Source, cx);
-            }
-            10 => {
-                if let Some(note) = self.active_note() {
-                    self.open_note_in_new_window(note, window, cx);
+        // Index map mirrors editor_menu_items (see its grouping).
+        match path {
+            [22, sub] => {
+                if let (Some(note), Some(kind)) = (self.active_note(), copy_path_kind(*sub)) {
+                    self.copy_path_variant(note, kind, cx);
                 }
             }
-            11 => {
-                self.split_pane(crate::layout::SplitAxis::Right, cx);
+            [27, sub] => {
+                let tab = match sub {
+                    0 => RightTab::Backlinks,
+                    1 => RightTab::Links,
+                    2 => RightTab::Outline,
+                    _ => RightTab::Properties,
+                };
+                self.show_in_right(tab, cx);
             }
-            12 => {
-                self.split_pane(crate::layout::SplitAxis::Down, cx);
-            }
-            13 => {
-                self.focus_other_pane(cx);
-            }
-            14 => {
-                self.close_pane(cx);
-            }
-            16 => {
-                if let Some(note) = self.active_note() {
-                    self.prompt_rename_note(note, window, cx);
+            [50, sub] => match sub {
+                0 => self.run_export(crate::export::ExportFormat::Print, cx),
+                1 => self.open_export_dialog(cx),
+                2 => self.run_export(crate::export::ExportFormat::Html, cx),
+                3 => self.run_export(crate::export::ExportFormat::Site, cx),
+                4 => self.run_export(crate::export::ExportFormat::Docx, cx),
+                5 => self.run_export(crate::export::ExportFormat::Odt, cx),
+                6 => self.run_export(crate::export::ExportFormat::Text, cx),
+                7 => self.run_export(crate::export::ExportFormat::CopyHtml, cx),
+                _ => self.run_export(crate::export::ExportFormat::CopyPlain, cx),
+            },
+            [index] => match index {
+                0 => self.toggle_backlinks_in_document(cx),
+                1 => self.set_view_mode(crate::reading::ViewMode::Reading, cx),
+                2 => self.set_view_mode(crate::reading::ViewMode::LivePreview, cx),
+                3 => self.set_view_mode(crate::reading::ViewMode::Source, cx),
+                4 => self.toggle_formatting_toolbar(cx),
+                6 => self.split_pane(crate::layout::SplitAxis::Right, cx),
+                7 => self.split_pane(crate::layout::SplitAxis::Down, cx),
+                8 => {
+                    if let Some(note) = self.active_note() {
+                        self.open_note_in_new_window(note, window, cx);
+                    }
                 }
-            }
-            17 => {
-                if let Some(note) = self.active_note() {
-                    self.move_note_to_folder_picker(note, window, cx);
+                9 => self.focus_other_pane(cx),
+                10 => self.close_pane(cx),
+                12 => {
+                    if let Some(note) = self.active_note() {
+                        self.prompt_rename_note(note, window, cx);
+                    }
                 }
-            }
-            18 => {
-                if let Some(note) = self.active_note() {
-                    self.toggle_bookmark(note, cx);
+                13 => {
+                    if let Some(note) = self.active_note() {
+                        self.move_note_to_folder_picker(note, window, cx);
+                    }
                 }
-            }
-            19 => {
-                if let Some(note) = self.active_note() {
-                    self.merge_note_with_picker(note, window, cx);
+                14 => {
+                    if let Some(note) = self.active_note() {
+                        self.toggle_bookmark(note, cx);
+                    }
                 }
-            }
-            20 => {
-                if let Some(note) = self.active_note() {
-                    self.copy_markdown_to_clipboard(note, cx);
+                15 => {
+                    if let Some(note) = self.active_note() {
+                        self.merge_note_with_picker(note, window, cx);
+                    }
                 }
-            }
-            21 => {
-                self.open_pdf_export(cx);
-            }
-            23 => {
-                self.focus_search(window, cx);
-            }
-            25 => {
-                if let Some(note) = self.active_note() {
-                    self.copy_note_path(note, cx);
+                16 => self.start_add_property(cx),
+                17 => self.open_pdf_export(cx),
+                19 => self.open_find(false, cx),
+                20 => self.open_find(true, cx),
+                23 => {
+                    if let Some(note) = self.active_note() {
+                        self.copy_markdown_to_clipboard(note, cx);
+                    }
                 }
-            }
-            26 => {
-                if let Some(note) = self.active_note() {
-                    self.open_version_history_for_note(note, cx);
+                25 => {
+                    if let Some(note) = self.active_note() {
+                        self.open_version_history_for_note(note, cx);
+                    }
                 }
-            }
-            27 => {
-                if let Some(note) = self.active_note() {
-                    self.open_snapshot_browser(note, cx);
+                26 => {
+                    if let Some(note) = self.active_note() {
+                        self.open_snapshot_browser(note, cx);
+                    }
                 }
-            }
-            28 => {
-                if let Some(note) = self.active_note() {
-                    self.open_note_in_default_app(note, cx);
+                29 => {
+                    if let Some(note) = self.active_note() {
+                        self.open_note_in_default_app(note, cx);
+                    }
                 }
-            }
-            29 => {
-                if let Some(note) = self.active_note() {
-                    self.reveal_note_in_system_explorer(note, cx);
+                30 => {
+                    if let Some(note) = self.active_note() {
+                        self.reveal_note_in_system_explorer(note, cx);
+                    }
                 }
-            }
-            30 => {
-                self.left_open = true;
-                self.left_view = LeftView::Files;
-                if let Some(note) = self.active_note() {
-                    self.reveal_note_in_tree(note);
+                31 => {
+                    self.left_open = true;
+                    self.left_view = LeftView::Files;
+                    if let Some(note) = self.active_note() {
+                        self.reveal_note_in_tree(note);
+                    }
+                    self.persist_state(cx);
+                    cx.notify();
                 }
-                self.persist_state(cx);
-                cx.notify();
-            }
-            32 => {
-                if let Some(note) = self.active_note() {
-                    self.request_delete_note(note, cx);
+                33 => {
+                    if let Some(note) = self.active_note() {
+                        self.request_delete_note(note, cx);
+                    }
                 }
-            }
-            // The picker offers both Insert and New note per template.
-            34 | 35 => {
-                self.open_template_picker(cx);
-            }
-            36 => {
-                self.open_daily_note(cx);
-            }
-            37 => {
-                self.period_nav(-1, cx);
-            }
-            38 => {
-                self.period_nav(1, cx);
-            }
-            40 => self.toggle_pin_active_tab(cx),
-            41 => self.toggle_stacked_tabs(cx),
-            42 => {
-                if let Some(note) = self.active_note() {
-                    self.new_group_for_tab(note, cx);
+                35 => self.create_drawing(cx),
+                // The picker offers both Insert and New note per template.
+                36 | 37 => self.open_template_picker(cx),
+                38 => self.open_daily_note(cx),
+                39 => self.period_nav(-1, cx),
+                40 => self.period_nav(1, cx),
+                42 => self.toggle_pin_active_tab(cx),
+                43 => self.toggle_stacked_tabs(cx),
+                44 => {
+                    if let Some(note) = self.active_note() {
+                        self.new_group_for_tab(note, cx);
+                    }
                 }
-            }
-            // Print & export section (appended; 43 is the separator).
-            44 => self.run_export(crate::export::ExportFormat::Print, cx),
-            45 => self.open_export_dialog(cx),
-            46 => self.run_export(crate::export::ExportFormat::Html, cx),
-            47 => self.run_export(crate::export::ExportFormat::Site, cx),
-            48 => self.run_export(crate::export::ExportFormat::Docx, cx),
-            49 => self.run_export(crate::export::ExportFormat::Odt, cx),
-            50 => self.run_export(crate::export::ExportFormat::Text, cx),
-            51 => self.run_export(crate::export::ExportFormat::CopyHtml, cx),
-            52 => self.run_export(crate::export::ExportFormat::CopyPlain, cx),
+                46 => self.toggle_readable_line_length(cx),
+                47 => self.toggle_focus_mode(cx),
+                48 => self.toggle_line_numbers(cx),
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -1097,7 +1217,14 @@ impl NotesApp {
         self.settings.diff_view_mode = global.diff_view_mode.clone();
         self.settings.diff_show_commits = global.diff_show_commits;
         self.hotkey_overrides = crate::commands::clean_overrides(&global.hotkey_overrides);
-        self.pinned_commands = crate::commands::clean_pinned(&global.pinned_commands);
+        // Commander: migrate legacy ribbon pins when no Commander
+        // state was saved yet, then clean against the registry.
+        self.commander = global.commander.clone();
+        if self.commander.is_empty() && !global.pinned_commands.is_empty() {
+            self.commander.ribbon = crate::commands::clean_pinned(&global.pinned_commands);
+        }
+        self.commander.clean();
+        self.formatting_toolbar = global.formatting_toolbar;
         self.custom_theme = global.custom_theme.clone();
         self.custom_theme.sanitize();
         self.saved_themes = global.saved_themes.clone();
@@ -2251,6 +2378,8 @@ impl NotesApp {
                     menu::Item::action("Open to the right").with_icon(glyph::PanelRight),
                     menu::Item::action("Open in new window").with_icon(glyph::ExternalLink),
                     menu::Item::Separator,
+                    menu::Item::action("New drawing").with_icon(glyph::Pencil),
+                    menu::Item::Separator,
                     menu::Item::action("Make a copy").with_icon(glyph::CopyPlus),
                     menu::Item::action("Move file to...").with_icon(glyph::FolderInput),
                     menu::Item::action("Bookmark")
@@ -2262,7 +2391,12 @@ impl NotesApp {
                     menu::Item::action("Merge entire file with...").with_icon(glyph::Merge),
                     menu::Item::action("Copy markdown to clipboard").with_icon(glyph::Copy),
                     menu::Item::Separator,
-                    menu::Item::action("Copy path").with_icon(glyph::Copy),
+                    copy_path_submenu(
+                        self.notes
+                            .get(_note)
+                            .and_then(|n| n.path.as_ref())
+                            .is_some(),
+                    ),
                     menu::Item::action("Open version history").with_icon(glyph::Clock),
                     menu::Item::action("File recovery (snapshots)...").with_icon(glyph::RotateCcw),
                     menu::Item::Separator,
@@ -2320,7 +2454,7 @@ impl NotesApp {
                 items.push(menu::Item::action("Open in default app").with_icon(glyph::AppWindow));
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Copy markdown link").with_icon(glyph::Link2));
-                items.push(menu::Item::action("Copy path").with_icon(glyph::Copy));
+                items.push(copy_path_submenu(true));
                 items.push(
                     menu::Item::action("Show in system explorer").with_icon(glyph::FolderOpen),
                 );
@@ -2366,7 +2500,7 @@ impl NotesApp {
                     items.push(
                         menu::Item::action("Reveal in file manager").with_icon(glyph::FolderOpen),
                     );
-                    items.push(menu::Item::action("Copy path").with_icon(glyph::Copy));
+                    items.push(copy_path_submenu(true));
                     items.push(
                         menu::Item::action("Bookmark folder")
                             .with_icon(glyph::Bookmark)
@@ -2465,6 +2599,44 @@ impl NotesApp {
         let Some(&index) = path.first() else {
             return;
         };
+        // Copy path submenu (reference #18): the second path
+        // element picks the spelling, for every entry kind.
+        if let Some(&sub) = path.get(1) {
+            let copy_row = match key {
+                ExplorerMenu::Note(_) => Some(12),
+                ExplorerMenu::Attachment(attachment) => self.attachments.get(attachment).map(|a| {
+                    usize::from(matches!(
+                        a.kind,
+                        crate::attachments::Kind::Image
+                            | crate::attachments::Kind::Canvas
+                            | crate::attachments::Kind::Base
+                    )) + 3
+                }),
+                ExplorerMenu::Folder(folder) => self
+                    .folders
+                    .get(folder)
+                    .and_then(|f| f.path.as_ref())
+                    .map(|_| 3),
+            };
+            if copy_row == Some(index)
+                && let Some(kind) = copy_path_kind(sub)
+            {
+                let entry_path = match key {
+                    ExplorerMenu::Note(note) => self.note_path(note),
+                    ExplorerMenu::Attachment(attachment) => {
+                        self.attachments.get(attachment).map(|a| a.path.clone())
+                    }
+                    ExplorerMenu::Folder(folder) => {
+                        self.folders.get(folder).and_then(|f| f.path.clone())
+                    }
+                };
+                match entry_path {
+                    Some(entry_path) => self.copy_path_text(kind, &entry_path, cx),
+                    None => self.show_notice("Save the note first — it has no path yet", cx),
+                }
+            }
+            return;
+        }
         // Wave 9 rows live after a separator past the classic rows.
         let extras = self.explorer_menu_extras(key);
         let base_len = self
@@ -2534,53 +2706,53 @@ impl NotesApp {
             ExplorerMenu::Note(note) => {
                 // Menu order (see explorer_menu_items):
                 // 0 Open in new tab, 1 Open to the right, 2 Open in new window,
-                // 3 sep, 4 Make a copy, 5 Move file to..., 6 Bookmark,
-                // 7 Merge entire file with..., 8 Copy markdown to clipboard,
-                // 9 sep, 10 Copy path, 11 Open version history,
-                // 12 File recovery (snapshots)..., 13 sep,
-                // 14 Open in default app, 15 Show in system explorer,
-                // 16 sep, 17 Rename..., 18 Delete
+                // 3 sep, 4 New drawing, 5 sep, 6 Make a copy,
+                // 7 Move file to..., 8 Bookmark, 9 Merge entire file with...,
+                // 10 Copy markdown to clipboard, 11 sep, 12 Copy path ▸,
+                // 13 Open version history, 14 File recovery (snapshots)...,
+                // 15 sep, 16 Open in default app, 17 Show in system explorer,
+                // 18 sep, 19 Rename..., 20 Delete
                 match index {
                     0 => self.open_note_new_tab(note, cx),
                     1 => self.open_note_to_right(note, cx),
                     2 => self.open_note_in_new_window(note, window, cx),
-                    4 => self.duplicate_note(note, cx),
-                    5 => self.move_note_to_folder_picker(note, window, cx),
-                    6 => self.toggle_bookmark(note, cx),
-                    7 => self.merge_note_with_picker(note, window, cx),
-                    8 => self.copy_markdown_to_clipboard(note, cx),
-                    10 => self.copy_note_path(note, cx),
-                    11 => self.open_version_history_for_note(note, cx),
-                    12 => self.open_snapshot_browser(note, cx),
-                    14 => self.open_note_in_default_app(note, cx),
-                    15 => self.reveal_note_in_system_explorer(note, cx),
-                    17 => self.prompt_rename_note(note, window, cx),
-                    18 => self.request_delete_note(note, cx),
-                    20 => {
+                    4 => self.create_drawing(cx),
+                    6 => self.duplicate_note(note, cx),
+                    7 => self.move_note_to_folder_picker(note, window, cx),
+                    8 => self.toggle_bookmark(note, cx),
+                    9 => self.merge_note_with_picker(note, window, cx),
+                    10 => self.copy_markdown_to_clipboard(note, cx),
+                    13 => self.open_version_history_for_note(note, cx),
+                    14 => self.open_snapshot_browser(note, cx),
+                    16 => self.open_note_in_default_app(note, cx),
+                    17 => self.reveal_note_in_system_explorer(note, cx),
+                    19 => self.prompt_rename_note(note, window, cx),
+                    20 => self.request_delete_note(note, cx),
+                    22 => {
                         let path = self.note_path(note);
                         let label = self.note_title(note);
                         self.open_icon_picker(path.as_deref(), label, false, window, cx);
                     }
-                    21 => {
+                    23 => {
                         let path = self.note_path(note);
                         self.remove_icon_for_path(path.as_deref(), cx);
                     }
-                    // Print & export section (22 is the separator);
+                    // Print & export section (24 is the separator);
                     // exports act on this note, not the active tab.
-                    23 => self.run_export_for(Some(note), crate::export::ExportFormat::Print, cx),
-                    24 => self.open_export_dialog(cx),
-                    25 => self.run_export_for(Some(note), crate::export::ExportFormat::Html, cx),
-                    26 => {
+                    25 => self.run_export_for(Some(note), crate::export::ExportFormat::Print, cx),
+                    26 => self.open_export_dialog(cx),
+                    27 => self.run_export_for(Some(note), crate::export::ExportFormat::Html, cx),
+                    28 => {
                         self.show(note, cx);
                         self.open_pdf_export(cx);
                     }
-                    27 => self.run_export_for(Some(note), crate::export::ExportFormat::Docx, cx),
-                    28 => self.run_export_for(Some(note), crate::export::ExportFormat::Odt, cx),
-                    29 => self.run_export_for(Some(note), crate::export::ExportFormat::Text, cx),
-                    30 => {
+                    29 => self.run_export_for(Some(note), crate::export::ExportFormat::Docx, cx),
+                    30 => self.run_export_for(Some(note), crate::export::ExportFormat::Odt, cx),
+                    31 => self.run_export_for(Some(note), crate::export::ExportFormat::Text, cx),
+                    32 => {
                         self.run_export_for(Some(note), crate::export::ExportFormat::CopyHtml, cx)
                     }
-                    31 => {
+                    33 => {
                         self.run_export_for(Some(note), crate::export::ExportFormat::CopyPlain, cx)
                     }
                     _ => {}
@@ -2626,11 +2798,6 @@ impl NotesApp {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
                         self.show_notice("Markdown link copied to clipboard", cx);
                     }
-                    i if i == shift + 3 => {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                            path.display().to_string(),
-                        ));
-                    }
                     i if i == shift + 4 => self.reveal_in_file_manager(&path, cx),
                     i if i == shift + 5 => self.bookmark_attachment(attachment_index, cx),
                     i if i == shift + 7 => {
@@ -2660,13 +2827,6 @@ impl NotesApp {
                     (2, true) => {
                         if let Some(path) = self.folders.get(folder).and_then(|f| f.path.clone()) {
                             self.reveal_in_file_manager(&path, cx);
-                        }
-                    }
-                    (3, true) => {
-                        if let Some(path) = self.folders.get(folder).and_then(|f| f.path.clone()) {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                path.display().to_string(),
-                            ));
                         }
                     }
                     (4, true) => self.bookmark_folder(folder, cx),
@@ -2778,11 +2938,7 @@ impl NotesApp {
     }
 
     pub(super) fn copy_note_path(&mut self, note: usize, cx: &mut Context<Self>) {
-        let text = self
-            .note_path(note)
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| self.note_title(note));
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.copy_path_variant(note, crate::commands::CopyPath::System, cx);
     }
 
     pub(super) fn open_note_in_default_app(&mut self, note: usize, cx: &mut Context<Self>) {
@@ -4025,5 +4181,36 @@ impl NotesApp {
         self.settings.mcp_allow_write = !self.settings.mcp_allow_write;
         self.persist_state(cx);
         cx.notify();
+    }
+}
+
+/// Reference #18's Copy path submenu, shared by the note,
+/// explorer, attachment and folder menus. Disabled (with the
+/// reason on the parent row's tooltip slot — submenus take no
+/// tooltip, so the label says it) when the file has no path yet.
+pub(super) fn copy_path_submenu(has_path: bool) -> menu::Item {
+    menu::Item::submenu(
+        if has_path {
+            "Copy path"
+        } else {
+            "Copy path (save first)"
+        },
+        vec![
+            menu::Item::action("as MindVault URL").with_icon(glyph::Link2),
+            menu::Item::action("from vault folder").with_icon(glyph::Folder),
+            menu::Item::action("from system root").with_icon(glyph::HardDrive),
+        ],
+    )
+    .with_icon(glyph::Copy)
+    .disabled(!has_path)
+}
+
+/// Submenu row -> variant, in `copy_path_submenu` order.
+pub(super) fn copy_path_kind(sub: usize) -> Option<crate::commands::CopyPath> {
+    match sub {
+        0 => Some(crate::commands::CopyPath::AppUrl),
+        1 => Some(crate::commands::CopyPath::Vault),
+        2 => Some(crate::commands::CopyPath::System),
+        _ => None,
     }
 }

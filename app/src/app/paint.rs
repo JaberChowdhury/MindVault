@@ -627,6 +627,32 @@ impl NotesApp {
                     ),
                 );
 
+                // Commander titlebar pins, left of the tab list.
+                let mut titlebar_pins: Vec<AnyElement> = Vec::new();
+                for pinned in &self.commander.titlebar {
+                    if let Some(command) = crate::commands::command(pinned) {
+                        let id = command.id;
+                        titlebar_pins.push(
+                            shell::icon(
+                                theme,
+                                painter,
+                                SharedString::from(format!("titlebar-pinned-{id}")),
+                                command.icon,
+                                false,
+                            )
+                            .id(SharedString::from(format!("titlebar-pinned-{id}")))
+                            .tooltip(shell::command_tip(
+                                command.title,
+                                id,
+                                &self.hotkey_overrides,
+                            ))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.run_command(id, window, cx)
+                            }))
+                            .into_any_element(),
+                        );
+                    }
+                }
                 let controls = window.window_controls();
                 let maximized = window.is_maximized();
                 stack::row()
@@ -635,6 +661,7 @@ impl NotesApp {
                     .items_center()
                     .gap(px(4.0))
                     .pr(px(4.0))
+                    .children(titlebar_pins)
                     .child(tabs_dropdown)
                     .child(
                         shell::icon(
@@ -1187,8 +1214,20 @@ impl NotesApp {
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
             );
 
-        // Commander-lite: commands pinned in Settings → Hotkeys.
-        for pinned in &self.pinned_commands {
+        // Commander: commands pinned to the ribbon in
+        // Settings → Hotkeys, set off by a hairline so pinned
+        // commands never read as built-in ribbon buttons.
+        if !self.commander.ribbon.is_empty() {
+            rail = rail.child(
+                gpui::div()
+                    .flex_none()
+                    .w(px(18.0))
+                    .h(px(1.0))
+                    .my(px(3.0))
+                    .bg(theme.border_faint),
+            );
+        }
+        for pinned in &self.commander.ribbon {
             if self.disabled_core_plugin_for(pinned).is_some() {
                 continue;
             }
@@ -1252,7 +1291,7 @@ impl NotesApp {
             .child(
                 item(
                     "ribbon-calendar",
-                    glyph::CalendarDays,
+                    glyph::CalendarRange,
                     calendar,
                     "Calendar",
                     Some("show-calendar"),
@@ -3406,6 +3445,9 @@ impl NotesApp {
                         .when(self.settings.show_tab_title_bar, |page| {
                             page.child(self.editor_nav(theme, window, cx))
                         })
+                        .when_some(self.formatting_bar(theme, cx), |page, bar| {
+                            page.child(bar)
+                        })
                         .when_some(banner, |page, banner| page.child(banner))
                         .when_some(find_bar, |page, bar| page.child(bar))
                         .child(body),
@@ -3523,6 +3565,9 @@ impl NotesApp {
             })
             .when(focused && self.settings.show_tab_title_bar, |body| {
                 body.child(self.editor_nav(theme, window, cx))
+                    .when_some(self.formatting_bar(theme, cx), |body, bar| {
+                        body.child(bar)
+                    })
             })
             .when_some(banner, |body, banner| body.child(banner))
             .child(if self.tab_state_for(visual_second).stacked {

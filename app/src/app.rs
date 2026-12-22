@@ -914,9 +914,14 @@ pub struct NotesApp {
     /// Vault-wide search & replace dialog state (see
     /// `vault_replace.rs`).
     pub(crate) vault_replace: crate::vault_replace::VaultReplaceState,
-    /// Persisted hotkey overrides + ribbon pins (global state).
+    /// Persisted hotkey overrides + Commander pins/macros (global).
     hotkey_overrides: crate::commands::Overrides,
-    pinned_commands: Vec<String>,
+    commander: crate::commands::Commander,
+    /// Formatting toolbar above the editor (global, on by default).
+    formatting_toolbar: bool,
+    /// Macro being built in Settings → Hotkeys: name field + steps.
+    macro_name_field: Entity<TextField>,
+    macro_draft_steps: Vec<String>,
     /// Command whose chord is being captured in Settings → Hotkeys.
     capturing_command: Option<&'static str>,
     /// Feedback line in Settings → Hotkeys (conflicts, confirmations).
@@ -1298,6 +1303,7 @@ impl NotesApp {
         // of them writes through to the per-vault config immediately
         // (persist_state); restore sets the config before the field
         // contents, so the change echo compares equal and is a no-op.
+        let macro_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Macro name…"));
         let templates_field =
             cx.new(|cx| TextField::new(cx).with_placeholder(crate::templates::DEFAULT_FOLDER));
         templates_field.update(cx, |field, cx| {
@@ -1659,7 +1665,10 @@ impl NotesApp {
             find,
             vault_replace,
             hotkey_overrides: crate::commands::Overrides::new(),
-            pinned_commands: Vec::new(),
+            commander: crate::commands::Commander::default(),
+            formatting_toolbar: true,
+            macro_name_field,
+            macro_draft_steps: Vec::new(),
             capturing_command: None,
             hotkey_message: None,
             templates_folder: crate::templates::DEFAULT_FOLDER.to_string(),
@@ -1862,6 +1871,28 @@ impl NotesApp {
         if std::env::var_os("SHOT_HOTKEYS").is_some() {
             this.settings.open = true;
             this.settings.tab = crate::settings::SettingsTab::Hotkeys;
+        }
+        // SHOT_CMD=main|palette|hotkeys: Wave 11 command surfaces
+        // seeded in memory (pins on every surface, one macro,
+        // formatting toolbar on) for the shot example.
+        if let Ok(mode) = std::env::var("SHOT_CMD") {
+            this.commander.ribbon = vec!["daily-note".into(), "graph-global".into()];
+            this.commander.titlebar = vec!["quick-switcher".into(), "new-note".into()];
+            this.commander.statusbar = vec!["toggle-terminal".into(), "show-word-count".into()];
+            this.commander.palette = vec!["daily-note".into(), "toggle-bold".into()];
+            this.commander.macros = vec![crate::commands::Macro {
+                name: "Save + daily".into(),
+                steps: vec!["save-all-notes".into(), "daily-note".into()],
+            }];
+            this.formatting_toolbar = true;
+            match mode.as_str() {
+                "palette" => this.palette_open = true,
+                "hotkeys" => {
+                    this.settings.open = true;
+                    this.settings.tab = crate::settings::SettingsTab::Hotkeys;
+                }
+                _ => {}
+            }
         }
         // SHOT_MCP=1: Settings → General with the MCP toggles seeded
         // on, so the capability switches photograph without a
@@ -3327,6 +3358,7 @@ mod bookmarks_pane;
 mod canvas_drawings;
 mod commands_pane;
 mod export_pane;
+mod formatting_pane;
 mod graph_kanban;
 mod import_pane;
 mod inspector;

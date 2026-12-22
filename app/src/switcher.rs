@@ -1025,7 +1025,7 @@ fn switcher_row(
         Row::Create { name } => (
             glyph::Plus,
             format!("Create new note: {name}"),
-            "Enter creates it in the vault".to_string(),
+            "↵ or shift ↵ creates it in the vault".to_string(),
             None,
             format!("Create {name}.md"),
         ),
@@ -1061,12 +1061,14 @@ fn switcher_row(
                 .flex_col()
                 .child(
                     gpui::div()
+                        .truncate()
                         .text_size(px(13.0))
                         .text_color(theme.text)
                         .child(title),
                 )
                 .child(
                     gpui::div()
+                        .truncate()
                         .text_size(px(11.0))
                         .text_color(theme.text_faint)
                         .child(detail),
