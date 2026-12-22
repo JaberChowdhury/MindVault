@@ -100,3 +100,26 @@ a phone copy of the vault means something offline.
 - Screenshot: `wave12-shots/mobile.png` is a seeded render of the
   PWA list view at phone size (no browser/device on the VM; the
   HTML itself is served by the tests above).
+
+## Re-scope recommendation (Wave 14, not ticked)
+
+Native mobile + the GPUI Kit migration spike stay **open and
+un-ticked**; Wave 14 re-scopes rather than attempts them:
+
+- **Do not start native mobile on the Bezel fork.** The verified
+  blockers above (no Android backend upstream, iOS experimental,
+  `gpui-mobile` on a different GPUI line) have not changed. The PWA
+  companion remains the shipped mobile story.
+- **Sequence if/when revisited:** (1) GPUI Kit spike first — compile
+  the app against official gpui 0.3 + gpui-component/base/shell in a
+  throwaway branch and measure breakage (est. M, 1–2 weeks); only
+  proceed if Bezel stalls or AccessKit blocks release, per the
+  Wave 6 decision. (2) If the spike passes, a mobile shell is its
+  own multi-wave program: touch/IME/accessibility, lifecycle,
+  store distribution, and a sync story that makes a phone copy
+  meaningful offline. (3) Until then, invest in the PWA companion
+  (offline capture queue, search) — days, not waves.
+- **Trigger to reopen:** upstream GPUI ships a non-experimental iOS
+  backend *and* an Android backend on the same line MindVault
+  builds on, or MD explicitly prioritises native mobile over
+  desktop parity.

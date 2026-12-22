@@ -9,7 +9,7 @@
 //! at, draws one frame, and writes what the window would present. Nothing here
 //! is shipped with the binary.
 
-#![allow(clippy::expect_used, clippy::print_stdout, clippy::print_stderr)] // example binary: fail loudly if rendering fails
+#![allow(clippy::expect_used, clippy::panic, clippy::print_stdout, clippy::print_stderr)] // example binary: fail loudly if rendering fails
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -144,6 +144,56 @@ fn main() {
             let _ = window.draw(cx);
         })
         .expect("drawing the keys frame");
+    }
+
+    // SHOT_A11Y=1 (Wave 14): visual testing via ui::automation —
+    // request the accessibility tree, draw, and write the control
+    // snapshot + problems beside the PNG (`<stem>.a11y.json`).
+    // SHOT_A11Y_STRICT=1 fails the run when problems exist, so CI
+    // can gate on unnamed actionable controls. This is the CLI
+    // route; the MCP server is a separate vault-only process with
+    // no window to snapshot (see context/a11y-visual-testing.md).
+    if std::env::var_os("SHOT_A11Y").is_some() {
+        cx.update_window(handle, |_, window, _| {
+            window.request_a11y_tree(true);
+        })
+        .expect("requesting a11y tree");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .expect("drawing the a11y frame");
+        let snapshot = cx
+            .update_window(handle, |_, window, _| ui::automation::Snapshot::of(window))
+            .expect("reading a11y snapshot");
+        let problems = snapshot.problems();
+        let mut report = snapshot.to_json();
+        report["problems"] = problems
+            .iter()
+            .map(|problem| {
+                serde_json::json!({
+                    "kind": format!("{:?}", problem.kind),
+                    "role": format!("{:?}", problem.control.role),
+                    "name": problem.control.name,
+                })
+            })
+            .collect::<Vec<_>>()
+            .into();
+        let a11y_path = path.with_extension("a11y.json");
+        std::fs::write(
+            &a11y_path,
+            serde_json::to_string_pretty(&report).expect("serialising a11y report"),
+        )
+        .expect("writing a11y report");
+        println!(
+            "a11y: {} controls, {} problems -> {}",
+            snapshot.controls.len(),
+            problems.len(),
+            a11y_path.display()
+        );
+        if std::env::var_os("SHOT_A11Y_STRICT").is_some() && !problems.is_empty() {
+            panic!("SHOT_A11Y_STRICT: {} a11y problems", problems.len());
+        }
     }
 
     let image = cx.capture_screenshot(handle).expect("capturing the frame");

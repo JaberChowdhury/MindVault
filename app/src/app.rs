@@ -255,6 +255,8 @@ enum RightTab {
     /// Local-first AI related notes (see `local_ai.rs`).
     Related,
     Properties,
+    /// Global tasks view: every vault task by due bucket (tasks.rs).
+    Tasks,
 }
 
 /// What the Links pane paints, cached between frames: scanning every
@@ -1259,7 +1261,7 @@ impl NotesApp {
         let workspace_name_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Workspace name…"));
         let tab_group_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Group name…"));
-        let outline_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Search outline…"));
+        let outline_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Search outline…").with_label("Search outline"));
         cx.subscribe(&outline_filter, |_, _, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 cx.notify();
@@ -1279,7 +1281,7 @@ impl NotesApp {
             }
         })
         .detach();
-        let graph_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter notes…"));
+        let graph_filter = cx.new(|cx| TextField::new(cx).with_placeholder("Filter notes…").with_label("Filter graph notes"));
         cx.subscribe(&graph_filter, |this, field, event, cx| {
             if let FieldEvent::Changed(_) = event {
                 let query = field.read(cx).content().to_string();
@@ -2010,7 +2012,14 @@ impl NotesApp {
         // file, and writing defaults over it first would lose
         // the very settings being restored. A screenshot theme
         // override installs after restore, over this.
+        // Startup breakdown marks (Wave 14): fields/entities so
+        // far, then theme, then vault restore, then the rest.
+        let startup_fields_ms =
+            u64::try_from(startup_started.elapsed().as_millis()).unwrap_or(u64::MAX);
         this.install_theme_inner(&name, cx, false);
+        let startup_theme_ms = u64::try_from(startup_started.elapsed().as_millis())
+            .unwrap_or(u64::MAX)
+            .saturating_sub(startup_fields_ms);
         let global = crate::vault_config::load_global();
         this.recent_vaults = crate::vault_config::recent_vault_paths(&global);
         // Testing default: the repository's `tenp_vault` when it is checked
@@ -2038,6 +2047,14 @@ impl NotesApp {
             // session left in the crash-recovery file.
             this.apply_recovery(cx);
         }
+        let startup_restore_ms = u64::try_from(startup_started.elapsed().as_millis())
+            .unwrap_or(u64::MAX)
+            .saturating_sub(startup_fields_ms + startup_theme_ms);
+        this.settings.startup_breakdown = vec![
+            ("fields & entities".to_string(), startup_fields_ms),
+            ("theme install".to_string(), startup_theme_ms),
+            ("vault restore".to_string(), startup_restore_ms),
+        ];
         // SHOT_THEME=<name> / SHOT_APPEARANCE=dark|light /
         // SHOT_GLASS_OPACITY=<0-100>: photograph that theme, winning
         // over the persisted one restore just installed (the old
@@ -3098,7 +3115,23 @@ impl NotesApp {
             this.open_graph(mode, cx);
             if let Some(state) = &mut this.graph {
                 state.show_controls = true;
+                // SHOT_GRAPH_HOVER=1: park hover on the biggest hub
+                // so hover-dim/neighbour highlight photographs.
+                if std::env::var_os("SHOT_GRAPH_HOVER").is_some() {
+                    state.hovered = state
+                        .graph
+                        .nodes
+                        .iter()
+                        .enumerate()
+                        .max_by_key(|(_, node)| node.degree)
+                        .map(|(index, _)| index);
+                }
             }
+        }
+        // SHOT_TASKS=1: open the global tasks panel (right sidebar).
+        if std::env::var_os("SHOT_TASKS").is_some() {
+            this.right_open = true;
+            this.right_tab = RightTab::Tasks;
         }
         // SHOT_SLIDES=1 / SHOT_MINDMAP=1 / SHOT_CHART=1: seed one
         // in-memory note exercising the Wave 10 visual surfaces and
@@ -3523,14 +3556,26 @@ impl NotesApp {
         this.start_update_loop(cx);
         this.settings.startup_ms =
             u64::try_from(startup_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let accounted: u64 = this
+            .settings
+            .startup_breakdown
+            .iter()
+            .map(|(_, ms)| *ms)
+            .sum();
+        this.settings.startup_breakdown.push((
+            "hooks & update check".to_string(),
+            this.settings.startup_ms.saturating_sub(accounted),
+        ));
         if this.settings.notify_slow_startup
             && this.settings.startup_ms > 3_000
             && std::env::var_os("SHOT_APPEARANCE").is_none()
         {
             let ms = this.settings.startup_ms;
+            let breakdown =
+                crate::diagnostics::startup_breakdown_line(&this.settings.startup_breakdown);
             this.show_notice(
                 format!(
-                    "Startup took {:.1}s (vault restore included).                      Settings \u{2192} General \u{2192} Advanced can turn this notice off.",
+                    "Startup took {:.1}s ({breakdown}). Settings \u{2192} General \u{2192} Advanced can turn this notice off; full breakdown in Settings \u{2192} About.",
                     ms as f64 / 1000.0
                 ),
                 cx,
