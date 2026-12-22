@@ -358,10 +358,9 @@ pub fn uri_from_args(args: &[String]) -> Option<String> {
 pub fn desktop_entry(home: &Path, exec: &Path) -> String {
     let try_exec = exec.display().to_string();
     let exec = if try_exec.contains(' ') {
-        let exec = try_exec.clone();
-        format!("\"{exec}\"")
+        format!("\"{try_exec}\"")
     } else {
-        exec
+        try_exec.clone()
     };
     // Zed-style absolute icon path: bypasses icon-theme lookup, which
     // some themes/shells fail for user-installed icons (blank dock
