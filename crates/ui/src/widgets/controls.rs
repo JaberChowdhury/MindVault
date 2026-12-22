@@ -237,6 +237,9 @@ pub trait Controls: ThemeExt {
                 };
                 well(ring, swatch.resolve(theme))
                     .id(ix)
+                    .role(gpui::Role::RadioButton)
+                    .aria_label(format!("Colour {}", ix + 1))
+                    .aria_selected(selected == Some(ix))
                     .on_click(move |_, window, cx| on_pick(&ix, window, cx))
             })
             .collect();
@@ -268,7 +271,10 @@ pub trait Controls: ThemeExt {
         label: impl Into<SharedString>,
     ) -> Div {
         let theme = self.theme();
+        let label: SharedString = label.into();
         stack::row()
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
             .justify_between()
             .px(px(10.0))
             .py(px(7.0))
@@ -284,7 +290,7 @@ pub trait Controls: ThemeExt {
                     .min_w_0()
                     .gap(px(8.0))
                     .children(leading.map(|leading| div().flex_none().child(leading)))
-                    .child(div().min_w_0().truncate().child(label.into())),
+                    .child(div().min_w_0().truncate().child(label)),
             )
             .child(
                 crate::icons::icon(crate::icons::glyph::ChevronDown)
@@ -337,8 +343,12 @@ pub trait Controls: ThemeExt {
             .id(id)
             .children(segments.into_iter().enumerate().map(|(ix, label)| {
                 let on_pick = on_pick.clone();
-                self.toggle_group_item(label, ix == selected)
+                let label: SharedString = label.into();
+                self.toggle_group_item(label.clone(), ix == selected)
                     .id(ix)
+                    .role(gpui::Role::RadioButton)
+                    .aria_label(label)
+                    .aria_selected(ix == selected)
                     .on_click(move |_, window, cx| on_pick(&ix, window, cx))
             }))
     }
@@ -405,6 +415,9 @@ pub trait Controls: ThemeExt {
                 };
                 div()
                     .id(ix)
+                    .role(gpui::Role::RadioButton)
+                    .aria_label(label.clone())
+                    .aria_selected(on)
                     .group("picture-tile")
                     .flex()
                     .flex_col()
