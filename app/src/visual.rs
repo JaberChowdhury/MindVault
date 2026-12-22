@@ -91,7 +91,7 @@ pub(crate) fn export_file(
     let dir = app
         .vault_path()
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        .or_else(crate::platform::home_dir)
         .unwrap_or_else(|| PathBuf::from("."));
     let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
     cx.spawn(async move |this, cx| {

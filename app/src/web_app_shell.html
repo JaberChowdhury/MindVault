@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__VAULT_TITLE__ — MindVault Web</title>
+<style>
+:root{color-scheme:light dark;--bg:#fafafa;--panel:#f0f0f2;--text:#1c1c1e;--muted:#6b6b70;--border:#dddde1;--accent:#7c5cd6;--code:#ececf0}
+@media (prefers-color-scheme:dark){:root{--bg:#18181b;--panel:#1f1f23;--text:#e4e4e7;--muted:#a1a1aa;--border:#2e2e34;--code:#27272a}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.55 system-ui,sans-serif;background:var(--bg);color:var(--text);display:flex;height:100vh}
+aside{width:260px;flex:none;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column}
+aside header{padding:14px 14px 8px}aside h1{font-size:16px;margin:0 0 2px}aside .sub{color:var(--muted);font-size:12px}
+aside input[type=search]{margin:8px 14px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text)}
+#list{flex:1;overflow:auto;padding:4px 8px}
+#list button{display:block;width:100%;text-align:left;border:0;background:none;color:var(--text);padding:7px 9px;border-radius:7px;cursor:pointer;font:inherit}
+#list button:hover{background:var(--code)}#list button.active{background:var(--code);box-shadow:inset 2px 0 var(--accent)}
+#list .path{display:block;color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#list .edited{color:var(--accent)}
+aside footer{padding:10px 14px;border-top:1px solid var(--border);display:flex;gap:6px;flex-wrap:wrap}
+main{flex:1;display:flex;flex-direction:column;min-width:0}
+main header{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--border)}
+main header h2{font-size:16px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button.act{border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:7px;padding:5px 11px;cursor:pointer;font:inherit;font-size:13px}
+button.act.on{border-color:var(--accent);color:var(--accent)}
+#panes{flex:1;display:flex;min-height:0}
+#editor{flex:1;border:0;resize:none;padding:20px;background:var(--bg);color:var(--text);font:14px/1.6 ui-monospace,Menlo,Consolas,monospace;outline:none;min-width:0}
+#preview{flex:1;overflow:auto;padding:8px 28px 40px;min-width:0}
+body[data-mode=edit] #preview,body[data-mode=preview] #editor{display:none}
+body[data-mode=split] #editor{border-right:1px solid var(--border)}
+#preview pre,#preview code{background:var(--code);border-radius:6px}
+#preview pre{padding:12px;overflow:auto}#preview code{padding:1px 5px}#preview pre code{padding:0}
+#preview blockquote{border-left:3px solid var(--border);margin-left:0;padding-left:14px;color:var(--muted)}
+#preview table{border-collapse:collapse}#preview th,#preview td{border:1px solid var(--border);padding:5px 10px}
+#preview img{max-width:100%}#preview a{color:var(--accent)}
+main footer{padding:6px 16px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;display:flex;gap:14px}
+@media (max-width:760px){aside{width:170px}body[data-mode=split] #preview{display:none}}
+</style>
+</head>
+<body data-mode="split">
+<aside>
+  <header><h1>__VAULT_TITLE__</h1><div class="sub">MindVault Web — edits save in this browser</div></header>
+  <input type="search" id="search" placeholder="Search notes…" aria-label="Search notes">
+  <nav id="list" aria-label="Notes"></nav>
+  <footer>
+    <button class="act" id="new">New note</button>
+    <button class="act" id="import">Import .md</button>
+    <input type="file" id="file" accept=".md,text/markdown" hidden>
+  </footer>
+</aside>
+<main>
+  <header>
+    <h2 id="title">—</h2>
+    <button class="act" data-setmode="edit">Edit</button>
+    <button class="act" data-setmode="split">Split</button>
+    <button class="act" data-setmode="preview">Preview</button>
+    <button class="act" id="download">Download .md</button>
+    <button class="act" id="revert" title="Discard browser edits for this note">Revert</button>
+  </header>
+  <div id="panes">
+    <textarea id="editor" spellcheck="false" aria-label="Markdown editor"></textarea>
+    <article id="preview" aria-label="Preview"></article>
+  </div>
+  <footer><span id="status"></span><span id="words"></span>
+  <span>Preview of unedited notes is rendered by MindVault desktop; edited text uses this page's built-in renderer.</span></footer>
+</main>
+<script>
+"use strict";
+const DATA = __DATA_JSON__;
+const storeKey = "mindvault-web:" + DATA.vault;
+// Browser-side state: {edits:{path:source}, added:[{path,title,source}], deleted:[path]}
+let state = {edits:{}, added:[], deleted:[]};
+try { const raw = localStorage.getItem(storeKey); if (raw) state = Object.assign(state, JSON.parse(raw)); } catch (e) { /* private mode etc: run unpersisted */ }
+function persist(){ try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch (e) {} }
+
+function notes(){
+  const base = DATA.notes.filter(n => !state.deleted.includes(n.path)).map(n => ({
+    path:n.path, title:n.title,
+    source: Object.prototype.hasOwnProperty.call(state.edits, n.path) ? state.edits[n.path] : n.source,
+    html: Object.prototype.hasOwnProperty.call(state.edits, n.path) ? null : n.html,
+    edited: Object.prototype.hasOwnProperty.call(state.edits, n.path)
+  }));
+  return base.concat(state.added.map(n => ({path:n.path, title:n.title, source:n.source, html:null, edited:true})));
+}
+let current = null; // path
+
+const $ = id => document.getElementById(id);
+function esc(s){ return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+function safeUrl(u){ return /^(https?:|mailto:|data:image\/|#)/i.test(u) ? u : "#"; }
+
+// Small markdown subset for live preview of edited text. Everything is
+// HTML-escaped first; only the transforms below introduce markup.
+function inline(s){
+  const codes = [];
+  s = s.replace(/`([^`]+)`/g, (m,c) => { codes.push(c); return "\u0000"+(codes.length-1)+"\u0000"; });
+  s = s.replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g,
+    (m,target,label) => '<a href="#" data-wiki="'+esc(target.trim())+'">'+esc(label||target.trim())+"</a>");
+  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m,alt,src) => '<img alt="'+esc(alt)+'" src="'+esc(safeUrl(src))+'">');
+  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m,text,url) => '<a href="'+esc(safeUrl(url))+'">'+text+"</a>");
+  s = s.replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>").replace(/__([^_]+)__/g,"<strong>$1</strong>");
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*/g,"$1<em>$2</em>").replace(/~~([^~]+)~~/g,"<del>$1</del>");
+  s = s.replace(/==([^=]+)==/g,"<mark>$1</mark>");
+  return s.replace(/\u0000(\d+)\u0000/g, (m,i) => "<code>"+codes[Number(i)]+"</code>");
+}
+function renderMarkdown(src){
+  const lines = src.replace(/^---\n[\s\S]*?\n---\n?/, "").split("\n");
+  let out = "", i = 0, list = null;
+  const closeList = () => { if (list) { out += "</"+list+">"; list = null; } };
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      closeList(); const buf = []; i++;
+      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      i++; out += "<pre><code>"+esc(buf.join("\n"))+"</code></pre>"; continue;
+    }
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) { closeList(); out += "<h"+h[1].length+">"+inline(esc(h[2]))+"</h"+h[1].length+">"; i++; continue; }
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { closeList(); out += "<hr>"; i++; continue; }
+    if (/^\s*\|.*\|\s*$/.test(line) && i+1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i+1])) {
+      closeList();
+      const cells = r => r.trim().replace(/^\||\|$/g,"").split("|").map(c => inline(esc(c.trim())));
+      out += "<table><thead><tr>"+cells(line).map(c=>"<th>"+c+"</th>").join("")+"</tr></thead><tbody>"; i += 2;
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { out += "<tr>"+cells(lines[i]).map(c=>"<td>"+c+"</td>").join("")+"</tr>"; i++; }
+      out += "</tbody></table>"; continue;
+    }
+    const task = line.match(/^\s*[-*]\s+\[( |x|X)\]\s+(.*)$/);
+    const item = line.match(/^\s*[-*+]\s+(.*)$/);
+    const ordered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (task || item || ordered) {
+      const kind = ordered ? "ol" : "ul";
+      if (list !== kind) { closeList(); list = kind; out += "<"+kind+">"; }
+      if (task) out += '<li><input type="checkbox" disabled'+(task[1].toLowerCase()==="x"?" checked":"")+"> "+inline(esc(task[2]))+"</li>";
+      else out += "<li>"+inline(esc((item||ordered)[1]))+"</li>";
+      i++; continue;
+    }
+    closeList();
+    if (/^\s*>\s?/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/,""));
+      out += "<blockquote>"+renderMarkdown(buf.join("\n"))+"</blockquote>"; continue;
+    }
+    if (!line.trim()) { i++; continue; }
+    const buf = [line]; i++;
+    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|\s*[-*+]\s|\s*\d+[.)]\s|\s*>)/.test(lines[i])) buf.push(lines[i++]);
+    out += "<p>"+inline(esc(buf.join(" ")))+"</p>";
+  }
+  closeList();
+  return out;
+}
+
+function renderList(){
+  const q = $("search").value.trim().toLowerCase();
+  const list = $("list"); list.textContent = "";
+  for (const n of notes()) {
+    if (q && !(n.title.toLowerCase().includes(q) || n.path.toLowerCase().includes(q) || n.source.toLowerCase().includes(q))) continue;
+    const b = document.createElement("button");
+    if (n.path === current) b.className = "active";
+    const t = document.createElement("span"); t.textContent = n.title + (n.edited ? " ●" : "");
+    if (n.edited) t.className = "edited";
+    const p = document.createElement("span"); p.className = "path"; p.textContent = n.path;
+    b.append(t, p);
+    b.onclick = () => open(n.path);
+    list.append(b);
+  }
+  if (!list.children.length) list.textContent = "No notes match.";
+}
+function open(path){
+  const n = notes().find(x => x.path === path) || notes()[0];
+  if (!n) { current = null; $("title").textContent = "No notes yet — create one"; $("editor").value = ""; $("preview").innerHTML = ""; renderList(); return; }
+  current = n.path;
+  $("title").textContent = n.title;
+  $("editor").value = n.source;
+  $("preview").innerHTML = n.html !== null ? n.html : renderMarkdown(n.source);
+  $("status").textContent = n.edited ? "Browser edits saved locally" : "As exported from the vault";
+  updateWords(); renderList();
+  history.replaceState(null, "", "#/note/" + encodeURIComponent(n.path));
+}
+function updateWords(){
+  const text = $("editor").value;
+  $("words").textContent = (text.trim() ? text.trim().split(/\s+/).length : 0) + " words";
+}
+let timer = null;
+$("editor").addEventListener("input", () => {
+  if (!current) return;
+  const source = $("editor").value;
+  const added = state.added.find(n => n.path === current);
+  if (added) added.source = source; else state.edits[current] = source;
+  persist();
+  $("status").textContent = "Saved in this browser just now";
+  updateWords(); renderList();
+  clearTimeout(timer);
+  timer = setTimeout(() => { $("preview").innerHTML = renderMarkdown(source); }, 120);
+});
+$("search").addEventListener("input", renderList);
+document.querySelectorAll("[data-setmode]").forEach(b => {
+  b.onclick = () => {
+    document.body.dataset.mode = b.dataset.setmode;
+    document.querySelectorAll("[data-setmode]").forEach(x => x.classList.toggle("on", x === b));
+  };
+});
+document.querySelector('[data-setmode="split"]').classList.add("on");
+$("preview").addEventListener("click", e => {
+  const a = e.target.closest("a"); if (!a) return;
+  const wiki = a.dataset.wiki;
+  const href = a.getAttribute("href") || "";
+  let target = null;
+  if (wiki) target = notes().find(n => n.title.toLowerCase() === wiki.toLowerCase() || n.path.replace(/\.md$/,"") === wiki);
+  else if (href.startsWith("#/note/")) {
+    const ref = decodeURIComponent(href.slice(7));
+    target = notes()[Number(ref)] && /^\d+$/.test(ref) ? notes()[Number(ref)] : notes().find(n => n.path === ref);
+  }
+  if (target) { e.preventDefault(); open(target.path); }
+});
+$("new").onclick = () => {
+  const title = prompt("New note title"); if (!title) return;
+  const path = title.replace(/[\\/:*?"<>|]/g, "-") + ".md";
+  if (notes().some(n => n.path === path)) { alert("A note with that path already exists."); return; }
+  state.added.push({path, title, source:"# " + title + "\n\n"});
+  persist(); open(path); $("editor").focus();
+};
+$("import").onclick = () => $("file").click();
+$("file").addEventListener("change", () => {
+  const file = $("file").files[0]; if (!file) return;
+  file.text().then(source => {
+    const path = file.name;
+    const title = path.replace(/\.md$/i, "");
+    const existing = state.added.find(n => n.path === path);
+    if (existing) existing.source = source;
+    else if (DATA.notes.some(n => n.path === path)) state.edits[path] = source;
+    else state.added.push({path, title, source});
+    persist(); open(path);
+  });
+});
+$("download").onclick = () => {
+  if (!current) return;
+  const blob = new Blob([$("editor").value], {type:"text/markdown"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = current.split("/").pop();
+  a.click(); URL.revokeObjectURL(a.href);
+};
+$("revert").onclick = () => {
+  if (!current || !confirm("Discard browser edits for this note?")) return;
+  delete state.edits[current];
+  state.added = state.added.filter(n => n.path !== current);
+  persist(); open(current);
+};
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault(); persist();
+    $("status").textContent = "Saved in this browser (download to write back to the vault)";
+  }
+});
+const start = location.hash.startsWith("#/note/") ? decodeURIComponent(location.hash.slice(7)) : null;
+open(start && notes().some(n => n.path === start) ? start : (notes()[0] || {}).path);
+</script>
+</body>
+</html>

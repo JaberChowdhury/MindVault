@@ -873,9 +873,14 @@ pub fn parse_ffprobe(text: &str) -> MediaInfo {
 /// Is `name` an executable on PATH?
 pub fn find_tool(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
+    // Windows: `ffmpeg` must also match `ffmpeg.exe` (see platform).
+    let names = crate::platform::exe_candidates(crate::platform::current_os(), name);
+    std::env::split_paths(&path).find_map(|dir| {
+        names
+            .iter()
+            .map(|candidate_name| dir.join(candidate_name))
+            .find(|candidate| candidate.is_file())
+    })
 }
 
 fn ffprobe_info(path: &Path) -> Option<MediaInfo> {
@@ -1134,7 +1139,9 @@ impl Player {
     }
 
     pub fn is_paused(&self) -> bool {
-        self.paused_at.is_some() && self.child.is_some()
+        // No child requirement: on Windows pause kills ffplay and
+        // resume respawns it at the recorded offset (no SIGSTOP).
+        self.paused_at.is_some()
     }
 
     pub fn has_session(&self) -> bool {
@@ -1223,20 +1230,31 @@ impl Player {
     }
 
     /// Pause via SIGSTOP (ffplay has no control channel); resume via
-    /// SIGCONT. Position freezes because we record it first.
+    /// SIGCONT. Position freezes because we record it first. Windows
+    /// has neither signal nor a `kill` program: pause kills ffplay
+    /// and resume respawns it at the recorded offset instead.
     pub fn pause(&mut self) {
         if self.child.is_some() && self.paused_at.is_none() {
             self.paused_at = Some(self.position());
-            self.signal("-STOP");
+            if crate::platform::has_posix_signals(crate::platform::current_os()) {
+                self.signal("-STOP");
+            } else {
+                self.kill_child();
+            }
         }
     }
 
     pub fn resume(&mut self) {
         if self.paused_at.is_some() {
-            self.offset_secs = self.position();
-            self.started = Some(Instant::now());
-            self.paused_at = None;
-            self.signal("-CONT");
+            let at = self.position();
+            if self.child.is_some() {
+                self.offset_secs = at;
+                self.started = Some(Instant::now());
+                self.paused_at = None;
+                self.signal("-CONT");
+            } else if let Err(error) = self.spawn(at) {
+                self.last_error = Some(error);
+            }
         }
     }
 
@@ -1368,7 +1386,11 @@ impl Recorder {
             ));
         }
         if find_tool("ffmpeg").is_some() {
-            for (label, format) in [("ffmpeg (PulseAudio)", "pulse"), ("ffmpeg (ALSA)", "alsa")] {
+            // Pulse/ALSA are Linux-only; macOS/Windows capture via
+            // AVFoundation/DirectShow (see platform::recorder_formats).
+            for (label, format, input) in
+                crate::platform::recorder_formats(crate::platform::current_os())
+            {
                 list.push((
                     label.to_string(),
                     vec![
@@ -1377,7 +1399,7 @@ impl Recorder {
                         "-f".into(),
                         format.into(),
                         "-i".into(),
-                        "default".into(),
+                        input.into(),
                         "-y".into(),
                         out.clone(),
                     ],
@@ -1408,7 +1430,8 @@ impl Recorder {
         let candidates = Self::candidates(&path);
         if candidates.is_empty() {
             return Err(
-                "No recorder found — install alsa-utils (arecord) or ffmpeg to record audio".into(),
+                "No recorder found — install ffmpeg (or alsa-utils/arecord on Linux) to record audio"
+                    .into(),
             );
         }
         let mut failures: Vec<String> = Vec::new();
@@ -1416,7 +1439,7 @@ impl Recorder {
             let program = label.split_whitespace().next().unwrap_or("ffmpeg");
             let spawned = Command::new(program)
                 .args(&args)
-                .stdin(Stdio::null())
+                .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
                 .spawn();
@@ -1462,13 +1485,22 @@ impl Recorder {
     /// Stop and finalise. Returns the recording path; an empty/absent
     /// file is an error, not a silent embed of nothing.
     pub fn stop(mut self) -> Result<PathBuf, String> {
-        let _ = Command::new("kill")
-            .arg("-INT")
-            .arg(self.child.id().to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        if crate::platform::has_posix_signals(crate::platform::current_os()) {
+            let _ = Command::new("kill")
+                .arg("-INT")
+                .arg(self.child.id().to_string())
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        } else if let Some(stdin) = self.child.stdin.as_mut() {
+            // No SIGINT on Windows: ffmpeg's `q` finalises the WAV
+            // header the same way; the deadline below falls back to
+            // kill if the recorder ignores it.
+            use std::io::Write as _;
+            let _ = stdin.write_all(b"q\n");
+            let _ = stdin.flush();
+        }
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             match self.child.try_wait() {

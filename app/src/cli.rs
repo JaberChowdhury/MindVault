@@ -65,7 +65,7 @@ impl Context {
     fn from_env() -> Self {
         Self {
             cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            home: std::env::var_os("HOME").map(PathBuf::from),
+            home: crate::platform::home_dir(),
             env_vault: std::env::var_os("MINDVAULT_VAULT")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
@@ -402,7 +402,9 @@ fn resolve_vault(context: &Context, explicit: Option<&Path>) -> CliResult<PathBu
 /// Read-only: unlike `vault_config::load_vault_state`, the CLI never
 /// migrates or renames state files as a side effect of a read.
 fn last_vault(home: &Path) -> Option<PathBuf> {
-    let bytes = std::fs::read(vault_config::global_state_file_in(home)).ok()?;
+    let bytes = vault_config::global_state_candidates(home)
+        .iter()
+        .find_map(|file| std::fs::read(file).ok())?;
     let state: vault_config::GlobalState = serde_json::from_slice(&bytes).ok()?;
     state.vault_path.map(PathBuf::from)
 }
