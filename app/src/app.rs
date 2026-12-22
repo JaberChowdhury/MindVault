@@ -4741,11 +4741,11 @@ mod tests {
 
     #[test]
     fn inspector_tabs_go_icon_only_when_narrow() {
-        // The 250px default (and the 190px minimum) cannot fit four
+        // The 250px default (and the 190px minimum) cannot fit five
         // labelled tabs + close; a widened pane gets labels back.
         assert!(inspector_icon_only(190.0));
         assert!(inspector_icon_only(250.0));
-        assert!(!inspector_icon_only(340.0));
+        assert!(inspector_icon_only(340.0));
         assert!(!inspector_icon_only(460.0));
     }
     use std::path::{Path, PathBuf};

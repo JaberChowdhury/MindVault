@@ -157,7 +157,31 @@ mod tests {
                 std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
             })
             .expect("a data home for the trash");
-        let trashed = data_home.join("Trash/files").join(&unique);
+        // Freedesktop trash: home trash, or per-mount `.Trash-<uid>`
+        // when the file lived on another filesystem (e.g. /tmp).
+        let home_trashed = data_home.join("Trash/files").join(&unique);
+        let trashed = if home_trashed.exists() {
+            home_trashed
+        } else {
+            let uid = std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|status| {
+                    status
+                        .lines()
+                        .find(|line| line.starts_with("Uid:"))
+                        .and_then(|line| line.split_whitespace().nth(1).map(str::to_string))
+                })
+                .unwrap_or_else(|| "1000".to_string());
+            dir.ancestors()
+                .map(|ancestor| {
+                    ancestor
+                        .join(format!(".Trash-{uid}"))
+                        .join("files")
+                        .join(&unique)
+                })
+                .find(|candidate| candidate.exists())
+                .unwrap_or(home_trashed)
+        };
         assert_eq!(
             std::fs::read_to_string(&trashed).expect("trashed copy in Trash/files"),
             "recover me\n",
@@ -165,11 +189,13 @@ mod tests {
         );
         // Clean up our own test file from the trash (file + info).
         let _ = std::fs::remove_file(&trashed);
-        let _ = std::fs::remove_file(
-            data_home
-                .join("Trash/info")
-                .join(format!("{unique}.trashinfo")),
-        );
+        if let Some(trash_root) = trashed.parent().and_then(|files| files.parent()) {
+            let _ = std::fs::remove_file(
+                trash_root
+                    .join("info")
+                    .join(format!("{unique}.trashinfo")),
+            );
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
