@@ -706,6 +706,263 @@ impl NotesApp {
         cx.notify();
     }
 
+    // ---- Wave 11 settings completeness -----------------------------------
+    //
+    // Every setter follows the house pattern: flip the setting,
+    // write through immediately, repaint. Choice setters take the
+    // enum from `settings.rs` so UI, persistence and behaviour
+    // cannot disagree about the values.
+
+    pub(crate) fn settings_search_field(&self) -> Entity<TextField> {
+        self.settings_search_field.clone()
+    }
+
+    pub(crate) fn settings_search_query(&self, cx: &App) -> String {
+        self.settings_search_field.read(cx).content().to_string()
+    }
+
+    pub(crate) fn hotkey_filter_field(&self) -> Entity<TextField> {
+        self.hotkey_filter_field.clone()
+    }
+
+    pub(crate) fn hotkey_filter_query(&self, cx: &App) -> String {
+        self.hotkey_filter_field.read(cx).content().to_string()
+    }
+
+    pub(crate) fn new_notes_folder_field(&self) -> Entity<TextField> {
+        self.new_notes_folder_field.clone()
+    }
+
+    pub(crate) fn canvas_folder_field(&self) -> Entity<TextField> {
+        self.canvas_folder_field.clone()
+    }
+
+    /// Jump to a settings tab, clearing any search that led here.
+    pub(crate) fn settings_hotkey_filter(&self) -> crate::settings::HotkeyFilter {
+        self.settings.hotkey_filter
+    }
+
+    pub(crate) fn set_hotkey_filter(
+        &mut self,
+        filter: crate::settings::HotkeyFilter,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.hotkey_filter = filter;
+        cx.notify();
+    }
+
+    pub(crate) fn jump_to_setting(
+        &mut self,
+        tab: crate::settings::SettingsTab,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_search_field
+            .update(cx, |field, cx| field.set_content(String::new(), cx));
+        self.set_settings_tab(tab, cx);
+    }
+
+    pub(crate) fn toggle_show_ribbon(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_ribbon = !self.settings.show_ribbon;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_show_tab_title_bar(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_tab_title_bar = !self.settings.show_tab_title_bar;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_default_view(
+        &mut self,
+        choice: crate::settings::DefaultView,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.default_view = choice;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_default_editing_mode(
+        &mut self,
+        choice: crate::settings::DefaultEditingMode,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.default_editing_mode = choice;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_inline_title(&mut self, cx: &mut Context<Self>) {
+        self.settings.inline_title = !self.settings.inline_title;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_properties_in_document(
+        &mut self,
+        choice: crate::settings::PropertiesDisplay,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.properties_in_document = choice;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_show_editing_mode_status(&mut self, cx: &mut Context<Self>) {
+        self.settings.show_editing_mode_status = !self.settings.show_editing_mode_status;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_confirm_before_delete(&mut self, cx: &mut Context<Self>) {
+        self.settings.confirm_before_delete = !self.settings.confirm_before_delete;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_delete_attachments(
+        &mut self,
+        choice: crate::settings::DeleteAttachments,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.delete_attachments = choice;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_always_focus_new_tabs(&mut self, cx: &mut Context<Self>) {
+        self.settings.always_focus_new_tabs = !self.settings.always_focus_new_tabs;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_default_file_to_open(
+        &mut self,
+        choice: crate::settings::DefaultFileToOpen,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.default_file_to_open = choice;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_new_notes_location(
+        &mut self,
+        choice: crate::settings::NewNotesLocation,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.new_notes_location = choice;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_auto_update_links(&mut self, cx: &mut Context<Self>) {
+        self.settings.auto_update_links = !self.settings.auto_update_links;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_use_wikilinks(&mut self, cx: &mut Context<Self>) {
+        self.settings.use_wikilinks = !self.settings.use_wikilinks;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_link_path_style(
+        &mut self,
+        choice: crate::settings::LinkPathStyle,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.link_path_style = choice;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_notify_slow_startup(&mut self, cx: &mut Context<Self>) {
+        self.settings.notify_slow_startup = !self.settings.notify_slow_startup;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_canvas_snap_objects(&mut self, cx: &mut Context<Self>) {
+        self.settings.canvas_snap_objects = !self.settings.canvas_snap_objects;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_canvas_card_names(
+        &mut self,
+        choice: crate::settings::CanvasCardNames,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.canvas_card_names = choice;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn step_canvas_zoom_threshold(&mut self, delta: i16, cx: &mut Context<Self>) {
+        let next = (i16::from(self.settings.canvas_zoom_threshold) + delta).clamp(0, 100);
+        self.settings.canvas_zoom_threshold = next as u8;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Whether a core plugin module is on. Page preview and Git
+    /// keep their long-standing dedicated toggles as the truth;
+    /// the core-plugin switch drives those same fields so the two
+    /// surfaces can never disagree.
+    pub(crate) fn core_plugin_enabled(&self, id: &str) -> bool {
+        match id {
+            "page-preview" => self.settings.page_preview_enabled,
+            "git" => self.settings.git_integration_enabled,
+            _ => !self.settings.core_disabled.contains(id),
+        }
+    }
+
+    pub(crate) fn toggle_core_plugin(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        match id {
+            "page-preview" => {
+                self.settings.page_preview_enabled = !self.settings.page_preview_enabled;
+            }
+            "git" => {
+                self.settings.git_integration_enabled = !self.settings.git_integration_enabled;
+                self.refresh_git_status(cx);
+            }
+            _ => {
+                if !self.settings.core_disabled.remove(id) {
+                    self.settings.core_disabled.insert(id.to_string());
+                }
+            }
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// The disabled core plugin a command belongs to, if it is off.
+    pub(crate) fn disabled_core_plugin_for(
+        &self,
+        command_id: &str,
+    ) -> Option<&'static crate::settings::CorePlugin> {
+        crate::settings::core_plugin_for_command(command_id)
+            .filter(|plugin| !self.core_plugin_enabled(plugin.id))
+    }
+
+    /// Open this vault's `.mindvault` folder in the system file
+    /// manager (per-vault settings UI: the files are right there).
+    pub(crate) fn open_vault_config_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault_path.clone() else {
+            self.show_notice("Open a vault first", cx);
+            return;
+        };
+        let dir = crate::vault_config::vault_config_dir(&vault);
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            self.show_notice(format!("Could not create {}: {error}", dir.display()), cx);
+            return;
+        }
+        cx.open_with_system(&dir);
+    }
+
     /// A note's folds changed in its editor: capture them into the
     /// per-note map and write through. Notes without a file have
     /// nowhere to persist to; their folds live in the editor only.

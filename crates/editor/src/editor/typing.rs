@@ -478,10 +478,15 @@ impl Editor {
         } else {
             caret
         };
+        let mark = if row.markdown {
+            markdown::Mark::Link(markdown::LinkTarget::inline(row.target))
+        } else {
+            markdown::Mark::Wikilink(markdown::Wikilink::new(row.target))
+        };
         let link = Text {
             marks: vec![markdown::MarkSpan {
                 range: 0..row.display.len(),
-                mark: markdown::Mark::Wikilink(markdown::Wikilink::new(row.target)),
+                mark,
             }],
             text: row.display,
         };

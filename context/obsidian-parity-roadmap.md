@@ -207,14 +207,14 @@
 
 ### Settings completeness (Obsidian has deep settings; MindVault has ~3 real toggles)
 
-- [ ] **Files & links settings** — default location for new notes, attachment folder, link format (wikilink vs markdown, relative vs absolute), auto-update links toggle, excluded files, detect all file extensions. _(M)_
-- [ ] **Editor settings** — default editing mode, live preview on/off, readable line length, strict line breaks, properties display, fold heading/indent, line numbers, spellcheck, auto-pair, vim. _(M)_
+- [x] **Files & links settings** — Wave 11 settings worker: dedicated tab (default file, focus new tabs, new-note location/folder, attachments/drawings folders, wikilink-vs-Markdown + path style wired into `[[` insertion and explorer drags, auto-update-links toggle, show-all-file-types, excluded files, confirm-delete, delete-attachments ask/always/never with orphan computation, system-trash only). Original: — default location for new notes, attachment folder, link format (wikilink vs markdown, relative vs absolute), auto-update links toggle, excluded files, detect all file extensions. _(M)_
+- [x] **Editor settings** — Wave 11: default view + default editing mode, inline title, properties-in-document (visible/source/hidden), editing-mode status toggle, plus pre-existing readable length/strict breaks/folding/line numbers/spellcheck/auto-pair/vim. Original: — default editing mode, live preview on/off, readable line length, strict line breaks, properties display, fold heading/indent, line numbers, spellcheck, auto-pair, vim. _(M)_
 - [x] **Vim mode (subset)** — Wave 7: normal/insert/visual, hjkl/wbe/0^$/gg/G, counts, dd/yy/p/P, operator+motion, u/ctrl-r, status-bar mode indicator, Settings → Editor toggle (default off, write-through). Gaps in `docs/vim.md` (no ex/search/text-objects/macros).
-- [ ] **Appearance settings** — base theme, accent colour picker, font sizes, zoom, ribbon toggle, tab title bar, native menus, translucent window. _(M)_
-- [ ] **Core plugins toggles** — enable/disable each core feature module (graph, canvas, daily, templates…) once they exist as modules. _(M)_
-- [ ] **About / updates** — real version, check-for-updates, changelog. _(S)_
-- [ ] **Settings search** — search box exists in modal; verify it filters all tabs, not just hotkeys. _(S)_
-- [ ] **Per-vault settings UI** — after `.mindvault/` config move (P0). _(M)_
+- [ ] **Appearance settings** — Wave 11: Obsidian order (color scheme, glass, themes, fonts, custom theme), ribbon + tab-title-bar toggles wired. Still open: native menus, translucent window. Original: — base theme, accent colour picker, font sizes, zoom, ribbon toggle, tab title bar, native menus, translucent window. _(M)_
+- [x] **Core plugins toggles** — Wave 11: 27-module registry with toggles + gear jumps; disabled modules lose palette rows, ribbon buttons, pane opens, and command execution (notice names the module). Page preview/Git drive their dedicated toggles. Original: — enable/disable each core feature module (graph, canvas, daily, templates…) once they exist as modules. _(M)_
+- [ ] **About / updates** — Wave 11: real version, last-startup time, global/per-vault config paths with open-folder, honest no-auto-updater + no HW-accel-toggle rationale. Still open: check-for-updates/changelog. Original: — real version, check-for-updates, changelog. _(S)_
+- [x] **Settings search** — Wave 11: cross-tab search over a tested registry (every tab covered, titles unique per tab, core plugins searchable by name); narrow windows keep the field atop the content. Original: — search box exists in modal; verify it filters all tabs, not just hotkeys. _(S)_
+- [x] **Per-vault settings UI** — Wave 11: "This vault" / "All vaults" scope pills on groups, General explainer row + open `.mindvault`, About config locations; Files & links/Canvas-folder/templates/linter/plugins write per vault, the rest globally. Original: — after `.mindvault/` config move (P0). _(M)_
 
 ---
 
@@ -402,27 +402,26 @@ Appearance settings; pinned tabs ≠ pinned palette commands).
       prompts, per-secret access confirmation, app/MCP/AI keys on the
       same store (see `context/plugin-api.md` §8).
 - [ ] **Slow-startup diagnostic + hardware-acceleration toggle** —
-      notify + breakdown when startup is slow; GPU accel on/off setting
-      with warning. _(S-M, W6.5/W13)_
+      Wave 11: measured startup, notify-when-slow toggle (General → Advanced), last-startup row (About). No HW-accel toggle by design: GPUI picks GPU with software fallback and exposes no switch; About says so and points at the performance overlay. Still open: breakdown. _(S-M, W6.5/W13)_
 - [ ] **Custom app icon / native menus / window frame style / settings
       in own window** — platform chrome settings. _(S-M, W11/W12; native
       menus already listed under Appearance settings)_
-- [ ] **Inline title + properties-in-document modes** — editable inline
+- [x] **Inline title + properties-in-document modes** — Wave 11 (Settings → Editor → Display; click title renames, properties card/source/hidden, status-bar mode toggle). Original: — editable inline
       title toggle; properties visible/source/hidden; editing mode in
       status bar. _(S-M, W8/W11)_
-- [ ] **Files/links behaviour toggles** — confirm-before-delete,
+- [x] **Files/links behaviour toggles** — Wave 11 (Files & links tab, per vault). Original: — confirm-before-delete,
       delete-attachments policy (ask/always/never), always-focus-new-tabs,
       default-file-to-open. _(S, W9/W11)_
-- [ ] **Backlinks footer toggle** — show backlinks at bottom of notes
+- [x] **Backlinks footer toggle** — pre-existing in-document section + Settings → Editor row; Wave 11 also gates it on the Backlinks core plugin. Original: — show backlinks at bottom of notes
       (in-document), menu checkmark. _(S, W9/W11)_
-- [ ] **Canvas behaviour settings** — default location, mouse-wheel pan,
+- [x] **Canvas behaviour settings** — Wave 11 Canvas tab: default location, snap-to-objects (Bezel `snap_reach`), card names, zoom threshold hiding card content. Mouse-wheel pan / Ctrl+drag switches not offered: the canvas engine has one gesture set, and the tab says so. Original: — default location, mouse-wheel pan,
       Ctrl+drag action, card names, snap grid/objects, zoom threshold
       hiding card content. _(S, W11; zoom threshold perf W6.5)_
 - [ ] **Pinned palette commands** — pin/manage commands in command
       palette (separate from ribbon pins). _(S, W9/W11)_
 - [ ] **Copy path variants** — as app URL, from vault folder, from
       system root; submenu in note/explorer menus. _(S, W11/W12 URI)_
-- [ ] **Hotkey conflicts + filter chips** — conflicts count, All/
+- [x] **Hotkey conflicts + filter chips** — Wave 11: Conflicts (live count) / All / Assigned / Assigned by me / Unassigned chips, text filter, conflict rows name the other command, Blank pills. Original: — conflicts count, All/
       Assigned/Assigned-by-me/Unassigned filters, Blank pills. _(S, W11)_
 - [ ] **Palette command inventory gaps** (reference #22) — Close tab
       group, Create note to the right, Decrease/Increase font size

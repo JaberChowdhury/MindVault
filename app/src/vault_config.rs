@@ -195,6 +195,42 @@ pub(crate) struct GlobalState {
     /// the document keeps the size it had.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) fonts: Option<crate::fonts::FontSettings>,
+    /// Interface chrome (Settings -> Appearance): ribbon rail and
+    /// the note header row. On by default.
+    #[serde(default = "default_true")]
+    pub(crate) show_ribbon: bool,
+    #[serde(default = "default_true")]
+    pub(crate) show_tab_title_bar: bool,
+    /// Editor defaults (Settings -> Editor), choice ids from
+    /// `settings.rs`.
+    #[serde(default = "default_default_view")]
+    pub(crate) default_view: String,
+    #[serde(default = "default_default_editing_mode")]
+    pub(crate) default_editing_mode: String,
+    #[serde(default = "default_true")]
+    pub(crate) inline_title: bool,
+    #[serde(default = "default_properties_display")]
+    pub(crate) properties_in_document: String,
+    #[serde(default = "default_true")]
+    pub(crate) show_editing_mode_status: bool,
+    /// Link writing (Settings -> Files & links).
+    #[serde(default = "default_true")]
+    pub(crate) use_wikilinks: bool,
+    #[serde(default = "default_link_path_style")]
+    pub(crate) link_path_style: String,
+    /// Slow-startup notice (Settings -> General).
+    #[serde(default = "default_true")]
+    pub(crate) notify_slow_startup: bool,
+    /// Core plugin ids turned off (Settings -> Core plugins).
+    #[serde(default)]
+    pub(crate) core_disabled: Vec<String>,
+    /// Canvas behaviour (Settings -> Canvas).
+    #[serde(default = "default_true")]
+    pub(crate) canvas_snap_objects: bool,
+    #[serde(default = "default_canvas_card_names")]
+    pub(crate) canvas_card_names: String,
+    #[serde(default)]
+    pub(crate) canvas_zoom_threshold: u8,
 }
 
 impl Default for GlobalState {
@@ -246,6 +282,20 @@ impl Default for GlobalState {
             saved_themes: Vec::new(),
             active_custom_theme: None,
             fonts: None,
+            show_ribbon: true,
+            show_tab_title_bar: true,
+            default_view: default_default_view(),
+            default_editing_mode: default_default_editing_mode(),
+            inline_title: true,
+            properties_in_document: default_properties_display(),
+            show_editing_mode_status: true,
+            use_wikilinks: true,
+            link_path_style: default_link_path_style(),
+            notify_slow_startup: true,
+            core_disabled: Vec::new(),
+            canvas_snap_objects: true,
+            canvas_card_names: default_canvas_card_names(),
+            canvas_zoom_threshold: 0,
         }
     }
 }
@@ -405,6 +455,24 @@ pub(crate) struct VaultState {
     /// switcher's empty-query list leads with these.
     #[serde(default)]
     pub(crate) recent_files: Vec<String>,
+    /// Files & links behaviour for this vault (Settings ->
+    /// Files & links), choice ids from `settings.rs`.
+    #[serde(default = "default_true")]
+    pub(crate) confirm_before_delete: bool,
+    #[serde(default = "default_delete_attachments")]
+    pub(crate) delete_attachments: String,
+    #[serde(default = "default_true")]
+    pub(crate) always_focus_new_tabs: bool,
+    #[serde(default = "default_default_file_to_open")]
+    pub(crate) default_file_to_open: String,
+    #[serde(default = "default_new_notes_location")]
+    pub(crate) new_notes_location: String,
+    #[serde(default)]
+    pub(crate) new_notes_folder: String,
+    #[serde(default)]
+    pub(crate) canvas_folder: String,
+    #[serde(default = "default_true")]
+    pub(crate) auto_update_links: bool,
 }
 
 impl Default for VaultState {
@@ -448,6 +516,14 @@ impl Default for VaultState {
             folds: crate::folding::FoldMap::new(),
             spellcheck_ignored: Vec::new(),
             recent_files: Vec::new(),
+            confirm_before_delete: true,
+            delete_attachments: default_delete_attachments(),
+            always_focus_new_tabs: true,
+            default_file_to_open: default_default_file_to_open(),
+            new_notes_location: default_new_notes_location(),
+            new_notes_folder: String::new(),
+            canvas_folder: String::new(),
+            auto_update_links: true,
         }
     }
 }
@@ -558,6 +634,31 @@ fn default_diff_view_mode() -> String {
 }
 fn default_true() -> bool {
     true
+}
+
+fn default_default_view() -> String {
+    "editing".to_string()
+}
+fn default_default_editing_mode() -> String {
+    "live-preview".to_string()
+}
+fn default_properties_display() -> String {
+    "visible".to_string()
+}
+fn default_link_path_style() -> String {
+    "shortest".to_string()
+}
+fn default_canvas_card_names() -> String {
+    "always".to_string()
+}
+fn default_delete_attachments() -> String {
+    "ask".to_string()
+}
+fn default_default_file_to_open() -> String {
+    "last-opened".to_string()
+}
+fn default_new_notes_location() -> String {
+    "vault-root".to_string()
 }
 
 fn default_tab_width() -> u8 {
@@ -1267,6 +1368,20 @@ mod tests {
             time_format: "h:mm a".to_string(),
             datetime_format: "YYYY-MM-DD HH:mm".to_string(),
             emoji_picker_enabled: false,
+            show_ribbon: false,
+            show_tab_title_bar: false,
+            default_view: "reading".to_string(),
+            default_editing_mode: "source".to_string(),
+            inline_title: false,
+            properties_in_document: "hidden".to_string(),
+            show_editing_mode_status: false,
+            use_wikilinks: false,
+            link_path_style: "relative".to_string(),
+            notify_slow_startup: false,
+            core_disabled: vec!["graph".to_string(), "canvas".to_string()],
+            canvas_snap_objects: false,
+            canvas_card_names: "never".to_string(),
+            canvas_zoom_threshold: 40,
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
@@ -1297,6 +1412,13 @@ mod tests {
         assert!(loaded.fold_indent);
         assert!(!loaded.show_indent_guides);
         assert!(!loaded.spellcheck_enabled);
+        assert!(!loaded.show_ribbon);
+        assert_eq!(loaded.default_view, "reading");
+        assert_eq!(loaded.properties_in_document, "hidden");
+        assert!(!loaded.use_wikilinks);
+        assert_eq!(loaded.link_path_style, "relative");
+        assert_eq!(loaded.core_disabled, vec!["graph", "canvas"]);
+        assert_eq!(loaded.canvas_zoom_threshold, 40);
         assert!(!loaded.indent_use_tabs);
         assert_eq!(loaded.indent_tab_width, 2);
         assert!(!loaded.auto_pair);

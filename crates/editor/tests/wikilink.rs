@@ -16,6 +16,7 @@ fn source(query: &str, _: &App) -> Vec<WikilinkSuggestion> {
         description: None,
         target: target.to_owned(),
         display: display.to_owned(),
+        markdown: false,
     })
     .collect()
 }

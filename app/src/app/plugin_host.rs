@@ -1283,6 +1283,23 @@ impl NotesApp {
 
     /// Switch the left panel to one of its views, opening it if it was shut.
     pub(crate) fn show_in_left(&mut self, view: LeftView, cx: &mut Context<Self>) {
+        let core = match view {
+            LeftView::Search => Some("search"),
+            LeftView::Bookmarks => Some("bookmarks"),
+            LeftView::Tags => Some("tags"),
+            LeftView::Calendar => Some("daily-notes"),
+            LeftView::Git => Some("git"),
+            LeftView::Files | LeftView::Reports | LeftView::Stats => None,
+        };
+        if let Some(core) = core
+            && !self.core_plugin_enabled(core)
+        {
+            self.show_notice(
+                "That panel's core plugin is turned off \u{2014} Settings \u{2192} Core plugins",
+                cx,
+            );
+            return;
+        }
         self.left_open = true;
         self.left_view = view;
         self.persist_state(cx);
@@ -1291,6 +1308,21 @@ impl NotesApp {
 
     /// Switch the right panel to one of its views, opening it if it was shut.
     pub(super) fn show_in_right(&mut self, tab: RightTab, cx: &mut Context<Self>) {
+        let core = match tab {
+            RightTab::Outline => Some("outline"),
+            RightTab::Backlinks => Some("backlinks"),
+            RightTab::Properties => Some("properties"),
+            RightTab::Links => None,
+        };
+        if let Some(core) = core
+            && !self.core_plugin_enabled(core)
+        {
+            self.show_notice(
+                "That panel's core plugin is turned off \u{2014} Settings \u{2192} Core plugins",
+                cx,
+            );
+            return;
+        }
         self.right_open = true;
         self.right_tab = tab;
         self.persist_state(cx);

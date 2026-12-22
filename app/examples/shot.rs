@@ -30,7 +30,7 @@ fn main() {
     );
 
     let mode = match std::env::var("SHOT_APPEARANCE").as_deref() {
-        Ok("dark") => AppearanceMode::Dark,
+        Ok("dark" | "glass") => AppearanceMode::Dark,
         Ok("light") => AppearanceMode::Light,
         _ => AppearanceMode::System,
     };
