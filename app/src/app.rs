@@ -1185,6 +1185,11 @@ struct VersionHistoryState {
     blame_loading: bool,
     blame_error: Option<String>,
     blame_scroll: gpui::UniformListScrollHandle,
+    /// Expand-context width (unchanged lines around hunks).
+    context: u32,
+    /// Search-in-diff field + stepper position within matches.
+    search: Entity<TextField>,
+    search_current: usize,
 }
 
 impl NotesApp {

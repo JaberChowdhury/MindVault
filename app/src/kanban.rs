@@ -1167,7 +1167,7 @@ fn chip(theme: &Theme, id: SharedString, label: String, active: bool) -> gpui::S
         .px(px(10.0))
         .py(px(5.0))
         .rounded(px(6.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()
         .flex_none()
         .bg(bg)
@@ -1183,7 +1183,7 @@ fn small_button(theme: &Theme, id: SharedString, label: &str) -> gpui::Stateful<
         .px(px(8.0))
         .py(px(4.0))
         .rounded(px(5.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()
         .flex_none()
         .text_color(theme.text_muted)
@@ -1223,7 +1223,7 @@ pub(crate) fn render(
         .border_color(theme.border_faint)
         .child(
             div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.text)
                 .child(title),
@@ -1490,7 +1490,7 @@ fn render_lane(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(if archive {
                     theme.text_muted
@@ -1506,7 +1506,7 @@ fn render_lane(
         head = head.child(
             div()
                 .flex_none()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(format!("{}", lane.card_count())),
         );
@@ -1561,7 +1561,7 @@ fn render_lane(
             div()
                 .px(px(4.0))
                 .py(px(10.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child("No cards — drop one here"),
         );
@@ -1665,7 +1665,7 @@ fn meta_chip(theme: &Theme, label: &str, accent: bool) -> AnyElement {
         .px(px(7.0))
         .py(px(2.0))
         .rounded(px(999.0))
-        .text_size(px(10.5))
+        .text_size(crate::ui_tokens::TEXT_CAPTION_PLUS)
         .bg(if accent {
             theme.accent
         } else {
@@ -1724,7 +1724,7 @@ fn render_card(
                 } else {
                     theme.surface_raised
                 })
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.on_accent)
                 .flex()
                 .items_center()
@@ -1747,7 +1747,7 @@ fn render_card(
         div()
             .flex_1()
             .min_w_0()
-            .text_size(px(13.0))
+            .text_size(crate::ui_tokens::TEXT_BODY)
             .line_height(px(18.0))
             .text_color(if checked {
                 theme.text_muted
@@ -1765,7 +1765,7 @@ fn render_card(
     for line in card.detail_lines() {
         body = body.child(
             div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .line_height(px(16.0))
                 .text_color(theme.text_muted)
                 .child(line),

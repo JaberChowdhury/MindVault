@@ -1313,7 +1313,7 @@ impl NotesApp {
                 gpui::div()
                     .px(px(10.0))
                     .py(px(8.0))
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text_muted)
                     .child(
                         "No snapshots yet. The previous version is snapshotted when \
@@ -1340,7 +1340,7 @@ impl NotesApp {
                     .child(
                         gpui::div()
                             .flex_1()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .text_color(theme.text)
                             .child(label),
                     )
@@ -1354,7 +1354,7 @@ impl NotesApp {
                             .border_color(theme.border)
                             .hover(move |style| style.bg(hover))
                             .cursor_pointer()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text)
                             .child("Restore")
                             .on_click(
@@ -1379,14 +1379,14 @@ impl NotesApp {
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(
                 gpui::div()
-                    .text_size(px(15.0))
+                    .text_size(crate::ui_tokens::TEXT_HEADLINE)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
                     .child(format!("File recovery \u{2014} {}", browser.title)),
             )
             .child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text_muted)
                     .child(
                         "Previous versions kept in .mindvault/snapshots inside the \
@@ -1397,7 +1397,7 @@ impl NotesApp {
         if let Some(message) = &browser.message {
             card = card.child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.warning)
                     .child(message.clone()),
             );
@@ -1423,7 +1423,7 @@ impl NotesApp {
                             .border_color(theme.border)
                             .hover(move |style| style.bg(hover))
                             .cursor_pointer()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .text_color(theme.text)
                             .child("Snapshot now")
                             .on_click(cx.listener(|this, _, _, cx| this.snapshot_current_now(cx))),
@@ -1438,7 +1438,7 @@ impl NotesApp {
                             .border_color(theme.border)
                             .hover(move |style| style.bg(hover))
                             .cursor_pointer()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .text_color(theme.text)
                             .child("Close")
                             .on_click(

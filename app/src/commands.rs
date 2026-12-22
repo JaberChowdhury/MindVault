@@ -2915,6 +2915,26 @@ pub(crate) struct PaletteRow {
     pub(crate) pinned: bool,
 }
 
+impl PaletteRow {
+    /// Obsidian's `Category: Title` row name (Wave 14; Wave 11
+    /// kept a separate category column). Plugin rows already
+    /// carry `Plugin: Title` as their title, so they are not
+    /// prefixed twice; an empty category stays bare.
+    pub(crate) fn display_title(&self) -> String {
+        category_title(&self.category, &self.title)
+    }
+}
+
+/// `Category: Title`, unless the title already starts with that
+/// exact prefix (plugin commands) or there is no category.
+pub(crate) fn category_title(category: &str, title: &str) -> String {
+    if category.is_empty() || title.starts_with(&format!("{category}: ")) {
+        title.to_string()
+    } else {
+        format!("{category}: {title}")
+    }
+}
+
 /// Palette rows for `query`: built-ins (minus the palette itself),
 /// macros, and loaded plugin commands, one fuzzy ranking over all.
 /// An empty query is reference #22's list with reference #14's
@@ -2983,14 +3003,19 @@ pub(crate) fn palette_rows(app: &NotesApp, query: &str) -> Vec<PaletteRow> {
                 .unwrap_or(usize::MAX)
         };
         rows.sort_by(|a, b| {
-            pin_order(&a.1)
-                .cmp(&pin_order(&b.1))
-                .then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase()))
+            pin_order(&a.1).cmp(&pin_order(&b.1)).then_with(|| {
+                a.1.display_title()
+                    .to_lowercase()
+                    .cmp(&b.1.display_title().to_lowercase())
+            })
         });
     } else {
         rows.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase()))
+            b.0.cmp(&a.0).then_with(|| {
+                a.1.display_title()
+                    .to_lowercase()
+                    .cmp(&b.1.display_title().to_lowercase())
+            })
         });
     }
     rows.into_iter().map(|(_, row)| row).collect()
@@ -4017,7 +4042,7 @@ pub(crate) fn filter_commands(query: &str) -> Vec<&'static Command> {
 // ---- palette UI ---------------------------------------------------------------
 
 /// The command palette overlay: query field over fuzzy-filtered command
-/// rows (icon, title, category, chord), on the Settings/Help scrim.
+/// rows (icon, `Category: Title`, chord), on the Settings/Help scrim.
 /// Twelve rows show; the window follows the active row. Filtering is
 /// [`palette_filter`], so a subsequence query ("cmdpal", "wkly") finds
 /// its command the way Obsidian's palette does.
@@ -4045,7 +4070,7 @@ pub(crate) fn render_palette(
             gpui::div()
                 .px(px(10.0))
                 .py(px(8.0))
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_muted)
                 .child(format!("No commands match “{query}” — try fewer letters")),
         );
@@ -4073,7 +4098,7 @@ pub(crate) fn render_palette(
                 .on_click(cx.listener(move |this, _, window, cx| this.palette_run(&id, window, cx)))
                 .child(
                     ui::icons::icon(row.icon)
-                        .size(px(15.0))
+                        .size(crate::ui_tokens::ICON_15)
                         .text_color(if is_active {
                             theme.accent
                         } else {
@@ -4085,25 +4110,18 @@ pub(crate) fn render_palette(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .text_color(theme.text)
-                        .child(row.title.clone()),
+                        .child(row.display_title()),
                 )
                 .when(row.pinned, |row| {
                     row.child(
                         ui::icons::icon(glyph::Pin)
-                            .size(px(12.0))
+                            .size(crate::ui_tokens::ICON_12)
                             .flex_none()
                             .text_color(theme.accent),
                     )
                 })
-                .child(
-                    gpui::div()
-                        .flex_none()
-                        .text_size(px(11.0))
-                        .text_color(theme.text_faint)
-                        .child(row.category.clone()),
-                )
                 .when_some(chord, |row, chord| {
                     row.child(chord_chip(theme, &chord, false))
                 }),
@@ -4123,19 +4141,29 @@ pub(crate) fn render_palette(
                 .child(app.palette.query.clone()),
         )
         .child(
-            gpui::div()
-                .id("palette-close")
-                .flex_none()
-                .cursor_pointer()
-                .tooltip(|window, cx| {
-                    ui::tooltip::Tooltip::text("Close command palette (Esc)", window, cx)
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.close_palette(cx)))
-                .child(
-                    ui::icons::icon(glyph::X)
-                        .size(px(15.0))
-                        .text_color(theme.text_muted),
-                ),
+            app.tab_press(
+                theme,
+                "palette-close",
+                gpui::div()
+                    .id("palette-close")
+                    .role(gpui::Role::Button)
+                    .aria_label("Close command palette")
+                    .flex_none()
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .tooltip(|window, cx| {
+                        ui::tooltip::Tooltip::text("Close command palette (Esc)", window, cx)
+                    })
+                    .child(
+                        ui::icons::icon(glyph::X)
+                            .size(crate::ui_tokens::ICON_15)
+                            .text_color(theme.text_muted),
+                    ),
+                cx,
+                |this, _window, cx| this.close_palette(cx),
+            ),
         );
     let footer = if query.trim().is_empty() && !app.commander().palette.is_empty() {
         "Pinned commands first · ↑↓ navigate · PgUp/PgDn page · ↵ run · esc close".to_string()
@@ -4165,7 +4193,7 @@ pub(crate) fn render_palette(
             gpui::div()
                 .w_full()
                 .text_center()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(footer),
         );
@@ -4205,7 +4233,7 @@ fn chord_chip(theme: &Theme, label: &str, capturing: bool) -> AnyElement {
         } else {
             theme.border_faint
         })
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(if capturing {
             theme.on_accent
         } else {
@@ -4392,7 +4420,7 @@ pub(crate) fn render_whichkey(app: &NotesApp, theme: &Theme) -> AnyElement {
                     .child(chord_chip(theme, chord, false))
                     .child(
                         gpui::div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(*title),
                     ),
@@ -4426,7 +4454,7 @@ pub(crate) fn render_whichkey(app: &NotesApp, theme: &Theme) -> AnyElement {
                 .gap(px(10.0))
                 .child(
                     gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_faint)
                         .child(format!("{primary} shortcuts \u{b7} release to dismiss \u{b7} {primary}+P for every command")),
                 )
@@ -4453,7 +4481,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     col = col.child(
         gpui::div()
             .pb(px(2.0))
-            .text_size(px(11.0))
+            .text_size(crate::ui_tokens::TEXT_LABEL)
             .text_color(theme.text_faint)
             .child("COMMANDER — PINNED COMMANDS & MACROS"),
     );
@@ -4462,7 +4490,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         col = col.child(
             gpui::div()
                 .pt(px(8.0))
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text)
                 .child(format!(
                     "{} ({}/{})",
@@ -4480,7 +4508,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     .bg(theme.surface_raised)
                     .border_1()
                     .border_color(theme.border_faint)
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child("No commands pinned yet."),
             );
@@ -4496,7 +4524,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     .py(px(4.0))
                     .child(
                         ui::icons::icon(held.icon)
-                            .size(px(14.0))
+                            .size(crate::ui_tokens::ICON_14)
                             .flex_none()
                             .text_color(theme.text_muted),
                     )
@@ -4505,7 +4533,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .text_color(theme.text)
                             .child(held.title),
                     )
@@ -4540,13 +4568,13 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     col = col.child(
         gpui::div()
             .pt(px(14.0))
-            .text_size(px(13.0))
+            .text_size(crate::ui_tokens::TEXT_BODY)
             .text_color(theme.text)
             .child(format!("Macros ({}/{MAX_MACROS})", commander.macros.len())),
     );
     col = col.child(
         gpui::div()
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_muted)
             .child(
                 "A macro runs its commands in order, from the command palette. \
@@ -4562,7 +4590,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child("No macros yet."),
         );
@@ -4589,7 +4617,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .py(px(4.0))
                 .child(
                     ui::icons::icon(glyph::Play)
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::ICON_14)
                         .flex_none()
                         .text_color(theme.text_muted),
                 )
@@ -4601,14 +4629,14 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                         .child(
                             gpui::div()
                                 .truncate()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(theme.text)
                                 .child(name),
                         )
                         .child(
                             gpui::div()
                                 .truncate()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_faint)
                                 .child(steps),
                         ),
@@ -4632,7 +4660,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     col = col.child(
         gpui::div()
             .pt(px(10.0))
-            .text_size(px(13.0))
+            .text_size(crate::ui_tokens::TEXT_BODY)
             .text_color(theme.text)
             .child("New macro"),
     );
@@ -4668,7 +4696,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     if draft.is_empty() {
         col = col.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child("No steps yet — add commands with ＋ on their rows below."),
         );
@@ -4706,7 +4734,7 @@ fn small_button_owned(
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(theme.text_muted)
         .hover(move |style| style.bg(hover))
         .cursor_pointer()
@@ -4728,13 +4756,13 @@ pub(crate) fn render_hotkeys(
         gpui::div()
             .pt(px(8.0))
             .pb(px(4.0))
-            .text_size(px(11.0))
+            .text_size(crate::ui_tokens::TEXT_LABEL)
             .text_color(theme.text_faint)
             .child("HOTKEYS"),
     );
     col = col.child(
         gpui::div()
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_muted)
             .child(
                 "Click a shortcut (or Tab to it and press Enter), then press \
@@ -4753,7 +4781,7 @@ pub(crate) fn render_hotkeys(
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .child(message.to_string()),
         );
@@ -4809,7 +4837,7 @@ pub(crate) fn render_hotkeys(
                     })
                     .hover(move |style| style.bg(hover))
                     .cursor_pointer()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(if danger {
                         theme.danger
                     } else if selected {
@@ -4843,7 +4871,7 @@ pub(crate) fn render_hotkeys(
                 gpui::div()
                     .pt(px(14.0))
                     .pb(px(2.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(category.to_uppercase()),
             );
@@ -4861,7 +4889,7 @@ pub(crate) fn render_hotkeys(
         col = col.child(
             gpui::div()
                 .py(px(16.0))
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_muted)
                 .child(
                     if active_filter == HotkeyFilter::Conflicts && query.trim().is_empty() {
@@ -4987,7 +5015,7 @@ fn hotkey_row(
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_pin(surface, id, cx)))
                     .child(
                         gpui::div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(if on { theme.text } else { theme.text_faint })
                             .child(surface.letter()),
                     ),
@@ -5020,7 +5048,7 @@ fn hotkey_row(
                 .on_click(cx.listener(move |this, _, _, cx| this.macro_draft_add(id, cx)))
                 .child(
                     ui::icons::icon(glyph::Plus)
-                        .size(px(13.0))
+                        .size(crate::ui_tokens::ICON_13)
                         .text_color(theme.text_faint),
                 ),
         )
@@ -5038,7 +5066,7 @@ fn hotkey_row(
         .border_color(theme.border_faint)
         .child(
             ui::icons::icon(command.icon)
-                .size(px(15.0))
+                .size(crate::ui_tokens::ICON_15)
                 .text_color(theme.text_muted),
         )
         .child(
@@ -5049,21 +5077,21 @@ fn hotkey_row(
                 .child(
                     gpui::div()
                         .truncate()
-                        .text_size(px(14.0))
+                        .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                         .text_color(theme.text)
                         .child(command.title),
                 )
                 .child(
                     gpui::div()
                         .truncate()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child(command.description),
                 )
                 .when_some(conflicts_with, |col, others| {
                     col.child(
                         gpui::div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.danger)
                             .child(format!("Conflicts with {}", others.join(", "))),
                     )
@@ -5098,7 +5126,7 @@ fn small_button(
             .bg(theme.surface_raised)
             .border_1()
             .border_color(theme.border_faint)
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_muted)
             .hover(move |style| style.bg(hover))
             .cursor_pointer()
@@ -5527,6 +5555,25 @@ mod tests {
         assert!(
             rows.iter()
                 .any(|(_, title)| *title == "Open command palette")
+        );
+    }
+
+    #[test]
+    fn palette_rows_read_category_colon_title() {
+        assert_eq!(
+            category_title("Editor", "Toggle bold"),
+            "Editor: Toggle bold"
+        );
+        // Plugin rows already carry the prefix; never double it.
+        assert_eq!(
+            category_title("Dataview", "Dataview: Refresh"),
+            "Dataview: Refresh"
+        );
+        assert_eq!(category_title("", "Bare"), "Bare");
+        // A title merely containing the category still prefixes.
+        assert_eq!(
+            category_title("Git", "Open Git panel"),
+            "Git: Open Git panel"
         );
     }
 

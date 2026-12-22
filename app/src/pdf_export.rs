@@ -2477,7 +2477,7 @@ fn chip(theme: &Theme, label: &str, active: bool) -> gpui::Div {
         .bg(bg)
         .border_1()
         .border_color(border)
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(text)
         .cursor_pointer()
         .child(label.to_string())
@@ -2485,7 +2485,7 @@ fn chip(theme: &Theme, label: &str, active: bool) -> gpui::Div {
 
 fn section_title(theme: &Theme, title: &str) -> gpui::Div {
     gpui::div()
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(theme.text_muted)
         .mt(px(2.0))
         .mb(px(2.0))
@@ -2499,7 +2499,7 @@ fn labeled_row(label: &str, theme: &Theme, field: Entity<TextField>) -> AnyEleme
         .child(
             gpui::div()
                 .w(px(92.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .child(label.to_string()),
         )
@@ -2519,7 +2519,7 @@ fn card_block(theme: &Theme, title: &str) -> gpui::Div {
         .border_color(theme.border)
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(title.to_string()),
@@ -2570,7 +2570,7 @@ fn exporting_indicator(
                     gpui::div()
                         .flex_1()
                         .min_w(px(0.0))
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.text)
                         .overflow_hidden()
@@ -2579,7 +2579,7 @@ fn exporting_indicator(
                 .child(
                     gpui::div()
                         .flex_none()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(format!("{pct}%")),
@@ -2589,7 +2589,7 @@ fn exporting_indicator(
             gpui::div()
                 .w_full()
                 .min_w(px(0.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .overflow_hidden()
                 .child(label),
@@ -2678,7 +2678,7 @@ fn number_row(
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text)
                 .hover(move |s| s.bg(hover))
                 .child(label.to_string())
@@ -2697,7 +2697,7 @@ fn number_row(
         .child(
             gpui::div()
                 .w(px(82.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(label.to_string()),
         )
@@ -2708,7 +2708,7 @@ fn number_row(
         .child(
             gpui::div()
                 .w(px(44.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child({
                     if decimals == 0 {
@@ -2757,10 +2757,14 @@ fn nav_item(
             this.pdf_export_state_mut().tab = tab;
             cx.notify();
         }))
-        .child(ui::icons::icon(icon).size(px(14.0)).text_color(icon_color))
+        .child(
+            ui::icons::icon(icon)
+                .size(crate::ui_tokens::ICON_14)
+                .text_color(icon_color),
+        )
         .child(
             gpui::div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .child(tab.label()),
         )
@@ -2788,7 +2792,7 @@ pub fn render(
             .child(
                 gpui::div()
                     .w(px(72.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_muted)
                     .child("Body"),
             )
@@ -2803,7 +2807,7 @@ pub fn render(
                     .bg(theme.input_bg)
                     .border_1()
                     .border_color(theme.border)
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text)
                     .cursor_pointer()
                     .child(st.body_font.clone())
@@ -2825,7 +2829,7 @@ pub fn render(
             .child(
                 gpui::div()
                     .w(px(72.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_muted)
                     .child("Code"),
             )
@@ -2840,7 +2844,7 @@ pub fn render(
                     .bg(theme.input_bg)
                     .border_1()
                     .border_color(theme.border)
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text)
                     .cursor_pointer()
                     .child(st.code_font.clone())
@@ -2883,7 +2887,7 @@ pub fn render(
                     .py(px(6.0))
                     .rounded(px(6.0))
                     .hover(|s| s.bg(theme.element_hover))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text)
                     .cursor_pointer()
                     .font_family(name_for_preview)
@@ -2912,7 +2916,7 @@ pub fn render(
                 .bg(theme.surface_raised)
                 .child(
                     gpui::div()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.text_muted)
                         .child(if st.picking_body_font {
                             "Select body font"
@@ -3014,7 +3018,7 @@ pub fn render(
             })
             .border_1()
             .border_color(if toc { theme.accent } else { theme.border })
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text)
             .cursor_pointer()
             .child(if toc {
@@ -3122,7 +3126,7 @@ pub fn render(
         status_block = status_block.child(
             gpui::div()
                 .w_full()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.danger)
                 .child(err.clone()),
         );
@@ -3135,7 +3139,7 @@ pub fn render(
         status_block = status_block.child(
             gpui::div()
                 .w_full()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(color)
                 .child(status.clone()),
         );
@@ -3143,7 +3147,7 @@ pub fn render(
         status_block = status_block.child(
             gpui::div()
                 .w_full()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .child(if active_tab == PdfTab::Batch {
                     "Export a folder or the whole vault to PDF."
@@ -3235,7 +3239,7 @@ pub fn render(
                 .px(px(8.0))
                 .py(px(10.0))
                 .text_color(theme.text)
-                .text_size(px(18.0))
+                .text_size(crate::ui_tokens::TEXT_TITLE_SM)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child("Export PDF"),
         )
@@ -3243,7 +3247,7 @@ pub fn render(
             gpui::div()
                 .px(px(8.0))
                 .pb(px(10.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child("Export the active note."),
         )
@@ -3252,7 +3256,7 @@ pub fn render(
                 .px(px(8.0))
                 .pt(px(6.0))
                 .pb(px(4.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child("OPTIONS"),
         )
@@ -3333,14 +3337,14 @@ pub fn render(
                     .gap(px(4.0))
                     .child(
                         gpui::div()
-                            .text_size(px(24.0))
+                            .text_size(crate::ui_tokens::TEXT_TITLE_LG)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .child(tab_title),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .text_color(theme.text_muted)
                             .child(tab_desc),
                     ),
