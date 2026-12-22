@@ -415,7 +415,7 @@ impl NotesApp {
     /// index is still building — never claim broken on a guess).
     pub(super) fn bookmark_broken_reason(&self, target: &BookmarkTarget) -> Option<&'static str> {
         match target {
-            BookmarkTarget::Search { .. } => None,
+            BookmarkTarget::Search { .. } | BookmarkTarget::Url { .. } => None,
             BookmarkTarget::Folder { path } => {
                 let abs = self.bookmark_abs_path(path);
                 let known = self
@@ -538,6 +538,10 @@ impl NotesApp {
                 self.search
                     .update(cx, |field, cx| field.set_content(query, cx));
                 self.focus_search(window, cx);
+            }
+            BookmarkTarget::Url { url } => {
+                let url = url.clone();
+                self.open_web_viewer(Some(url), window, cx);
             }
             BookmarkTarget::Folder { path } => {
                 let abs = self.bookmark_abs_path(path);
@@ -820,6 +824,7 @@ impl NotesApp {
             BookmarkTarget::Block { .. } => glyph::Link2,
             BookmarkTarget::Search { .. } => glyph::Search,
             BookmarkTarget::Folder { .. } => glyph::Folder,
+            BookmarkTarget::Url { .. } => glyph::Globe,
         }
     }
 
@@ -845,7 +850,15 @@ impl NotesApp {
         let broken = self.bookmark_broken_reason(&bookmark.target);
         let id = bookmark.id.clone();
         let menu_id = id.clone();
-        let title = bookmark.display_title();
+        // A web bookmark shows its fetched page title once the
+        // preview cache has it (the host until then); a user rename
+        // still wins.
+        let title = match &bookmark.target {
+            BookmarkTarget::Url { url } if bookmark.title.is_none() => self
+                .web_bookmark_title(url)
+                .unwrap_or_else(|| bookmark.display_title()),
+            _ => bookmark.display_title(),
+        };
         let subtitle = match broken {
             Some(reason) => format!("{reason} · {}", bookmark.target.subtitle()),
             None => format!(

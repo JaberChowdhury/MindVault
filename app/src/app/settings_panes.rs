@@ -659,6 +659,20 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// Settings → Editor "Ctrl+click opens web viewer", written
+    /// through immediately.
+    pub(crate) fn toggle_web_ctrl_click_viewer(&mut self, cx: &mut Context<Self>) {
+        self.settings.web_ctrl_click_viewer = !self.settings.web_ctrl_click_viewer;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_link_previews(&mut self, cx: &mut Context<Self>) {
+        self.settings.link_previews_enabled = !self.settings.link_previews_enabled;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     /// Settings → Editor "Page preview", written through
     /// immediately. The hover builder reads the setting when the
     /// pointer rests, so no editor needs telling.

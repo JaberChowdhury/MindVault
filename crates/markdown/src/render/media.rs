@@ -405,8 +405,12 @@ impl Bookmark<'_> {
             .bg(theme.surface_card)
             .cursor(CursorStyle::PointingHand)
             .hover(|el| el.bg(theme::over(theme.element_hover, theme.surface_card)))
-            .on_click(move |_, window, cx| {
-                crate::app::link::open(crate::Link::new(&open, base.as_deref()), window, cx)
+            .on_click(move |event, window, cx| {
+                // MindVault local change: thread click modifiers so
+                // the host can route Ctrl/Cmd+click (web viewer).
+                let link =
+                    crate::Link::new(&open, base.as_deref()).with_modifiers(event.modifiers());
+                crate::app::link::open(link, window, cx)
             });
 
         if embed {

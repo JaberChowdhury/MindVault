@@ -799,6 +799,12 @@ pub struct NotesApp {
     /// The canvas pane, when a `.canvas` file is open (see
     /// `canvas_pane.rs`). Replaces the editor area, like the graph.
     canvas_pane: Option<crate::canvas_pane::CanvasPane>,
+    /// The reader-mode web viewer pane, when open (see `web.rs` /
+    /// `app/web_pane.rs`). Replaces the editor area, like the graph.
+    web_pane: Option<web_pane::WebPane>,
+    /// Link preview metadata + fetch queue behind bookmark/hover
+    /// cards; interior-mutable because previews are asked at paint.
+    web_previews: std::cell::RefCell<web_pane::PreviewStore>,
     /// The armed debounced canvas save; replacing it cancels the old.
     canvas_autosave_task: Option<gpui::Task<()>>,
     /// Focus the board on the next frame (opening needs a window).
@@ -1472,6 +1478,8 @@ impl NotesApp {
             lint_suppressed: HashSet::new(),
             base_pane: None,
             canvas_pane: None,
+            web_pane: None,
+            web_previews: std::cell::RefCell::new(web_pane::PreviewStore::default()),
             canvas_autosave_task: None,
             focus_canvas_next: false,
             drawing_pane: None,
@@ -1739,6 +1747,15 @@ impl NotesApp {
         if std::env::var_os("SHOT_VAULT_STATS").is_some() {
             this.left_open = true;
             this.left_view = LeftView::Stats;
+        }
+        // SHOT_WEB_VIEWER=1 / SHOT_LINK_CARD=1: Wave 10 reader pane
+        // and enriched bookmark card, seeded from fixture HTML
+        // through the real extractor/preview (no network).
+        if std::env::var_os("SHOT_WEB_VIEWER").is_some() {
+            this.seed_web_viewer_shot(cx);
+        }
+        if std::env::var_os("SHOT_LINK_CARD").is_some() {
+            this.seed_link_card_shot(cx);
         }
         // SHOT_VIM=1 enables vim mode in memory (normal mode, status
         // indicator + block caret) for its screenshot; SHOT_VIM=visual
@@ -2970,6 +2987,18 @@ impl NotesApp {
                 crate::mindmap_view::MindMapClose,
                 Some(crate::mindmap_view::MINDMAP_CONTEXT),
             ),
+            // The web viewer's address field: Enter navigates,
+            // Escape closes the pane.
+            KeyBinding::new(
+                "enter",
+                web_pane::WebAddressConfirm,
+                Some(web_pane::WEB_ADDRESS_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                web_pane::WebAddressDismiss,
+                Some(web_pane::WEB_ADDRESS_CONTEXT),
+            ),
         ]);
     }
 }
@@ -2998,7 +3027,7 @@ mod vault;
 mod vault_changes;
 mod vault_replace_pane;
 mod visual_pane;
-
+mod web_pane;
 impl Render for NotesApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The editor's Ctrl/Cmd +/-/0 chords move the shared zoom
@@ -3064,7 +3093,9 @@ impl Render for NotesApp {
                     cx.notify();
                 }
             }
-        }
+        } // Link preview cards queue fetches at paint; starting them
+        // here (and on each landing) keeps paint side-effect-free.
+        self.drain_web_preview_queue(cx);
         self.open_pending_canvas_menu(window, cx);
         if std::mem::take(&mut self.bookmark_focus_next)
             && let Some(rename) = &self.bookmark_rename
@@ -3153,82 +3184,89 @@ impl Render for NotesApp {
         }
         let theme = Theme::of(cx).clone();
 
-        let root = stack::column()
-            .id("bezel-notes")
-            .size_full()
-            .gap(px(0.0))
-            .bg(theme.window_bg())
-            .on_action(cx.listener(Self::toggle_left))
-            .on_action(cx.listener(Self::toggle_right))
-            .on_action(cx.listener(Self::new_note))
-            .on_action(cx.listener(Self::close_note))
-            .on_action(cx.listener(Self::quick_switch))
-            .on_action(cx.listener(Self::toggle_source_action))
-            .on_action(cx.listener(Self::save))
-            .on_action(cx.listener(Self::open_search_result))
-            .on_action(cx.listener(Self::search_next_result))
-            .on_action(cx.listener(Self::search_previous_result))
-            .on_action(cx.listener(Self::on_open_settings))
-            .on_action(cx.listener(Self::on_close_settings))
-            .on_action(cx.listener(Self::commit_property_action))
-            .on_action(cx.listener(Self::commit_bookmark_rename_action))
-            .on_action(cx.listener(Self::cancel_bookmark_rename_action))
-            .on_action(cx.listener(Self::cancel_property_action))
-            .on_action(cx.listener(Self::on_submit_capture))
-            .on_action(cx.listener(Self::on_submit_template_prompt))
-            .on_action(
-                cx.listener(|this, _: &crate::switcher::SwitcherNext, _, cx| {
-                    this.switcher_step(1, cx)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &crate::switcher::SwitcherPrevious, _, cx| {
-                    this.switcher_step(-1, cx)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &crate::switcher::SwitcherConfirm, window, cx| {
-                    this.switcher_confirm(crate::switcher::OpenMode::Current, window, cx)
-                }),
-            )
-            .on_action(cx.listener(
-                |this, _: &crate::switcher::SwitcherConfirmNewTab, window, cx| {
-                    this.switcher_confirm(crate::switcher::OpenMode::NewTab, window, cx)
-                },
-            ))
-            .on_action(cx.listener(
-                |this, _: &crate::switcher::SwitcherConfirmSplit, window, cx| {
-                    this.switcher_confirm(crate::switcher::OpenMode::SplitRight, window, cx)
-                },
-            ))
-            .on_action(
-                cx.listener(|this, _: &crate::switcher::SwitcherCreate, window, cx| {
-                    this.switcher_create(window, cx)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &crate::switcher::SwitcherDismiss, _, cx| {
-                    this.close_switcher(cx)
-                }),
-            )
-            .on_action(cx.listener(Self::on_find_next))
-            .on_action(cx.listener(Self::on_find_previous))
-            .on_action(cx.listener(Self::on_close_find))
-            .on_action(cx.listener(Self::on_vault_replace_confirm))
-            .on_action(cx.listener(Self::on_vault_replace_dismiss))
-            .child(self.title_bar(&theme, window, cx))
-            .child(
-                stack::row()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(px(0.0))
-                    .child(self.ribbon(&theme, cx))
-                    .child(self.workspace(&theme, window, cx)),
-            )
-            .when(self.terminal.open, |column| {
-                column.child(self.render_terminal(&theme, cx))
-            })
-            .child(self.status_bar(&theme, cx));
+        let root =
+            stack::column()
+                .id("bezel-notes")
+                .size_full()
+                .gap(px(0.0))
+                .bg(theme.window_bg())
+                .on_action(cx.listener(Self::toggle_left))
+                .on_action(cx.listener(Self::toggle_right))
+                .on_action(cx.listener(Self::new_note))
+                .on_action(cx.listener(Self::close_note))
+                .on_action(cx.listener(Self::quick_switch))
+                .on_action(cx.listener(Self::toggle_source_action))
+                .on_action(cx.listener(Self::save))
+                .on_action(cx.listener(Self::open_search_result))
+                .on_action(cx.listener(Self::search_next_result))
+                .on_action(cx.listener(Self::search_previous_result))
+                .on_action(cx.listener(Self::on_open_settings))
+                .on_action(cx.listener(Self::on_close_settings))
+                .on_action(cx.listener(Self::commit_property_action))
+                .on_action(cx.listener(Self::commit_bookmark_rename_action))
+                .on_action(cx.listener(Self::cancel_bookmark_rename_action))
+                .on_action(cx.listener(Self::cancel_property_action))
+                .on_action(cx.listener(Self::on_submit_capture))
+                .on_action(cx.listener(Self::on_submit_template_prompt))
+                .on_action(cx.listener(|this, _: &web_pane::WebAddressConfirm, _, cx| {
+                    this.web_address_confirm(cx)
+                }))
+                .on_action(cx.listener(|this, _: &web_pane::WebAddressDismiss, _, cx| {
+                    this.close_web_viewer(cx)
+                }))
+                .on_action(
+                    cx.listener(|this, _: &crate::switcher::SwitcherNext, _, cx| {
+                        this.switcher_step(1, cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(|this, _: &crate::switcher::SwitcherPrevious, _, cx| {
+                        this.switcher_step(-1, cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(|this, _: &crate::switcher::SwitcherConfirm, window, cx| {
+                        this.switcher_confirm(crate::switcher::OpenMode::Current, window, cx)
+                    }),
+                )
+                .on_action(cx.listener(
+                    |this, _: &crate::switcher::SwitcherConfirmNewTab, window, cx| {
+                        this.switcher_confirm(crate::switcher::OpenMode::NewTab, window, cx)
+                    },
+                ))
+                .on_action(cx.listener(
+                    |this, _: &crate::switcher::SwitcherConfirmSplit, window, cx| {
+                        this.switcher_confirm(crate::switcher::OpenMode::SplitRight, window, cx)
+                    },
+                ))
+                .on_action(
+                    cx.listener(|this, _: &crate::switcher::SwitcherCreate, window, cx| {
+                        this.switcher_create(window, cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(|this, _: &crate::switcher::SwitcherDismiss, _, cx| {
+                        this.close_switcher(cx)
+                    }),
+                )
+                .on_action(cx.listener(Self::on_find_next))
+                .on_action(cx.listener(Self::on_find_previous))
+                .on_action(cx.listener(Self::on_close_find))
+                .on_action(cx.listener(Self::on_vault_replace_confirm))
+                .on_action(cx.listener(Self::on_vault_replace_dismiss))
+                .child(self.title_bar(&theme, window, cx))
+                .child(
+                    stack::row()
+                        .flex_1()
+                        .min_h_0()
+                        .gap(px(0.0))
+                        .child(self.ribbon(&theme, cx))
+                        .child(self.workspace(&theme, window, cx)),
+                )
+                .when(self.terminal.open, |column| {
+                    column.child(self.render_terminal(&theme, cx))
+                })
+                .child(self.status_bar(&theme, cx));
         let root = crate::commands::register_handlers(root, cx);
 
         let mut frame = gpui::div()
