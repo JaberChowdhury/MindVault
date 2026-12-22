@@ -83,7 +83,7 @@ palette), #25 (quick switcher). Before/after shots:
   act on the active note, not the row's note, so printing them
   there would document a lie.
 - **New commands**: formatting set above, `create-note-to-right`
-  (Ctrl+Shift+N), `close-tab-group` (pinned members kept, group
+  (unbound at integration: Ctrl+Shift+N is Obsidian create-note-in-new-tab), `close-tab-group` (pinned members kept, group
   kept with them), `close-window` (Ctrl+Shift+W),
   `copy-path-app-url`, `copy-path-vault`,
   `toggle-formatting-toolbar`. Registry 175 → 194.

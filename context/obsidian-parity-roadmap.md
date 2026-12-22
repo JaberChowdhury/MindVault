@@ -441,7 +441,7 @@ Appearance settings; pinned tabs ≠ pinned palette commands).
       commands, popout-window variants of create commands, namespaced
       command naming audit. _(S, W9/W11; tab groups item exists above)_
       — Wave 11: Close this tab group, Create note to the right
-      (Ctrl+Shift+N), Close window (Ctrl+Shift+W) added; font-size
+      (unbound; Ctrl+Shift+N = create note in new tab, Obsidian), Close window (Ctrl+Shift+W) added; font-size
       search reaches Zoom in/out (document font size, keyworded);
       formatting commands registered. Remaining honestly: popout
       variants of create commands (new-window exists per note;
