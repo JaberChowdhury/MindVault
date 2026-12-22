@@ -82,12 +82,15 @@ mod tests {
         engine.sync(2, Some(&root), &docs, false);
         println!("search_sync_new_key_unchanged ms={:.1}", ms(t.elapsed()));
 
+        // Queries match the script/stress.py vault vocabulary
+        // (vault/quixotic/tag:stress) so the harness and this bench
+        // measure the same vault; "alpha" hit nothing there.
         for query_text in [
             "quixotic",
-            "alpha",
-            "alpha beta",
-            "\"alpha common\"",
-            "tag:tag7",
+            "vault",
+            "vault graph",
+            "\"quixotic zephyr\"",
+            "tag:stress",
             "path:folder-001",
             "nonexistenttermzz",
             "note",
@@ -211,7 +214,7 @@ mod tests {
 
         // Backlinks for a hub.
         let t = Instant::now();
-        let back = index.backlinks("Note 0", None);
+        let back = index.backlinks("Note 00000", None);
         println!("backlinks hits={} ms={:.1}", back.len(), ms(t.elapsed()));
 
         // Graph build + cap + layout settle.
@@ -248,7 +251,7 @@ mod tests {
         for label in ["cold", "warm"] {
             let mut engine = SearchEngine::default();
             let t = Instant::now();
-            let hits = crate::search::search_vault(&mut engine, 1, &root, &index, "alpha", 200)
+            let hits = crate::search::search_vault(&mut engine, 1, &root, &index, "vault", 200)
                 .expect("cli search");
             println!(
                 "cli_search_{label} hits={} ms={:.1}",

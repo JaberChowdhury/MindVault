@@ -6,7 +6,11 @@ Stdlib only. See context/stress-report.md for the level/budget rationale
 
     script/stress.py gen    --level L1 [--force] [--git]
     script/stress.py run    --level L1 [--quick] [--out DIR] [--shots DIR]
-                            [--no-shot] [--no-leak] [--bin-dir DIR]
+                            [--no-shot] [--no-leak] [--bin-dir DIR] [--idle]
+    script/stress.py perf   [--level L2] [--quick] [--out DIR]
+                            [--shots DIR] [--bin-dir DIR]
+                            # 10k-note perf budgets: startup/index/search/
+                            # graph/RSS/idle-CPU/footprint table (Wave 13)
     script/stress.py report --out DIR        # combine *.json in DIR
 
 Levels (deterministic, seeded; cached under /tmp/mv-stress/<level>/
@@ -97,6 +101,12 @@ BUDGETS = {
     "L3": dict(gen=600, index=30.0, search_p95=45.0, shot=300, rss=1600, slope=30),
     "L4": dict(gen=60, index=5.0, search_p95=2.0, shot=90, rss=600, slope=20),
 }
+# Wave 13 perf budgets for `perf` (default L2 = 10k notes). Same cold-CLI /
+# headless-shot paths as BUDGETS, plus process startup, graph shot, idle CPU
+# and footprint. Dev-build regression guards, not release marketing numbers;
+# published numbers live in docs/benchmarks.md with host/profile labels.
+PERF_BUDGETS = dict(startup_s=1.0, graph_shot_s=180, graph_rss_mib=900,
+                    idle_cpu_pct=5.0, cli_rss_mib=256)
 TIMEOUTS = {  # watchdog per step, seconds
     "cli": {"L0": 30, "L1": 60, "L2": 120, "L3": 300, "L4": 60},
     "shot": {"L0": 120, "L1": 180, "L2": 300, "L3": 600, "L4": 180},
@@ -438,6 +448,78 @@ def check(name, value, budget, unit, results, invert=False):
     return ok
 
 
+def measure_idle(args, env: dict) -> dict:
+    """Parked idle CPU + RSS (battery proxy) via leak_check's soak
+    tail: real app mounted, 20 open/edit/search/graph cycles, then a
+    5s parked sleep sampling /proc/self/stat. (Sampling the shot
+    example instead would measure its fake-clock settle loop, which
+    busy-advances frames — not idle.)"""
+    leak = find_bin("leak_check", Path(args.bin_dir) if args.bin_dir else None)
+    if leak is None:
+        return dict(error="leak_check example not found", cpu_pct=None)
+    r = run_step([str(leak), "--notes", "40", "--kb", "16",
+                  "--cycles", "20"], TIMEOUTS["leak"], env=env)
+    cpu = rss = None
+    for line in r["stdout"].splitlines():
+        if line.startswith("idle cpu ") and "%" in line:
+            try:
+                cpu = float(line.split()[2].rstrip("%"))
+            except (IndexError, ValueError):
+                pass
+        if line.startswith("rss start "):
+            rss = line
+    return dict(cpu_pct=cpu, window_s=5.0, rss_line=rss,
+                wall_s=r["wall_s"], exit=r["exit"],
+                stdout_tail=r["stdout"][-800:])
+
+
+def footprint(vault: Path, cli: Path | None, shot: Path | None) -> dict:
+    """On-disk footprint: binaries, persisted search index, vault bytes."""
+    def size(p):
+        return p.stat().st_size if p and p.is_file() else None
+    index = vault / ".mindvault" / "search-index.json"
+    return dict(cli_bin_bytes=size(cli), shot_bin_bytes=size(shot),
+                search_index_bytes=size(index))
+
+
+def perf_md(result: dict) -> str:
+    """Instant-everything table from a run_level result (Wave 13)."""
+    s, v = result["steps"], result["vault"]
+    def med(label):
+        step = s.get(label, {})
+        return f"{step['median_s']}s" if "median_s" in step else "—"
+    search = s.get("cli_search_all", {})
+    graph = s.get("shot_graph", {})
+    main = s.get("shot_main", {})
+    idle = s.get("idle", {})
+    foot = s.get("footprint", {})
+    def mib(b):
+        return f"{b / 1048576:.1f} MiB" if b else "—"
+    lines = [f"# MindVault perf budgets — {result['level']} "
+             f"({v['notes']} notes) — "
+             f"{'PASS' if result['passed'] else 'FAIL'}", "",
+             f"Host: {result['host']['uname']}, {result['host']['cpus']} CPUs. "
+             "Cold CLI = process start + scan/index (+ BM25 sync for "
+             "search); shot = headless GUI incl. settle. Label profile "
+             "(debug/release) and host when publishing.", "",
+             "| surface | value |", "|---|---|",
+             f"| process startup (--version median) | {med('cli_startup_version')} |",
+             f"| vault scan+index (stats median) | {med('cli_stats_index')} |",
+             f"| cold search p50/p95 | {search.get('p50_s', '—')}s / "
+             f"{search.get('p95_s', '—')}s |",
+             f"| engine+query est | {search.get('engine_plus_query_est_ms', '—')}ms |",
+             f"| GUI shot main wall / peak RSS | {main.get('wall_s', '—')}s / "
+             f"{main.get('peak_rss_mib', '—')} MiB |",
+             f"| GUI shot graph wall / peak RSS | {graph.get('wall_s', '—')}s / "
+             f"{graph.get('peak_rss_mib', '—')} MiB |",
+             f"| idle CPU (% one core, parked) | {idle.get('cpu_pct', '—')}% |",
+             f"| CLI binary / persisted search index | "
+             f"{mib(foot.get('cli_bin_bytes'))} / "
+             f"{mib(foot.get('search_index_bytes'))} |",
+             "", md_table(result)]
+    return "\n".join(lines) + "\n"
+
+
 def run_level(level, args) -> dict:
     vault_info = ensure_vault(level, Path(args.cache), args.force, args.git,
                               args.verify)
@@ -477,6 +559,13 @@ def run_level(level, args) -> dict:
                 check(f"{label} completes", None, 1, "", checks)
             return runs[-1]
 
+        # Process startup alone (no vault): the floor under every
+        # cold-CLI number and the closest headless proxy for the
+        # binary's own cold start before vault scan/index.
+        cli_step("cli_startup_version", [str(cli), "--version"], reps)
+        check("process startup (cli --version median)",
+              steps["cli_startup_version"]["median_s"],
+              PERF_BUDGETS["startup_s"], "s", checks)
         last = cli_step("cli_stats_index", base + ["stats"], reps)
         stats_median = steps["cli_stats_index"]["median_s"]
         check("vault scan+index (cli stats median)", stats_median,
@@ -543,7 +632,9 @@ def run_level(level, args) -> dict:
             variants = [("main", {})]
             if not args.quick or level in ("L1", "L2"):
                 variants.append(("search", {"SHOT_SEARCH": "quixotic"}))
-            if level in ("L1", "L2", "L3") and not args.quick:
+            # Graph is a perf-budget surface (Wave 13): measure it in
+            # quick runs too at L1/L2, not only full runs.
+            if level in ("L1", "L2") or (level == "L3" and not args.quick):
                 variants.append(("graph", {"SHOT_GRAPH": "global"}))
             if level == "L2" and not args.quick:
                 variants += [
@@ -567,6 +658,16 @@ def run_level(level, args) -> dict:
                     check("shot main wall", r["wall_s"], budget["shot"], "s", checks)
                     check("shot main peak RSS", r["peak_rss_mib"],
                           budget["rss"], "MiB", checks)
+                if label == "graph":
+                    check("shot graph wall", r["wall_s"],
+                          PERF_BUDGETS["graph_shot_s"], "s", checks)
+                    check("shot graph peak RSS", r["peak_rss_mib"],
+                          PERF_BUDGETS["graph_rss_mib"], "MiB", checks)
+            if getattr(args, "idle", False):
+                steps["idle"] = measure_idle(args, env)
+                check("idle CPU (% of one core, parked)",
+                      steps["idle"].get("cpu_pct"),
+                      PERF_BUDGETS["idle_cpu_pct"], "%", checks)
 
     # leak check (mini-soak; full L5 soak is a separate worker)
     if not args.no_leak:
@@ -597,6 +698,10 @@ def run_level(level, args) -> dict:
             check("leak close-all RSS slope (3 rounds)", slope,
                   budget["slope"], "MiB", checks)
 
+    steps["footprint"] = footprint(
+        vault,
+        find_bin("mindvault", Path(args.bin_dir) if args.bin_dir else None),
+        find_bin("shot", Path(args.bin_dir) if args.bin_dir else None))
     hash_after = vault_hash(vault)
     steps["data_loss"] = dict(hash_before=hash_before, hash_after=hash_after,
                               identical=hash_before == hash_after)
@@ -640,6 +745,12 @@ def md_table(result: dict) -> str:
         elif label == "leak":
             lines.append(f"| leak_check | {step['wall_s']}s, close RSS "
                          f"{step['close_rss_mib']} MiB, slope {step['slope_mib']} MiB |")
+        elif label == "idle":
+            lines.append(f"| idle | cpu {step.get('cpu_pct')}% of one core "
+                         f"over {step.get('window_s')}s parked |")
+        elif label == "footprint":
+            lines.append(f"| footprint | cli bin {step.get('cli_bin_bytes')} B, "
+                         f"search index {step.get('search_index_bytes')} B |")
         elif label == "data_loss":
             lines.append(f"| data loss | identical={step['identical']} |")
     stats = s.get("cli_stats_index", {}).get("stats")
@@ -659,8 +770,9 @@ def md_table(result: dict) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("command", choices=["gen", "run", "report"])
-    ap.add_argument("--level", default="L0", choices=sorted(LEVELS))
+    ap.add_argument("command", choices=["gen", "run", "report", "perf"])
+    ap.add_argument("--level", default=None, choices=sorted(LEVELS),
+                    help="default L0 (L2 for perf: the 10k-note vault)")
     ap.add_argument("--quick", action="store_true",
                     help="fewer reps / shots; L0+L1 target <3min total")
     ap.add_argument("--out", default=str(DEFAULT_CACHE / "results"))
@@ -676,7 +788,13 @@ def main(argv=None) -> int:
     ap.add_argument("--no-shot", action="store_true")
     ap.add_argument("--no-cli", action="store_true", help="skip CLI steps (shot/leak only)")
     ap.add_argument("--no-leak", action="store_true")
+    ap.add_argument("--idle", action="store_true",
+                    help="also sample parked idle CPU/RSS (shot, ~9s)")
     args = ap.parse_args(argv)
+    if args.level is None:
+        args.level = "L2" if args.command == "perf" else "L0"
+    if args.command == "perf":
+        args.idle = True
 
     if args.command == "gen":
         info = ensure_vault(args.level, Path(args.cache), args.force,
@@ -698,7 +816,9 @@ def main(argv=None) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{args.level}.json").write_text(json.dumps(result, indent=2))
-    md = md_table(result)
+    md = perf_md(result) if args.command == "perf" else md_table(result)
+    if args.command == "perf":
+        (out / "perf.md").write_text(md)
     (out / f"{args.level}.md").write_text(md)
     print(md)
     print(f"wrote {out / (args.level + '.json')} and {out / (args.level + '.md')}")

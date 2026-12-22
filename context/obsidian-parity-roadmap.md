@@ -257,7 +257,7 @@
 - [x] **Split app.rs** — 4,050-line god file: extract vault, explorer, search, menus, persistence modules. Do before P1 features land in it. _(M)_ Wave 7: 19,250 → 2,245 lines, 14 mechanical `impl NotesApp` submodules under `app/src/app/`; see context/architecture-wave7.md.
 - [x] **Stable note identity** — notes referenced by Vec index everywhere (tabs, history, bookmarks, menus); deletions renumber the world. Move to stable IDs (path or UUID) before graph/canvas/splits multiply references. _(M)_ Wave 7: session-scoped `NoteId` for tabs/history/bookmarks (+pending focus/close guard/split editor); index-keyed open/dirty/conflicts/missing/autosave are the documented next step. See context/architecture-wave7.md.
 - [ ] **Error handling pass** — replace silent `let _ =` on IO with surfaced errors + logging (`tracing`), log file location in settings. _(M)_
-- [ ] **Performance budgets** — 10k-note vault startup/search/graph timings in CI; virtualised explorer (verify), incremental index. _(M)_
+- [x] **Performance budgets** — 10k-note vault startup/search/graph timings in CI; virtualised explorer (verify), incremental index. _(M)_ Wave 13: CI `perf-10k` (L2 CLI startup/scan+index/search budgets) + `script/stress.py perf` (graph shot, idle CPU, footprint); explorer verified virtualised (`ui::list::virtual_list`, navigator capped); incremental index unit-proven (one-edit re-tokenise only). Numbers: docs/benchmarks.md.
 - [x] **Fuzz markdown round-trip** — parse→serialize→parse fixed-point fuzzing; data-loss bugs hide here (see frontmatter, footnotes). _(M)_ Wave 7: seeded structured+mutation harness in CI (`markdown-fuzz` job); fixed wikilink-alias escape growth, blank-line delimiter drift, block-marker over-escape. Known one-step normalisations at 15k mutation cases documented in the harness.
 - [x] **Dependency audit** — cargo audit CI + Dependabot + context/bezel-sync-process.md (pinning, monthly upstream check, sync procedure). Wave 6. _(S)_
 
@@ -267,7 +267,7 @@
 
 Obsidian is Electron; MindVault is native Rust/GPUI. Win on speed, safety, and git.
 
-- [ ] **Instant everything** — publish benchmarks: cold start, 10k-note vault open, search latency, graph render vs Obsidian. Keep them in CI so it stays true. _(M)_
+- [ ] **Instant everything** — publish benchmarks: cold start, 10k-note vault open, search latency, graph render vs Obsidian. Keep them in CI so it stays true. _(M)_ Wave 13: docs/benchmarks.md published with VM debug numbers + CI budgets keeping them true; still open for laptop/release numbers and a same-vault Obsidian comparison (not claimed until measured).
 - [ ] **Git-native vault** — already ahead: status badges + history diff. Add: commit from app, branch switcher, stash, blame view, "time machine" scrub through note history, auto-commit snapshots. Obsidian needs community plugins for a fraction of this. _(M)_
 - [x] **Mermaid first-class** — full native renderer already; add live diagram editor, export SVG/PNG, diagram gallery. No plugin needed, works offline. _(M)_ — Wave 10: live editor, gallery 33 types, SVG/PNG export.
 - [x] **PDF export quality** — already strong options; add batch export, book/booklet mode, custom Typst/LaTeX templates. _(M)_ — Wave 10: presets, batch folder/vault, book mode contents+bookmarks.
