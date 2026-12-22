@@ -330,6 +330,8 @@ impl NotesApp {
         if reset_view {
             state.zoom = 1.0;
             state.pan = (0.0, 0.0);
+            // Frame the settled layout (Fit) as the opening view.
+            state.fit_pending = true;
         }
         state.generation += 1;
         let generation = state.generation;
@@ -356,9 +358,19 @@ impl NotesApp {
                             return true;
                         }
                         let n = state.graph.nodes.len().max(1);
-                        // Bound per-frame layout work (~2M pair checks).
-                        let iterations = (2_000_000 / (n * n)).clamp(1, 24);
+                        // Barnes-Hut ticks are O(n log n); a few per
+                        // frame animates the settle (~1s) without
+                        // janking, even at the node cap.
+                        let iterations = (6_000 / n).clamp(2, 20);
                         let settled = state.sim.step(&state.graph, iterations);
+                        // Only consume the pending fit once real
+                        // nodes exist: opening the graph while the
+                        // index builds settles an empty graph first,
+                        // and that must not eat the framing.
+                        if settled && state.fit_pending && !state.graph.nodes.is_empty() {
+                            state.fit_pending = false;
+                            state.fit();
+                        }
                         cx.notify();
                         settled
                     })
@@ -394,6 +406,7 @@ impl NotesApp {
         dragging: bool,
         cx: &mut Context<Self>,
     ) {
+        let mut spawn_generation = None;
         let Some(state) = &mut self.graph else {
             return;
         };
@@ -403,13 +416,27 @@ impl NotesApp {
             }
             let dx = f32::from(position.x - drag.from.x);
             let dy = f32::from(position.y - drag.from.y);
-            if dx.abs() > 4.0 || dy.abs() > 4.0 {
+            let first_move = !drag.moved && (dx.abs() > 4.0 || dy.abs() > 4.0);
+            if first_move {
                 state.drag = Some(crate::graph_view::Drag {
                     moved: true,
                     ..drag
                 });
             }
-            state.pan = (drag.pan.0 + dx, drag.pan.1 + dy);
+            if let Some(node) = drag.node {
+                // Dragging a node moves the node (neighbours
+                // re-settle around it); dragging empty canvas pans.
+                if drag.moved || first_move {
+                    if let Some(layout) = state.layout_at(position) {
+                        state.sim.drag_to(Some(node), layout);
+                    }
+                    if first_move {
+                        spawn_generation = Some(state.generation);
+                    }
+                }
+            } else {
+                state.pan = (drag.pan.0 + dx, drag.pan.1 + dy);
+            }
             cx.notify();
         } else {
             let hovered = state.hit_test(position);
@@ -418,6 +445,9 @@ impl NotesApp {
                 cx.notify();
             }
         }
+        if let Some(generation) = spawn_generation {
+            self.spawn_graph_settle(generation, cx);
+        }
     }
 
     pub(crate) fn graph_mouse_up(
@@ -425,13 +455,27 @@ impl NotesApp {
         _position: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
+        let mut released_drag = false;
         let clicked = match &mut self.graph {
-            Some(state) => state
-                .drag
-                .take()
-                .and_then(|drag| if drag.moved { None } else { drag.node }),
+            Some(state) => {
+                let drag = state.drag.take();
+                if let Some(drag) = drag
+                    && drag.moved
+                    && drag.node.is_some()
+                {
+                    // Release the held node; let it settle back.
+                    state.sim.drag_to(None, (0.0, 0.0));
+                    state.sim.reheat(0.2);
+                    released_drag = true;
+                }
+                drag.and_then(|drag| if drag.moved { None } else { drag.node })
+            }
             None => None,
         };
+        if released_drag {
+            let generation = self.graph.as_ref().map_or(0, |state| state.generation);
+            self.spawn_graph_settle(generation, cx);
+        }
         if let Some(index) = clicked {
             let node = self
                 .graph
@@ -450,6 +494,7 @@ impl NotesApp {
         if let Some(state) = &mut self.graph
             && state.drag.take().is_some()
         {
+            state.sim.drag_to(None, (0.0, 0.0));
             cx.notify();
         }
     }

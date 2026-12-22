@@ -75,8 +75,17 @@ fn main() {
     if let Ok(ms) = std::env::var("SHOT_SETTLE_MS")
         && let Ok(ms) = ms.parse::<u64>()
     {
-        std::thread::sleep(std::time::Duration::from_millis(ms));
-        cx.run_until_parked();
+        // Real sleep lets background threads (index build) land;
+        // advancing the fake clock in frame steps lets timer-driven
+        // UI (graph settle loop, animations) actually run — a plain
+        // sleep leaves the headless clock parked at t=0.
+        std::thread::sleep(std::time::Duration::from_millis(ms / 2));
+        let mut elapsed = 0;
+        while elapsed < ms {
+            cx.advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            elapsed += 16;
+        }
         cx.update_window(handle, |_, window, cx| {
             let _ = window.draw(cx);
         })
