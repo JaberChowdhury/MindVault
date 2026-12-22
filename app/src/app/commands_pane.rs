@@ -463,6 +463,7 @@ impl NotesApp {
             "export-html" => self.run_export(crate::export::ExportFormat::Html, cx),
             "export-site" => self.run_export(crate::export::ExportFormat::Site, cx),
             "export-web-app" => self.run_export(crate::export::ExportFormat::WebApp, cx),
+            "publish-site" => self.open_publish_dialog(cx),
             "export-docx" => self.run_export(crate::export::ExportFormat::Docx, cx),
             "export-odt" => self.run_export(crate::export::ExportFormat::Odt, cx),
             "export-text" => self.run_export(crate::export::ExportFormat::Text, cx),

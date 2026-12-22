@@ -223,6 +223,11 @@ impl NotesApp {
             self.export_failed("Open a vault first to export it as a site".to_string(), cx);
             return;
         };
+        // Hydrate lazy-loaded notes: unopened notes have empty
+        // in-memory source and would export as blank pages.
+        for note in 0..self.notes.len() {
+            self.ensure_loaded(note);
+        }
         let mut notes = Vec::new();
         let mut skipped = 0usize;
         for note in &self.notes {

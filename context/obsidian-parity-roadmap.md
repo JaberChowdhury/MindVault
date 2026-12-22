@@ -233,11 +233,11 @@
 ### Sync, publish, mobile
 
 - [x] **Sync strategy** — Wave 12: opt-in git auto-commit/pull/push intervals, conflict UI keep-mine/theirs/both, status bar; E2E service design in `context/sync-design.md` (not built). _(L)_
-- [ ] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. Current "Publish" menu item is clipboard copy. _(L)_
+- [x] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. _(L)_ Wave 12: Publish dialog (vault/folder/selected, `publish: false` gate) + CLI `publish`, backlinks, graph.html/json, search-index.json+search.js, light/dark themes, preview server; docs/publish-uri.md.
 - [ ] **Mobile apps** — iOS/Android native still open (GPUI: iOS experimental, no Android; see `context/mobile.md`). Wave 12 shipped the read/capture companion: `mindvault mobile` PWA over LAN with pairing token, capture → `Inbox/`. _(L)_
 - [x] **Web version (MVP)** — Wave 12: single-file offline web-app export (list/search/edit/preview/localStorage) + standalone WASM markdown spike verified under Node (226KB, not yet embedded). Full GPUI→WASM rejected with evidence in `context/web.md`. _(L)_
 - [x] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
-- [ ] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_
+- [x] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_ Wave 12: open(+heading/block)/search/daily/new(+content/append), x-callback-url params + callbacks, Linux .desktop registration (`mindvault uri --register`); macOS/Windows + single-instance honestly deferred in docs/publish-uri.md.
 
 ### Packaging & platforms
 
