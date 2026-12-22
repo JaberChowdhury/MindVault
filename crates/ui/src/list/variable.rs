@@ -11,7 +11,10 @@ use std::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-/// A tail-following list that builds visible rows plus 500px of overscan.
+/// A variable-height list that builds visible rows plus 500px of
+/// overscan. `default()`/`tail_following()` pins the bottom for
+/// chat/log feeds; `top_anchored()` opens at the first row for
+/// search-style result sets.
 /// Keys must be unique. Call `sync` before rendering and `invalidate` when an
 /// offscreen item's height changes. Use `state.remeasure()` after font changes.
 #[derive(Clone)]
@@ -27,8 +30,24 @@ pub struct VariableList<K> {
 }
 impl<K: Clone + Eq + 'static> Default for VariableList<K> {
     fn default() -> Self {
+        Self::tail_following()
+    }
+}
+impl<K: Clone + Eq + 'static> VariableList<K> {
+    /// Tail-following (chat/log style): new rows keep the bottom
+    /// pinned while the user is at the bottom.
+    pub fn tail_following() -> Self {
+        Self::with_follow_mode(gpui::FollowMode::Tail)
+    }
+    /// Top-anchored (search/results style): no tail following, so a
+    /// fresh result set opens at the first row instead of jumping
+    /// to the last one.
+    pub fn top_anchored() -> Self {
+        Self::with_follow_mode(gpui::FollowMode::Normal)
+    }
+    fn with_follow_mode(mode: gpui::FollowMode) -> Self {
         let state = ListState::new(0, ListAlignment::Top, px(500.));
-        state.set_follow_mode(gpui::FollowMode::Tail);
+        state.set_follow_mode(mode);
         Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             state,

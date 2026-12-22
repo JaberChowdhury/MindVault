@@ -362,9 +362,9 @@ see context/bezel-sync-notes.md).
 - [x] Command palette on ui::palette::CommandPalette (+ ui::search rows);
       hotkey settings read truth via ui::keys, chords via ui::pending
 - [ ] Calendar pane on ui::date::Calendar; date properties use same picker
-- [ ] Split panes + dockable sidebars on ui::split + ui::docking + ui::drag
+- [x] Split panes + dockable sidebars on ui::split + ui::docking + ui::drag (Wave 11 layout: drag tabs between panes, edge-drop split/re-axis, responsive sidebar shrink/auto-hide; nested >2 panes explicitly not supported)
 - [x] Bases/table view on ui::table; filters via ui::multi_select/combobox (Wave 5)
-- [ ] Virtualize explorer/search/tags with ui::list; tree via ui::tree
+- [x] Virtualize explorer/search/tags with ui::list; tree via ui::tree (Wave 11 layout: explorer already virtual; search on VariableList, tags/tag-notes on virtual_list, paint caps removed)
 - [x] Theme configuration: Brand/Tint sliders + ui::color::ColorPicker +
       set_palette custom colors, persisted global, live preview
 - [x] Wikilink hover preview via ui::hover_card; autocomplete via editor

@@ -2,13 +2,13 @@
 //!
 //! The app supports two editor panes (Obsidian's split right / split
 //! down), each with pinned tabs, stacked (sliding) mode and named
-//! tab groups (see `tab_state.rs` for the live form). Nested splits,
-//! drag-a-tab-between-panes (Bezel's `ui::docking`/`ui::drag` could
-//! host that later) and dockable sidebars are not implemented yet;
-//! everything here is shaped so a second pane is the only special
-//! case, and the live layout is auto-saved into the per-vault state
-//! on every change (write-through), exactly like Obsidian's
-//! workspace auto-save.
+//! tab groups (see `tab_state.rs` for the live form). Tabs drag
+//! between panes on Bezel's `ui::docking` (centre joins, edge
+//! splits/re-axes; two panes is the model, so no nesting), and
+//! [`effective_sidebars`] is the responsive rule that shrinks then
+//! auto-hides the sidebars before the editor is squeezed. The live
+//! layout is auto-saved into the per-vault state on every change
+//! (write-through), exactly like Obsidian's workspace auto-save.
 //!
 //! Paths in here are vault-relative strings, matching `vault_config`:
 //! a layout travels with the vault folder. This module is pure data +
@@ -177,6 +177,80 @@ fn default_left_width() -> f32 {
 }
 fn default_right_width() -> f32 {
     250.0
+}
+
+/// The narrowest the editor column may be squeezed to before the
+/// sidebars give way instead. Below this a note wraps a word (or a
+/// character) per line — the Wave 6 scenario audit's 760px window,
+/// where fixed 342+250px sidebars left the editor ~120px.
+pub(crate) const EDITOR_MIN_WIDTH: f32 = 360.0;
+/// One split pane's minimum (the `ui::split` divider enforces it);
+/// a side-by-side split needs two of these plus the handle.
+pub(crate) const PANE_MIN_WIDTH: f32 = 220.0;
+/// The narrowest a sidebar paints at when the window squeezes it.
+/// Below this its header controls clip, so it auto-hides instead
+/// (right first, then left) until the window widens again.
+pub(crate) const SIDEBAR_EFFECTIVE_MIN: f32 = 168.0;
+
+/// The sidebar widths to actually paint at `window_width`, given the
+/// stored (user-chosen) widths of the open sidebars. Purely a paint
+/// decision: stored widths and open flags are untouched, so widening
+/// the window restores exactly what the user had — nothing here is
+/// persisted. `editor_min` is [`EDITOR_MIN_WIDTH`], or two panes'
+/// worth when split side by side.
+///
+/// Rules, in order: both sidebars at their stored width while the
+/// editor keeps its minimum; then both shrink proportionally (never
+/// below [`SIDEBAR_EFFECTIVE_MIN`]); then the right sidebar
+/// auto-hides, then the left.
+pub(crate) fn effective_sidebars(
+    window_width: f32,
+    ribbon_width: f32,
+    left: Option<f32>,
+    right: Option<f32>,
+    editor_min: f32,
+) -> (Option<f32>, Option<f32>) {
+    let sane = |width: Option<f32>| {
+        width
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .map(|w| w.min(460.0))
+    };
+    let (left, right) = (sane(left), sane(right));
+    if !window_width.is_finite() {
+        return (left, right);
+    }
+    let budget = window_width - ribbon_width - editor_min;
+    if budget < SIDEBAR_EFFECTIVE_MIN {
+        return (None, None);
+    }
+    match (left, right) {
+        (None, None) => (None, None),
+        (Some(width), None) => (Some(width.min(budget)), None),
+        (None, Some(width)) => (None, Some(width.min(budget))),
+        (Some(left), Some(right)) => {
+            if left + right <= budget {
+                return (Some(left), Some(right));
+            }
+            if budget < 2.0 * SIDEBAR_EFFECTIVE_MIN {
+                // No room for both at their floor: the inspector
+                // (right) gives way first, as Obsidian's does.
+                return (Some(left.min(budget)), None);
+            }
+            // Proportional shrink, then lift whichever fell below
+            // the floor and take the difference off the other.
+            let scale = budget / (left + right);
+            let mut shrunk_left = left * scale;
+            let mut shrunk_right = right * scale;
+            if shrunk_left < SIDEBAR_EFFECTIVE_MIN {
+                shrunk_left = SIDEBAR_EFFECTIVE_MIN;
+                shrunk_right = budget - shrunk_left;
+            } else if shrunk_right < SIDEBAR_EFFECTIVE_MIN {
+                shrunk_right = SIDEBAR_EFFECTIVE_MIN;
+                shrunk_left = budget - shrunk_right;
+            }
+            (Some(shrunk_left), Some(shrunk_right))
+        }
+    }
 }
 
 /// Clamp a split ratio to something both panes can live with; a NaN or
@@ -475,5 +549,76 @@ mod tests {
         let json = serde_json::to_string(&workspaces).unwrap();
         let restored: Vec<Workspace> = serde_json::from_str(&json).unwrap();
         assert_eq!(restored, workspaces);
+    }
+
+    #[test]
+    fn effective_sidebars_keep_stored_widths_when_the_editor_fits() {
+        // 1920 wide, ribbon 46, defaults 342+250: editor keeps ~1282.
+        let (left, right) =
+            effective_sidebars(1920.0, 46.0, Some(342.0), Some(250.0), EDITOR_MIN_WIDTH);
+        assert_eq!((left, right), (Some(342.0), Some(250.0)));
+        // Closed sidebars stay closed at every width.
+        let (left, right) = effective_sidebars(760.0, 46.0, None, None, EDITOR_MIN_WIDTH);
+        assert_eq!((left, right), (None, None));
+    }
+
+    #[test]
+    fn effective_sidebars_shrink_proportionally_before_hiding() {
+        // 900 wide: budget 900-46-360=494 for 592 of sidebar.
+        let (left, right) =
+            effective_sidebars(900.0, 46.0, Some(342.0), Some(250.0), EDITOR_MIN_WIDTH);
+        let (left, right) = (left.unwrap(), right.unwrap());
+        assert!((left + right - 494.0).abs() < 0.01, "{left}+{right}");
+        assert!(left > right && right >= SIDEBAR_EFFECTIVE_MIN);
+        // 760 wide (the scenario audit's broken window): both at or
+        // above their floor, editor still gets its 360.
+        let (left, right) =
+            effective_sidebars(760.0, 46.0, Some(342.0), Some(250.0), EDITOR_MIN_WIDTH);
+        let (left, right) = (left.unwrap(), right.unwrap());
+        assert!(left >= SIDEBAR_EFFECTIVE_MIN && right >= SIDEBAR_EFFECTIVE_MIN);
+        assert!((left + right - 354.0).abs() < 0.01, "{left}+{right}");
+    }
+
+    #[test]
+    fn effective_sidebars_hide_right_then_left() {
+        // 640: no room for both at the floor; inspector hides,
+        // explorer keeps a usable width, editor keeps 360.
+        let (left, right) =
+            effective_sidebars(640.0, 46.0, Some(342.0), Some(250.0), EDITOR_MIN_WIDTH);
+        assert_eq!(right, None);
+        assert_eq!(left, Some(234.0));
+        // 520: neither fits beside a 360 editor.
+        let (left, right) =
+            effective_sidebars(520.0, 46.0, Some(342.0), Some(250.0), EDITOR_MIN_WIDTH);
+        assert_eq!((left, right), (None, None));
+        // One sidebar alone shrinks to the budget, then hides.
+        let (left, _) = effective_sidebars(700.0, 46.0, Some(342.0), None, EDITOR_MIN_WIDTH);
+        assert_eq!(left, Some(294.0));
+        let (left, _) = effective_sidebars(520.0, 46.0, Some(342.0), None, EDITOR_MIN_WIDTH);
+        assert_eq!(left, None);
+    }
+
+    #[test]
+    fn effective_sidebars_reserve_two_panes_when_split() {
+        // Side-by-side split at 900: editor needs 2*220+12, so the
+        // sidebars shrink further than the single-pane case.
+        let editor_min = 2.0 * PANE_MIN_WIDTH + 12.0;
+        let (left, right) = effective_sidebars(900.0, 46.0, Some(342.0), Some(250.0), editor_min);
+        let (left, right) = (left.unwrap(), right.unwrap());
+        assert!((left + right - 402.0).abs() < 0.01, "{left}+{right}");
+        // Split at 760: inspector hides so both panes keep 220.
+        let (left, right) = effective_sidebars(760.0, 46.0, Some(342.0), Some(250.0), editor_min);
+        assert_eq!(right, None);
+        assert_eq!(left, Some(262.0));
+    }
+
+    #[test]
+    fn effective_sidebars_survive_garbage_widths() {
+        let (left, right) =
+            effective_sidebars(1920.0, 46.0, Some(f32::NAN), Some(-5.0), EDITOR_MIN_WIDTH);
+        assert_eq!((left, right), (None, None));
+        let (left, right) =
+            effective_sidebars(f32::NAN, 46.0, Some(342.0), Some(250.0), EDITOR_MIN_WIDTH);
+        assert_eq!((left, right), (Some(342.0), Some(250.0)));
     }
 }

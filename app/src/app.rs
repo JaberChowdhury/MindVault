@@ -622,6 +622,25 @@ pub struct NotesApp {
     reorder: Reorder<NoteId>,
     /// Tab-drag reorder state for the second visual pane's strip.
     reorder_other: Reorder<NoteId>,
+    /// Drag-a-tab-between-panes (Bezel `ui::docking`): the pane id
+    /// is the visual side (`false` = first/left-or-top, `true` =
+    /// second), the item is the dragged tab. Dropping on the other
+    /// pane joins it; dropping on an edge splits (or re-axes).
+    dock: ui::docking::Dock<bool, NoteId>,
+    /// Tab titles for the docking ghost, refreshed each paint —
+    /// the ghost closure cannot reach back into the app.
+    tab_titles: std::rc::Rc<std::cell::RefCell<HashMap<NoteId, String>>>,
+    /// Virtualised search results (variable-height rows: snippets).
+    search_list: ui::list::VariableList<String>,
+    /// Last (query, cursor) the search list was scrolled for, so
+    /// paint only re-scrolls when one of them actually moves.
+    search_list_scrolled: std::cell::RefCell<Option<(String, usize)>>,
+    /// Virtualised tags / tag-notes lists.
+    tags_scroll: gpui::UniformListScrollHandle,
+    tag_notes_scroll: gpui::UniformListScrollHandle,
+    /// The ribbon's scroll position when the window is too short
+    /// for every item (the bottom cluster stays pinned).
+    ribbon_scroll: ScrollHandle,
     /// Where this view's hover fades are painted: the library's one handle for
     /// asking for another frame.
     painter: Painter,
@@ -1325,6 +1344,21 @@ impl NotesApp {
             })
             .collect();
 
+        // Drag-a-tab-between-panes: the ghost names the tab being
+        // carried, from the title map paint keeps fresh.
+        let tab_titles: std::rc::Rc<std::cell::RefCell<HashMap<NoteId, String>>> =
+            std::rc::Rc::default();
+        let dock = {
+            let titles = tab_titles.clone();
+            ui::docking::Dock::new(Painter::of(cx), move |id, _window, _cx| {
+                let title = titles
+                    .borrow()
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| "Note".to_string());
+                ui::drag::ghost_label("tab-drag-ghost", title).into_any_element()
+            })
+        };
         let mut this = Self {
             notes: Vec::new(),
             folders: Vec::new(),
@@ -1402,6 +1436,15 @@ impl NotesApp {
             drag: DragState::default(),
             reorder: Reorder::new(),
             reorder_other: Reorder::new(),
+            dock,
+            tab_titles,
+            // Top-anchored: a fresh query opens at the first hit,
+            // not tail-following to the last one.
+            search_list: ui::list::VariableList::top_anchored(),
+            search_list_scrolled: std::cell::RefCell::new(None),
+            tags_scroll: gpui::UniformListScrollHandle::default(),
+            tag_notes_scroll: gpui::UniformListScrollHandle::default(),
+            ribbon_scroll: ScrollHandle::new(),
             painter: Painter::of(cx),
             tree_focus: cx.focus_handle(),
             tree_cursor: 0,
@@ -3355,7 +3398,7 @@ impl Render for NotesApp {
                         .flex_1()
                         .min_h_0()
                         .gap(px(0.0))
-                        .child(self.ribbon(&theme, cx))
+                        .child(self.ribbon(&theme, window, cx))
                         .child(self.workspace(&theme, window, cx)),
                 )
                 .when(self.terminal.open, |column| {

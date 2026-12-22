@@ -340,8 +340,10 @@ pub const MAX_WIDTH: f32 = 180.0;
 
 /// The narrowest a plain (non-[`Track`]) tab shrinks to before its strip
 /// scrolls sideways instead. Wide enough for a few label characters, the
-/// dirty mark and the close button's reserved room.
-pub const MIN_WIDTH: f32 = 80.0;
+/// dirty mark and the close button's reserved room. (Wave 11 raised
+/// this from 80: at 80 the label was one character and an ellipsis,
+/// so shrunken tabs were indistinguishable.)
+pub const MIN_WIDTH: f32 = 88.0;
 
 /// The narrowest a tab on a [`Track`] gets before its strip scrolls.
 pub const TRACK_MIN_WIDTH: f32 = 120.0;
@@ -446,7 +448,17 @@ pub fn tab(theme: &Theme, key: impl Into<SharedString>, label: Label, state: Sta
                 .text_color(theme.text_faint)
                 .child(badge)
         }))
-        .when_some(reserve, |el, reserve| el.relative().px(px(reserve)))
+        // Reserve room for the close button on its own edge only.
+        // Symmetric padding (the old `px(reserve)`) wasted the same
+        // room on the far edge, which at MIN_WIDTH left the label
+        // ~22px — one character and an ellipsis.
+        .when_some(reserve, |el, reserve| {
+            let el = el.relative();
+            match CLOSE_LEADS {
+                true => el.pl(px(reserve)).pr(px(TAB_PAD)),
+                false => el.pl(px(TAB_PAD)).pr(px(reserve)),
+            }
+        })
         .children(label.close.map(|close| {
             div()
                 .absolute()
