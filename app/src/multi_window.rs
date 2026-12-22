@@ -78,6 +78,7 @@ pub(crate) struct SharedBuffer {
     /// Complete file contents (frontmatter + body), so a seeding
     /// window reconstructs exactly what a save would write.
     pub(crate) full_source: String,
+    #[allow(dead_code)] // mirror identity for future conflict checks
     pub(crate) hash: u64,
     pub(crate) origin: AppWindowId,
 }
@@ -130,6 +131,7 @@ impl SharedVault {
         &self.path
     }
 
+    #[cfg(test)]
     pub(crate) fn revision(&self) -> u64 {
         lock(&self.inner).revision
     }
@@ -159,6 +161,7 @@ impl SharedVault {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn buffer(&self, path: &Path) -> Option<SharedBuffer> {
         lock(&self.inner).buffers.get(path).cloned()
     }
@@ -223,6 +226,7 @@ impl SharedVault {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn watcher_owner(&self) -> Option<AppWindowId> {
         lock(&self.inner).watcher_owner
     }
@@ -401,10 +405,6 @@ pub(crate) fn siblings(id: AppWindowId, vault: &Path) -> Vec<(AppWindowId, WeakE
 
 pub(crate) fn entity(id: AppWindowId) -> Option<WeakEntity<NotesApp>> {
     lock(global()).entities.get(&id).cloned()
-}
-
-pub(crate) fn window_count_on_vault(vault: &Path) -> usize {
-    lock(global()).core.count_on_vault(vault)
 }
 
 /// Claim the process-global host slots for `id`. True when the
