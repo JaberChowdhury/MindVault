@@ -2159,7 +2159,7 @@ impl NotesApp {
             cx.notify();
             return;
         }
-        let (planned, mut problems) =
+        let (planned, problems) =
             crate::explorer_ops::plan_moves(&sources, &dest_dir, |path| path.exists());
         if planned.is_empty() {
             self.set_status(
@@ -3503,10 +3503,14 @@ impl NotesApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry) = self.folders.get(folder) else {
+        let Some((entry_name, entry_path)) = self
+            .folders
+            .get(folder)
+            .map(|entry| (entry.name.clone(), entry.path.clone()))
+        else {
             return;
         };
-        if entry.path.is_some() && entry.path == self.vault_path {
+        if entry_path.is_some() && entry_path == self.vault_path {
             self.set_status(
                 "The vault folder itself cannot be renamed here.".into(),
                 true,
@@ -3514,14 +3518,14 @@ impl NotesApp {
             cx.notify();
             return;
         }
-        let Some(old_path) = entry.path.clone() else {
+        let Some(old_path) = entry_path else {
             // Virtual folder: no dialog path to pick; rename via the
             // same prompt anchored at the vault, name-only.
             let dir = self
                 .vault_path
                 .clone()
                 .unwrap_or_else(|| PathBuf::from("."));
-            let suggested = entry.name.clone();
+            let suggested = entry_name.clone();
             let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
             cx.spawn(async move |this, cx| {
                 let Ok(Ok(Some(new_path))) = receiver.await else {
@@ -3541,7 +3545,7 @@ impl NotesApp {
             .parent()
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        let suggested = entry.name.clone();
+        let suggested = entry_name;
         let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(new_path))) = receiver.await else {
