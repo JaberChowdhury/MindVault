@@ -40,6 +40,7 @@ mod media;
 mod mermaid_editor;
 mod mindmap_view;
 mod note_id;
+mod obsidian_import;
 mod organise;
 pub mod pdf_batch;
 pub mod pdf_export;
