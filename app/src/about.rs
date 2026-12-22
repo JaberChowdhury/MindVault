@@ -110,14 +110,17 @@ mod tests {
         assert!(releases.len() >= 2, "expected Unreleased + a release");
         assert_eq!(releases[0].version, "Unreleased");
         assert!(releases[0].date.is_none());
+        // Unreleased may be empty right after a release is cut
+        // (its bullets move into the version section).
+        let latest = &releases[1];
         assert!(
-            releases[0]
+            latest
                 .sections
                 .iter()
                 .any(|(_, bullets)| !bullets.is_empty()),
-            "Unreleased must carry generated bullets (script/changelog.py)"
+            "latest release must carry generated bullets (script/changelog.py)"
         );
-        let first = &releases[1];
+        let first = releases.last().expect("a first release");
         assert_eq!(first.version, "0.0.1");
         assert_eq!(first.date.as_deref(), Some("2026-12-22"));
         assert!(

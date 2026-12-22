@@ -59,10 +59,12 @@ impl Theme {
         // Side panes sit one step from the page, not a slab apart:
         // family `surface` runs up to ~11/255 darker than `bg`
         // (DBDelve #1b vs #24), which read as a black panel beside
-        // the editor (MD bug 2026-12-22). Blend halfway to `bg` so
-        // chrome separates by a hairline step in every family,
-        // glass included (the frost tone is `surface` there too).
-        let tone = color::mix_oklab(self.surface, self.bg, 0.5);
+        // the editor (MD bug 2026-12-22). Blend mostly to
+        // `bg` so chrome separates by a hairline step in every
+        // family without dropping sidebar ink under 4.5:1 where
+        // the page clears it (Tokyo Night Light), glass included
+        // (the frost tone is `surface` there too).
+        let tone = color::mix_oklab(self.surface, self.bg, 0.75);
         if self.vibrancy {
             if self.vibrancy_alpha >= 1.0 {
                 tone
