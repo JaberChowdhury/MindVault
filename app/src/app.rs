@@ -4025,6 +4025,10 @@ impl Render for NotesApp {
                 .size_full()
                 .gap(px(0.0))
                 .bg(theme.window_bg())
+                // Global ink floor: bare text anywhere in the shell
+                // inherits primary ink, never GPUI's near-black
+                // default (black-on-dark panel rows, MD 2026-12-22).
+                .text_color(theme.text)
                 .on_action(cx.listener(Self::toggle_left))
                 .on_action(cx.listener(Self::toggle_right))
                 .on_action(cx.listener(Self::new_note))
