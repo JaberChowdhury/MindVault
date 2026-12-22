@@ -111,6 +111,51 @@ pub fn find_def(name: &str) -> Option<ThemeDef> {
     all().iter().find(|d| d.name == name).copied()
 }
 
+/// Headless-screenshot theme override (`SHOT_THEME=<exact theme
+/// name>`, `SHOT_GLASS_OPACITY=0..=100`, or the older
+/// `SHOT_APPEARANCE=dark|light`). The shot example is how every
+/// theme gets photographed, so the override must win over the
+/// persisted theme — before Wave 11 restore reinstalled the saved
+/// theme over `SHOT_APPEARANCE`, and a "light" shot silently
+/// rendered whatever dark theme was in the state file. It must
+/// also never write through: `persist_state` stands down while an
+/// override is in force, so a screenshot run cannot stamp its
+/// theme over the user's real settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShotOverride {
+    pub name: &'static str,
+    pub glass_opacity: Option<u8>,
+}
+
+pub fn shot_override() -> Option<ShotOverride> {
+    parse_shot_override(
+        std::env::var("SHOT_THEME").ok().as_deref(),
+        std::env::var("SHOT_APPEARANCE").ok().as_deref(),
+        std::env::var("SHOT_GLASS_OPACITY").ok().as_deref(),
+    )
+}
+
+fn parse_shot_override(
+    theme: Option<&str>,
+    appearance: Option<&str>,
+    glass_opacity: Option<&str>,
+) -> Option<ShotOverride> {
+    let name = match theme.and_then(find_def) {
+        Some(def) => def.name,
+        None => match appearance {
+            Some("dark") => "DBDelve Dark",
+            Some("light") => "DBDelve Light",
+            _ => return None,
+        },
+    };
+    Some(ShotOverride {
+        name,
+        glass_opacity: glass_opacity
+            .and_then(|v| v.trim().parse::<u8>().ok())
+            .map(|v| v.min(100)),
+    })
+}
+
 /// The family palette before glass/opaque finalisation, so custom
 /// overrides can land on the opaque tokens first.
 fn base_theme(def: &ThemeDef) -> Theme {
@@ -744,6 +789,30 @@ mod tests {
         // Brand::apply cannot overwrite the picked colour.
         assert_eq!(brand.accent.chroma, 0.0);
         assert_eq!(brand.tint.chroma, overrides.tint_chroma);
+    }
+
+    #[test]
+    fn shot_override_parsing() {
+        // Exact theme name wins over appearance; glass clamps.
+        let shot =
+            parse_shot_override(Some("DBDelve Light Glass"), Some("dark"), Some("250")).unwrap();
+        assert_eq!(shot.name, "DBDelve Light Glass");
+        assert_eq!(shot.glass_opacity, Some(100));
+        // Appearance alone maps to the default family (the light
+        // shot that used to render the persisted dark theme).
+        assert_eq!(
+            parse_shot_override(None, Some("light"), None).unwrap().name,
+            "DBDelve Light"
+        );
+        // Unknown theme falls back to appearance; neither is no override.
+        assert_eq!(
+            parse_shot_override(Some("Nope"), Some("dark"), Some("junk"))
+                .unwrap()
+                .glass_opacity,
+            None
+        );
+        assert!(parse_shot_override(None, None, Some("65")).is_none());
+        assert!(parse_shot_override(Some("Nope"), Some("system"), None).is_none());
     }
 
     #[test]
