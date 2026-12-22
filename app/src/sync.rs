@@ -2343,7 +2343,7 @@ mod tests {
             .push((method.clone(), path.clone(), authorization));
         let (status, payload): (&str, Vec<u8>) = match method.as_str() {
             "PUT" => {
-                objects.lock().unwrap().insert(path.clone(), body);
+                objects.lock().unwrap().insert(path, body);
                 ("201 Created", Vec::new())
             }
             "GET" => match objects.lock().unwrap().get(&path) {
@@ -2473,14 +2473,12 @@ mod tests {
         std::fs::create_dir_all(&origin).unwrap();
         git(&origin, &["init", "--bare", "-b", "main"]);
         git(&root, &["clone", origin.to_str().unwrap(), "a"]);
-        for dir in [&a] {
-            git(dir, &["config", "user.email", "test@example.com"]);
-            git(dir, &["config", "user.name", "Test"]);
-            write(&dir.join("note.md"), "base\n");
-            git(dir, &["add", "-A"]);
-            git(dir, &["commit", "-m", "base"]);
-            git(dir, &["push", "-u", "origin", "main"]);
-        }
+        git(&a, &["config", "user.email", "test@example.com"]);
+        git(&a, &["config", "user.name", "Test"]);
+        write(&a.join("note.md"), "base\n");
+        git(&a, &["add", "-A"]);
+        git(&a, &["commit", "-m", "base"]);
+        git(&a, &["push", "-u", "origin", "main"]);
         git(&root, &["clone", origin.to_str().unwrap(), "b"]);
         git(&b, &["config", "user.email", "test@example.com"]);
         git(&b, &["config", "user.name", "Test"]);
