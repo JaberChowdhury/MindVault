@@ -449,7 +449,7 @@ fn chip(
         })
         .hover(move |style| style.bg(hover))
         .cursor_pointer()
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(if active { theme.text } else { theme.text_muted })
         .child(label)
         .on_click(on_click)
@@ -470,7 +470,7 @@ fn overlay_card(
         .rounded(px(14.0))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.surface_overlay)
+        .bg(theme.modal_bg())
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -513,7 +513,7 @@ fn header_row(
 ) -> AnyElement {
     let hover = theme.element_hover;
     stack::row()
-        .items_center()
+        .items_start()
         .gap(px(8.0))
         .px(px(16.0))
         .py(px(12.0))
@@ -526,14 +526,14 @@ fn header_row(
                 .gap(px(1.0))
                 .child(
                     gpui::div()
-                        .text_size(px(15.0))
+                        .text_size(crate::ui_tokens::TEXT_HEADLINE)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(title.to_string()),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child(subtitle),
                 ),
@@ -549,7 +549,7 @@ fn header_row(
                 .on_click(cx.listener(move |this, _, _, cx| on_close(this, cx)))
                 .child(
                     ui::icons::icon(glyph::X)
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::ICON_14)
                         .text_color(theme.text_muted),
                 ),
         )
@@ -618,7 +618,7 @@ impl NotesApp {
         if let Some(error) = &wizard.error {
             body = body.child(
                 gpui::div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.danger)
                     .child(error.clone()),
             );
@@ -626,7 +626,7 @@ impl NotesApp {
         if let Some(report) = &wizard.report {
             body = body.child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(theme.text)
                     .child(format!("Import report — {}", report.summary())),
@@ -664,7 +664,7 @@ impl NotesApp {
             let conflicts = wizard.preview.len() - creates;
             body = body.child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(theme.text)
                     .child(format!(
@@ -712,7 +712,7 @@ impl NotesApp {
         } else if wizard.error.is_none() {
             body = body.child(
                 gpui::div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child("Choose an export to see a dry-run preview. Notion, Evernote, Bear, Roam, Google Keep, Zotero and plain markdown folders are supported."),
             );
@@ -747,7 +747,7 @@ impl NotesApp {
                     .child(kind_chips)
                     .child(
                         gpui::div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(theme.text_faint)
                             .child(hint),
                     )
@@ -782,14 +782,14 @@ impl NotesApp {
                             .gap(px(8.0))
                             .child(
                                 gpui::div()
-                                    .text_size(px(12.0))
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.text_muted)
                                     .child("Destination folder"),
                             )
                             .child(gpui::div().w(px(220.0)).child(wizard.dest_field.clone()))
                             .child(
                                 gpui::div()
-                                    .text_size(px(12.0))
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.text_muted)
                                     .child("On conflict"),
                             )
@@ -845,7 +845,7 @@ impl NotesApp {
                             .when(!can_confirm, |row| {
                                 row.child(
                                     gpui::div()
-                                        .text_size(px(12.0))
+                                        .text_size(crate::ui_tokens::TEXT_SMALL)
                                         .text_color(theme.text_faint)
                                         .child(confirm_label),
                                 )
@@ -975,14 +975,14 @@ impl NotesApp {
                     .p(px(12.0))
                     .child(
                         gpui::div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(theme.text_faint)
                             .child("MERMAID SOURCE"),
                     )
                     .child(gpui::div().flex_1().min_h_0().children(source_field))
                     .child(
                         gpui::div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(status_color)
                             .child(status),
                     ),
@@ -1001,7 +1001,7 @@ impl NotesApp {
             let mut gallery = stack::column().gap(px(2.0)).p(px(8.0));
             gallery = gallery.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child("DIAGRAM GALLERY — CLICK TO LOAD"),
             );
@@ -1016,7 +1016,7 @@ impl NotesApp {
                             .rounded(px(6.0))
                             .cursor_pointer()
                             .hover(move |style| style.bg(hover))
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text)
                             .child(format!("{} · {}", template.title, template.kind.name()))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -1092,7 +1092,7 @@ impl NotesApp {
                         gpui::div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .children(message),
                     )
@@ -1124,7 +1124,7 @@ impl NotesApp {
 fn preview_row(theme: &Theme, label: String, color: gpui::Hsla) -> AnyElement {
     let _ = theme;
     gpui::div()
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(color)
         .child(label)
         .into_any_element()
@@ -1136,7 +1136,7 @@ fn preview_placeholder(theme: &Theme, label: &str) -> AnyElement {
         .items_center()
         .justify_center()
         .size_full()
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(theme.text_muted)
         .child(label.to_string())
         .into_any_element()

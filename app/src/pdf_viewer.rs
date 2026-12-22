@@ -453,7 +453,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .child(
                     gpui::div()
                         .text_color(theme.text)
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .overflow_hidden()
                         .text_ellipsis()
@@ -462,7 +462,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .child(
                     gpui::div()
                         .text_color(theme.text_muted)
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .overflow_hidden()
                         .text_ellipsis()
                         .child(format!(
@@ -489,7 +489,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         )
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(format!("of {page_count}")),
         )
@@ -509,7 +509,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .px(px(6.0))
                 .py(px(4.0))
                 .rounded(px(6.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .cursor_pointer()
                 .hover(|el| el.bg(theme.element_hover))
@@ -561,7 +561,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .id("pdf-viewer-search-run")
                 .on_click(cx.listener(|this, _, _, cx| this.pdf_viewer_search(cx))),
         )
-        .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child(
+        .child(gpui::div().text_size(crate::ui_tokens::TEXT_SMALL).text_color(theme.text_muted).child(
             if state.searched {
                 let total: usize = state.search_hits.iter().map(|hit| hit.count).sum();
                 format!(
@@ -614,7 +614,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             }
             card = card.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(if active { theme.text } else { theme.text_muted })
                     .text_center()
                     .child(format!("{}", index + 1)),
@@ -624,7 +624,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         if page_count > state.thumbs.len() {
             rail = rail.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(format!(
                         "Thumbnails for first {} of {page_count} pages",
@@ -644,7 +644,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             .gap(px(12.0))
             .child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.danger)
                     .child(error.clone()),
             )
@@ -656,13 +656,13 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                         gpui::div()
                             .max_w(px(760.0))
                             .text_color(theme.text)
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .child(text),
                     )
                     .into_any_element(),
                 None => gpui::div()
                     .text_color(theme.text_muted)
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .child("No extractable text either — this may be a scanned or encrypted PDF.")
                     .into_any_element(),
             })
@@ -687,7 +687,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     .border_1()
                     .border_color(theme.border)
                     .text_color(theme.text)
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .child(if text.trim().is_empty() {
                         "This page has no text layer (scanned image?). Use Copy page text on a text page, or open in the default app.".to_string()
                     } else {
@@ -733,7 +733,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
             .p(px(10.0));
         list = list.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child("Search results"),
@@ -741,7 +741,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         if state.search_hits.is_empty() {
             list = list.child(
                 gpui::div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child("No matches in the text layer."),
             );
@@ -766,7 +766,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     .on_click(cx.listener(move |this, _, _, cx| this.pdf_viewer_go(target, cx)))
                     .child(
                         gpui::div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme.text)
                             .child(format!(
@@ -778,7 +778,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(theme.text_muted)
                             .child(hit.snippet.clone()),
                     ),

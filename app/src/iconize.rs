@@ -345,7 +345,7 @@ pub(crate) fn render_overlay(
             .child(
                 theme
                     .icon(glyph::X)
-                    .size(px(12.0))
+                    .size(crate::ui_tokens::ICON_12)
                     .text_color(theme.text_muted),
             ),
     );
@@ -380,7 +380,7 @@ pub(crate) fn render_overlay(
             .rounded(px(7.0))
             .border_1()
             .border_color(theme.border)
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text)
             .cursor_pointer()
             .hover(|button| button.bg(theme.element_hover))
@@ -422,11 +422,11 @@ pub(crate) fn render_overlay(
         .rounded(px(12.0))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.surface_dialog)
+        .bg(theme.modal_bg())
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             gpui::div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(format!("Icon for {}", target.label)),

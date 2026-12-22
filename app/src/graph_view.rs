@@ -41,8 +41,8 @@ use ui::widgets::{Content as _, Controls as _};
 
 use crate::app::NotesApp;
 use crate::graph::{
-    Graph, GraphNode, GraphSettings, GroupBy, NodeKind, Simulation, WORLD, arrow_head,
-    color_groups, group_key, label_alpha, middle_truncate,
+    Graph, GraphNode, GraphSettings, GroupBy, HoverEmphasis, NodeKind, Simulation, WORLD,
+    arrow_head, color_groups, group_key, hover_emphasis, label_alpha, label_text, middle_truncate,
 };
 use crate::shell;
 
@@ -613,13 +613,17 @@ fn render_canvas(
             }
             let from = *state.sim.positions().get(a)?;
             let to = *state.sim.positions().get(b)?;
-            let highlighted = hovered.is_some_and(|h| h == a || h == b);
-            let (color, width) = if highlighted {
-                (theme.accent.opacity(0.9), 1.6)
+            let emphasis = if hovered.is_some_and(|h| h == a || h == b) {
+                HoverEmphasis::Focused
             } else if hovered.is_some() {
-                (theme.border_strong.opacity(0.10), 1.0)
+                HoverEmphasis::Dimmed
             } else {
-                (theme.border_strong.opacity(0.45), 1.0)
+                HoverEmphasis::Normal
+            };
+            let (color, width) = if emphasis == HoverEmphasis::Focused {
+                (theme.accent.opacity(emphasis.edge_opacity()), 1.6)
+            } else {
+                (theme.border_strong.opacity(emphasis.edge_opacity()), 1.0)
             };
             Some(PaintEdge {
                 from,
@@ -646,7 +650,8 @@ fn render_canvas(
             let is_hovered = hovered == Some(i);
             let is_neighbour = neighbours.contains(&i);
             let is_center = state.center_index == Some(i);
-            let dimmed = hovered.is_some() && !is_hovered && !is_neighbour;
+            let emphasis = hover_emphasis(hovered, i, is_neighbour);
+            let dimmed = emphasis == HoverEmphasis::Dimmed;
             let fill = if is_hovered || is_center {
                 theme.accent_strong
             } else if is_neighbour {
@@ -660,7 +665,7 @@ fn render_canvas(
             } else {
                 theme.text_muted
             };
-            let fill = if dimmed { fill.opacity(0.18) } else { fill };
+            let fill = fill.opacity(emphasis.fill_opacity());
             let ring = if is_center || is_hovered {
                 Some(theme.text.opacity(0.8))
             } else if node.kind == NodeKind::Unresolved {
@@ -680,14 +685,9 @@ fn render_canvas(
                 alpha > 0.04 && (!many || node.degree >= 2 || state.zoom >= 1.6 || alpha >= 1.0);
             let label = labelled.then(|| {
                 // Hovered/centre nodes always show the full title;
-                // the rest truncate with an ellipsis so a cut label
-                // never reads as the whole name.
-                let title: String = if is_hovered || is_center || node.title.chars().count() <= 28 {
-                    node.title.clone()
-                } else {
-                    let head: String = node.title.chars().take(27).collect();
-                    format!("{head}…")
-                };
+                // the rest cap + wrap (painter) with an ellipsis so
+                // a cut label never reads as the whole name.
+                let title = label_text(&node.title, is_hovered || is_center);
                 let base = if is_hovered || is_center {
                     theme.text
                 } else if dimmed {
@@ -778,21 +778,29 @@ fn render_canvas(
                         underline: None,
                         strikethrough: None,
                     };
-                    if let Ok(lines) =
-                        window
-                            .text_system()
-                            .shape_text(label.clone(), px(11.0), &[run], None, None)
-                        && let Some(line) = lines.first()
-                    {
-                        let width = f32::from(line.width());
-                        let _ = line.paint(
-                            gpui::point(px(x - width / 2.0), px(y + r + 3.0)),
-                            px(14.0),
-                            gpui::TextAlign::Left,
-                            None,
-                            window,
-                            cx,
-                        );
+                    // Wrap long titles to ~110px (Obsidian wraps
+                    // graph labels instead of one long line).
+                    if let Ok(lines) = window.text_system().shape_text(
+                        label.clone(),
+                        px(11.0),
+                        &[run],
+                        Some(px(110.0)),
+                        None,
+                    ) {
+                        for (index, line) in lines.iter().take(3).enumerate() {
+                            let width = f32::from(line.width());
+                            let _ = line.paint(
+                                gpui::point(
+                                    px(x - width / 2.0),
+                                    px(y + r + 3.0 + index as f32 * 13.0),
+                                ),
+                                px(14.0),
+                                gpui::TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
+                        }
                     }
                 }
             }

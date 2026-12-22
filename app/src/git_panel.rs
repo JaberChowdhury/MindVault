@@ -32,7 +32,7 @@ use gpui::{AnyElement, Context, Entity, SharedString, prelude::*, px};
 use theme::{TextStyle, Theme};
 use ui::combobox::{Combobox, ComboboxEvent};
 use ui::icons::glyph;
-use ui::input::TextField;
+use ui::input::{FieldEvent, TextField};
 use ui::scroll::{self, Axes};
 use ui::stack;
 use ui::tooltip::Tooltip;
@@ -89,6 +89,15 @@ pub(crate) struct GitDiffState {
     loading: bool,
     /// Absolute path, for the history entry point.
     path: PathBuf,
+    /// Repo root + row identity, so expand-context can re-run
+    /// the same diff with more unchanged lines (Wave 14).
+    root: PathBuf,
+    section: ChangeSection,
+    entry: ChangeEntry,
+    context: u32,
+    /// Search-in-diff field + stepper position within matches.
+    search: Entity<TextField>,
+    search_current: usize,
 }
 
 pub(crate) struct GitPanelState {
@@ -664,6 +673,16 @@ impl NotesApp {
         }
         .to_string();
         let path = snapshot.root.join(&entry.path);
+        let search = cx.new(|cx| TextField::new(cx).with_placeholder("Search in diff…"));
+        cx.subscribe(&search, |this, _field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                if let Some(diff) = this.git_panel.diff.as_mut() {
+                    diff.search_current = 0;
+                }
+                cx.notify();
+            }
+        })
+        .detach();
         self.git_panel.diff = Some(GitDiffState {
             title: entry.display.clone(),
             subtitle,
@@ -681,20 +700,45 @@ impl NotesApp {
             deletions: 0,
             loading: true,
             path,
+            root: snapshot.root,
+            section,
+            entry,
+            context: 3,
+            search,
+            search_current: 0,
         });
         cx.notify();
-        let root = snapshot.root;
+        self.load_git_diff(cx);
+    }
+
+    /// (Re)load the working diff at the state's context width.
+    /// Stale results (pane closed/reopened, a newer expand) are
+    /// dropped by path+context identity.
+    fn load_git_diff(&mut self, cx: &mut Context<Self>) {
+        let Some(diff) = self.git_panel.diff.as_mut() else {
+            return;
+        };
+        diff.loading = true;
+        let (root, section, entry, context, path) = (
+            diff.root.clone(),
+            diff.section,
+            diff.entry.clone(),
+            diff.context,
+            diff.path.clone(),
+        );
         cx.spawn(async move |this, cx| {
-            let entry_bg = entry.clone();
             let result = cx
-                .background_spawn(
-                    async move { crate::git::working_diff(&root, section, &entry_bg) },
-                )
+                .background_spawn(async move {
+                    crate::git::working_diff_context(&root, section, &entry, context)
+                })
                 .await;
             this.update(cx, |this, cx| {
                 let Some(diff) = this.git_panel.diff.as_mut() else {
                     return;
                 };
+                if diff.path != path || diff.context != context {
+                    return;
+                }
                 diff.loading = false;
                 match result {
                     Ok((text, notice)) => {
@@ -737,6 +781,36 @@ impl NotesApp {
             .ok();
         })
         .detach();
+    }
+
+    /// Expand-context chip: more unchanged lines around hunks.
+    pub(crate) fn expand_git_diff_context(&mut self, cx: &mut Context<Self>) {
+        let Some(diff) = self.git_panel.diff.as_mut() else {
+            return;
+        };
+        let next = diff_view::expanded_context(diff.context);
+        if next == diff.context {
+            return;
+        }
+        diff.context = next;
+        cx.notify();
+        self.load_git_diff(cx);
+    }
+
+    /// Search-in-diff stepper (prev/next match row).
+    pub(crate) fn step_git_diff_search(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let Some(diff) = self.git_panel.diff.as_mut() else {
+            return;
+        };
+        let query = diff.search.read(cx).content().to_string();
+        let matches = diff_view::search_match_rows(&diff.display, &query);
+        if matches.is_empty() {
+            return;
+        }
+        let len = matches.len() as i32;
+        diff.search_current =
+            (diff.search_current.min(matches.len() - 1) as i32 + delta).rem_euclid(len) as usize;
+        cx.notify();
     }
 
     pub(crate) fn close_git_diff(&mut self, cx: &mut Context<Self>) {
@@ -1047,7 +1121,7 @@ impl NotesApp {
                         gpui::div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(if *is_error {
                                 theme.danger
                             } else {
@@ -1120,7 +1194,7 @@ impl NotesApp {
                 .child(
                     theme
                         .icon(glyph::Clock)
-                        .size(px(12.0))
+                        .size(crate::ui_tokens::ICON_12)
                         .text_color(theme.text_faint),
                 )
                 .child(shell::text(TextStyle::Caption, theme.text_faint, auto_text))
@@ -1161,7 +1235,7 @@ impl NotesApp {
                     .child(
                         gpui::div()
                             .flex_1()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text_muted)
                             .child(format!("STASH ({})", snapshot.stashes.len())),
@@ -1223,7 +1297,7 @@ impl NotesApp {
                         .py(px(3.0))
                         .rounded(px(6.0))
                         .cursor_pointer()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.accent)
                         .hover(|style| style.bg(theme.element_hover))
                         .tooltip(move |window, cx| Tooltip::text(tip, window, cx))
@@ -1245,7 +1319,7 @@ impl NotesApp {
                                 .child(
                                     gpui::div()
                                         .truncate()
-                                        .text_size(px(12.0))
+                                        .text_size(crate::ui_tokens::TEXT_SMALL)
                                         .text_color(theme.text)
                                         .child(entry.message.clone()),
                                 )
@@ -1330,7 +1404,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::GitGraph)
-                            .size(px(15.0))
+                            .size(crate::ui_tokens::ICON_15)
                             .text_color(theme.text_muted),
                     )
                     .child(
@@ -1338,7 +1412,7 @@ impl NotesApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(14.0))
+                            .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .child(branch_label),
@@ -1379,7 +1453,7 @@ impl NotesApp {
             header = header.child(
                 gpui::div()
                     .truncate()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(format!("HEAD {head}")),
             );
@@ -1496,7 +1570,7 @@ impl NotesApp {
                     .child(
                         gpui::div()
                             .flex_1()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(if section == ChangeSection::Conflicted {
                                 theme.danger
@@ -1514,7 +1588,7 @@ impl NotesApp {
                             .rounded(px(6.0))
                             .cursor_pointer()
                             .hover(|style| style.bg(theme.element_hover))
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(theme.accent)
                             .child(bulk_label)
                             .on_click(cx.listener(move |this, _, _, cx| match section {
@@ -1594,7 +1668,7 @@ impl NotesApp {
                 gpui::div()
                     .flex_none()
                     .w(px(16.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(color)
                     .child(entry.code.to_string()),
@@ -1604,7 +1678,7 @@ impl NotesApp {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.5))
+                    .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
                     .text_color(theme.text)
                     .child(match &entry.original {
                         Some(original) => format!("{} ← {}", entry.display, original),
@@ -1842,7 +1916,7 @@ impl NotesApp {
                     .px(px(10.0))
                     .py(px(5.0))
                     .rounded(px(6.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .cursor_pointer()
                     .bg(if active {
                         theme.accent
@@ -1901,7 +1975,7 @@ impl NotesApp {
                     list = list.child(
                         gpui::div()
                             .truncate()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(format!("{}  {}", entry.code, entry.display)),
                     );
@@ -1953,31 +2027,35 @@ impl NotesApp {
             return gpui::div().into_any_element();
         };
         let mode = diff.mode;
-        let wrap_chip = crate::shell::diff_wrap_chip(theme, self.settings().diff_wrap, cx);
-        let mode_btn = |label: &'static str, target: DiffViewMode| {
+        let wrap_chip = self.tab_press(
+            theme,
+            "diff-wrap",
+            crate::shell::diff_wrap_chip(theme, self.settings().diff_wrap),
+            cx,
+            |this, _window, cx| this.toggle_diff_wrap(cx),
+        );
+        let mode_btn = |label: &'static str, target: DiffViewMode, cx: &mut Context<Self>| {
             let active = mode == target;
-            gpui::div()
-                .id(SharedString::from(format!("git-diff-mode-{label}")))
+            self.tab_press(
+                theme,
+                &format!("git-diff-mode-{label}"),
+                shell::diff_chip(
+                    theme,
+                    format!("git-diff-mode-{label}"),
+                    label,
+                    if target == DiffViewMode::Split {
+                        "Split diff"
+                    } else {
+                        "Unified diff"
+                    },
+                    active,
+                )
                 .role(gpui::Role::RadioButton)
                 .aria_label(format!("{label} diff"))
-                .aria_selected(active)
-                .px(px(10.0))
-                .py(px(5.0))
-                .rounded(px(6.0))
-                .text_size(px(11.0))
-                .cursor_pointer()
-                .bg(if active {
-                    theme.accent
-                } else {
-                    theme.surface_raised
-                })
-                .text_color(if active {
-                    theme.on_accent
-                } else {
-                    theme.text_muted
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_git_diff_mode(target, cx)))
-                .child(label)
+                .aria_selected(active),
+                cx,
+                move |this, _window, cx| this.toggle_git_diff_mode(target, cx),
+            )
         };
         let history_path = diff.path.clone();
         let header = stack::row()
@@ -1990,16 +2068,21 @@ impl NotesApp {
             .border_color(theme.border_faint)
             .bg(theme.content_bg())
             .child(
-                shell::icon(
+                self.tab_press(
                     theme,
-                    self.painter(),
                     "git-diff-back",
-                    glyph::ChevronLeft,
-                    false,
-                )
-                .id("git-diff-back")
-                .tooltip(|window, cx| Tooltip::text("Back to note", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| this.close_git_diff(cx))),
+                    shell::icon(
+                        theme,
+                        self.painter(),
+                        "git-diff-back",
+                        glyph::ChevronLeft,
+                        false,
+                    )
+                    .id("git-diff-back")
+                    .tooltip(|window, cx| Tooltip::text("Back to note", window, cx)),
+                    cx,
+                    |this, _window, cx| this.close_git_diff(cx),
+                ),
             )
             .child(
                 stack::column()
@@ -2013,20 +2096,20 @@ impl NotesApp {
                             .child(
                                 gpui::div()
                                     .truncate()
-                                    .text_size(px(14.0))
+                                    .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme.text)
                                     .child(diff.title.clone()),
                             )
                             .child(
                                 gpui::div()
-                                    .text_size(px(12.0))
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.success)
                                     .child(format!("+{}", diff.additions)),
                             )
                             .child(
                                 gpui::div()
-                                    .text_size(px(12.0))
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.danger)
                                     .child(format!("-{}", diff.deletions)),
                             ),
@@ -2038,20 +2121,45 @@ impl NotesApp {
                     )),
             )
             .child(
-                theme
-                    .button("Version history", ButtonStyle::Secondary, None)
-                    .id("git-diff-history")
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                self.tab_press(
+                    theme,
+                    "git-diff-history",
+                    theme
+                        .button("Version history", ButtonStyle::Secondary, None)
+                        .id("git-diff-history"),
+                    cx,
+                    move |this, _window, cx| {
                         this.open_git_history_for_path(history_path.clone(), cx)
-                    })),
+                    },
+                ),
             )
             .child(wrap_chip)
             .child(
                 stack::row()
                     .gap(px(6.0))
-                    .child(mode_btn("Split", DiffViewMode::Split))
-                    .child(mode_btn("Unified", DiffViewMode::Unified)),
+                    .child(mode_btn("Split", DiffViewMode::Split, cx))
+                    .child(mode_btn("Unified", DiffViewMode::Unified, cx)),
             );
+        let query = diff.search.read(cx).content().to_string();
+        let matches = diff_view::search_match_rows(&diff.display, &query);
+        let current = matches
+            .get(diff.search_current.min(matches.len().saturating_sub(1)))
+            .copied();
+        let toolbar = shell::diff_toolbar(
+            theme,
+            self,
+            shell::DiffTools {
+                prefix: "git-diff",
+                match_label: shell::diff_match_label(&query, matches.len(), diff.search_current),
+                context: diff.context,
+                copy_label: None,
+            },
+            diff.search.clone(),
+            cx,
+            Self::step_git_diff_search,
+            Self::expand_git_diff_context,
+            |_, _| {},
+        );
         stack::column()
             .flex_1()
             .min_w_0()
@@ -2059,15 +2167,22 @@ impl NotesApp {
             .min_h_0()
             .bg(theme.content_bg())
             .child(header)
+            .child(toolbar)
             .child(
                 scroll::pane("git-diff-scroll", Axes::Both)
                     .flex_1()
                     .min_h_0()
-                    .child(gpui::div().min_w_full().child(diff_view::render_rows(
-                        theme,
-                        &diff.display,
-                        self.settings().diff_wrap,
-                    ))),
+                    .child(
+                        gpui::div()
+                            .min_w_full()
+                            .child(diff_view::render_rows_search(
+                                theme,
+                                &diff.display,
+                                self.settings().diff_wrap,
+                                Some(&query),
+                                current,
+                            )),
+                    ),
             )
             .into_any_element()
     }
@@ -2157,7 +2272,7 @@ fn dialog_overlay(
         .rounded(px(12.0))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.surface_dialog)
+        .bg(theme.modal_bg())
         .p(px(20.0))
         .flex()
         .flex_col()
@@ -2166,7 +2281,7 @@ fn dialog_overlay(
         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(
             gpui::div()
-                .text_size(px(15.0))
+                .text_size(crate::ui_tokens::TEXT_HEADLINE)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(title),

@@ -190,11 +190,8 @@ mod tests {
         // Clean up our own test file from the trash (file + info).
         let _ = std::fs::remove_file(&trashed);
         if let Some(trash_root) = trashed.parent().and_then(|files| files.parent()) {
-            let _ = std::fs::remove_file(
-                trash_root
-                    .join("info")
-                    .join(format!("{unique}.trashinfo")),
-            );
+            let _ =
+                std::fs::remove_file(trash_root.join("info").join(format!("{unique}.trashinfo")));
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -171,7 +171,7 @@ impl NotesApp {
             gpui::div()
                 .flex_none()
                 .min_w(px(64.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(
                     formatting
@@ -226,7 +226,7 @@ impl NotesApp {
                 gpui::div()
                     .flex_none()
                     .pl(px(8.0))
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child("Source mode — switch to live preview to format"),
             );

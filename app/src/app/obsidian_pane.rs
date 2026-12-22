@@ -630,7 +630,7 @@ fn section_title(theme: &Theme, title: &str) -> AnyElement {
     gpui::div()
         .pt(px(14.0))
         .pb(px(2.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(theme.text_faint)
         .child(title.to_uppercase())
         .into_any_element()
@@ -638,7 +638,7 @@ fn section_title(theme: &Theme, title: &str) -> AnyElement {
 
 fn body_text(theme: &Theme, text: impl Into<SharedString>) -> AnyElement {
     gpui::div()
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(theme.text_muted)
         .child(text.into())
         .into_any_element()
@@ -669,7 +669,7 @@ fn pane_button(
         } else {
             theme.border_faint
         })
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(theme.text)
         .hover(move |style| style.bg(hover))
         .cursor_pointer()
@@ -752,7 +752,7 @@ pub(crate) fn render_migration(
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .child(message.clone()),
         );
@@ -783,7 +783,7 @@ pub(crate) fn render_migration(
             col = col.child(
                 gpui::div()
                     .pt(px(8.0))
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(status_color(theme, status))
                     .child(format!("{} ({})", status.label(), entries.len())),
             );
@@ -797,7 +797,7 @@ pub(crate) fn render_migration(
                             gpui::div()
                                 .flex_none()
                                 .w(px(150.0))
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_faint)
                                 .child(entry.source.clone()),
                         )
@@ -808,13 +808,13 @@ pub(crate) fn render_migration(
                                 .gap(px(1.0))
                                 .child(
                                     gpui::div()
-                                        .text_size(px(12.0))
+                                        .text_size(crate::ui_tokens::TEXT_SMALL)
                                         .text_color(theme.text)
                                         .child(entry.title.clone()),
                                 )
                                 .child(
                                     gpui::div()
-                                        .text_size(px(11.0))
+                                        .text_size(crate::ui_tokens::TEXT_LABEL)
                                         .text_color(theme.text_muted)
                                         .child(entry.detail.clone()),
                                 ),
@@ -854,7 +854,7 @@ pub(crate) fn render_migration(
                 .py(px(4.0))
                 .child(
                     ui::icons::icon(glyph::Keyboard)
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::ICON_14)
                         .flex_none()
                         .text_color(if active {
                             theme.accent
@@ -870,7 +870,7 @@ pub(crate) fn render_migration(
                         .child(
                             gpui::div()
                                 .truncate()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(theme.text)
                                 .child(if active {
                                     format!("{name} (active)")
@@ -880,7 +880,7 @@ pub(crate) fn render_migration(
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_faint)
                                 .child(format!("{} override(s)", profile.overrides.len())),
                         ),

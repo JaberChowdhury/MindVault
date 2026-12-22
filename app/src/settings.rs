@@ -5,11 +5,11 @@ use theme::{Appearance, Theme};
 use ui::icons::glyph;
 use ui::scroll::{self, Axes};
 use ui::stack;
-use ui::widgets::Controls;
 
 use crate::app::NotesApp;
-use crate::shell;
+use crate::i18n::{self, Locale};
 use crate::themes;
+use crate::modal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -159,6 +159,65 @@ impl SettingsTab {
             Self::About => "Version, config locations and app information.",
         }
     }
+
+    /// Nav/header name in the chosen interface language
+    /// (`settings.tab.*` in `app/locales/`); `name()` stays the
+    /// English registry name search and tests key on.
+    pub fn name_localized(self, locale: Locale) -> &'static str {
+        i18n::t(
+            locale,
+            match self {
+                Self::General => "settings.tab.general",
+                Self::Appearance => "settings.tab.appearance",
+                Self::Editor => "settings.tab.editor",
+                Self::FilesLinks => "settings.tab.files_links",
+                Self::Hotkeys => "settings.tab.hotkeys",
+                Self::Migration => "settings.tab.migration",
+                Self::CorePlugins => "settings.tab.core_plugins",
+                Self::Templates => "settings.tab.templates",
+                Self::Canvas => "settings.tab.canvas",
+                Self::Linter => "settings.tab.linter",
+                Self::Ai => "settings.tab.ai",
+                Self::Plugins => "settings.tab.plugins",
+                Self::About => "settings.tab.about",
+            },
+        )
+    }
+
+    /// Header description in the chosen interface language.
+    pub fn description_localized(self, locale: Locale) -> &'static str {
+        i18n::t(
+            locale,
+            match self {
+                Self::General => "settings.tab.general.desc",
+                Self::Appearance => "settings.tab.appearance.desc",
+                Self::Editor => "settings.tab.editor.desc",
+                Self::FilesLinks => "settings.tab.files_links.desc",
+                Self::Hotkeys => "settings.tab.hotkeys.desc",
+                Self::Migration => "settings.tab.migration.desc",
+                Self::CorePlugins => "settings.tab.core_plugins.desc",
+                Self::Templates => "settings.tab.templates.desc",
+                Self::Canvas => "settings.tab.canvas.desc",
+                Self::Linter => "settings.tab.linter.desc",
+                Self::Ai => "settings.tab.ai.desc",
+                Self::Plugins => "settings.tab.plugins.desc",
+                Self::About => "settings.tab.about.desc",
+            },
+        )
+    }
+}
+
+/// The language picker is a `Choice` like every other
+/// choice-valued setting; labels are each language's own name,
+/// except System, which the picker localises at paint time.
+impl Choice for Locale {
+    const ALL: &'static [Self] = Locale::ALL;
+    fn id(self) -> &'static str {
+        Locale::id(self)
+    }
+    fn label(self) -> &'static str {
+        Locale::label(self)
+    }
 }
 
 /// One choice-valued setting's options: stable id (persisted),
@@ -262,6 +321,15 @@ pub struct SettingsState {
     pub open: bool,
     pub tab: SettingsTab,
     pub glass_opacity: u8,
+    /// Follow the OS accent colour (global, write-through; see
+    /// `platform::system_accent`). Overrides the custom accent.
+    pub use_system_accent: bool,
+    /// Custom app icon path (global; Linux desktop-entry override,
+    /// see `platform::apply_custom_icon`). Empty = packaged icon.
+    pub custom_icon: String,
+    /// Startup phase breakdown this session, ms per phase
+    /// (session only; About tab + slow-startup notice).
+    pub startup_breakdown: Vec<(String, u64)>,
     pub autosave_enabled: bool,
     /// Developer performance overlay (see `perf.rs`). Persisted in
     /// the global state; written through on toggle.
@@ -274,6 +342,9 @@ pub struct SettingsState {
     /// Reduce motion (global, write-through; applied live via
     /// `motion::AppExt::set_reduced_motion`).
     pub reduce_motion: bool,
+    /// Hold-Ctrl/Cmd which-key shortcut hints (global, write-through;
+    /// on by default). Off never shows the panel.
+    pub whichkey_hints: bool,
     /// Folder inside the vault where pasted/dropped images are stored,
     /// relative to the vault root (see `attachments.rs`).
     pub attachments_folder: String,
@@ -451,6 +522,10 @@ pub struct SettingsState {
     /// default). While on, a panic appends to the local crash file;
     /// nothing is ever uploaded (see `diagnostics.rs`).
     pub crash_reporting: bool,
+    /// Interface language (global, write-through; see `i18n.rs`).
+    pub locale: Locale,
+    /// About → Changelog expanded (session only).
+    pub show_changelog: bool,
 }
 
 impl Default for SettingsState {
@@ -459,6 +534,9 @@ impl Default for SettingsState {
             open: false,
             tab: SettingsTab::Appearance,
             glass_opacity: 65,
+            use_system_accent: false,
+            custom_icon: String::new(),
+            startup_breakdown: Vec::new(),
             autosave_enabled: true,
             show_stats: false,
             git_integration_enabled: true,
@@ -466,6 +544,7 @@ impl Default for SettingsState {
             diff_show_commits: true,
             diff_wrap: false,
             reduce_motion: false,
+            whichkey_hints: true,
             attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
             git_auto_commit: crate::git::GitAutoCommitSettings::default(),
             sync: crate::sync::SyncSettings::default(),
@@ -532,6 +611,8 @@ impl Default for SettingsState {
             auto_update_check: true,
             ai: crate::ai::AiSettings::default(),
             crash_reporting: false,
+            locale: Locale::System,
+            show_changelog: false,
         }
     }
 }
@@ -555,7 +636,7 @@ pub fn render(
 
     let mut nav = stack::column()
         .flex_none()
-        .w(px(if narrow { 60.0 } else { 248.0 }))
+        .w(px(if narrow { 60.0 } else { modal::NAV_W }))
         .h_full()
         .bg(theme.sidebar_bg())
         .border_r_1()
@@ -563,23 +644,20 @@ pub fn render(
         .p(px(if narrow { 8.0 } else { 12.0 }))
         .gap(px(4.0));
     if !narrow {
-        nav = nav
-            .child(
-                gpui::div()
-                    .px(px(8.0))
-                    .py(px(10.0))
-                    .text_color(theme.text)
-                    .text_size(px(18.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Settings"),
-            )
-            .child(app.settings_search_field());
-    }
+        nav = nav.child(app.settings_search_field());    }
     let nav_scroll = {
         let mut col = stack::column().gap(px(4.0));
         for (group, tabs) in SettingsTab::GROUPS {
             if !narrow {
-                col = col.child(section_label(theme, group));
+                let label = i18n::t(
+                    app.settings().locale,
+                    match group {
+                        "Core plugins" => "settings.group.core",
+                        "Community plugins" => "settings.group.community",
+                        _ => "settings.group.options",
+                    },
+                );
+                col = col.child(section_label(theme, label));
             }
             for tab in tabs {
                 col = col.child(nav_item(
@@ -623,9 +701,9 @@ pub fn render(
     }
     let content = content
         .child(if searching {
-            search_header(app, theme, &query, painter, cx)
+            search_header(theme, &query, app.settings().locale)
         } else {
-            content_header(app, theme, header_tab, painter, cx)
+            content_header(theme, header_tab, app.settings().locale)
         })
         .child(
             scroll::pane("settings-content", Axes::Vertical)
@@ -636,29 +714,32 @@ pub fn render(
 
     // Cap the card to the window: a fixed 980x700 card clipped its
     // close affordances and content in small windows (scenario audit).
-    let card = stack::row()
+    let close = ui::focus::focusable(
+        theme,
+        &app.key_focus_handle("settings-close", cx),
+        modal::close_button(theme, painter, "settings-close", "Close settings (Esc)")
+            .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+    )
+    .on_action(cx.listener(|this, _: &ui::focus::Activate, _, cx| this.close_settings(cx)));
+    let card = modal::card(theme)
         .w(px(card_w))
         .max_w(px(980.0))
         .h(px(
             700.0_f32.min((f32::from(viewport.height) - 32.0).max(320.0))
         ))
         .max_h(px(700.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(theme.border)
-        .overflow_hidden()
-        .bg(theme.surface_overlay)
-        .child(nav)
-        .child(content);
+        .child(modal::topbar(theme, "Settings", close))
+        .child(
+            stack::row()
+                .flex_1()
+                .min_h_0()
+                .gap(px(0.0))
+                .items_stretch()
+                .child(nav)
+                .child(content),
+        );
 
-    gpui::div()
-        .id("settings-overlay")
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme.scrim())
+    modal::backdrop(theme, "settings-overlay")
         .on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| {
@@ -692,7 +773,7 @@ fn search_results(
         return col
             .child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text_muted)
                     .child(format!(
                         "No settings match \u{201c}{}\u{201d}. Try a shorter word, like \u{201c}font\u{201d} or \u{201c}delete\u{201d}.",
@@ -731,7 +812,7 @@ fn search_results(
                 }))
                 .child(
                     ui::icons::icon(tab.icon())
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::ICON_14)
                         .text_color(theme.text_muted),
                 )
                 .child(
@@ -741,20 +822,20 @@ fn search_results(
                         .gap(px(2.0))
                         .child(
                             gpui::div()
-                                .text_size(px(14.0))
+                                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                                 .text_color(theme.text)
                                 .child(entry.title),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text_muted)
                                 .child(format!("{} \u{b7} {}", tab.name(), entry.group)),
                         ),
                 )
                 .child(
                     ui::icons::icon(glyph::ChevronRight)
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::ICON_14)
                         .text_color(theme.text_faint),
                 ),
         );
@@ -762,68 +843,29 @@ fn search_results(
     col.into_any_element()
 }
 
-fn search_header(
-    app: &NotesApp,
-    theme: &Theme,
-    query: &str,
-    painter: motion::Painter,
-    cx: &mut Context<NotesApp>,
-) -> AnyElement {
-    stack::row()
-        .flex_none()
-        .w_full()
-        .px(px(28.0))
-        .pt(px(22.0))
-        .pb(px(16.0))
-        .border_b_1()
-        .border_color(theme.border_faint)
-        .child(
-            stack::column()
-                .gap(px(4.0))
-                .child(
-                    gpui::div()
-                        .text_size(px(24.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child("Search settings"),
-                )
-                .child(
-                    gpui::div()
-                        .text_size(px(13.0))
-                        .text_color(theme.text_muted)
-                        .child(format!(
-                            "{} matching setting{} for \u{201c}{}\u{201d} \u{2014} pick one to jump to its tab.",
-                            search_entries(query).len(),
-                            if search_entries(query).len() == 1 { "" } else { "s" },
-                            query.trim()
-                        )),
-                ),
-        )
-        .child(gpui::div().flex_1())
-        .child(
-            ui::focus::focusable(
-                theme,
-                &app.key_focus_handle("settings-close", cx),
-                shell::icon(theme, painter, "settings-close", glyph::X, false)
-                    .id("settings-close")
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .tooltip(|window, cx| {
-                        ui::tooltip::Tooltip::text("Close settings (Esc)", window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-            )
-            .on_action(cx.listener(|this, _: &ui::focus::Activate, _, cx| this.close_settings(cx))),
-        )
-        .into_any_element()
-}
+fn search_header(theme: &Theme, query: &str, locale: Locale) -> AnyElement {
+    modal::content_header(
+        theme,
+        &i18n::t(locale, "settings.search"),
+        &format!(
+            "{} matching setting{} for \u{201c}{}\u{201d} \u{2014} pick one to jump to its tab.",
+            search_entries(query).len(),
+            if search_entries(query).len() == 1 {
+                ""
+            } else {
+                "s"
+            },
+            query.trim()
+        ),
+    )
+    .into_any_element()}
 
 fn section_label(theme: &Theme, label: &str) -> AnyElement {
     gpui::div()
         .px(px(8.0))
         .pt(px(10.0))
         .pb(px(4.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .text_color(theme.text_faint)
         .child(label.to_uppercase())
         .into_any_element()
@@ -845,6 +887,7 @@ fn nav_item(
     };
     let text = if active { theme.text } else { theme.text_muted };
     let icon_color = if active { theme.text } else { theme.text_muted };
+    let locale = app.settings().locale;
     let handle = app.key_focus_handle(&format!("settings-nav-{}", tab.name()), cx);
     let mut item = gpui::div()
         .id(SharedString::from(format!("settings-tab-{}", tab.id())))
@@ -859,21 +902,23 @@ fn nav_item(
         .bg(bg)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
-        .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tab.name(), window, cx))
+        .tooltip(move |window, cx| {
+            ui::tooltip::Tooltip::text(tab.name_localized(locale), window, cx)
+        })
         .on_click(cx.listener(move |this, _, _, cx| {
             this.jump_to_setting(tab, cx);
         }))
         .child(
             ui::icons::icon(tab.icon())
-                .size(px(14.0))
+                .size(crate::ui_tokens::ICON_14)
                 .text_color(icon_color),
         );
     if !narrow {
         item = item.child(
             gpui::div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
-                .child(tab.name()),
+                .child(tab.name_localized(locale)),
         );
     }
     ui::focus::focusable(theme, &handle, item)
@@ -883,56 +928,8 @@ fn nav_item(
         .into_any_element()
 }
 
-fn content_header(
-    app: &NotesApp,
-    theme: &Theme,
-    tab: SettingsTab,
-    painter: motion::Painter,
-    cx: &mut Context<NotesApp>,
-) -> AnyElement {
-    stack::row()
-        .flex_none()
-        .w_full()
-        .px(px(28.0))
-        .pt(px(22.0))
-        .pb(px(16.0))
-        .border_b_1()
-        .border_color(theme.border_faint)
-        .child(
-            stack::column()
-                .gap(px(4.0))
-                .child(
-                    gpui::div()
-                        .text_size(px(24.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(tab.name()),
-                )
-                .child(
-                    gpui::div()
-                        .text_size(px(13.0))
-                        .text_color(theme.text_muted)
-                        .child(tab.description()),
-                ),
-        )
-        .child(gpui::div().flex_1())
-        .child(
-            ui::focus::focusable(
-                theme,
-                &app.key_focus_handle("settings-close", cx),
-                shell::icon(theme, painter, "settings-close", glyph::X, false)
-                    .id("settings-close")
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .tooltip(|window, cx| {
-                        ui::tooltip::Tooltip::text("Close settings (Esc)", window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-            )
-            .on_action(cx.listener(|this, _: &ui::focus::Activate, _, cx| this.close_settings(cx))),
-        )
-        .into_any_element()
-}
+fn content_header(theme: &Theme, tab: SettingsTab, locale: Locale) -> AnyElement {
+    modal::content_header(theme, &tab.name_localized(locale), &tab.description_localized(locale)).into_any_element()}
 
 fn content_body(
     app: &NotesApp,
@@ -979,6 +976,17 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
                 app.settings().reduce_motion,
                 "reduce-motion-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_reduce_motion(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Shortcut hints while holding Ctrl",
+            "Hold Ctrl (Cmd on macOS) alone for a moment to see shortcut hints.              Any key, Esc, or releasing Ctrl dismisses them.",
+            toggle_switch(
+                theme,
+                app.settings().whichkey_hints,
+                "whichkey-hints-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_whichkey_hints(cx)),
             ),
         ))
         .child(setting_row(
@@ -1033,7 +1041,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         .child(slider)
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(format!("{}%", app.settings().glass_opacity)),
         );
@@ -1056,11 +1064,57 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
             slider_row.into_any_element(),
         ));
 
+    // System accent + custom icon (Wave 14 platform chrome).
+    let detected_accent = crate::platform::system_accent();
+    col = col
+        .child(group_title_scoped(theme, "Platform", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Use system accent colour",
+            &match &detected_accent {
+                Some(hex) => format!(
+                    "Follow the OS accent ({hex}: KDE/GNOME on Linux, AppleAccentColor on macOS, DWM on Windows) instead of the theme accent. A user-theme accent token still wins."
+                ),
+                None => "Follow the OS accent colour instead of the theme accent. None detected on this desktop right now.".to_string(),
+            },
+            toggle_switch(
+                theme,
+                app.settings().use_system_accent,
+                "system-accent-toggle",
+                cx.listener(|this, _, window, cx| this.toggle_system_accent(window, cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Custom app icon",
+            &if app.settings().custom_icon.is_empty() {
+                "Use your own launcher/taskbar icon image. Linux writes a user desktop entry; macOS/Windows take the icon from the app bundle, so there it cannot change at runtime. Native menus: macOS menu bar is installed; Linux/Windows keep in-app chrome. Translucent window: pick a Glass theme above.".to_string()
+            } else {
+                format!("Current: {}. Linux desktop-entry override; restart may be needed.", app.settings().custom_icon)
+            },
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .child(action_button(
+                    theme,
+                    "custom-icon-pick",
+                    "Choose\u{2026}",
+                    cx.listener(|this, _, _, cx| this.pick_custom_icon(cx)),
+                ))
+                .child(action_button(
+                    theme,
+                    "custom-icon-clear",
+                    "Reset",
+                    cx.listener(|this, _, _, cx| this.clear_custom_icon(cx)),
+                ))
+                .into_any_element(),
+        ));
+
     col = col
         .child(group_title_scoped(theme, "Themes", Scope::Global))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child("Bezel themes + DBDelve themes (normal / glass)."),
         );
@@ -1147,7 +1201,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
         .child(group_title_scoped(theme, "Fonts", Scope::Global))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Editor is source mode, reading is live preview, monospace is code. \
@@ -1184,7 +1238,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                 .child(
                     gpui::div()
                         .min_w(px(120.0))
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text)
                         .child(zoom_label),
                 )
@@ -1252,13 +1306,13 @@ fn font_slot_row(
                         .gap(px(3.0))
                         .child(
                             gpui::div()
-                                .text_size(px(14.0))
+                                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                                 .text_color(theme.text)
                                 .child(slot.label()),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text_muted)
                                 .child(slot.description()),
                         ),
@@ -1277,7 +1331,7 @@ fn font_slot_row(
                         } else {
                             theme.border_faint
                         })
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .text_color(theme.text)
                         .hover(move |s| s.bg(hover))
                         .cursor_pointer()
@@ -1391,7 +1445,7 @@ fn font_picker_list(
             gpui::div()
                 .px(px(8.0))
                 .py(px(6.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(format!("No font family matches \u{201c}{query}\u{201d}.")),
         );
@@ -1406,7 +1460,7 @@ fn font_picker_list(
         .bg(theme.surface_raised)
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
                 .child(format!(
                     "Choose the {} family \u{2014} {} installed, bundled faces first",
@@ -1426,7 +1480,7 @@ fn font_picker_list(
         .when(shown.len() >= SHOWN, |col| {
             col.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(format!(
                         "Showing the first {SHOWN} \u{2014} filter to narrow."
@@ -1464,7 +1518,7 @@ fn font_picker_row(
             gpui::transparent_black()
         })
         .hover(move |s| s.bg(hover))
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(if active { theme.accent } else { theme.text })
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1493,7 +1547,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
         .child(group_title_scoped(theme, "User themes", Scope::Vault))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Theme files (JSON) from this vault's .mindvault/themes and the global \
@@ -1536,7 +1590,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
     if catalog.themes.is_empty() {
         col = col.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(
                     "No user themes yet. Install one from a file, or drop a theme JSON \
@@ -1604,21 +1658,21 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
             .min_w_0()
             .child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .when(active, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                     .text_color(text)
                     .child(user_theme.name.clone()),
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(faint)
                     .child(meta),
             );
         if !user_theme.description.is_empty() {
             info = info.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(muted)
                     .child(user_theme.description.clone()),
             );
@@ -1626,7 +1680,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
         for warning in &user_theme.warnings {
             info = info.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.warning)
                     .child(warning.clone()),
             );
@@ -1682,7 +1736,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
     for error in &catalog.errors {
         col = col.child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.danger)
                 .child(format!("{}: {}", error.path.display(), error.message)),
         );
@@ -1697,7 +1751,7 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
         .child(group_title_scoped(theme, "CSS snippets", Scope::Vault))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Snippet files (.css) from .mindvault/snippets and the global snippets \
@@ -1721,7 +1775,7 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
     if catalog.snippets.is_empty() {
         col = col.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child("No snippets yet. Drop a .css file into the snippets folder."),
         );
@@ -1745,20 +1799,20 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
             .min_w_0()
             .child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text)
                     .child(snippet.name.clone()),
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(meta),
             );
         for warning in &snippet.warnings {
             info = info.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.warning)
                     .child(warning.clone()),
             );
@@ -1813,7 +1867,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
     let mut col = stack::column().gap(px(4.0));
     col = col.child(group_title_scoped(theme, "Custom theme", Scope::Global)).child(
         gpui::div()
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_muted)
             .child(match app.active_custom_theme() {
                 Some(name) => format!(
@@ -1914,13 +1968,13 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
                         .min_w_0()
                         .child(
                             gpui::div()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(theme.text)
                                 .child(name.clone()),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_faint)
                                 .child(if saved.base_theme.is_empty() {
                                     "Current family".to_string()
@@ -1948,7 +2002,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
     if let Some(message) = app.theme_message() {
         col = col.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(message.to_string()),
         );
@@ -1958,7 +2012,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
     let mut presets = stack::row().items_center().gap(px(6.0)).py(px(4.0)).child(
         gpui::div()
             .w(px(180.0))
-            .text_size(px(13.0))
+            .text_size(crate::ui_tokens::TEXT_BODY)
             .text_color(theme.text)
             .child("Base colour"),
     );
@@ -2073,7 +2127,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
     ))
     .child(
         gpui::div()
-            .text_size(px(11.0))
+            .text_size(crate::ui_tokens::TEXT_LABEL)
             .text_color(theme.text_faint)
             .child(
                 "Line width caps the editor column while Readable line length is on \
@@ -2115,14 +2169,14 @@ fn theme_slider(
         .child(
             gpui::div()
                 .w(px(180.0))
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text)
                 .child(label),
         )
         .child(slider)
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(value),
         )
@@ -2156,7 +2210,7 @@ fn color_row(
             .child(
                 gpui::div()
                     .w(px(180.0))
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text)
                     .child(slot.label()),
             )
@@ -2177,7 +2231,7 @@ fn color_row(
             )
             .child(
                 gpui::div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(
                         override_hex
@@ -2230,7 +2284,7 @@ fn small_button(
         })
         .border_1()
         .border_color(theme.border_faint)
-        .text_size(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(if active { theme.on_accent } else { theme.text })
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
@@ -2342,14 +2396,14 @@ fn theme_card(
                 .gap(px(2.0))
                 .child(
                     gpui::div()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .when(active, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
                         .text_color(text)
                         .child(name),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(10.0))
+                        .text_size(crate::ui_tokens::TEXT_CAPTION)
                         .text_color(preview.text_muted)
                         .child(kind),
                 ),
@@ -2391,7 +2445,7 @@ fn mode_button(
         .py(px(6.0))
         .rounded(px(8.0))
         .bg(bg)
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(text)
         .hover(move |s| s.bg(if active { bg } else { hover }))
         .cursor_pointer()
@@ -2435,7 +2489,7 @@ fn explorer_sort_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .hover(move |s| s.bg(if active { bg } else { hover }))
                 .cursor_pointer()
@@ -2475,11 +2529,56 @@ fn explorer_mode_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .hover(move |s| s.bg(if active { bg } else { hover }))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.set_explorer_mode(mode, cx)))
+                .child(label),
+        );
+    }
+    row.into_any_element()
+}
+
+/// Language chips: System (localised) + each language's own name.
+/// Picking one repaints the chrome immediately and persists.
+fn locale_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let current = app.settings().locale;
+    let mut row = stack::row().gap(px(6.0)).flex_wrap();
+    for choice in Locale::ALL {
+        let choice = *choice;
+        let active = choice == current;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        let label = if choice == Locale::System {
+            i18n::t(current, "general.language.system")
+        } else {
+            choice.label()
+        };
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("locale-{}", choice.id())))
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .border_1()
+                .border_color(theme.border_faint)
+                .text_size(px(13.0))
+                .text_color(if active {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(move |s| s.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.set_locale(choice, cx)))
                 .child(label),
         );
     }
@@ -2493,8 +2592,44 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .map(|path| path.display().to_string())
         .unwrap_or_else(|| "No vault opened".to_string());
     let autosave_enabled = app.settings().autosave_enabled;
+    let locale = app.settings().locale;
+    let (translated, total) = i18n::coverage(locale);
+    let language_desc = format!(
+        "{} {} {}",
+        i18n::t(locale, "general.language.desc"),
+        i18n::tf(
+            locale,
+            "general.language.coverage",
+            &[
+                (
+                    "translated",
+                    &i18n::format_integer(locale, translated as i64)
+                ),
+                ("total", &i18n::format_integer(locale, total as i64)),
+            ],
+        ),
+        i18n::tf(
+            locale,
+            "general.language.example",
+            &[
+                ("date", &i18n::format_date(locale, 2026, 12, 22)),
+                ("number", &i18n::format_decimal(locale, 1234567.89, 2)),
+            ],
+        ),
+    );
     let mut col = stack::column()
         .gap(px(6.0))
+        .child(group_title_scoped(
+            theme,
+            i18n::t(locale, "general.language"),
+            Scope::Global,
+        ))
+        .child(setting_row(
+            theme,
+            i18n::t(locale, "general.language"),
+            &language_desc,
+            locale_picker(app, theme, cx),
+        ))
         .child(group_title_scoped(theme, "Vault", Scope::Vault))
         .child(info_row(theme, "Vault name", "The name of this vault.", app.vault_name()))
         .child(info_row(theme, "Vault path", "The folder this vault is loaded from.", &vault_path))
@@ -2535,21 +2670,21 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .child(
             gpui::div()
                 .py(px(8.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(format!(
                     "Client setup: point your MCP client at the mindvault-mcp binary with this vault as its argument — {{\"command\": \"mindvault-mcp\", \"args\": [\"{vault_path}\"]}} — see docs/mcp.md for Claude Desktop/Code examples."
                 )),
         )
         .child(group_title_scoped(theme, "Recent vaults", Scope::Global))
-        .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child(
+        .child(gpui::div().text_size(crate::ui_tokens::TEXT_SMALL).text_color(theme.text_muted).child(
             "Switch between vaults. Each vault keeps its own tabs, bookmarks and panel layout in its .mindvault folder; switching saves unsaved notes first.",
         ));
     if app.recent_vaults().is_empty() {
         col = col.child(
             gpui::div()
                 .py(px(8.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child("No recent vaults yet."),
         );
@@ -2689,7 +2824,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.surface_raised)
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .cursor_pointer()
                 .child(app.settings().publish_theme.label())
@@ -2708,7 +2843,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.surface_raised)
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text)
                 .cursor_pointer()
                 .child(app.settings().publish_scope.label())
@@ -2847,7 +2982,7 @@ fn auto_commit_mode_control(
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if active {
                     theme.on_accent
                 } else {
@@ -2889,7 +3024,7 @@ fn auto_commit_interval_control(
                     .py(px(6.0))
                     .rounded(px(8.0))
                     .bg(bg)
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(if active {
                         theme.on_accent
                     } else {
@@ -2926,7 +3061,7 @@ fn sync_git_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if active {
                     theme.on_accent
                 } else {
@@ -2953,7 +3088,7 @@ fn sync_git_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if active {
                     theme.on_accent
                 } else {
@@ -3021,7 +3156,7 @@ fn vault_row(
         })
         .child(
             ui::icons::icon(glyph::Vault)
-                .size(px(16.0))
+                .size(crate::ui_tokens::ICON_16)
                 .text_color(theme.text_muted),
         )
         .child(
@@ -3031,13 +3166,13 @@ fn vault_row(
                 .gap(px(2.0))
                 .child(
                     gpui::div()
-                        .text_size(px(13.0))
+                        .text_size(crate::ui_tokens::TEXT_BODY)
                         .text_color(name_color)
                         .child(name),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.text_faint)
                         .overflow_hidden()
                         .text_ellipsis()
@@ -3052,7 +3187,7 @@ fn vault_row(
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(if is_current {
                     theme.accent
                 } else {
@@ -3081,7 +3216,7 @@ fn vault_row(
                 }))
                 .child(
                     ui::icons::icon(glyph::X)
-                        .size(px(12.0))
+                        .size(crate::ui_tokens::ICON_12)
                         .text_color(theme.text_muted),
                 ),
         );
@@ -3114,7 +3249,7 @@ fn action_button(
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(theme.text)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
@@ -3176,7 +3311,7 @@ fn tab_width_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .hover(move |s| s.bg(if active { bg } else { hover }))
                 .cursor_pointer()
@@ -3422,7 +3557,7 @@ fn links_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .hover(move |s| s.bg(if active { bg } else { hover }))
                 .cursor_pointer()
@@ -3636,7 +3771,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
                 .py(px(6.0))
                 .rounded(px(8.0))
                 .bg(bg)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
                 .hover(move |s| s.bg(if active { bg } else { hover }))
                 .cursor_pointer()
@@ -3662,7 +3797,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
     if ignored.is_empty() {
         col = col.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "No ignored words yet. Right-click a misspelled word \
@@ -3686,7 +3821,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
                     .bg(theme.surface_raised)
                     .border_1()
                     .border_color(theme.border_faint)
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text)
                     .child(word.clone())
                     .child(
@@ -3702,7 +3837,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
                             }))
                             .child(
                                 ui::icons::icon(glyph::X)
-                                    .size(px(12.0))
+                                    .size(crate::ui_tokens::ICON_12)
                                     .text_color(theme.text_muted),
                             ),
                     ),
@@ -3712,7 +3847,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
         if ignored.len() > SHOWN {
             col = col.child(
                 gpui::div()
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(format!(
                         "Showing the first {SHOWN} of {} ignored words.",
@@ -3725,9 +3860,11 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
 }
 
 fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let locale = app.settings().locale;
+    let t = |key: &'static str| i18n::t(locale, key);
     let global_path = crate::vault_config::global_state_file()
         .map(|path| path.display().to_string())
-        .unwrap_or_else(|| "Unavailable (no home directory)".to_string());
+        .unwrap_or_else(|| format!("{} (no home directory)", t("about.unavailable")));
     let vault_config = app
         .vault_path()
         .map(|vault| {
@@ -3735,59 +3872,122 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 .display()
                 .to_string()
         })
-        .unwrap_or_else(|| "No vault opened".to_string());
+        .unwrap_or_else(|| t("about.no_vault").to_string());
     let startup = app.settings().startup_ms;
-    stack::column()
+    // The real build version (Cargo.toml via update.rs), never a
+    // literal typed here: a release bump is the only edit needed.
+    let version = format!("v{}", crate::update::current_version());
+    let update_status = app.update_status_text();
+    let show_changelog = app.settings().show_changelog;
+    let mut column = stack::column()
         .gap(px(6.0))
-        .child(group_title(theme, "App"))
-        .child(info_row(theme, "Name", "Application name.", "MindVault"))
+        .child(group_title(theme, t("about.app")))
         .child(info_row(
             theme,
-            "Version",
-            "Application version. MindVault checks GitHub Releases for updates (General \u{2192} Advanced) and installs only after your click, verified against the release SHA256SUMS.",
-            env!("CARGO_PKG_VERSION"),
+            t("about.name"),
+            t("about.name.desc"),
+            "MindVault",
         ))
-        .child(info_row(theme, "Engine", "UI framework.", "GPUI + Bezel"))
         .child(info_row(
             theme,
-            "Last startup",
-            "Time from launch to the vault being restored and interactive, this session.",
+            t("about.version"),
+            t("about.version.desc"),
+            &version,
+        ))
+        .child(info_row(
+            theme,
+            t("about.engine"),
+            t("about.engine.desc"),
+            "GPUI + Bezel",
+        ))
+        .child(info_row(
+            theme,
+            t("about.last_startup"),
+            t("about.last_startup.desc"),
             &if startup == 0 {
-                "Measuring\u{2026}".to_string()
+                t("about.measuring").to_string()
             } else {
-                format!("{startup} ms")
+                format!("{} ms", i18n::format_integer(locale, startup as i64))
             },
         ))
-        .child(data_safety_section(app, theme))
-        .child(group_title(theme, "Diagnostics"))
         .child(info_row(
             theme,
-            "Log file",
-            "Errors and warnings are logged here (tracing, rotated at 2 MB). Open the folder to read or attach it to a bug report.",
-            &crate::diagnostics::log_file()
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "Unavailable (no config directory)".to_string()),
+            "Startup breakdown",
+            "Where this session's startup time went, slowest first. No hardware-acceleration toggle by design: GPUI picks the GPU with software fallback and exposes no switch; the performance overlay (View) shows the live GPU/CPU split.",
+            &crate::diagnostics::startup_breakdown_line(&app.settings().startup_breakdown),
         ))
-        .child(info_row(
+        .child(group_title(theme, t("about.updates")))
+        .child(setting_row(
             theme,
-            "Crash log",
-            "Written only while crash reporting is on (General \u{2192} Advanced, off by default). Local only \u{2014} MindVault never uploads it.",
-            &crate::diagnostics::crash_file()
-                .map(|path| path.display().to_string())
-                .unwrap_or_else(|| "Unavailable (no config directory)".to_string()),
-        ))
-        .child(info_row(
-            theme,
-            "Windows",
-            "Open windows sharing this vault model/index (multi-window hub).",
-            &format!(
-                "{} open",
-                crate::multi_window::window_infos().len()
+            t("about.update_status"),
+            &update_status,
+            action_button(
+                theme,
+                "about-check-updates",
+                if app.update_busy() {
+                    t("about.checking")
+                } else {
+                    t("about.check_updates")
+                },
+                cx.listener(|this, _, _, cx| this.check_for_updates(cx)),
             ),
         ))
         .child(setting_row(
             theme,
-            "Diagnostics actions",
+            t("about.changelog"),
+            t("about.changelog.desc"),
+            action_button(
+                theme,
+                "about-toggle-changelog",
+                if show_changelog {
+                    t("about.changelog.hide")
+                } else {
+                    t("about.changelog.show")
+                },
+                cx.listener(|this, _, _, cx| this.toggle_changelog(cx)),
+            ),
+        ));
+    if show_changelog {
+        column = column.child(changelog_section(app, theme));
+    }
+    column
+        .child(data_safety_section(app, theme))
+        .child(group_title(theme, t("about.diagnostics")))
+        .child(info_row(
+            theme,
+            t("about.log_file"),
+            "Errors and warnings are logged here (tracing, rotated at 2 MB). Open the folder to read or attach it to a bug report.",
+            &crate::diagnostics::log_file()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| format!("{} (no config directory)", t("about.unavailable"))),
+        ))
+        .child(info_row(
+            theme,
+            t("about.crash_log"),
+            "Written only while crash reporting is on (General \u{2192} Advanced, off by default). Local only \u{2014} MindVault never uploads it.",
+            &crate::diagnostics::crash_file()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| format!("{} (no config directory)", t("about.unavailable"))),
+        ))
+        .child(info_row(
+            theme,
+            t("about.windows"),
+            "Open windows sharing this vault model/index (multi-window hub).",
+            &i18n::tf(
+                locale,
+                "about.windows_open",
+                &[(
+                    "count",
+                    &i18n::format_integer(
+                        locale,
+                        crate::multi_window::window_infos().len() as i64,
+                    ),
+                )],
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            t("about.diagnostics_actions"),
             "Open the log folder, or copy a short summary (version, platform, log locations, last error, recent log lines \u{2014} no note names or contents) to paste into a bug report.",
             stack::row()
                 .items_center()
@@ -3795,27 +3995,27 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 .child(action_button(
                     theme,
                     "about-open-log-folder",
-                    "Open log folder\u{2026}",
+                    t("about.open_log_folder"),
                     cx.listener(|this, _, _, cx| this.open_log_folder(cx)),
                 ))
                 .child(action_button(
                     theme,
                     "about-copy-diagnostics",
-                    "Copy diagnostics",
+                    t("about.copy_diagnostics"),
                     cx.listener(|this, _, _, cx| this.copy_diagnostics(cx)),
                 ))
                 .into_any_element(),
         ))
-        .child(group_title(theme, "Config locations"))
+        .child(group_title(theme, t("about.config_locations")))
         .child(info_row(
             theme,
-            "All-vaults settings",
+            t("about.all_vaults_settings"),
             "Global preferences: theme, fonts, editor and interface settings, hotkeys.",
             &global_path,
         ))
         .child(setting_row(
             theme,
-            "This vault's settings",
+            t("about.this_vault_settings"),
             "Per-vault state: tabs, bookmarks, files & links behaviour, plugin decisions. Travels with the vault folder.",
             stack::row()
                 .items_center()
@@ -3828,14 +4028,14 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                         .bg(theme.surface_raised)
                         .border_1()
                         .border_color(theme.border_faint)
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child(vault_config),
                 )
                 .child(action_button(
                     theme,
                     "about-open-vault-config",
-                    "Open folder\u{2026}",
+                    t("about.open_folder"),
                     cx.listener(|this, _, _, cx| this.open_vault_config_folder(cx)),
                 ))
                 .into_any_element(),
@@ -3843,13 +4043,100 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
         .child(
             gpui::div()
                 .py(px(8.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
-                    "Hardware acceleration is not a switch MindVault can offer:                      GPUI renders on the GPU where one is available and falls back                      to software rendering where it is not, with no setting in                      between. The performance overlay (General \u{2192} Developer)                      shows which you got.",
+                    "Hardware acceleration is not a switch MindVault can offer: \
+                     GPUI renders on the GPU where one is available and falls back \
+                     to software rendering where it is not, with no setting in \
+                     between. The performance overlay (General \u{2192} Developer) \
+                     shows which you got.",
                 ),
         )
         .into_any_element()
+}
+
+/// About → Changelog: the embedded `CHANGELOG.md` (see
+/// `about.rs`), newest first, dates in the interface language.
+/// Capped at the three newest releases so About stays a summary;
+/// the full history ships in the repo file.
+fn changelog_section(app: &NotesApp, theme: &Theme) -> AnyElement {
+    let locale = app.settings().locale;
+    let mut column = stack::column()
+        .gap(px(10.0))
+        .py(px(8.0))
+        .px(px(14.0))
+        .rounded(px(10.0))
+        .bg(theme.surface_raised)
+        .border_1()
+        .border_color(theme.border_faint);
+    for release in crate::about::releases().into_iter().take(3) {
+        let heading = if release.version == "Unreleased" {
+            i18n::t(locale, "about.changelog.unreleased").to_string()
+        } else {
+            format!("v{}", release.version)
+        };
+        let date = release.date.as_deref().map(|date| {
+            crate::about::iso_date_parts(date)
+                .map(|(year, month, day)| i18n::format_date(locale, year, month, day))
+                .unwrap_or_else(|| date.to_string())
+        });
+        let mut block = stack::column().gap(px(4.0)).child(
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    gpui::div()
+                        .text_size(px(14.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(heading),
+                )
+                .when_some(date, |row, date| {
+                    row.child(
+                        gpui::div()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_faint)
+                            .child(date),
+                    )
+                }),
+        );
+        for (section, bullets) in &release.sections {
+            if !section.is_empty() {
+                block = block.child(
+                    gpui::div()
+                        .pt(px(4.0))
+                        .text_size(px(11.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text_faint)
+                        .child(section.to_uppercase()),
+                );
+            }
+            for bullet in bullets {
+                block = block.child(
+                    stack::row()
+                        .items_start()
+                        .gap(px(8.0))
+                        .child(
+                            gpui::div()
+                                .text_size(px(13.0))
+                                .text_color(theme.text_faint)
+                                .child("\u{2022}"),
+                        )
+                        .child(
+                            gpui::div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.0))
+                                .text_color(theme.text_muted)
+                                .child(bullet.clone()),
+                        ),
+                );
+            }
+        }
+        column = column.child(block);
+    }
+    column.into_any_element()
 }
 
 /// Settings -> About -> Data safety: the guarantees from
@@ -3887,7 +4174,7 @@ fn data_safety_section(app: &NotesApp, theme: &Theme) -> AnyElement {
     };
     let mut column = stack::column()
         .gap(px(6.0))
-        .child(group_title(theme, "Data safety"))
+        .child(group_title(theme, i18n::t(app.settings().locale, "about.data_safety")))
         .child(info_row(
             theme,
             "Snapshot status",
@@ -3915,7 +4202,7 @@ fn group_title(theme: &Theme, title: &str) -> AnyElement {
     gpui::div()
         .pt(px(14.0))
         .pb(px(4.0))
-        .text_size(px(11.0))
+        .text_size(crate::ui_tokens::TEXT_LABEL)
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_faint)
         .child(title.to_uppercase())
@@ -3934,7 +4221,7 @@ fn group_title_scoped(theme: &Theme, title: &str, scope: Scope) -> AnyElement {
         .pb(px(4.0))
         .child(
             gpui::div()
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text_faint)
                 .child(title.to_uppercase()),
@@ -3947,7 +4234,7 @@ fn group_title_scoped(theme: &Theme, title: &str, scope: Scope) -> AnyElement {
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(10.0))
+                .text_size(crate::ui_tokens::TEXT_CAPTION)
                 .text_color(theme.text_muted)
                 .child(scope.label()),
         )
@@ -3998,7 +4285,7 @@ fn choice_control<T: Choice + 'static>(
                 .bg(bg)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if active {
                     theme.on_accent
                 } else {
@@ -4029,13 +4316,13 @@ fn setting_row(theme: &Theme, title: &str, description: &str, control: AnyElemen
                 .gap(px(3.0))
                 .child(
                     gpui::div()
-                        .text_size(px(14.0))
+                        .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                         .text_color(theme.text)
                         .child(title.to_string()),
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_muted)
                         .child(description.to_string()),
                 ),
@@ -4056,7 +4343,7 @@ fn info_row(theme: &Theme, title: &str, description: &str, value: &str) -> AnyEl
             .bg(theme.surface_raised)
             .border_1()
             .border_color(theme.border_faint)
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_muted)
             .child(value.to_string())
             .into_any_element(),
@@ -4088,7 +4375,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
         ))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(match template_count {
                     0 => "No templates found in that folder yet.".to_string(),
@@ -4220,7 +4507,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .child(
             gpui::div()
                 .py(px(4.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Plugins live in this vault's .mindvault/plugins folder and run \
@@ -4237,7 +4524,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
             .child(
                 gpui::div()
                     .py(px(8.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child("Open a vault to manage its plugins."),
             )
@@ -4281,7 +4568,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         col = col.child(
             gpui::div()
                 .py(px(2.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(status.to_string()),
         );
@@ -4292,7 +4579,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         col = col.child(
             gpui::div()
                 .py(px(4.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(
                     "Nothing fetched yet. Refresh the registry, or install a plugin \
@@ -4303,7 +4590,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         col = col.child(
             gpui::div()
                 .py(px(4.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(format!("No registry plugins match {query:?}.")),
         );
@@ -4370,7 +4657,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         col = col.child(
             gpui::div()
                 .py(px(8.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child(
                     "No plugins in this vault yet. Install one above, or copy a plugin \
@@ -4406,7 +4693,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
     col = col.child(
         gpui::div()
             .py(px(4.0))
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(status_color)
             .child(status_text),
     );
@@ -4434,7 +4721,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         col = col.child(
             gpui::div()
                 .py(px(4.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
                 .child("No plugin secrets stored for this vault."),
         );
@@ -4461,7 +4748,7 @@ fn action_button_tip(
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(theme.text)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
@@ -4485,7 +4772,7 @@ fn capability_chips(
     if permissions.is_empty() {
         return gpui::div()
             .py(px(2.0))
-            .text_size(px(12.0))
+            .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_faint)
             .child("Declares no permissions.")
             .into_any_element();
@@ -4511,7 +4798,7 @@ fn capability_chips(
                 })
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(if is_granted {
                     theme.on_accent
                 } else {
@@ -4568,14 +4855,14 @@ fn registry_card(
                         .gap(px(2.0))
                         .child(
                             gpui::div()
-                                .text_size(px(14.0))
+                                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.text)
                                 .child(format!("{} {}", entry.name, entry.version)),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_faint)
                                 .child(match (&installed_version, author.is_empty()) {
                                     (Some(version), true) => {
@@ -4597,7 +4884,7 @@ fn registry_card(
                         .bg(theme.surface_raised)
                         .border_1()
                         .border_color(theme.border_faint)
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.success)
                         .child("Installed")
                         .into_any_element()
@@ -4624,7 +4911,7 @@ fn registry_card(
         card = card.child(
             gpui::div()
                 .py(px(2.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(entry.description.clone()),
         );
@@ -4693,7 +4980,7 @@ fn plugin_card(
                 .gap(px(2.0))
                 .child(
                     gpui::div()
-                        .text_size(px(14.0))
+                        .text_size(crate::ui_tokens::TEXT_SUBHEAD)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child(if version.is_empty() {
@@ -4704,7 +4991,7 @@ fn plugin_card(
                 )
                 .child(
                     gpui::div()
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.text_faint)
                         .child(if author.is_empty() {
                             plugin_id.clone()
@@ -4721,7 +5008,7 @@ fn plugin_card(
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(status_color)
                 .child(entry.status.label()),
         );
@@ -4740,7 +5027,7 @@ fn plugin_card(
         card = card.child(
             gpui::div()
                 .py(px(2.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(description),
         );
@@ -4753,7 +5040,7 @@ fn plugin_card(
         card = card.child(
             gpui::div()
                 .py(px(2.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.warning)
                 .child(
                     "Obsidian plugin, run through the compatibility shim: commands, ribbon, \
@@ -4779,7 +5066,7 @@ fn plugin_card(
         card = card.child(
             gpui::div()
                 .py(px(2.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(match &update_available {
                     Some(version) => format!("{source_line} · update {version} available"),
@@ -4853,7 +5140,7 @@ fn plugin_card(
                 SettingKind::Text => match app.plugin_setting_field(&def.plugin_id, &def.key) {
                     Some(field) => gpui::div().w(px(220.0)).child(field).into_any_element(),
                     None => gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text_faint)
                         .child(
                             entry
@@ -4876,7 +5163,7 @@ fn plugin_card(
             card = card.child(
                 gpui::div()
                     .py(px(2.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child("Declares no permissions."),
             );
@@ -4906,7 +5193,7 @@ fn plugin_card(
             card = card.child(
                 gpui::div()
                     .py(px(2.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
                     .child(
                         "Enabling grants the declared permissions above except                          network/secrets, which always need their own toggles.",
@@ -4937,7 +5224,7 @@ fn plugin_card(
             card = card.child(
                 gpui::div()
                     .py(px(2.0))
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
                     .child(registered.join("  ·  ")),
             );
@@ -4955,7 +5242,7 @@ fn plugin_card(
         for line in entry.log.iter().rev().take(6).rev() {
             log = log.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_muted)
                     .child(line.clone()),
             );
@@ -5189,7 +5476,7 @@ fn canvas_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 .child(
                     gpui::div()
                         .min_w(px(48.0))
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text)
                         .child(format!("{threshold}%")),
                 )
@@ -5205,7 +5492,7 @@ fn canvas_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
         .child(
             gpui::div()
                 .py(px(8.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Mouse wheel zooms and dragging the background pans; that is the \
@@ -5477,7 +5764,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
         .child(
             gpui::div()
                 .py(px(4.0))
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Built-in feature modules. Turning one off removes its commands \
@@ -5509,7 +5796,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                     }))
                     .child(
                         ui::icons::icon(glyph::Settings)
-                            .size(px(14.0))
+                            .size(crate::ui_tokens::ICON_14)
                             .text_color(theme.text_muted),
                     ),
             );
@@ -5587,6 +5874,12 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "semantic search embeddings related offline local",
     ),
     // General
+    entry(
+        SettingsTab::General,
+        "Language",
+        "Language",
+        "language locale i18n translation english bengali bangla spanish german interface",
+    ),
     entry(SettingsTab::General, "Vault", "Vault name", "vault"),
     entry(
         SettingsTab::General,
@@ -5721,6 +6014,18 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Glass opacity",
         "Glass intensity",
         "glass translucent opacity blur",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Platform",
+        "Use system accent colour",
+        "accent system os kde gnome macos windows colour color",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Platform",
+        "Custom app icon",
+        "icon app launcher taskbar desktop native menu translucent",
     ),
     entry(
         SettingsTab::Appearance,
@@ -6298,6 +6603,18 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
     ),
     // About
     entry(SettingsTab::About, "App", "Version", "version about update"),
+    entry(
+        SettingsTab::About,
+        "Updates",
+        "Check for updates",
+        "update upgrade version release download changelog whats new",
+    ),
+    entry(
+        SettingsTab::About,
+        "Updates",
+        "Changelog",
+        "changelog release notes whats new version history",
+    ),
     entry(
         SettingsTab::About,
         "App",

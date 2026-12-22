@@ -376,7 +376,7 @@ pub(crate) fn render(
             .px(px(10.0))
             .py(px(5.0))
             .rounded(px(6.0))
-            .text_size(px(11.0))
+            .text_size(crate::ui_tokens::TEXT_LABEL)
             .cursor_pointer()
             .bg(bg)
             .text_color(fg)
@@ -393,7 +393,7 @@ pub(crate) fn render(
         .border_color(theme.border_faint)
         .child(
             div()
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(theme.text)
                 .child(title),

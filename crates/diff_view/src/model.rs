@@ -541,6 +541,74 @@ pub fn word_diff(a: &str, b: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     (changed(&ta, &matched_a, a), changed(&tb, &matched_b, b))
 }
 
+/// Byte ranges of `query` in `text`, case-insensitive
+/// (search-in-diff, Wave 14). Lowercasing can change byte
+/// lengths for a few Unicode codepoints; when it does, fall
+/// back to exact-case matching rather than return ranges that
+/// do not line up with `text`.
+pub fn match_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
+    if query.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    let lowered = text.to_lowercase();
+    let needle = query.to_lowercase();
+    let (haystack, needle) = if lowered.len() == text.len() && needle.len() == query.len() {
+        (lowered.as_str(), needle.as_str())
+    } else {
+        (text, query)
+    };
+    let mut out = Vec::new();
+    let mut from = 0usize;
+    while let Some(at) = haystack[from..].find(needle) {
+        let start = from + at;
+        out.push(start..start + needle.len());
+        from = start + needle.len().max(1);
+    }
+    out
+}
+
+/// Display-row indices whose text contains `query`
+/// (case-insensitive), in paint order — the search-in-diff
+/// stepper walks this list.
+pub fn search_match_rows(rows: &[DiffDisplayRow], query: &str) -> Vec<usize> {
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    let hits = |text: &str| !match_ranges(text, query).is_empty();
+    rows.iter()
+        .enumerate()
+        .filter_map(|(ix, row)| {
+            let matched = match row {
+                DiffDisplayRow::Hunk { header } => hits(header),
+                DiffDisplayRow::Notice { .. } => false,
+                DiffDisplayRow::Unified { text, .. } => hits(text),
+                DiffDisplayRow::Split { left, right } => [left, right]
+                    .into_iter()
+                    .flatten()
+                    .any(|side| hits(&side.text)),
+                DiffDisplayRow::SplitBlock { left, right } => {
+                    left.iter().chain(right).any(|side| hits(&side.text))
+                }
+            };
+            matched.then_some(ix)
+        })
+        .collect()
+}
+
+/// The next expand-context step: history starts at 5, the Git
+/// diff at git's 3; each press roughly doubles the unchanged
+/// lines around hunks, capped at 100 (the display caps still
+/// bound what paints).
+pub fn expanded_context(current: u32) -> u32 {
+    match current {
+        0..=2 => 3,
+        3..=9 => 10,
+        10..=24 => 25,
+        25..=49 => 50,
+        _ => 100,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -693,6 +761,35 @@ mod tests {
         assert_eq!(lit.len(), 2, "both sides of the pair light up: {lit:?}");
         assert!(lit[0].1.iter().any(|r| &lit[0].0[r.clone()] == "brown"));
         assert!(lit[1].1.iter().any(|r| &lit[1].0[r.clone()] == "red"));
+    }
+
+    #[test]
+    fn search_matches_rows_case_insensitively() {
+        let (rows, _, _) =
+            parse_unified_diff("@@ -1,3 +1,3 @@\n Alpha ctx\n-old BETA\n+new beta here\n");
+        for mode in [DiffViewMode::Unified, DiffViewMode::Split] {
+            let display = display_rows(&rows, mode);
+            let matches = search_match_rows(&display, "beta");
+            assert_eq!(
+                matches.len(),
+                if mode == DiffViewMode::Unified { 2 } else { 1 },
+                "{mode:?}"
+            );
+            assert_eq!(search_match_rows(&display, "ALPHA").len(), 1, "{mode:?}");
+            assert!(search_match_rows(&display, "  ").is_empty());
+            assert!(search_match_rows(&display, "gamma").is_empty());
+        }
+        assert_eq!(match_ranges("Beta beta BETA", "beta").len(), 3);
+        assert!(match_ranges("abc", "").is_empty());
+    }
+
+    #[test]
+    fn context_expands_in_steps_to_a_cap() {
+        assert_eq!(expanded_context(3), 10);
+        assert_eq!(expanded_context(5), 10);
+        assert_eq!(expanded_context(10), 25);
+        assert_eq!(expanded_context(50), 100);
+        assert_eq!(expanded_context(100), 100);
     }
 
     #[test]

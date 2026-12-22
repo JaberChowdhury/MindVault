@@ -685,7 +685,7 @@ impl NotesApp {
             .gap(px(12.0));
         column = column.child(
             gpui::div()
-                .text_size(px(28.0))
+                .text_size(crate::ui_tokens::TEXT_DISPLAY)
                 .line_height(px(34.0))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(theme.text)
@@ -704,7 +704,7 @@ impl NotesApp {
         }
         column = column.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(meta_line.join(" · ")),
         );
@@ -725,7 +725,7 @@ impl NotesApp {
         column = column.child(
             gpui::div()
                 .pt(px(12.0))
-                .text_size(px(11.0))
+                .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_faint)
                 .child(format!("Source: {final_url}")),
         );
@@ -774,7 +774,7 @@ impl NotesApp {
                     gpui::div()
                         .flex_none()
                         .w(px(18.0))
-                        .text_size(px(15.0))
+                        .text_size(crate::ui_tokens::TEXT_HEADLINE)
                         .line_height(px(24.0))
                         .text_color(theme.text_muted)
                         .child(if *ordered { "1." } else { "•" }),
@@ -792,7 +792,7 @@ impl NotesApp {
                 .border_1()
                 .border_color(theme.border)
                 .p(px(12.0))
-                .text_size(px(12.5))
+                .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
                 .line_height(px(18.0))
                 .text_color(theme.text)
                 .child(text.clone())
@@ -919,7 +919,7 @@ fn web_image(src: &str, alt: &str) -> AnyElement {
                     gpui::div()
                         .px(px(10.0))
                         .py(px(6.0))
-                        .text_size(px(11.0))
+                        .text_size(crate::ui_tokens::TEXT_LABEL)
                         .child(format!("[image: {fallback}]"))
                         .into_any_element()
                 }),

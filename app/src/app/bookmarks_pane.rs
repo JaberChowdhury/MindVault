@@ -890,7 +890,7 @@ impl NotesApp {
             .child(
                 theme
                     .icon(Self::bookmark_icon(&bookmark.target))
-                    .size(px(15.0))
+                    .size(crate::ui_tokens::ICON_15)
                     .text_color(if broken.is_some() {
                         theme.warning
                     } else {
@@ -915,7 +915,7 @@ impl NotesApp {
                     .child(
                         gpui::div()
                             .truncate()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(if broken.is_some() {
                                 theme.warning
                             } else {
@@ -928,7 +928,7 @@ impl NotesApp {
                 row.child(
                     theme
                         .icon(glyph::TriangleAlert)
-                        .size(px(13.0))
+                        .size(crate::ui_tokens::ICON_13)
                         .text_color(theme.warning),
                 )
             })
@@ -1133,7 +1133,7 @@ impl NotesApp {
             .child(
                 theme
                     .icon(glyph::Folder)
-                    .size(px(15.0))
+                    .size(crate::ui_tokens::ICON_15)
                     .text_color(theme.text_muted),
             )
             .child(
@@ -1147,7 +1147,7 @@ impl NotesApp {
             )
             .child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
                     .child(format!("{}", node.items.len())),
             )

@@ -170,6 +170,44 @@ impl NotesApp {
         handle
     }
 
+    /// Make a div-button a real tab stop: keyboard focus with the
+    /// shared focus ring, and Enter/Space press it through the
+    /// same closure as the pointer (Wave 14; Wave 11 named the
+    /// controls for the a11y tree and installed traversal, but
+    /// most chrome div-buttons still were not tab stops). One
+    /// closure for both paths, so keyboard and pointer can never
+    /// drift into different actions. `key` is the control's
+    /// stable id — the focus handle is registered under it.
+    pub(crate) fn tab_press<E: gpui::StatefulInteractiveElement>(
+        &self,
+        theme: &Theme,
+        key: &str,
+        el: E,
+        cx: &mut Context<Self>,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> E {
+        let handle = self.key_focus_handle(key, cx);
+        let view = cx.entity().downgrade();
+        let action = std::rc::Rc::new(action);
+        let click = action.clone();
+        let view_click = view.clone();
+        // Generic over the element (callers hand in Div,
+        // Stateful<Div>, and Stateful<Stateful<Div>> after .id()),
+        // so this is `ui::focus::pressable`'s wiring spelled out:
+        // focusable + one closure behind click and Activate.
+        ui::focus::focusable(theme, &handle, el)
+            .on_click(move |_, window, cx| {
+                let action = click.clone();
+                view_click
+                    .update(cx, |this, cx| action(this, window, cx))
+                    .ok();
+            })
+            .on_action(move |_: &ui::focus::Activate, window, cx| {
+                let action = action.clone();
+                view.update(cx, |this, cx| action(this, window, cx)).ok();
+            })
+    }
+
     /// Tab/Shift+Tab inside a modal: cycle `keys` (the modal's own
     /// controls, in paint order) instead of walking focus out from
     /// under the scrim. Bound per modal key context in `init`.
@@ -239,9 +277,11 @@ impl NotesApp {
         Vec::new()
     }
 
-    /// Hold-the-modifier which-key: primary alone for a beat shows
-    /// the hint panel; any change (release, another modifier) hides
-    /// it and invalidates the pending show.
+    /// Hold-the-modifier which-key: primary alone for
+    /// `WHICHKEY_DELAY_MS` shows the hint panel. The state machine
+    /// (`commands::WhichKey`) owns the anti-sticky rules: any key,
+    /// Esc, command, extra modifier, or focus loss dismisses it
+    /// for the rest of that hold, and only a full release re-arms.
     pub(super) fn on_modifiers_changed(
         &mut self,
         event: &gpui::ModifiersChangedEvent,
@@ -249,30 +289,54 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.modifiers;
-        let primary_alone = if cfg!(target_os = "macos") {
-            modifiers.platform && !modifiers.control
+        let primary_held = if cfg!(target_os = "macos") {
+            modifiers.platform
         } else {
-            modifiers.control && !modifiers.platform
-        } && !modifiers.alt
+            modifiers.control
+        };
+        let primary_alone = primary_held
+            && !modifiers.alt
             && !modifiers.shift
-            && !modifiers.function;
+            && !modifiers.function
+            && if cfg!(target_os = "macos") {
+                !modifiers.control
+            } else {
+                !modifiers.platform
+            };
+        let was_visible = self.whichkey.visible();
         self.whichkey_generation = self.whichkey_generation.wrapping_add(1);
         let generation = self.whichkey_generation;
-        if primary_alone && !self.whichkey_visible {
+        let arm = self.whichkey.modifiers(
+            primary_held,
+            primary_alone,
+            self.settings.whichkey_hints,
+            generation,
+        );
+        if was_visible && !self.whichkey.visible() {
+            cx.notify();
+        }
+        if let Some(generation) = arm {
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(450))
+                    .timer(std::time::Duration::from_millis(
+                        crate::commands::WHICHKEY_DELAY_MS,
+                    ))
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.whichkey_generation == generation {
-                        this.whichkey_visible = true;
+                    if this.whichkey.timer_fired(generation) {
                         cx.notify();
                     }
                 });
             })
             .detach();
-        } else if !primary_alone && self.whichkey_visible {
-            self.whichkey_visible = false;
+        }
+    }
+
+    /// Dismiss the which-key panel now (key press, Esc, command,
+    /// setting turned off) and keep it down until the primary
+    /// modifier is fully released.
+    pub(crate) fn dismiss_whichkey(&mut self, cx: &mut Context<Self>) {
+        if self.whichkey.dismiss() {
             cx.notify();
         }
     }
@@ -311,6 +375,7 @@ impl NotesApp {
     /// has an arm here dispatching to the existing app method; an unknown
     /// id says so instead of failing silently.
     pub(crate) fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_whichkey(cx);
         // Plugin commands: `plugin:<plugin-id>:<command-id>` (see
         // `plugins.rs`). The palette and ribbon dispatch through here
         // exactly like built-in commands.
@@ -478,6 +543,7 @@ impl NotesApp {
             "toggle-backlinks-in-document" => self.toggle_backlinks_in_document(cx),
             "show-related-notes" => self.show_in_right(RightTab::Related, cx),
             "show-properties" => self.show_in_right(RightTab::Properties, cx),
+            "show-tasks" => self.show_in_right(RightTab::Tasks, cx),
             "show-reports" => self.show_in_left(LeftView::Reports, cx),
             "show-ai-panel" => self.show_in_left(LeftView::Ai, cx),
             "semantic-search" => {

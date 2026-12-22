@@ -53,13 +53,60 @@ impl NotesApp {
     }
 
     /// The "Check for updates" command: always runs, always answers.
-    pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
         if self.updater.busy() {
             self.show_notice("An update check is already running.", cx);
             return;
         }
         self.show_notice("Checking for updates\u{2026}", cx);
         self.spawn_update_check(true, cx);
+    }
+
+    /// One-line updater status for Settings → About, in the
+    /// interface language. The banner remains the install surface;
+    /// this only reports where the updater stands.
+    pub(crate) fn update_status_text(&self) -> String {
+        let locale = self.settings.locale;
+        match &self.updater.state {
+            UpdateState::Idle => crate::i18n::t(locale, "about.update_idle").to_string(),
+            UpdateState::Checking => crate::i18n::t(locale, "about.checking").to_string(),
+            UpdateState::Available(update) => crate::i18n::tf(
+                locale,
+                "about.update_available",
+                &[("version", &update.version.to_string())],
+            ),
+            UpdateState::Downloading { update, downloaded } => {
+                let percent = if update.asset.size > 0 {
+                    (*downloaded as f64 / update.asset.size as f64).min(1.0)
+                } else {
+                    0.0
+                };
+                crate::i18n::tf(
+                    locale,
+                    "about.update_downloading",
+                    &[
+                        ("version", &update.version.to_string()),
+                        (
+                            "percent",
+                            &crate::i18n::format_integer(locale, (percent * 100.0).round() as i64),
+                        ),
+                    ],
+                )
+            }
+            UpdateState::Installing { update } => crate::i18n::tf(
+                locale,
+                "about.update_installing",
+                &[("version", &update.version.to_string())],
+            ),
+            UpdateState::Failed { message, .. } => {
+                crate::i18n::tf(locale, "about.update_failed", &[("message", message)])
+            }
+        }
+    }
+
+    /// Whether a check/download is in flight (About button label).
+    pub(crate) fn update_busy(&self) -> bool {
+        self.updater.busy()
     }
 
     fn spawn_update_check(&mut self, manual: bool, cx: &mut Context<Self>) {
@@ -119,6 +166,7 @@ impl NotesApp {
     /// Banner dismiss: this version stays dismissed until a newer
     /// one appears (or the user checks manually).
     pub(super) fn dismiss_update(&mut self, cx: &mut Context<Self>) {
+        self.updater.show_notes = false;
         match &self.updater.state {
             UpdateState::Available(update) => {
                 self.updater.dismissed = Some(update.version.clone());
@@ -274,7 +322,13 @@ impl NotesApp {
     /// Spawn the freshly swapped binary and quit this one. The
     /// quit flush (on_app_quit) still runs, so nothing is lost.
     fn restart_into(&mut self, exe: &std::path::Path, cx: &mut Context<Self>) {
-        match std::process::Command::new(exe).spawn() {
+        // MINDVAULT_RESTARTING tells the new process to wait for
+        // this one to release the single-instance slot instead of
+        // forwarding a focus request to the dying process.
+        match std::process::Command::new(exe)
+            .env("MINDVAULT_RESTARTING", "1")
+            .spawn()
+        {
             Ok(_) => {
                 self.sync_recovery_now(cx);
                 cx.quit();
@@ -367,7 +421,7 @@ impl NotesApp {
             .border_color(theme.border_faint)
             .child(
                 ui::icons::icon(glyph::RefreshCw)
-                    .size(px(16.0))
+                    .size(crate::ui_tokens::ICON_16)
                     .text_color(theme.accent),
             )
             .child(
@@ -377,14 +431,14 @@ impl NotesApp {
                     .gap(px(1.0))
                     .child(
                         gpui::div()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .child(title),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(detail),
                     )
@@ -408,7 +462,7 @@ impl NotesApp {
             );
 
         let button = |id: &'static str,
-                      label: &'static str,
+                      label: String,
                       primary: bool,
                       on_click: Box<
             dyn Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
@@ -426,7 +480,7 @@ impl NotesApp {
                 })
                 .border_1()
                 .border_color(theme.border_faint)
-                .text_size(px(12.5))
+                .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(if primary {
                     theme.on_accent
@@ -441,13 +495,40 @@ impl NotesApp {
 
         match actions {
             BannerActions::Install | BannerActions::Retry => {
+                // "What's new": expand the auto-generated changelog
+                // (release body) in a scrollable panel under the
+                // banner; the external page stays one click away.
+                let notes = match &self.updater.state {
+                    UpdateState::Available(update) => update.notes.clone(),
+                    UpdateState::Failed {
+                        update: Some(update),
+                        ..
+                    } => update.notes.clone(),
+                    _ => String::new(),
+                };
+                if !notes.trim().is_empty() {
+                    let label = if self.updater.show_notes {
+                        "Hide what's new".to_string()
+                    } else {
+                        "What's new".to_string()
+                    };
+                    row = row.child(button(
+                        "update-whats-new",
+                        label,
+                        false,
+                        Box::new(cx.listener(|this, _, _, cx| {
+                            this.updater.show_notes = !this.updater.show_notes;
+                            cx.notify();
+                        })),
+                    ));
+                }
                 if let UpdateState::Available(update) = &self.updater.state
                     && update.html_url.starts_with("https://")
                 {
                     let url = update.html_url.clone();
                     row = row.child(button(
                         "update-release-notes",
-                        "Release notes",
+                        "Release notes".to_string(),
                         false,
                         Box::new(move |_, _, cx| cx.open_url(&url)),
                     ));
@@ -459,13 +540,13 @@ impl NotesApp {
                 };
                 row = row.child(button(
                     "update-install",
-                    label,
+                    label.to_string(),
                     true,
                     Box::new(cx.listener(|this, _, _, cx| this.install_update(cx))),
                 ));
                 row = row.child(button(
                     "update-dismiss",
-                    "Dismiss",
+                    "Dismiss".to_string(),
                     false,
                     Box::new(cx.listener(|this, _, _, cx| this.dismiss_update(cx))),
                 ));
@@ -473,14 +554,61 @@ impl NotesApp {
             BannerActions::DismissOnly => {
                 row = row.child(button(
                     "update-dismiss",
-                    "Dismiss",
+                    "Dismiss".to_string(),
                     false,
                     Box::new(cx.listener(|this, _, _, cx| this.dismiss_update(cx))),
                 ));
             }
             BannerActions::None => {}
         }
-        Some(row.into_any_element())
+
+        let notes = match &self.updater.state {
+            UpdateState::Available(update) => update.notes.clone(),
+            UpdateState::Failed {
+                update: Some(update),
+                ..
+            } => update.notes.clone(),
+            _ => String::new(),
+        };
+        if !self.updater.show_notes || notes.trim().is_empty() {
+            return Some(row.into_any_element());
+        }
+        let mut panel = stack::column()
+            .w_full()
+            .max_h(px(320.0))
+            .overflow_y_scroll()
+            .gap(px(3.0))
+            .px(px(42.0))
+            .py(px(10.0))
+            .bg(theme.accent.opacity(0.08))
+            .border_b_1()
+            .border_color(theme.border_faint);
+        for line in crate::update::notes_lines(&notes) {
+            panel = panel.child(match line {
+                crate::update::NotesLine::Heading(text) => gpui::div()
+                    .mt(px(6.0))
+                    .text_size(px(13.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(text),
+                crate::update::NotesLine::Bullet(text) => gpui::div()
+                    .pl(px(14.0))
+                    .text_size(px(12.5))
+                    .text_color(theme.text)
+                    .child(format!("\u{2022}  {text}")),
+                crate::update::NotesLine::Text(text) => gpui::div()
+                    .text_size(px(12.5))
+                    .text_color(theme.text_muted)
+                    .child(text),
+            });
+        }
+        Some(
+            stack::column()
+                .w_full()
+                .child(row)
+                .child(panel)
+                .into_any_element(),
+        )
     }
 }
 

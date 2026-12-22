@@ -23,12 +23,13 @@ use std::path::{Component, Path, PathBuf};
 use chrono::{Datelike, NaiveDateTime, Timelike};
 use gpui::{AnyElement, Context, SharedString, prelude::*, px};
 use theme::Theme;
+
+use crate::modal;
 use ui::icons::glyph;
 use ui::scroll::{self, Axes};
 use ui::stack;
 
 use crate::app::NotesApp;
-use crate::shell;
 
 /// Where templates live when the vault has not configured a folder,
 /// relative to the vault root.
@@ -416,7 +417,7 @@ pub(crate) fn render_picker(
         list = list.child(
             gpui::div()
                 .py(px(16.0))
-                .text_size(px(13.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(theme.text_muted)
                 .child(format!(
                     "No templates found in {folder}. Add markdown files there, \
@@ -445,7 +446,7 @@ pub(crate) fn render_picker(
                 .hover(move |style| style.bg(hover))
                 .child(
                     ui::icons::icon(glyph::FileText)
-                        .size(px(15.0))
+                        .size(crate::ui_tokens::ICON_15)
                         .text_color(theme.text_muted),
                 )
                 .child(
@@ -455,13 +456,13 @@ pub(crate) fn render_picker(
                         .gap(px(1.0))
                         .child(
                             gpui::div()
-                                .text_size(px(13.0))
+                                .text_size(crate::ui_tokens::TEXT_BODY)
                                 .text_color(theme.text)
                                 .child(template.name.clone()),
                         )
                         .child(
                             gpui::div()
-                                .text_size(px(11.0))
+                                .text_size(crate::ui_tokens::TEXT_LABEL)
                                 .text_color(theme.text_faint)
                                 .child(template.relative.clone()),
                         ),
@@ -485,46 +486,21 @@ pub(crate) fn render_picker(
         );
     }
 
-    let card = stack::column()
-        .w(px(560.0))
-        .max_w(px(560.0))
-        .max_h(px(640.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.surface_overlay)
+    let close = modal::close_button(theme, painter, "templates-close", "Close templates (Esc)")
+        .on_click(cx.listener(|this, _, _, cx| this.close_template_picker(cx)));
+    let body = stack::column()
+        .flex_1()
+        .min_h_0()
         .p(px(24.0))
         .gap(px(12.0))
         .child(
-            stack::row()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    gpui::div()
-                        .flex_1()
-                        .text_size(px(20.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child("Templates"),
-                )
-                .child(
-                    gpui::div()
-                        .text_size(px(12.0))
-                        .text_color(theme.text_faint)
-                        .child(folder),
-                )
-                .child(
-                    shell::icon(theme, painter, "templates-close", glyph::X, false)
-                        .id("templates-close")
-                        .tooltip(|window, cx| {
-                            ui::tooltip::Tooltip::text("Close templates", window, cx)
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.close_template_picker(cx))),
-                ),
-        )
-        .child(
             gpui::div()
                 .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child(folder),        )
+        .child(
+            gpui::div()
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
                     "Insert expands {{title}}, {{date}}, {{time}} and dynamic \
@@ -544,15 +520,14 @@ pub(crate) fn render_picker(
             "Template settings…",
             cx.listener(|this, _, _, cx| this.open_templates_settings(cx)),
         )));
+    let card = modal::card(theme)
+        .w(px(560.0))
+        .max_w(px(560.0))
+        .max_h(px(640.0))
+        .child(modal::topbar(theme, "Templates", close))
+        .child(body);
 
-    gpui::div()
-        .id("templates-overlay")
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme.scrim())
+    modal::backdrop(theme, "templates-overlay")
         .on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| this.close_template_picker(cx)),
@@ -582,7 +557,7 @@ fn picker_button(
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(theme.text)
         .hover(move |style| style.bg(hover))
         .cursor_pointer()

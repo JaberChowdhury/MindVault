@@ -5,6 +5,8 @@
 //! * `mindvault://open?vault=<name|path>&file=<vault-relative path|title>`
 //!   with optional `heading=<text>` / `block=<id>` (or a `#heading`
 //!   URI fragment), `new-tab=true`.
+//! * `mindvault://vault?vault=<name|path>` — open/switch to a
+//!   vault without naming a note (`mindvault open <dir>`).
 //! * `mindvault://search?vault=…&query=<text>`
 //! * `mindvault://daily?vault=…[&date=YYYY-MM-DD]`
 //! * `mindvault://new?vault=…&name=<title>[&folder=<rel>][&content=<md>]`
@@ -28,6 +30,15 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+/// Linux window identity: the Wayland `app_id` / X11 `WM_CLASS` every
+/// MindVault window must present, and the `StartupWMClass` of
+/// `mindvault.desktop`. GNOME/KDE match a running window to its
+/// launcher icon (running dot, grouping, pin) by this string alone —
+/// without it the window is an anonymous separate app and the pinned
+/// icon never shows as running. Keep in sync with `install.sh`,
+/// `assets/mindvault.desktop` and `packaging/linux/mindvault.desktop`.
+pub const APP_ID: &str = "mindvault";
+
 /// One parsed, validated `mindvault://` request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UriAction {
@@ -37,6 +48,9 @@ pub enum UriAction {
         heading: Option<String>,
         block: Option<String>,
         new_tab: bool,
+    },
+    Vault {
+        vault: Option<String>,
     },
     Search {
         vault: Option<String>,
@@ -69,6 +83,7 @@ impl UriRequest {
     pub fn vault(&self) -> Option<&str> {
         match &self.action {
             UriAction::Open { vault, .. }
+            | UriAction::Vault { vault }
             | UriAction::Search { vault, .. }
             | UriAction::Daily { vault, .. }
             | UriAction::New { vault, .. } => vault.as_deref(),
@@ -79,6 +94,7 @@ impl UriRequest {
     pub fn action_name(&self) -> &'static str {
         match self.action {
             UriAction::Open { .. } => "open",
+            UriAction::Vault { .. } => "vault",
             UriAction::Search { .. } => "search",
             UriAction::Daily { .. } => "daily",
             UriAction::New { .. } => "new",
@@ -256,6 +272,7 @@ pub fn parse_uri(uri: &str) -> Result<UriRequest, String> {
                 new_tab: truthy(params.get("new-tab")) || truthy(params.get("newTab")),
             }
         }
+        "vault" => UriAction::Vault { vault },
         "search" => {
             let query = get("query")
                 .or_else(|| get("q"))
@@ -289,10 +306,12 @@ pub fn parse_uri(uri: &str) -> Result<UriRequest, String> {
                 append: truthy(params.get("append")),
             }
         }
-        "" => return Err("mindvault:// URI has no action (open/search/daily/new)".to_string()),
+        "" => {
+            return Err("mindvault:// URI has no action (open/vault/search/daily/new)".to_string());
+        }
         other => {
             return Err(format!(
-                "unknown mindvault:// action '{other}' (open/search/daily/new)"
+                "unknown mindvault:// action '{other}' (open/vault/search/daily/new)"
             ));
         }
     };
@@ -346,24 +365,34 @@ pub fn uri_from_args(args: &[String]) -> Option<String> {
 
 /// The freedesktop entry that registers the scheme handler.
 /// `exec` is the GUI binary path (quoted when it contains spaces).
-pub fn desktop_entry(exec: &Path) -> String {
-    let exec = exec.display().to_string();
-    let exec = if exec.contains(' ') {
-        format!("\"{exec}\"")
+pub fn desktop_entry(home: &Path, exec: &Path) -> String {
+    let try_exec = exec.display().to_string();
+    let exec = if try_exec.contains(' ') {
+        format!("\"{try_exec}\"")
     } else {
-        exec
+        try_exec.clone()
+    };
+    // Zed-style absolute icon path: bypasses icon-theme lookup, which
+    // some themes/shells fail for user-installed icons (blank dock
+    // icon). Fall back to the themed name when no PNG is installed.
+    let icon_png = home.join(".local/share/icons/hicolor/512x512/apps/mindvault.png");
+    let icon = if icon_png.is_file() {
+        icon_png.display().to_string()
+    } else {
+        APP_ID.to_string()
     };
     format!(
         "[Desktop Entry]\n\
          Type=Application\n\
          Name=MindVault\n\
          Comment=Markdown vault notes\n\
+         TryExec={try_exec}\n\
          Exec={exec} %u\n\
-         Icon=mindvault\n\
+         Icon={icon}\n\
          Terminal=false\n\
          Categories=Office;TextEditor;\n\
          MimeType=x-scheme-handler/mindvault;text/markdown;\n\
-         StartupWMClass=mindvault\n"
+         StartupWMClass={APP_ID}\n"
     )
 }
 
@@ -383,7 +412,7 @@ pub fn install_linux_desktop_entry(home: &Path, exec: &Path) -> Result<PathBuf, 
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
     }
-    crate::save::atomic_write(&path, &desktop_entry(exec))
+    crate::save::atomic_write(&path, &desktop_entry(home, exec))
         .map_err(|error| format!("could not write {}: {error}", path.display()))?;
     Ok(path)
 }
@@ -428,6 +457,20 @@ mod tests {
             req.action,
             UriAction::Open { heading: Some(ref h), .. } if h == "Fragment"
         ));
+    }
+
+    #[test]
+    fn vault_action_parses() {
+        let req = parse_uri("mindvault://vault?vault=%2Fhome%2Fmd%2Fnotes").unwrap();
+        assert_eq!(
+            req.action,
+            UriAction::Vault {
+                vault: Some("/home/md/notes".to_string())
+            }
+        );
+        assert_eq!(req.action_name(), "vault");
+        let req = parse_uri("mindvault://vault").unwrap();
+        assert_eq!(req.action, UriAction::Vault { vault: None });
     }
 
     #[test]
@@ -486,9 +529,17 @@ mod tests {
 
     #[test]
     fn desktop_entry_registers_scheme() {
-        let entry = desktop_entry(Path::new("/opt/mind vault/markdown-editor"));
+        let entry = desktop_entry(
+            Path::new("/home/u"),
+            Path::new("/opt/mind vault/markdown-editor"),
+        );
         assert!(entry.contains("MimeType=x-scheme-handler/mindvault;"));
         assert!(entry.contains("Exec=\"/opt/mind vault/markdown-editor\" %u"));
+        // Dock/launcher grouping: StartupWMClass must equal the
+        // app_id windows present (APP_ID), or GNOME shows the pinned
+        // icon as not running and the window as a separate app.
+        assert!(entry.contains(&format!("StartupWMClass={APP_ID}\n")));
+        assert!(entry.contains(&format!("Icon={APP_ID}\n")));
         assert_eq!(
             desktop_entry_path(Path::new("/home/u")),
             PathBuf::from("/home/u/.local/share/applications/mindvault.desktop")

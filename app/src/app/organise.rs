@@ -218,7 +218,7 @@ impl NotesApp {
                                 .child(
                                     theme
                                         .icon(glyph::FileText)
-                                        .size(px(14.0))
+                                        .size(crate::ui_tokens::ICON_14)
                                         .text_color(theme.text_muted),
                                 )
                                 .child(row_label(theme, title.clone()))
@@ -384,7 +384,7 @@ impl NotesApp {
                 .child(
                     theme
                         .icon(glyph::FileText)
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::ICON_14)
                         .text_color(theme.text_muted),
                 )
                 .child(row_label(theme, title))
@@ -436,7 +436,7 @@ impl NotesApp {
                         .child(
                             theme
                                 .icon(glyph::Unlink)
-                                .size(px(14.0))
+                                .size(crate::ui_tokens::ICON_14)
                                 .text_color(theme.text_muted),
                         )
                         .child(row_label(
@@ -947,7 +947,7 @@ impl NotesApp {
             .rounded(px(12.0))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.surface_dialog)
+            .bg(theme.modal_bg())
             .p(px(20.0))
             .flex()
             .flex_col()
@@ -956,7 +956,7 @@ impl NotesApp {
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .child(
                 gpui::div()
-                    .text_size(px(15.0))
+                    .text_size(crate::ui_tokens::TEXT_HEADLINE)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
                     .child(format!("Rename #{} across the vault", dialog.old)),
@@ -964,7 +964,7 @@ impl NotesApp {
             .child(dialog.field.clone())
             .child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text_muted)
                     .child(preview),
             )
@@ -982,7 +982,7 @@ impl NotesApp {
                             .border_color(theme.border)
                             .hover(move |style| style.bg(hover))
                             .cursor_pointer()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .text_color(theme.text)
                             .child("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1002,7 +1002,7 @@ impl NotesApp {
                                 theme.element_hover
                             })
                             .cursor_pointer()
-                            .text_size(px(13.0))
+                            .text_size(crate::ui_tokens::TEXT_BODY)
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(if valid {
                                 theme.on_accent

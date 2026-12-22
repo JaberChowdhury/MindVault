@@ -717,7 +717,7 @@ fn chip(
         .py(px(6.0))
         .rounded(px(8.0))
         .bg(bg)
-        .text_size(px(13.0))
+        .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(if active {
             theme.on_accent
         } else {
@@ -767,22 +767,20 @@ impl NotesApp {
                 .child(
                     theme
                         .icon(glyph::RefreshCw)
-                        .size(px(16.0))
+                        .size(crate::ui_tokens::ICON_16)
                         .text_color(theme.text_muted),
                 )
                 .child(
                     gpui::div()
                         .flex_1()
-                        .text_size(px(15.0))
+                        .text_size(crate::ui_tokens::TEXT_HEADLINE)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child("Sync"),
                 )
                 .child(caption(theme, self.sync_panel.status.label()))
                 .child(
-                    theme
-                        .button("Close", ButtonStyle::Secondary, None)
-                        .id("sync-close")
+                    crate::modal::close_button(theme, self.painter(), "sync-close", "Close (Esc)")
                         .on_click(cx.listener(|this, _, _, cx| this.close_sync_dialog(cx))),
                 ),
         );
@@ -797,7 +795,7 @@ impl NotesApp {
                     } else {
                         theme.surface_raised
                     })
-                    .text_size(px(12.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(if *is_error {
                         theme.danger
                     } else {
@@ -883,7 +881,7 @@ impl NotesApp {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(12.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .text_color(theme.text)
                         .child(display.clone()),
                 );
@@ -1108,7 +1106,7 @@ impl NotesApp {
                             gpui::div()
                                 .w(px(110.0))
                                 .flex_none()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(if entry.action == PlanAction::Conflict {
                                     theme.danger
                                 } else {
@@ -1121,7 +1119,7 @@ impl NotesApp {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text)
                                 .child(entry.path.clone()),
                         ),
@@ -1150,7 +1148,7 @@ impl NotesApp {
             .border_1()
             .border_color(theme.border)
             .overflow_hidden()
-            .bg(theme.surface_overlay)
+            .bg(theme.modal_bg())
             .child(
                 scroll::pane("sync-dialog-content", Axes::Vertical)
                     .flex_1()

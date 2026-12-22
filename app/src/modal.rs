@@ -1,0 +1,113 @@
+//! Shared modal shell (MD, 2026-12-22): every dialog matches the
+//! Settings modal — opaque card (no ghosting text through glass),
+//! a topbar row like the main app topbar (title left, close X
+//! top-right), same radius/border/scrim/spacing/typography.
+
+use gpui::{Div, Stateful, prelude::*, px};
+use theme::Theme;
+use ui::icons::glyph;
+use ui::stack;
+
+use crate::shell;
+
+pub const TOPBAR_H: f32 = 48.0;
+pub const NAV_W: f32 = 248.0;
+pub const RADIUS: f32 = 12.0;
+
+/// Close X for the modal topbar: 32px ghost icon button, tooltip,
+/// caller attaches `on_click`.
+pub fn close_button(
+    theme: &Theme,
+    painter: motion::Painter,
+    id: &'static str,
+    tooltip: &'static str,
+) -> Stateful<Div> {
+    shell::icon(theme, painter, id, glyph::X, false)
+        .flex_none()
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tooltip, window, cx))
+}
+
+/// Modal topbar: full-width row, title left, close X top-right.
+/// `close` is the caller's close button (see [`close_button`]).
+pub fn topbar(theme: &Theme, title: &str, close: impl IntoElement) -> Div {
+    stack::row()
+        .flex_none()
+        .w_full()
+        .h(px(TOPBAR_H))
+        .items_center()
+        .gap(px(8.0))
+        .pl(px(16.0))
+        .pr(px(8.0))
+        .bg(theme.sidebar_bg())
+        .border_b_1()
+        .border_color(theme.border_faint)
+        .child(
+            gpui::div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(15.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child(title.to_string()),
+        )
+        .child(close)
+}
+
+/// Content header under the topbar (tab title + description), the
+/// Settings proportions. No close button here — that's the topbar's.
+pub fn content_header(theme: &Theme, title: &str, description: &str) -> Div {
+    stack::row()
+        .flex_none()
+        .w_full()
+        .items_start()
+        .px(px(28.0))
+        .pt(px(22.0))
+        .pb(px(16.0))
+        .border_b_1()
+        .border_color(theme.border_faint)
+        .child(
+            stack::column()
+                .gap(px(4.0))
+                .child(
+                    gpui::div()
+                        .text_size(px(24.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(title.to_string()),
+                )
+                .child(
+                    gpui::div()
+                        .text_size(px(13.0))
+                        .text_color(theme.text_muted)
+                        .child(description.to_string()),
+                ),
+        )
+}
+
+/// Opaque modal card shell: column, caller adds topbar + body.
+pub fn card(theme: &Theme) -> Div {
+    stack::column()
+        .gap(px(0.0))
+        .rounded(px(RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .overflow_hidden()
+        .bg(theme.modal_bg())
+}
+
+/// Full-window scrim backdrop centering the card. Caller attaches
+/// the close-on-click listener.
+pub fn backdrop(theme: &Theme, id: &'static str) -> Stateful<Div> {
+    gpui::div()
+        .id(id)
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(24.0))
+        .bg(theme.scrim())
+}

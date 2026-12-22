@@ -279,6 +279,10 @@ pub(crate) struct Release {
     pub(crate) html_url: String,
     pub(crate) draft: bool,
     pub(crate) prerelease: bool,
+    /// Release-notes markdown (GitHub `body`): the auto-generated
+    /// changelog since the previous release. Empty when the
+    /// release carries no notes.
+    pub(crate) notes: String,
     pub(crate) assets: Vec<Asset>,
 }
 
@@ -293,6 +297,8 @@ struct ReleaseJson {
     draft: bool,
     #[serde(default)]
     prerelease: bool,
+    #[serde(default)]
+    body: Option<String>,
     #[serde(default)]
     assets: Vec<AssetJson>,
 }
@@ -317,6 +323,7 @@ pub(crate) fn parse_release(json: &str) -> Result<Release, String> {
         html_url: parsed.html_url,
         draft: parsed.draft,
         prerelease: parsed.prerelease,
+        notes: parsed.body.unwrap_or_default().trim().to_string(),
         assets: parsed
             .assets
             .into_iter()
@@ -371,6 +378,8 @@ pub(crate) struct AvailableUpdate {
     pub(crate) tag: String,
     pub(crate) release_name: String,
     pub(crate) html_url: String,
+    /// "What's new" markdown from the release body.
+    pub(crate) notes: String,
     pub(crate) asset: Asset,
     pub(crate) sums: Option<Asset>,
     /// The feed was overridden for testing, so `file://`/http asset
@@ -493,6 +502,7 @@ pub(crate) fn evaluate(
         tag: release.tag.clone(),
         release_name: release.name.clone(),
         html_url: release.html_url.clone(),
+        notes: release.notes.clone(),
         asset: asset.clone(),
         sums: pick_sums(release).cloned(),
         allow_local_urls,
@@ -1044,6 +1054,115 @@ fn is_in_app_bundle(exe: &Path) -> bool {
     })
 }
 
+// ---- release notes rendering model ---------------------------------------------
+
+/// One display line of release-notes markdown. The banner renders
+/// these as plain styled text only: raw HTML, images and link
+/// targets from the feed are never executed or fetched, links keep
+/// their label (the banner's "Release notes" button opens the
+/// release page for the full text).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NotesLine {
+    Heading(String),
+    Bullet(String),
+    Text(String),
+}
+
+/// Strip inline markdown/HTML from one line, keeping readable text:
+/// `**bold**`/`code` markers drop, `[label](url)` keeps the label,
+/// `<tag>`/comments vanish, emphasis underscores drop.
+fn notes_inline(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '<' => {
+                // Skip to the closing '>' (tags and <!-- comments -->).
+                for next in chars.by_ref() {
+                    if next == '>' {
+                        break;
+                    }
+                }
+            }
+            '[' => {
+                let label: String = chars.by_ref().take_while(|c| *c != ']').collect();
+                if chars.peek() == Some(&'(') {
+                    for next in chars.by_ref() {
+                        if next == ')' {
+                            break;
+                        }
+                    }
+                    out.push_str(&label);
+                } else {
+                    out.push('[');
+                    out.push_str(&label);
+                    out.push(']');
+                }
+            }
+            '*' | '`' => {}
+            '!' if chars.peek() == Some(&'[') => {}
+            _ => out.push(ch),
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Parse release-notes markdown into display lines (headings,
+/// bullets, paragraphs). Blank lines and horizontal rules drop;
+/// the partial-warning blockquote is kept as text. Capped so a
+/// pathological body cannot paint unbounded rows.
+pub(crate) fn notes_lines(notes: &str) -> Vec<NotesLine> {
+    let mut lines = Vec::new();
+    let mut in_comment = false;
+    for raw in notes.lines() {
+        let trimmed = raw.trim();
+        if in_comment {
+            if trimmed.contains("-->") {
+                in_comment = false;
+            }
+            continue;
+        }
+        if trimmed.starts_with("<!--") {
+            if !trimmed.contains("-->") {
+                in_comment = true;
+            }
+            continue;
+        }
+        if trimmed.is_empty() || matches!(trimmed, "---" | "***" | "___") {
+            continue;
+        }
+        let line = if let Some(heading) = trimmed
+            .strip_prefix("### ")
+            .or_else(|| trimmed.strip_prefix("## "))
+            .or_else(|| trimmed.strip_prefix("# "))
+        {
+            NotesLine::Heading(notes_inline(heading))
+        } else if let Some(bullet) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
+            NotesLine::Bullet(notes_inline(bullet))
+        } else {
+            NotesLine::Text(notes_inline(trimmed.trim_start_matches("> ")))
+        };
+        let empty = match &line {
+            NotesLine::Heading(text) | NotesLine::Bullet(text) | NotesLine::Text(text) => {
+                text.is_empty()
+            }
+        };
+        if !empty {
+            lines.push(line);
+        }
+        if lines.len() >= 400 {
+            lines.push(NotesLine::Text(
+                "… (truncated — open Release notes for the full list)".to_string(),
+            ));
+            break;
+        }
+    }
+    lines
+}
+
 // ---- shell state ---------------------------------------------------------------
 
 /// Where the updater is, for the banner. `Available` is the only
@@ -1076,6 +1195,8 @@ pub(crate) enum UpdateState {
 pub(crate) struct Updater {
     pub(crate) state: UpdateState,
     pub(crate) dismissed: Option<Version>,
+    /// Banner "What's new" expansion (release notes panel).
+    pub(crate) show_notes: bool,
 }
 
 impl Default for Updater {
@@ -1083,6 +1204,7 @@ impl Default for Updater {
         Self {
             state: UpdateState::Idle,
             dismissed: None,
+            show_notes: false,
         }
     }
 }
@@ -1141,6 +1263,7 @@ mod tests {
             html_url: "https://example.invalid/releases".to_string(),
             draft: false,
             prerelease: false,
+            notes: "## What's new\n\n### Bug fixes\n\n- **icon:** dock icon".to_string(),
             assets: assets
                 .iter()
                 .map(|name| Asset {
@@ -1414,6 +1537,7 @@ mod tests {
             tag: "v0.9.9".to_string(),
             release_name: "fixture".to_string(),
             html_url: String::new(),
+            notes: String::new(),
             asset: Asset {
                 name: asset_name.to_string(),
                 url: format!("file://{}", archive.display()),
@@ -1440,6 +1564,51 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::remove_dir_all(staging_dir(&update.version));
+    }
+
+    #[test]
+    fn release_body_becomes_available_update_notes() {
+        let json = r###"{"tag_name":"v0.2.0","name":"v0.2.0",
+            "html_url":"https://example.invalid/r",
+            "body":"## What's new\n\n- **icon:** fixed",
+            "assets":[{"name":"mindvault-v0.2.0-linux-x86_64.tar.gz",
+            "browser_download_url":"https://example.invalid/a","size":1}]}"###;
+        let release = parse_release(json).unwrap();
+        assert!(release.notes.contains("**icon:** fixed"));
+        let current = Version::parse("0.0.1").unwrap();
+        match evaluate(&current, Some(&release), Some(Platform::LinuxX86_64), false).unwrap() {
+            CheckOutcome::Available(update) => {
+                assert_eq!(update.notes, release.notes);
+            }
+            other => panic!("expected Available, got {other:?}"),
+        }
+        // A body-less release parses with empty notes.
+        let bare = parse_release(r#"{"tag_name":"v0.2.0","assets":[]}"#).unwrap();
+        assert_eq!(bare.notes, "");
+    }
+
+    #[test]
+    fn notes_lines_render_safely() {
+        let notes = "<!-- mindvault-changelog -->\n## What's new in v0.0.2\n\n\
+            ### \u{1f41b} Bug fixes\n\n\
+            - **icon:** dock icon (`369fea6`)\n\
+            - see [compare](https://example.invalid/x) <script>alert(1)</script>\n\n\
+            > [!WARNING]\n> Partial release\n\n\
+            **Full changelog:** https://example.invalid/compare\n\
+            <!-- /mindvault-changelog -->";
+        assert_eq!(
+            notes_lines(notes),
+            vec![
+                NotesLine::Heading("What's new in v0.0.2".to_string()),
+                NotesLine::Heading("\u{1f41b} Bug fixes".to_string()),
+                NotesLine::Bullet("icon: dock icon (369fea6)".to_string()),
+                NotesLine::Bullet("see compare alert(1)".to_string()),
+                NotesLine::Text("[!WARNING]".to_string()),
+                NotesLine::Text("Partial release".to_string()),
+                NotesLine::Text("Full changelog: https://example.invalid/compare".to_string()),
+            ]
+        );
+        assert!(notes_lines("").is_empty());
     }
 
     #[test]

@@ -59,3 +59,50 @@ vault and classifies each one:
   blocker for each one.
 
 The import never copies or enables a plugin for you.
+
+## Step by step
+
+1. **Back up the vault folder** (you should anyway; MindVault does not
+   convert anything, but a copy costs nothing).
+2. **Install MindVault** — see the [user guide](user-guide.md#install).
+   No account to create, nothing to sign into.
+3. **Open the vault folder** in MindVault. Notes, attachments, canvas
+   files, bases, drawings, and daily notes are read in place. Your
+   `.obsidian/` folder is left untouched, so Obsidian still opens the
+   same vault exactly as before.
+4. **Import your configuration** (optional): Settings → Migration →
+   Choose Obsidian vault…, review the dry-run report, then Apply.
+5. **Check your plugins** against the report's classification (below).
+   The big ones — Dataview, Templater, Calendar, Kanban, Tasks,
+   Excalidraw, Git, Linter, Commander — are built in, so their notes,
+   boards, drawings, and templates already work.
+6. **Keep syncing however you already do** (git, Syncthing, iCloud,
+   Dropbox…): the vault is still a plain folder. MindVault's file
+   watcher picks up external changes and prompts on conflicts instead
+   of overwriting.
+
+## What carries over
+
+| In Obsidian | In MindVault |
+| --- | --- |
+| Notes, wikilinks, embeds, tags, properties | Same files, same syntax |
+| `.canvas` boards, `.base` views, `.excalidraw.md` drawings | Same open formats, edited in-app |
+| Daily/periodic notes, templates | Same folders; Templater syntax supported |
+| Dataview queries, Tasks, Kanban boards | Built in, same markdown |
+| Settings, hotkeys, bookmarks | Imported via Settings → Migration (dry-run first) |
+| Community themes / CSS snippets | Not imported — pick a built-in theme or write a [theme file](themes.md) |
+| Workspace layouts | Not imported — recreate as MindVault workspaces |
+| Community plugins | Classified per plugin (built-in / shim / incompatible) |
+| Obsidian Sync / Publish | Not needed for the app; use any folder sync, and [static publish](publish-uri.md) for sites |
+
+Keyboard defaults match Obsidian's where Obsidian has one — see the
+[shortcut reference](keyboard-shortcuts.md) for the few deliberate
+differences.
+
+## Going back
+
+There is nothing to undo: delete `<vault>/.mindvault/` if you want the
+folder pristine, and open the vault in Obsidian (or any markdown tool)
+as before. Hotkey profiles can also be exported back to Obsidian's
+`hotkeys.json` from Settings → Migration. Open formats are the point:
+**no account, no subscription, no lock-in — in either direction.**

@@ -629,7 +629,7 @@ fn render(
         .py(px(8.0))
         .child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(chrome_fg)
                 .child(state.note_title.clone()),
@@ -697,20 +697,20 @@ fn render(
                     .on_click(cx.listener(move |this, _, _, cx| this.goto(index, cx)))
                     .child(
                         gpui::div()
-                            .text_size(px(11.0))
+                            .text_size(crate::ui_tokens::TEXT_LABEL)
                             .text_color(theme.text_faint)
                             .child(format!("{}", index + 1)),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(15.0))
+                            .text_size(crate::ui_tokens::TEXT_HEADLINE)
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.text)
                             .child(slide.title.clone()),
                     )
                     .child(
                         gpui::div()
-                            .text_size(px(12.0))
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(preview),
                     ),
@@ -731,7 +731,7 @@ fn render(
             .p(px(18.0))
             .child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text_faint)
                     .child(format!(
@@ -746,7 +746,7 @@ fn render(
         if notes.is_empty() {
             notes_col = notes_col.child(
                 gpui::div()
-                    .text_size(px(13.0))
+                    .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(theme.text_faint)
                     .child(
                         "No notes on this slide. Add them after a ??? line, \
@@ -757,7 +757,7 @@ fn render(
             for paragraph in notes.split("\n\n") {
                 notes_col = notes_col.child(
                     gpui::div()
-                        .text_size(px(15.0))
+                        .text_size(crate::ui_tokens::TEXT_HEADLINE)
                         .text_color(theme.text)
                         .child(paragraph.replace('\n', " ")),
                 );
@@ -766,7 +766,7 @@ fn render(
         for warning in &state.deck.warnings {
             notes_col = notes_col.child(
                 gpui::div()
-                    .text_size(px(11.0))
+                    .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.danger)
                     .child(warning.clone()),
             );
@@ -837,7 +837,7 @@ fn render(
     if options.slide_number {
         footer = footer.child(
             gpui::div()
-                .text_size(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(chrome_fg)
                 .child(format!("{} / {}", current + 1, total)),
         );
