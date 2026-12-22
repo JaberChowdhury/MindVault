@@ -355,6 +355,11 @@ impl NotesApp {
             "insert-tasks-query" => {
                 self.insert_text_at_caret("```tasks\nnot done\n```\n", 9..17, cx)
             }
+            "start-presentation" => self.slides_start(cx),
+            "export-slides-html" => self.slides_export_html(cx),
+            "export-slides-pdf" => self.slides_export_pdf(cx),
+            "open-mind-map" => self.mindmap_toggle(cx),
+            "insert-chart-block" => self.insert_chart_block(cx),
             "show-word-count" => self.show_word_count(cx),
             "insert-inline-math" => self.insert_math(false, cx),
             "create-note-from-template" => self.open_template_picker(cx),

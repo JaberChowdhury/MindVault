@@ -582,6 +582,7 @@ impl NotesApp {
                         allow_write: self.settings.mcp_allow_write,
                     },
                     graph: self.graph_settings.clone(),
+                    visual: self.visual_settings.clone(),
                     file_icons: self.file_icons.clone(),
                     git_auto_commit: self.settings.git_auto_commit.clone(),
                     terminal_open: self.terminal.open,
@@ -1126,6 +1127,7 @@ impl NotesApp {
             self.recent_files.clear();
             self.settings.git_auto_commit = crate::git::GitAutoCommitSettings::default();
             self.graph_settings = crate::graph::GraphSettings::default();
+            self.visual_settings = crate::visual::VisualSettings::default();
             self.explorer_sort = crate::explorer_ops::SortMode::default();
             self.explorer_manual_order.clear();
             self.show_unsupported_files = true;
@@ -1240,6 +1242,7 @@ impl NotesApp {
         if let Some(graph) = &mut self.graph {
             graph.settings = self.graph_settings.clone();
         }
+        self.visual_settings = state.visual.clone();
         self.sync_periodic_fields(cx);
         self.rebuild_period_template_comboboxes(cx);
         self.left_view = match state.left_view.as_deref() {

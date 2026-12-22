@@ -1479,7 +1479,7 @@ img { max-width: 100%; }\n\
 </style>\n";
 
 #[allow(clippy::wildcard_enum_match_arm)] // pulldown Tag/Event are wide; unhandled kinds render as their contents
-fn markdown_to_html(markdown: &str) -> String {
+pub(crate) fn markdown_to_html(markdown: &str) -> String {
     let strict_line_breaks = crate::vault_config::load_global().strict_line_breaks;
     use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
@@ -1494,6 +1494,9 @@ fn markdown_to_html(markdown: &str) -> String {
     let mut in_table_head = false;
     // While inside an image, text events are its alt text.
     let mut image: Option<(String, String, String)> = None; // (src, title, alt)
+    // While inside a ```chart fence, text events are its YAML: the
+    // block exports as inline SVG, or as its code when unparseable.
+    let mut chart_code: Option<String> = None;
 
     for event in Parser::new_ext(markdown, options) {
         match event {
@@ -1516,6 +1519,11 @@ fn markdown_to_html(markdown: &str) -> String {
                     None => out.push_str("<blockquote>"),
                 },
                 Tag::CodeBlock(kind) => match kind {
+                    CodeBlockKind::Fenced(lang)
+                        if lang.split_whitespace().next() == Some("chart") =>
+                    {
+                        chart_code = Some(String::new());
+                    }
                     CodeBlockKind::Fenced(lang) if !lang.trim().is_empty() => {
                         let lang = lang.split_whitespace().next().unwrap_or_default();
                         out.push_str(&format!(
@@ -1590,7 +1598,21 @@ fn markdown_to_html(markdown: &str) -> String {
                 TagEnd::Paragraph => out.push_str("</p>\n"),
                 TagEnd::Heading(level) => out.push_str(&format!("</{level}>\n")),
                 TagEnd::BlockQuote(_) => out.push_str("</blockquote>\n"),
-                TagEnd::CodeBlock => out.push_str("</code></pre>\n"),
+                TagEnd::CodeBlock => match chart_code.take() {
+                    Some(code) => match crate::chart::svg_for_code(&code) {
+                        Some((svg, _, _)) => {
+                            out.push_str("<figure class=\"chart\">");
+                            out.push_str(&svg);
+                            out.push_str("</figure>\n");
+                        }
+                        None => {
+                            out.push_str("<pre><code class=\"language-chart\">");
+                            out.push_str(&escape_html(&code));
+                            out.push_str("</code></pre>\n");
+                        }
+                    },
+                    None => out.push_str("</code></pre>\n"),
+                },
                 TagEnd::List(true) => out.push_str("</ol>\n"),
                 TagEnd::List(false) => out.push_str("</ul>\n"),
                 TagEnd::Item => out.push_str("</li>\n"),
@@ -1623,9 +1645,10 @@ fn markdown_to_html(markdown: &str) -> String {
                 }
                 _ => {}
             },
-            Event::Text(text) => match &mut image {
-                Some((_, _, alt)) => alt.push_str(&text),
-                None => out.push_str(&escape_html(&text)),
+            Event::Text(text) => match (&mut chart_code, &mut image) {
+                (Some(code), _) => code.push_str(&text),
+                (None, Some((_, _, alt))) => alt.push_str(&text),
+                (None, None) => out.push_str(&escape_html(&text)),
             },
             Event::Code(text) => match &mut image {
                 Some((_, _, alt)) => alt.push_str(&text),
@@ -1691,7 +1714,7 @@ fn html_dest(dest: &str) -> String {
     }
 }
 
-fn escape_html(text: &str) -> String {
+pub(crate) fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {

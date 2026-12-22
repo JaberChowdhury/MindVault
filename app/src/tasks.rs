@@ -1481,7 +1481,7 @@ impl Global for Host {}
 /// Wire the fence renderer. Called from `NotesApp::new` beside the
 /// wikilink install. This claims markdown's one block-renderer slot
 /// and dispatches it: tasks render here, dataview/dataviewjs chain
-/// to crate::dataview, a language a loaded plugin claimed renders
+/// to crate::dataview, chart fences chain to crate::chart, a language a loaded plugin claimed renders
 /// through the plugin host (fence body as data, text back; see
 /// `plugins.rs`), and everything else returns None and paints as code.
 pub(crate) fn install(app: WeakEntity<NotesApp>, cx: &mut App) {
@@ -1582,6 +1582,9 @@ fn render_fence(
     _window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
+    if fence.language == "chart" {
+        return crate::chart::render_fence(fence, _window, cx);
+    }
     let host = cx.try_global::<Host>().map(|host| host.0.clone())?;
     if !matches!(fence.language, "tasks" | "dataview" | "dataviewjs") {
         return render_plugin_fence(fence, &host, cx);

@@ -193,6 +193,11 @@ actions!(
         CmdRenameTag,
         CmdExtractSelection,
         CmdSplitNote,
+        CmdStartPresentation,
+        CmdExportSlidesHtml,
+        CmdExportSlidesPdf,
+        CmdOpenMindMap,
+        CmdInsertChart,
     ]
 );
 
@@ -790,6 +795,46 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::GitGraph,
         CmdGraphLocal
+    ),
+    command!(
+        "start-presentation",
+        "Start presentation",
+        "View",
+        "Present the active note as slides, split on ---",
+        "slides deck present slideshow speaker",
+        None,
+        glyph::Presentation,
+        CmdStartPresentation
+    ),
+    command!(
+        "export-slides-html",
+        "Export slides as HTML",
+        "File",
+        "Write the active note's slides as a self-contained HTML deck",
+        "slides deck html export present",
+        None,
+        glyph::FileDown,
+        CmdExportSlidesHtml
+    ),
+    command!(
+        "export-slides-pdf",
+        "Export slides as PDF",
+        "File",
+        "Write the active note's slides as a landscape PDF",
+        "slides deck pdf export present",
+        None,
+        glyph::FileDown,
+        CmdExportSlidesPdf
+    ),
+    command!(
+        "open-mind-map",
+        "Open mind map",
+        "View",
+        "Map of the active note's headings and wikilinks",
+        "mindmap outline headings tree map",
+        None,
+        glyph::Network,
+        CmdOpenMindMap
     ),
     command!(
         "graph-controls",
@@ -1482,6 +1527,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::ListTodo,
         CmdInsertTasksQuery
+    ),
+    command!(
+        "insert-chart-block",
+        "Insert chart block",
+        "Editor",
+        "Insert a ```chart YAML fence (bar, line, pie, doughnut, scatter)",
+        "chart graph bar line pie scatter data",
+        None,
+        glyph::ChartColumn,
+        CmdInsertChart
     ),
     command!(
         "show-word-count",
@@ -2313,6 +2368,11 @@ where
     let root = on!(root, CmdRenameTag, "rename-tag");
     let root = on!(root, CmdExtractSelection, "extract-selection-to-note");
     let root = on!(root, CmdSplitNote, "split-note-by-headings");
+    let root = on!(root, CmdStartPresentation, "start-presentation");
+    let root = on!(root, CmdExportSlidesHtml, "export-slides-html");
+    let root = on!(root, CmdExportSlidesPdf, "export-slides-pdf");
+    let root = on!(root, CmdOpenMindMap, "open-mind-map");
+    let root = on!(root, CmdInsertChart, "insert-chart-block");
     let root = on!(root, CmdGraphGlobal, "graph-global");
     let root = on!(root, CmdGraphLocal, "graph-local");
     let root = on!(root, CmdGraphControls, "graph-controls");
