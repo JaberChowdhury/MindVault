@@ -340,6 +340,29 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
     steps:
+      # Full history + tags so the changelog generator can diff the
+      # previous release tag..this tag. The generated notes (all
+      # changes since the last release, categorised) become the
+      # release body; if generation fails for any reason the publish
+      # step falls back to GitHub's --generate-notes.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate changelog (previous tag to this tag)
+        id: changelog
+        shell: bash
+        run: |
+          if python3 script/changelog.py --to "$TAG" --version "$TAG" \
+               --repo-url "https://github.com/${{ github.repository }}" \
+               > release-notes.md && [ -s release-notes.md ]; then
+            cat release-notes.md >> "$GITHUB_STEP_SUMMARY"
+            echo "generated=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Changelog generation failed; falling back to GitHub generated notes."
+            echo "generated=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # Download whatever platform artifacts exist. continue-on-error on
       # both attempts: a missing/failed platform must not block publish,
       # and "no artifacts at all" is reported clearly by the next step
@@ -407,12 +430,17 @@ jobs:
       # Idempotent upsert: create the release if absent, otherwise reuse
       # it (hand-made or from a previous attempt) and clobber same-named
       # assets. Re-running publish never fails on "release already
-      # exists" and never duplicates assets. Existing notes are kept,
-      # except the marked partial-warning block, which is refreshed.
+      # exists" and never duplicates assets. The body is the generated
+      # changelog (previous tag..this tag) inside a marked block that
+      # re-runs refresh in place; hand-written notes outside the marked
+      # blocks are kept, and the partial-warning block is refreshed.
+      # Without generated notes, GitHub's --generate-notes is the
+      # fallback body.
       - name: Create or update release
         shell: bash
         env:
           MISSING: ${{ steps.verify.outputs.missing }}
+          GENERATED: ${{ steps.changelog.outputs.generated }}
         run: |
           shopt -s nullglob
           archives=(dist/*.tar.gz dist/*.zip dist/*.deb)
@@ -422,6 +450,12 @@ jobs:
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; updating it in place."
+          elif [ "$GENERATED" = "true" ]; then
+            # Placeholder body: the marked changelog block is written
+            # by the edit below, so re-runs refresh one copy only.
+            gh release create "$TAG" --title "$TAG" \
+              --notes "MindVault $TAG" \
+              --verify-tag || gh release view "$TAG" >/dev/null
           else
             gh release create "$TAG" --title "$TAG" --generate-notes \
               --verify-tag || gh release view "$TAG" >/dev/null
@@ -431,7 +465,22 @@ jobs:
           gh release view "$TAG" --json body --jq .body > "$tmp/body.md"
           awk '/<!-- mindvault-partial-warning -->/ {skip=1; next}
                /<!-- \/mindvault-partial-warning -->/ {skip=0; next}
+               /<!-- mindvault-changelog -->/ {skip=1; next}
+               /<!-- \/mindvault-changelog -->/ {skip=0; next}
                !skip' "$tmp/body.md" > "$tmp/body-clean.md"
+          # Drop the placeholder body used at create time.
+          grep -vx "MindVault $TAG" "$tmp/body-clean.md" > "$tmp/body-trim.md" || true
+          mv "$tmp/body-trim.md" "$tmp/body-clean.md"
+          if [ "$GENERATED" = "true" ]; then
+            {
+              echo '<!-- mindvault-changelog -->'
+              cat release-notes.md
+              echo '<!-- /mindvault-changelog -->'
+              echo
+              cat "$tmp/body-clean.md"
+            } > "$tmp/body-with-notes.md"
+            mv "$tmp/body-with-notes.md" "$tmp/body-clean.md"
+          fi
           if [ -n "$MISSING" ]; then
             {
               echo '<!-- mindvault-partial-warning -->'
