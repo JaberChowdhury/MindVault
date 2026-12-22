@@ -1098,7 +1098,6 @@ impl NotesApp {
                 .and_then(|command| crate::commands::effective_chord(command, overrides))
                 .map(|chord| chord.display());
             shell::icon(theme, painter, id, icon, active)
-                .id(id)
                 .w(px(34.0))
                 .h(px(item_h))
                 .tooltip(move |window, cx| match &chord {
