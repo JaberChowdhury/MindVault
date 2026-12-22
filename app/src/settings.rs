@@ -14,36 +14,92 @@ use crate::themes;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
     General,
-    Editor,
     Appearance,
+    Editor,
+    FilesLinks,
+    Hotkeys,
+    CorePlugins,
     Templates,
+    Canvas,
     Linter,
     Plugins,
-    Hotkeys,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::General,
-        Self::Editor,
         Self::Appearance,
+        Self::Editor,
+        Self::FilesLinks,
+        Self::Hotkeys,
+        Self::CorePlugins,
         Self::Templates,
+        Self::Canvas,
         Self::Linter,
         Self::Plugins,
-        Self::Hotkeys,
         Self::About,
     ];
+
+    /// Nav groups, Obsidian's shape: options, then the built-in
+    /// feature modules, then community plugins.
+    pub const GROUPS: [(&'static str, &'static [Self]); 3] = [
+        (
+            "Options",
+            &[
+                Self::General,
+                Self::Appearance,
+                Self::Editor,
+                Self::FilesLinks,
+                Self::Hotkeys,
+                Self::About,
+            ],
+        ),
+        (
+            "Core plugins",
+            &[
+                Self::CorePlugins,
+                Self::Templates,
+                Self::Canvas,
+                Self::Linter,
+            ],
+        ),
+        ("Community plugins", &[Self::Plugins]),
+    ];
+
+    /// Stable lowercase id (screenshot seeds, search registry).
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Appearance => "appearance",
+            Self::Editor => "editor",
+            Self::FilesLinks => "files-links",
+            Self::Hotkeys => "hotkeys",
+            Self::CorePlugins => "core-plugins",
+            Self::Templates => "templates",
+            Self::Canvas => "canvas",
+            Self::Linter => "linter",
+            Self::Plugins => "plugins",
+            Self::About => "about",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tab| tab.id() == id)
+    }
 
     pub fn name(self) -> &'static str {
         match self {
             Self::General => "General",
-            Self::Editor => "Editor",
             Self::Appearance => "Appearance",
-            Self::Templates => "Templates",
-            Self::Linter => "Linter",
-            Self::Plugins => "Plugins",
+            Self::Editor => "Editor",
+            Self::FilesLinks => "Files & links",
             Self::Hotkeys => "Hotkeys",
+            Self::CorePlugins => "Core plugins",
+            Self::Templates => "Templates",
+            Self::Canvas => "Canvas",
+            Self::Linter => "Linter",
+            Self::Plugins => "Community plugins",
             Self::About => "About",
         }
     }
@@ -51,29 +107,144 @@ impl SettingsTab {
     pub fn icon(self) -> &'static [u8] {
         match self {
             Self::General => glyph::Settings2,
-            Self::Editor => glyph::SquarePen,
             Self::Appearance => glyph::Palette,
+            Self::Editor => glyph::SquarePen,
+            Self::FilesLinks => glyph::Link2,
+            Self::Hotkeys => glyph::Keyboard,
+            Self::CorePlugins => glyph::LayoutGrid,
             Self::Templates => glyph::CopyPlus,
+            Self::Canvas => glyph::Frame,
             Self::Linter => glyph::Sparkles,
-            Self::Plugins => glyph::Sparkles,
-            Self::Hotkeys => glyph::Command,
+            Self::Plugins => glyph::Gem,
             Self::About => glyph::Info,
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::General => "Configure vault behavior and basics.",
-            Self::Editor => "Configure how notes are edited and displayed.",
-            Self::Appearance => "Choose themes and visual preferences.",
+            Self::General => {
+                "Vault, saving, search and app-wide basics. Rows say whether they apply to this vault or every vault."
+            }
+            Self::Appearance => "Themes, fonts, accent and interface chrome.",
+            Self::Editor => "How notes open, edit and display.",
+            Self::FilesLinks => {
+                "Where new files go, how links are written, and what deleting does. Stored per vault."
+            }
+            Self::Hotkeys => "Keyboard shortcuts: filter, conflicts, rebinding and ribbon pins.",
+            Self::CorePlugins => {
+                "Turn built-in feature modules on or off. A disabled module's commands, ribbon buttons and panes go away."
+            }
             Self::Templates => "Templates folder and periodic (daily/weekly/…) notes.",
+            Self::Canvas => "Canvas behaviour: snapping, card names and where new canvases go.",
             Self::Linter => "Format-on-save and per-rule formatting for this vault.",
             Self::Plugins => "Sandboxed JavaScript plugins for this vault, capability-gated.",
-            Self::Hotkeys => "Keyboard shortcuts.",
-            Self::About => "Version and app information.",
+            Self::About => "Version, config locations and app information.",
         }
     }
 }
+
+/// One choice-valued setting's options: stable id (persisted),
+/// label (shown). Every choice setting below is one of these
+/// enums, so the UI chips, the persisted string and the tests
+/// all read the same table.
+pub trait Choice: Copy + PartialEq + 'static {
+    const ALL: &'static [Self];
+    fn id(self) -> &'static str;
+    fn label(self) -> &'static str;
+    fn from_id(id: &str) -> Self
+    where
+        Self: Sized,
+    {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|choice| choice.id() == id)
+            .unwrap_or(Self::ALL[0])
+    }
+}
+
+macro_rules! choice_enum {
+    ($name:ident, ($first:ident, $first_id:literal, $first_label:literal) $(, ($variant:ident, $id:literal, $label:literal))* $(,)?) => {
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub enum $name {
+            #[default]
+            $first,
+            $($variant),*
+        }
+        impl Choice for $name {
+            const ALL: &'static [Self] = &[Self::$first, $(Self::$variant),*];
+            fn id(self) -> &'static str {
+                match self {
+                    Self::$first => $first_id,
+                    $(Self::$variant => $id),*
+                }
+            }
+            fn label(self) -> &'static str {
+                match self {
+                    Self::$first => $first_label,
+                    $(Self::$variant => $label),*
+                }
+            }
+        }
+    };
+}
+
+choice_enum!(
+    DefaultView,
+    (Editing, "editing", "Editing view"),
+    (Reading, "reading", "Reading view"),
+);
+choice_enum!(
+    DefaultEditingMode,
+    (LivePreview, "live-preview", "Live Preview"),
+    (Source, "source", "Source mode"),
+);
+choice_enum!(
+    PropertiesDisplay,
+    (Visible, "visible", "Visible"),
+    (Source, "source", "Source"),
+    (Hidden, "hidden", "Hidden"),
+);
+choice_enum!(
+    DeleteAttachments,
+    (Ask, "ask", "Ask each time"),
+    (Always, "always", "Always delete"),
+    (Never, "never", "Never delete"),
+);
+choice_enum!(
+    DefaultFileToOpen,
+    (LastOpened, "last-opened", "Last opened"),
+    (NewTab, "new-tab", "New tab"),
+);
+choice_enum!(
+    NewNotesLocation,
+    (VaultRoot, "vault-root", "Vault folder"),
+    (SameFolder, "same-folder", "Same folder as current file"),
+    (
+        SpecifiedFolder,
+        "specified-folder",
+        "In the folder specified below"
+    ),
+);
+choice_enum!(
+    LinkPathStyle,
+    (Shortest, "shortest", "Shortest path when possible"),
+    (Relative, "relative", "Relative path to file"),
+    (Absolute, "absolute", "Absolute path in vault"),
+);
+choice_enum!(
+    CanvasCardNames,
+    (Always, "always", "Always"),
+    (Never, "never", "Never"),
+);
+choice_enum!(
+    HotkeyFilter,
+    (All, "all", "All"),
+    (Conflicts, "conflicts", "Conflicts"),
+    (Assigned, "assigned", "Assigned"),
+    (AssignedByMe, "assigned-by-me", "Assigned by me"),
+    (Unassigned, "unassigned", "Unassigned"),
+);
 
 pub struct SettingsState {
     pub open: bool,
@@ -187,6 +358,55 @@ pub struct SettingsState {
     pub export_include_title: bool,
     /// Open the exported site index in the default browser.
     pub export_open_site: bool,
+    // ---- Wave 11 settings completeness -----------------------------------
+    /// Interface chrome (global, write-through): the ribbon rail.
+    pub show_ribbon: bool,
+    /// The note header row (back/forward, title, more-options).
+    pub show_tab_title_bar: bool,
+    /// What a newly opened tab shows (global, write-through).
+    pub default_view: DefaultView,
+    /// Which editing face new tabs and leaving reading use.
+    pub default_editing_mode: DefaultEditingMode,
+    /// Editable file name at the top of the document.
+    pub inline_title: bool,
+    /// Frontmatter at the top of the document.
+    pub properties_in_document: PropertiesDisplay,
+    /// Editing mode in the status bar.
+    pub show_editing_mode_status: bool,
+    /// Ask before deleting files (per vault, write-through).
+    pub confirm_before_delete: bool,
+    /// What happens to attachments only the deleted note used.
+    pub delete_attachments: DeleteAttachments,
+    /// New tabs take focus instead of opening in the background.
+    pub always_focus_new_tabs: bool,
+    /// What opening a vault lands on (per vault).
+    pub default_file_to_open: DefaultFileToOpen,
+    /// Where new notes are created (per vault).
+    pub new_notes_location: NewNotesLocation,
+    /// Folder for `SpecifiedFolder`, vault-relative (per vault).
+    pub new_notes_folder: String,
+    /// Folder new canvases are created in, vault-relative.
+    pub canvas_folder: String,
+    /// Rename/move rewrites links to the file (per vault).
+    pub auto_update_links: bool,
+    /// Write `[[wikilinks]]` instead of `[text](path.md)`.
+    pub use_wikilinks: bool,
+    /// How much path a new link carries.
+    pub link_path_style: LinkPathStyle,
+    /// Tell the user when startup was slow, with the breakdown.
+    pub notify_slow_startup: bool,
+    /// Core plugin ids turned off (global, write-through).
+    pub core_disabled: std::collections::BTreeSet<String>,
+    /// Canvas: dragged cards snap to other cards' edges.
+    pub canvas_snap_objects: bool,
+    /// Canvas: file-card names above their content.
+    pub canvas_card_names: CanvasCardNames,
+    /// Canvas: hide card content below this zoom percent.
+    pub canvas_zoom_threshold: u8,
+    /// Hotkeys tab filter chip (session only).
+    pub hotkey_filter: HotkeyFilter,
+    /// Last startup duration, for the General/About rows.
+    pub startup_ms: u64,
 }
 
 impl Default for SettingsState {
@@ -234,6 +454,30 @@ impl Default for SettingsState {
             export_embed_images: true,
             export_include_title: true,
             export_open_site: true,
+            show_ribbon: true,
+            show_tab_title_bar: true,
+            default_view: DefaultView::default(),
+            default_editing_mode: DefaultEditingMode::default(),
+            inline_title: true,
+            properties_in_document: PropertiesDisplay::default(),
+            show_editing_mode_status: true,
+            confirm_before_delete: true,
+            delete_attachments: DeleteAttachments::default(),
+            always_focus_new_tabs: true,
+            default_file_to_open: DefaultFileToOpen::default(),
+            new_notes_location: NewNotesLocation::default(),
+            new_notes_folder: String::new(),
+            canvas_folder: String::new(),
+            auto_update_links: true,
+            use_wikilinks: true,
+            link_path_style: LinkPathStyle::default(),
+            notify_slow_startup: true,
+            core_disabled: std::collections::BTreeSet::new(),
+            canvas_snap_objects: true,
+            canvas_card_names: CanvasCardNames::default(),
+            canvas_zoom_threshold: 0,
+            hotkey_filter: HotkeyFilter::default(),
+            startup_ms: 0,
         }
     }
 }
@@ -246,51 +490,99 @@ pub fn render(
 ) -> AnyElement {
     let painter = app.painter();
     let active = app.settings().tab;
+    let viewport = window.viewport_size();
+    let card_w = 980.0_f32.min((f32::from(viewport.width) - 32.0).max(320.0));
+    // Narrow windows: the nav collapses to an icon rail so the
+    // content keeps a usable measure instead of being crushed
+    // beside a fixed 240px nav.
+    let narrow = card_w < 760.0;
+    let query = app.settings_search_query(cx);
+    let searching = !query.trim().is_empty();
 
     let mut nav = stack::column()
         .flex_none()
-        .w(px(240.0))
+        .w(px(if narrow { 60.0 } else { 248.0 }))
         .h_full()
         .bg(theme.sidebar_bg())
         .border_r_1()
         .border_color(theme.border_faint)
-        .p(px(12.0))
-        .gap(px(4.0))
-        .child(
-            gpui::div()
-                .px(px(8.0))
-                .py(px(10.0))
-                .text_color(theme.text)
-                .text_size(px(18.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("Settings"),
-        )
-        .child(section_label(theme, "Options"));
-
-    for tab in SettingsTab::ALL {
-        nav = nav.child(nav_item(theme, painter, tab, active == tab, cx));
+        .p(px(if narrow { 8.0 } else { 12.0 }))
+        .gap(px(4.0));
+    if !narrow {
+        nav = nav
+            .child(
+                gpui::div()
+                    .px(px(8.0))
+                    .py(px(10.0))
+                    .text_color(theme.text)
+                    .text_size(px(18.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Settings"),
+            )
+            .child(app.settings_search_field());
     }
+    let nav_scroll = {
+        let mut col = stack::column().gap(px(4.0));
+        for (group, tabs) in SettingsTab::GROUPS {
+            if !narrow {
+                col = col.child(section_label(theme, group));
+            }
+            for tab in tabs {
+                col = col.child(nav_item(
+                    theme,
+                    *tab,
+                    active == *tab && !searching,
+                    narrow,
+                    cx,
+                ));
+            }
+        }
+        col
+    };
+    nav = nav.child(
+        scroll::pane("settings-nav", Axes::Vertical)
+            .flex_1()
+            .min_h_0()
+            .child(nav_scroll),
+    );
 
-    let content = stack::column()
+    let (header_tab, body) = if searching {
+        (active, search_results(app, theme, &query, cx))
+    } else {
+        (active, content_body(app, theme, active, window, cx))
+    };
+    let mut content = stack::column()
         .flex_1()
         .min_w_0()
         .h_full()
-        .bg(theme.content_bg())
-        .child(content_header(theme, active, painter, cx))
+        .bg(theme.content_bg());
+    if narrow {
+        // The icon rail has no room for the search field; it
+        // moves atop the content so search survives narrow.
+        content = content.child(
+            gpui::div()
+                .px(px(16.0))
+                .pt(px(14.0))
+                .child(app.settings_search_field()),
+        );
+    }
+    let content = content
+        .child(if searching {
+            search_header(theme, &query, painter, cx)
+        } else {
+            content_header(theme, header_tab, painter, cx)
+        })
         .child(
             scroll::pane("settings-content", Axes::Vertical)
                 .flex_1()
                 .min_h_0()
-                .child(content_body(app, theme, active, window, cx)),
+                .child(body),
         );
 
     // Cap the card to the window: a fixed 980x700 card clipped its
     // close affordances and content in small windows (scenario audit).
-    let viewport = window.viewport_size();
     let card = stack::row()
-        .w(px(
-            980.0_f32.min((f32::from(viewport.width) - 32.0).max(320.0))
-        ))
+        .w(px(card_w))
         .max_w(px(980.0))
         .h(px(
             700.0_f32.min((f32::from(viewport.height) - 32.0).max(320.0))
@@ -329,6 +621,137 @@ pub fn render(
         .into_any_element()
 }
 
+/// Settings search results: every matching row across every tab,
+/// grouped by tab; clicking one jumps to that tab. The registry
+/// is `SEARCH_ENTRIES` below, kept honest by its tests.
+fn search_results(
+    _app: &NotesApp,
+    theme: &Theme,
+    query: &str,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let results = search_entries(query);
+    let mut col = stack::column().p(px(28.0)).gap(px(4.0));
+    if results.is_empty() {
+        return col
+            .child(
+                gpui::div()
+                    .text_size(px(13.0))
+                    .text_color(theme.text_muted)
+                    .child(format!(
+                        "No settings match \u{201c}{}\u{201d}. Try a shorter word, like \u{201c}font\u{201d} or \u{201c}delete\u{201d}.",
+                        query.trim()
+                    )),
+            )
+            .into_any_element();
+    }
+    let mut current_tab: Option<SettingsTab> = None;
+    for entry in results {
+        if current_tab != Some(entry.tab) {
+            current_tab = Some(entry.tab);
+            col = col.child(group_title(theme, entry.tab.name()));
+        }
+        let tab = entry.tab;
+        let hover = theme.element_hover;
+        col = col.child(
+            stack::row()
+                .id(SharedString::from(format!(
+                    "settings-search-{}-{}",
+                    tab.id(),
+                    entry.title
+                )))
+                .w_full()
+                .items_center()
+                .gap(px(12.0))
+                .py(px(10.0))
+                .px(px(10.0))
+                .rounded(px(8.0))
+                .border_b_1()
+                .border_color(theme.border_faint)
+                .hover(move |s| s.bg(hover))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.jump_to_setting(tab, cx);
+                }))
+                .child(
+                    ui::icons::icon(tab.icon())
+                        .size(px(14.0))
+                        .text_color(theme.text_muted),
+                )
+                .child(
+                    stack::column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.0))
+                        .child(
+                            gpui::div()
+                                .text_size(px(14.0))
+                                .text_color(theme.text)
+                                .child(entry.title),
+                        )
+                        .child(
+                            gpui::div()
+                                .text_size(px(12.0))
+                                .text_color(theme.text_muted)
+                                .child(format!("{} \u{b7} {}", tab.name(), entry.group)),
+                        ),
+                )
+                .child(
+                    ui::icons::icon(glyph::ChevronRight)
+                        .size(px(14.0))
+                        .text_color(theme.text_faint),
+                ),
+        );
+    }
+    col.into_any_element()
+}
+
+fn search_header(
+    theme: &Theme,
+    query: &str,
+    painter: motion::Painter,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    stack::row()
+        .flex_none()
+        .w_full()
+        .px(px(28.0))
+        .pt(px(22.0))
+        .pb(px(16.0))
+        .border_b_1()
+        .border_color(theme.border_faint)
+        .child(
+            stack::column()
+                .gap(px(4.0))
+                .child(
+                    gpui::div()
+                        .text_size(px(24.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child("Search settings"),
+                )
+                .child(
+                    gpui::div()
+                        .text_size(px(13.0))
+                        .text_color(theme.text_muted)
+                        .child(format!(
+                            "{} matching setting{} for \u{201c}{}\u{201d} \u{2014} pick one to jump to its tab.",
+                            search_entries(query).len(),
+                            if search_entries(query).len() == 1 { "" } else { "s" },
+                            query.trim()
+                        )),
+                ),
+        )
+        .child(gpui::div().flex_1())
+        .child(
+            shell::icon(theme, painter, "settings-close", glyph::X, false)
+                .id("settings-close")
+                .tooltip(|window, cx| ui::tooltip::Tooltip::text("Close settings", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+        )
+        .into_any_element()
+}
+
 fn section_label(theme: &Theme, label: &str) -> AnyElement {
     gpui::div()
         .px(px(8.0))
@@ -342,9 +765,9 @@ fn section_label(theme: &Theme, label: &str) -> AnyElement {
 
 fn nav_item(
     theme: &Theme,
-    _painter: motion::Painter,
     tab: SettingsTab,
     active: bool,
+    narrow: bool,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let hover = theme.element_hover;
@@ -355,8 +778,8 @@ fn nav_item(
     };
     let text = if active { theme.text } else { theme.text_muted };
     let icon_color = if active { theme.text } else { theme.text_muted };
-    gpui::div()
-        .id(SharedString::from(format!("settings-tab-{}", tab.name())))
+    let mut item = gpui::div()
+        .id(SharedString::from(format!("settings-tab-{}", tab.id())))
         .flex()
         .items_center()
         .gap(px(8.0))
@@ -366,21 +789,24 @@ fn nav_item(
         .bg(bg)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
+        .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tab.name(), window, cx))
         .on_click(cx.listener(move |this, _, _, cx| {
-            this.set_settings_tab(tab, cx);
+            this.jump_to_setting(tab, cx);
         }))
         .child(
             ui::icons::icon(tab.icon())
                 .size(px(14.0))
                 .text_color(icon_color),
-        )
-        .child(
+        );
+    if !narrow {
+        item = item.child(
             gpui::div()
                 .text_size(px(13.0))
                 .text_color(text)
                 .child(tab.name()),
-        )
-        .into_any_element()
+        );
+    }
+    item.into_any_element()
 }
 
 fn content_header(
@@ -435,11 +861,14 @@ fn content_body(
         SettingsTab::Appearance => appearance_tab(app, theme, cx),
         SettingsTab::General => general_tab(app, theme, cx),
         SettingsTab::Editor => editor_tab(app, theme, cx),
+        SettingsTab::FilesLinks => files_links_tab(app, theme, cx),
         SettingsTab::Templates => templates_tab(app, theme, cx),
+        SettingsTab::Canvas => canvas_tab(app, theme, cx),
+        SettingsTab::CorePlugins => core_plugins_tab(app, theme, cx),
         SettingsTab::Linter => crate::linter::settings_section(app, theme, cx),
         SettingsTab::Plugins => plugins_tab(app, theme, cx),
         SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
-        SettingsTab::About => about_tab(theme),
+        SettingsTab::About => about_tab(app, theme, cx),
     };
     stack::column()
         .p(px(28.0))
@@ -453,11 +882,8 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
 
     let mut col = stack::column().gap(px(8.0));
 
-    col = col.child(fonts_section(app, theme, cx));
-    col = col.child(theme_editor(app, theme, cx));
-
     col = col
-        .child(group_title(theme, "Color scheme"))
+        .child(group_title_scoped(theme, "Color scheme", Scope::Global))
         .child(setting_row(
             theme,
             "Base color scheme",
@@ -498,7 +924,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         );
 
     col = col
-        .child(group_title(theme, "Glass opacity"))
+        .child(group_title_scoped(theme, "Glass opacity", Scope::Global))
         .child(setting_row(
             theme,
             "Glass intensity",
@@ -510,12 +936,14 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
             slider_row.into_any_element(),
         ));
 
-    col = col.child(group_title(theme, "Themes")).child(
-        gpui::div()
-            .text_size(px(12.0))
-            .text_color(theme.text_muted)
-            .child("Bezel themes + DBDelve themes (normal / glass)."),
-    );
+    col = col
+        .child(group_title_scoped(theme, "Themes", Scope::Global))
+        .child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child("Bezel themes + DBDelve themes (normal / glass)."),
+        );
 
     // 2-column grid: normal | glass
     let mut grid = gpui::div().flex().flex_col().gap(px(8.0)).pt(px(6.0));
@@ -552,7 +980,34 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         grid = grid.child(row);
     }
 
-    col.child(grid).into_any_element()
+    col = col.child(grid);
+    col = col.child(fonts_section(app, theme, cx));
+    col = col.child(theme_editor(app, theme, cx));
+    col = col
+        .child(group_title_scoped(theme, "Interface", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Show ribbon",
+            "The icon rail at the far left (files, search, graph, canvas\u{2026}). Turning it off keeps every command reachable from the palette and hotkeys.",
+            toggle_switch(
+                theme,
+                app.settings().show_ribbon,
+                "show-ribbon-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_show_ribbon(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Show tab title bar",
+            "The header row above a note: back/forward, the note title and the more-options menu.",
+            toggle_switch(
+                theme,
+                app.settings().show_tab_title_bar,
+                "show-tab-title-bar-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_show_tab_title_bar(cx)),
+            ),
+        ));
+    col.into_any_element()
 }
 
 // ---- fonts ------------------------------------------------------------------
@@ -569,7 +1024,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
     let fonts = app.fonts().clone();
     let mut col = stack::column()
         .gap(px(4.0))
-        .child(group_title(theme, "Fonts"))
+        .child(group_title_scoped(theme, "Fonts", Scope::Global))
         .child(
             gpui::div()
                 .text_size(px(12.0))
@@ -915,7 +1370,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
 
     let custom = app.custom_theme();
     let mut col = stack::column().gap(px(4.0));
-    col = col.child(group_title(theme, "Custom theme")).child(
+    col = col.child(group_title_scoped(theme, "Custom theme", Scope::Global)).child(
         gpui::div()
             .text_size(px(12.0))
             .text_color(theme.text_muted)
@@ -1583,9 +2038,20 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
     let autosave_enabled = app.settings().autosave_enabled;
     let mut col = stack::column()
         .gap(px(6.0))
-        .child(group_title(theme, "Vault"))
+        .child(group_title_scoped(theme, "Vault", Scope::Vault))
         .child(info_row(theme, "Vault name", "The name of this vault.", app.vault_name()))
         .child(info_row(theme, "Vault path", "The folder this vault is loaded from.", &vault_path))
+        .child(setting_row(
+            theme,
+            "Per-vault settings",
+            "Settings marked \u{201c}This vault\u{201d} live in this vault's .mindvault/state.json and travel with the folder; \u{201c}All vaults\u{201d} settings live in the global config. Every change writes through immediately \u{2014} there is no Apply button to forget.",
+            action_button(
+                theme,
+                "open-vault-config-folder",
+                "Open .mindvault\u{2026}",
+                cx.listener(|this, _, _, cx| this.open_vault_config_folder(cx)),
+            ),
+        ))
         .child(group_title(theme, "MCP server"))
         .child(setting_row(
             theme,
@@ -1618,7 +2084,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                     "Client setup: point your MCP client at the mindvault-mcp binary with this vault as its argument — {{\"command\": \"mindvault-mcp\", \"args\": [\"{vault_path}\"]}} — see docs/mcp.md for Claude Desktop/Code examples."
                 )),
         )
-        .child(group_title(theme, "Recent vaults"))
+        .child(group_title_scoped(theme, "Recent vaults", Scope::Global))
         .child(gpui::div().text_size(px(12.0)).text_color(theme.text_muted).child(
             "Switch between vaults. Each vault keeps its own tabs, bookmarks and panel layout in its .mindvault folder; switching saves unsaved notes first.",
         ));
@@ -1648,7 +2114,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         ),
     ));
     col
-        .child(group_title(theme, "Search"))
+        .child(group_title_scoped(theme, "Search", Scope::Global))
         .child(setting_row(
             theme,
             "Show search context",
@@ -1671,7 +2137,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_search_sort(cx)),
             ),
         ))
-        .child(group_title(theme, "File explorer"))
+        .child(group_title_scoped(theme, "File explorer", Scope::Global))
         .child(setting_row(
             theme,
             "Explorer mode",
@@ -1686,19 +2152,8 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         ))
         .child(setting_row(
             theme,
-            "Show unsupported files",
-            "Show files MindVault cannot open itself (archives and unknown types) in the explorer. Clicking one opens it in the system's default application. Notes, canvases, bases, images, PDFs, audio and video always show.",
-            toggle_switch(
-                theme,
-                app.show_unsupported_files(),
-                "show-unsupported-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_show_unsupported_files(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
             "Auto-reveal active file",
-            "Expand the active file's folders and highlight it in the explorer whenever you navigate to a note.",
+            "When you switch notes, expand the explorer to the active note and scroll it into view.",
             toggle_switch(
                 theme,
                 app.auto_reveal_active_file(),
@@ -1706,16 +2161,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_auto_reveal_active_file(cx)),
             ),
         ))
-        .child(setting_row(
-            theme,
-            "Excluded files",
-            "Comma-separated patterns for this vault, e.g. \u{201c}archive, *.tmp, drafts/**\u{201d}. Matching files and folders are hidden from the explorer and left out of the index and search. A plain name matches at any depth; * stays within one path segment, ** spans segments.",
-            gpui::div()
-                .w(px(220.0))
-                .child(app.excluded_field())
-                .into_any_element(),
-        ))
-        .child(group_title(theme, "Saving"))
+        .child(group_title_scoped(theme, "Saving", Scope::Global))
         .child(setting_row(
             theme,
             "Autosave",
@@ -1727,27 +2173,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_autosave(cx)),
             ),
         ))
-        .child(group_title(theme, "Attachments"))
-        .child(setting_row(
-            theme,
-            "Attachments folder",
-            "Folder inside the vault where pasted and dropped images are stored, relative to the vault root. Leave empty to store them at the vault root. A path that escapes the vault falls back to \u{201c}attachments\u{201d}.",
-            gpui::div()
-                .w(px(220.0))
-                .child(app.attachments_field())
-                .into_any_element(),
-        ))
-        .child(group_title(theme, "Drawings"))
-        .child(setting_row(
-            theme,
-            "Drawings folder",
-            "Folder inside the vault where new drawings (Excalidraw-compatible .excalidraw.md files) are created, relative to the vault root. Leave empty to create them at the vault root. A path that escapes the vault falls back to \u{201c}Excalidraw\u{201d}.",
-            gpui::div()
-                .w(px(220.0))
-                .child(app.drawings_field())
-                .into_any_element(),
-        ))
-        .child(group_title(theme, "Print & export"))
+        .child(group_title_scoped(theme, "Print & export", Scope::Global))
         .child(setting_row(
             theme,
             "Embed images in HTML export",
@@ -1781,7 +2207,19 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_export_open_site(cx)),
             ),
         ))
-        .child(group_title(theme, "Developer"))
+        .child(group_title_scoped(theme, "Advanced", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Notify when startup is slow",
+            "After opening, report how long startup took when it passes a few seconds, so a slow vault or disk is visible instead of mysterious. The last startup time is on the About tab.",
+            toggle_switch(
+                theme,
+                app.settings().notify_slow_startup,
+                "notify-slow-startup-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_notify_slow_startup(cx)),
+            ),
+        ))
+        .child(group_title_scoped(theme, "Developer", Scope::Global))
         .child(setting_row(
             theme,
             "Performance overlay",
@@ -2110,9 +2548,69 @@ fn tab_width_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
 }
 
 fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let settings = app.settings();
     stack::column()
         .gap(px(6.0))
-        .child(group_title(theme, "Editor"))
+        .child(group_title_scoped(theme, "Editor", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Default view for new tabs",
+            "What a note opened in a new tab shows first. Existing tabs keep the view you left them in.",
+            choice_control(
+                theme,
+                "default-view",
+                settings.default_view,
+                cx,
+                |this, choice, cx| this.set_default_view(choice, cx),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Default editing mode",
+            "The editing face new tabs use, and the one leaving reading view returns to.",
+            choice_control(
+                theme,
+                "default-editing-mode",
+                settings.default_editing_mode,
+                cx,
+                |this, choice, cx| this.set_default_editing_mode(choice, cx),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Show editing mode in status bar",
+            "Name the current face (Live preview, Source, Reading) at the right of the status bar.",
+            toggle_switch(
+                theme,
+                settings.show_editing_mode_status,
+                "show-editing-mode-status-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_show_editing_mode_status(cx)),
+            ),
+        ))
+        .child(group_title_scoped(theme, "Display", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Inline title",
+            "Show the file name as an editable title at the top of the document. Clicking it renames the file (links update as usual).",
+            toggle_switch(
+                theme,
+                settings.inline_title,
+                "inline-title-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_inline_title(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Properties in document",
+            "Frontmatter at the top of the document: as a property list, as raw YAML source, or hidden. The Properties pane edits them either way.",
+            choice_control(
+                theme,
+                "properties-in-document",
+                settings.properties_in_document,
+                cx,
+                |this, choice, cx| this.set_properties_in_document(choice, cx),
+            ),
+        ))
         .child(setting_row(
             theme,
             "Readable line length",
@@ -2292,7 +2790,7 @@ fn links_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
     }
     stack::column()
         .gap(px(6.0))
-        .child(group_title(theme, "Links"))
+        .child(group_title_scoped(theme, "Links", Scope::Global))
         .child(setting_row(
             theme,
             "Page preview",
@@ -2373,7 +2871,7 @@ fn writing_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) ->
     let settings = app.settings();
     stack::column()
         .gap(px(6.0))
-        .child(group_title(theme, "Writing"))
+        .child(group_title_scoped(theme, "Writing", Scope::Global))
         .child(setting_row(
             theme,
             "Word count goal",
@@ -2448,7 +2946,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
     let current = app.settings().spellcheck_dictionary;
     let mut col = stack::column()
         .gap(px(6.0))
-        .child(group_title(theme, "Spellcheck"))
+        .child(group_title_scoped(theme, "Spellcheck", Scope::Global))
         .child(setting_row(
             theme,
             "Spellcheck",
@@ -2575,7 +3073,19 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
     col.into_any_element()
 }
 
-fn about_tab(theme: &Theme) -> AnyElement {
+fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let global_path = crate::vault_config::global_state_file()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "Unavailable (no home directory)".to_string());
+    let vault_config = app
+        .vault_path()
+        .map(|vault| {
+            crate::vault_config::vault_state_file(vault)
+                .display()
+                .to_string()
+        })
+        .unwrap_or_else(|| "No vault opened".to_string());
+    let startup = app.settings().startup_ms;
     stack::column()
         .gap(px(6.0))
         .child(group_title(theme, "App"))
@@ -2583,27 +3093,173 @@ fn about_tab(theme: &Theme) -> AnyElement {
         .child(info_row(
             theme,
             "Version",
-            "Application version.",
+            "Application version. MindVault has no account and no auto-updater; new versions are installed like any other app update.",
             env!("CARGO_PKG_VERSION"),
         ))
         .child(info_row(theme, "Engine", "UI framework.", "GPUI + Bezel"))
+        .child(info_row(
+            theme,
+            "Last startup",
+            "Time from launch to the vault being restored and interactive, this session.",
+            &if startup == 0 {
+                "Measuring\u{2026}".to_string()
+            } else {
+                format!("{startup} ms")
+            },
+        ))
+        .child(group_title(theme, "Config locations"))
+        .child(info_row(
+            theme,
+            "All-vaults settings",
+            "Global preferences: theme, fonts, editor and interface settings, hotkeys.",
+            &global_path,
+        ))
+        .child(setting_row(
+            theme,
+            "This vault's settings",
+            "Per-vault state: tabs, bookmarks, files & links behaviour, plugin decisions. Travels with the vault folder.",
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    gpui::div()
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .bg(theme.surface_raised)
+                        .border_1()
+                        .border_color(theme.border_faint)
+                        .text_size(px(12.0))
+                        .text_color(theme.text_muted)
+                        .child(vault_config),
+                )
+                .child(action_button(
+                    theme,
+                    "about-open-vault-config",
+                    "Open folder\u{2026}",
+                    cx.listener(|this, _, _, cx| this.open_vault_config_folder(cx)),
+                ))
+                .into_any_element(),
+        ))
+        .child(
+            gpui::div()
+                .py(px(8.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(
+                    "Hardware acceleration is not a switch MindVault can offer:                      GPUI renders on the GPU where one is available and falls back                      to software rendering where it is not, with no setting in                      between. The performance overlay (General \u{2192} Developer)                      shows which you got.",
+                ),
+        )
         .into_any_element()
 }
 
 fn group_title(theme: &Theme, title: &str) -> AnyElement {
     gpui::div()
-        .pt(px(8.0))
+        .pt(px(14.0))
         .pb(px(4.0))
         .text_size(px(11.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(theme.text_faint)
         .child(title.to_uppercase())
         .into_any_element()
+}
+
+/// A group heading that says where its settings live: this vault's
+/// `.mindvault/state.json`, or the global config for every vault.
+/// Per-vault settings UI is only honest if the scope is visible.
+fn group_title_scoped(theme: &Theme, title: &str, scope: Scope) -> AnyElement {
+    stack::row()
+        .w_full()
+        .items_center()
+        .gap(px(8.0))
+        .pt(px(14.0))
+        .pb(px(4.0))
+        .child(
+            gpui::div()
+                .text_size(px(11.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(theme.text_faint)
+                .child(title.to_uppercase()),
+        )
+        .child(
+            gpui::div()
+                .px(px(6.0))
+                .py(px(1.0))
+                .rounded(px(6.0))
+                .bg(theme.surface_raised)
+                .border_1()
+                .border_color(theme.border_faint)
+                .text_size(px(10.0))
+                .text_color(theme.text_muted)
+                .child(scope.label()),
+        )
+        .into_any_element()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Vault,
+    Global,
+}
+
+impl Scope {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Vault => "This vault",
+            Self::Global => "All vaults",
+        }
+    }
+}
+
+/// A row of choice chips for a `Choice` setting: one chip per
+/// option, the current one filled. `on_pick` writes through.
+fn choice_control<T: Choice + 'static>(
+    theme: &Theme,
+    id_prefix: &'static str,
+    current: T,
+    cx: &mut Context<NotesApp>,
+    on_pick: impl Fn(&mut NotesApp, T, &mut Context<NotesApp>) + Clone + 'static,
+) -> AnyElement {
+    let mut row = stack::row().gap(px(6.0)).flex_wrap();
+    for choice in T::ALL {
+        let choice = *choice;
+        let active = choice == current;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        let on_pick = on_pick.clone();
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("{id_prefix}-{}", choice.id())))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .border_1()
+                .border_color(theme.border_faint)
+                .text_size(px(13.0))
+                .text_color(if active {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(move |s| s.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| on_pick(this, choice, cx)))
+                .child(choice.label()),
+        );
+    }
+    row.into_any_element()
 }
 
 fn setting_row(theme: &Theme, title: &str, description: &str, control: AnyElement) -> AnyElement {
     stack::row()
         .w_full()
         .items_start()
+        .flex_wrap()
         .gap(px(16.0))
         .py(px(12.0))
         .border_b_1()
@@ -2611,7 +3267,7 @@ fn setting_row(theme: &Theme, title: &str, description: &str, control: AnyElemen
         .child(
             stack::column()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(220.0))
                 .gap(px(3.0))
                 .child(
                     gpui::div()
@@ -2658,7 +3314,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
     let template_count = app.template_list().len();
     let mut col = stack::column()
         .gap(px(6.0))
-        .child(group_title(theme, "Templates"))
+        .child(group_title_scoped(theme, "Templates", Scope::Vault))
         .child(setting_row(
             theme,
             "Templates folder",
@@ -2684,7 +3340,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
         );
 
     col = col
-        .child(group_title(theme, "Dynamic templates"))
+        .child(group_title_scoped(theme, "Dynamic templates", Scope::Vault))
         .child(setting_row(
             theme,
             "Allow system commands in templates",
@@ -2846,7 +3502,7 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
             .into_any_element();
     }
 
-    col = col.child(group_title(theme, "Installed plugins"));
+    col = col.child(group_title_scoped(theme, "Installed plugins", Scope::Vault));
     if entries.is_empty() {
         col = col.child(
             gpui::div()
@@ -2867,7 +3523,11 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
     // Secrets: OS-keychain backend status + stored key names.
     // Values never enter the vault and are never shown; the index
     // holds names only so they can be listed and deleted here.
-    col = col.child(group_title(theme, "Secrets (OS keychain)"));
+    col = col.child(group_title_scoped(
+        theme,
+        "Secrets (OS keychain)",
+        Scope::Global,
+    ));
     let (status_text, status_color) = match app.plugin_secrets_status() {
         Ok(()) => (
             "OS keychain available. Plugin secrets (API keys, tokens) are stored              there, namespaced per plugin and vault \u{2014} never in the vault.              A plugin needs the secrets permission, which is never granted              automatically."
@@ -3163,4 +3823,1419 @@ fn plugin_card(
     }
 
     card.into_any_element()
+}
+
+// ---- Files & links tab ------------------------------------------------------
+//
+// Obsidian's Files and links page: where new files go, how links
+// are written, what deleting does. Everything here is per vault
+// (`.mindvault/state.json`) except link spelling, which follows
+// the writer across vaults like the editor settings do. Every
+// control writes through immediately and is honoured by the code
+// path it names — no decorative rows.
+
+fn files_links_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let settings = app.settings();
+    stack::column()
+        .gap(px(6.0))
+        .child(group_title_scoped(theme, "New files", Scope::Vault))
+        .child(setting_row(
+            theme,
+            "Default file to open",
+            "What opening this vault lands on: the tabs and note you left, or a fresh empty tab. Your tabs are still saved either way.",
+            choice_control(
+                theme,
+                "default-file-to-open",
+                settings.default_file_to_open,
+                cx,
+                |this, choice, cx| this.set_default_file_to_open(choice, cx),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Always focus new tabs",
+            "Tabs opened in the background (quick switcher Ctrl+Enter, Open in new tab) take focus. Off: they open behind the current tab.",
+            toggle_switch(
+                theme,
+                settings.always_focus_new_tabs,
+                "always-focus-new-tabs-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_always_focus_new_tabs(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Default location for new notes",
+            "Where a new note's file is created when it is first saved.",
+            choice_control(
+                theme,
+                "new-notes-location",
+                settings.new_notes_location,
+                cx,
+                |this, choice, cx| this.set_new_notes_location(choice, cx),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "New notes folder",
+            "Folder inside the vault for the \u{201c}specified folder\u{201d} choice above, relative to the vault root. Created on first use if missing.",
+            gpui::div()
+                .w(px(220.0))
+                .child(app.new_notes_folder_field())
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Attachments folder",
+            "Folder inside the vault where pasted and dropped images are stored, relative to the vault root. Leave empty to store them at the vault root. A path that escapes the vault falls back to \u{201c}attachments\u{201d}.",
+            gpui::div()
+                .w(px(220.0))
+                .child(app.attachments_field())
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Drawings folder",
+            "Folder inside the vault where new drawings (Excalidraw-compatible .excalidraw.md files) are created, relative to the vault root. Leave empty to create them at the vault root.",
+            gpui::div()
+                .w(px(220.0))
+                .child(app.drawings_field())
+                .into_any_element(),
+        ))
+        .child(group_title_scoped(theme, "Links", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Use [[Wikilinks]]",
+            "New links from the [[ menu and explorer drags are written as [[wikilinks]]. Off: standard Markdown links, [title](path.md). Existing links are never rewritten.",
+            toggle_switch(
+                theme,
+                settings.use_wikilinks,
+                "use-wikilinks-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_use_wikilinks(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "New link format",
+            "How much path a new link carries. Shortest uses the bare title unless another note shares it; relative is spelled from the current note's folder; absolute is the full vault path.",
+            choice_control(
+                theme,
+                "link-path-style",
+                settings.link_path_style,
+                cx,
+                |this, choice, cx| this.set_link_path_style(choice, cx),
+            ),
+        ))
+        .child(group_title_scoped(theme, "Link maintenance", Scope::Vault))
+        .child(setting_row(
+            theme,
+            "Automatically update internal links",
+            "Renaming or moving a file rewrites links to it across the vault. Off: links keep the old spelling and may break.",
+            toggle_switch(
+                theme,
+                settings.auto_update_links,
+                "auto-update-links-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_auto_update_links(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+                "Show all file types",
+            "Show files MindVault cannot open itself (archives and unknown types) in the explorer. Clicking one opens it in the system's default application. Notes, canvases, bases, images, PDFs, audio and video always show.",
+            toggle_switch(
+                theme,
+                app.show_unsupported_files(),
+                "show-unsupported-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_show_unsupported_files(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Excluded files",
+            "Comma-separated patterns for this vault, e.g. \u{201c}archive, *.tmp, drafts/**\u{201d}. Matching files and folders are hidden from the explorer and left out of the index and search. A plain name matches at any depth; * stays within one path segment, ** spans segments.",
+            gpui::div()
+                .w(px(220.0))
+                .child(app.excluded_field())
+                .into_any_element(),
+        ))
+        .child(group_title_scoped(theme, "Trash", Scope::Vault))
+        .child(setting_row(
+            theme,
+            "Confirm before deleting",
+            "Ask before a file or folder is moved to the trash. Off: explorer and menu deletes happen immediately (they still go to the system trash, never a permanent delete).",
+            toggle_switch(
+                theme,
+                settings.confirm_before_delete,
+                "confirm-before-delete-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_confirm_before_delete(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Delete attachments when deleting",
+            "Attachments embedded only by the note being deleted: ask in the delete dialog, always move them to the trash with it, or always keep them. Attachments another note still uses are never touched.",
+            choice_control(
+                theme,
+                "delete-attachments",
+                settings.delete_attachments,
+                cx,
+                |this, choice, cx| this.set_delete_attachments(choice, cx),
+            ),
+        ))
+        .child(info_row(
+            theme,
+            "Deleted files",
+            "Where deleted files go. MindVault has no permanent-delete mode: recovery from the system trash is always possible.",
+            "Move to system trash",
+        ))
+        .into_any_element()
+}
+
+// ---- Canvas tab -------------------------------------------------------------
+
+fn canvas_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let settings = app.settings();
+    let threshold = settings.canvas_zoom_threshold;
+    stack::column()
+        .gap(px(6.0))
+        .child(group_title_scoped(theme, "Canvas", Scope::Vault))
+        .child(setting_row(
+            theme,
+            "Default location for new canvas files",
+            "Folder inside the vault where new canvases are created, relative to the vault root. Leave empty for the vault root. Creating a canvas inside a folder from its context menu still uses that folder.",
+            gpui::div()
+                .w(px(220.0))
+                .child(app.canvas_folder_field())
+                .into_any_element(),
+        ))
+        .child(group_title_scoped(theme, "Behaviour", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Snap to objects",
+            "A dragged card catches on other cards' edges and centres. Applies to canvases opened after the change.",
+            toggle_switch(
+                theme,
+                settings.canvas_snap_objects,
+                "canvas-snap-objects-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_canvas_snap_objects(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Show card names",
+            "The file name above a note card's content.",
+            choice_control(
+                theme,
+                "canvas-card-names",
+                settings.canvas_card_names,
+                cx,
+                |this, choice, cx| this.set_canvas_card_names(choice, cx),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Zoom threshold for hiding card content",
+            "Below this zoom, note cards show only their name — large boards stay fast. 0% never hides content.",
+            stack::row()
+                .items_center()
+                .gap(px(6.0))
+                .child(small_button(
+                    theme,
+                    SharedString::from("canvas-threshold-down"),
+                    "\u{2212}",
+                    threshold == 0,
+                    cx.listener(|this, _, _, cx| this.step_canvas_zoom_threshold(-10, cx)),
+                ))
+                .child(
+                    gpui::div()
+                        .min_w(px(48.0))
+                        .text_size(px(12.0))
+                        .text_color(theme.text)
+                        .child(format!("{threshold}%")),
+                )
+                .child(small_button(
+                    theme,
+                    SharedString::from("canvas-threshold-up"),
+                    "+",
+                    threshold >= 100,
+                    cx.listener(|this, _, _, cx| this.step_canvas_zoom_threshold(10, cx)),
+                ))
+                .into_any_element(),
+        ))
+        .child(
+            gpui::div()
+                .py(px(8.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(
+                    "Mouse wheel zooms and dragging the background pans; that is the \
+                     canvas engine's one gesture set, so there is no wheel/Ctrl-drag \
+                     switch to offer here.",
+                ),
+        )
+        .into_any_element()
+}
+
+// ---- Core plugins -----------------------------------------------------------
+//
+// Obsidian's core-plugin list, for the modules MindVault actually
+// has. A toggle is real: the module's commands refuse to run (and
+// leave the palette), its ribbon buttons hide, and pane-opening
+// commands land on a notice naming the switch. Modules with their
+// own settings tab get a gear that jumps there.
+
+pub struct CorePlugin {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub commands: &'static [&'static str],
+    pub tab: Option<SettingsTab>,
+}
+
+pub const CORE_PLUGINS: &[CorePlugin] = &[
+    CorePlugin {
+        id: "graph",
+        name: "Graph view",
+        description: "Visualise links between notes, globally and locally.",
+        commands: &[
+            "graph-global",
+            "graph-local",
+            "graph-controls",
+            "graph-animate",
+            "graph-fit",
+        ],
+        tab: None,
+    },
+    CorePlugin {
+        id: "canvas",
+        name: "Canvas",
+        description: "Infinite whiteboards of cards and connectors (.canvas files).",
+        commands: &["new-canvas", "open-canvas"],
+        tab: Some(SettingsTab::Canvas),
+    },
+    CorePlugin {
+        id: "daily-notes",
+        name: "Daily notes",
+        description: "Daily, weekly and other periodic notes, plus the calendar.",
+        commands: &[
+            "daily-note",
+            "weekly-note",
+            "monthly-note",
+            "quarterly-note",
+            "yearly-note",
+            "show-calendar",
+        ],
+        tab: Some(SettingsTab::Templates),
+    },
+    CorePlugin {
+        id: "templates",
+        name: "Templates",
+        description: "Insert template notes, with dynamic <% tp.* %> blocks.",
+        commands: &["insert-template", "create-note-from-template"],
+        tab: Some(SettingsTab::Templates),
+    },
+    CorePlugin {
+        id: "bookmarks",
+        name: "Bookmarks",
+        description: "Bookmark files, headings, blocks, searches and folders.",
+        commands: &[
+            "toggle-bookmark",
+            "bookmark-heading",
+            "bookmark-block",
+            "bookmark-search",
+            "bookmark-folder",
+            "bookmark-all-tabs",
+            "new-bookmark-group",
+            "show-bookmarks",
+        ],
+        tab: None,
+    },
+    CorePlugin {
+        id: "search",
+        name: "Search",
+        description: "Full-text search panel with Obsidian operators.",
+        commands: &["show-search"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "backlinks",
+        name: "Backlinks",
+        description: "Linked and unlinked mentions, in the pane and in the document.",
+        commands: &["show-backlinks", "toggle-backlinks-in-document"],
+        tab: Some(SettingsTab::Editor),
+    },
+    CorePlugin {
+        id: "outline",
+        name: "Outline",
+        description: "The active note's headings as a navigable tree.",
+        commands: &["show-outline"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "properties",
+        name: "Properties view",
+        description: "Frontmatter properties across the vault.",
+        commands: &["show-properties"],
+        tab: Some(SettingsTab::Editor),
+    },
+    CorePlugin {
+        id: "tags",
+        name: "Tags view",
+        description: "Browse and rename tags.",
+        commands: &["show-tags", "rename-tag"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "page-preview",
+        name: "Page preview",
+        description: "Hover a wikilink to preview the note it names.",
+        commands: &[],
+        tab: Some(SettingsTab::Editor),
+    },
+    CorePlugin {
+        id: "quick-switcher",
+        name: "Quick switcher",
+        description: "Find or create a note by name (Ctrl+O).",
+        commands: &["quick-switcher"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "command-palette",
+        name: "Command palette",
+        description: "Search and run any command (Ctrl+P). Settings stays reachable from the ribbon gear.",
+        commands: &["open-command-palette"],
+        tab: Some(SettingsTab::Hotkeys),
+    },
+    CorePlugin {
+        id: "random-note",
+        name: "Random note",
+        description: "Open a random note from the vault or the current search.",
+        commands: &["random-note", "random-note-from-search"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "bases",
+        name: "Bases",
+        description: "Database views over note properties (.base files).",
+        commands: &["new-base", "open-base"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "kanban",
+        name: "Kanban",
+        description: "Markdown-backed boards.",
+        commands: &["new-kanban-board", "toggle-kanban-board"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "drawings",
+        name: "Drawings",
+        description: "Excalidraw-compatible drawings (.excalidraw.md).",
+        commands: &[
+            "new-drawing",
+            "open-drawing",
+            "export-drawing-svg",
+            "export-drawing-png",
+        ],
+        tab: Some(SettingsTab::FilesLinks),
+    },
+    CorePlugin {
+        id: "slides",
+        name: "Slides",
+        description: "Present a note as slides, and export the deck.",
+        commands: &[
+            "start-presentation",
+            "export-slides-html",
+            "export-slides-pdf",
+        ],
+        tab: None,
+    },
+    CorePlugin {
+        id: "mind-map",
+        name: "Mind map",
+        description: "The active note's headings and links as a map.",
+        commands: &["open-mind-map"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "terminal",
+        name: "Terminal",
+        description: "Integrated terminal panel.",
+        commands: &["toggle-terminal", "new-terminal"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "git",
+        name: "Git",
+        description: "Source-control panel, version history and auto-commit.",
+        commands: &["show-git-panel", "git-commit", "git-pull", "git-push"],
+        tab: Some(SettingsTab::General),
+    },
+    CorePlugin {
+        id: "linter",
+        name: "Linter",
+        description: "Format-on-save rules for YAML, headings and spacing.",
+        commands: &["lint-current-file", "lint-vault"],
+        tab: Some(SettingsTab::Linter),
+    },
+    CorePlugin {
+        id: "audio-recorder",
+        name: "Audio recorder",
+        description: "Record audio into the vault.",
+        commands: &["record-audio"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "tasks",
+        name: "Tasks",
+        description: "Task creation and queries across the vault.",
+        commands: &["create-task", "edit-task", "insert-tasks-query"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "dataview",
+        name: "Dataview",
+        description: "Query blocks over note properties.",
+        commands: &["insert-dataview-query", "insert-chart-block"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "file-recovery",
+        name: "File recovery",
+        description: "Snapshots and version history for notes.",
+        commands: &["file-recovery", "version-history"],
+        tab: None,
+    },
+    CorePlugin {
+        id: "web-viewer",
+        name: "Web viewer",
+        description: "Reader-mode web pages and clipping into notes.",
+        commands: &["open-web-viewer", "save-web-clip"],
+        tab: Some(SettingsTab::Editor),
+    },
+];
+
+/// The core plugin a command belongs to, if any.
+pub fn core_plugin_for_command(command_id: &str) -> Option<&'static CorePlugin> {
+    CORE_PLUGINS
+        .iter()
+        .find(|plugin| plugin.commands.contains(&command_id))
+}
+
+fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let mut col = stack::column()
+        .gap(px(6.0))
+        .child(group_title_scoped(theme, "Core plugins", Scope::Global))
+        .child(
+            gpui::div()
+                .py(px(4.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(
+                    "Built-in feature modules. Turning one off removes its commands \
+                     from the palette, hides its ribbon buttons, and refuses its \
+                     shortcuts with a notice — nothing is deleted, and turning it \
+                     back on restores it exactly.",
+                ),
+        );
+    for plugin in CORE_PLUGINS {
+        let enabled = app.core_plugin_enabled(plugin.id);
+        let id = plugin.id;
+        let mut controls = stack::row().items_center().gap(px(8.0));
+        if let Some(tab) = plugin.tab {
+            controls = controls.child(
+                gpui::div()
+                    .id(SharedString::from(format!("core-plugin-settings-{id}")))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.0))
+                    .rounded(px(8.0))
+                    .hover(|s| s.bg(theme.element_hover))
+                    .cursor_pointer()
+                    .tooltip(move |window, cx| {
+                        ui::tooltip::Tooltip::text(format!("{} settings", tab.name()), window, cx)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.jump_to_setting(tab, cx);
+                    }))
+                    .child(
+                        ui::icons::icon(glyph::Settings)
+                            .size(px(14.0))
+                            .text_color(theme.text_muted),
+                    ),
+            );
+        }
+        controls = controls.child(toggle_switch(
+            theme,
+            enabled,
+            SharedString::from(format!("core-plugin-{id}-toggle")),
+            cx.listener(move |this, _, _, cx| this.toggle_core_plugin(id, cx)),
+        ));
+        col = col.child(setting_row(
+            theme,
+            plugin.name,
+            plugin.description,
+            controls.into_any_element(),
+        ));
+    }
+    col.into_any_element()
+}
+
+// ---- Settings search registry -----------------------------------------------
+//
+// One entry per real row, so search can find every setting by the
+// words a user would type. The tests below pin the invariants:
+// every tab is represented, titles are unique per tab, and every
+// core plugin is findable. Adding a row without an entry is the
+// failure this registry exists to prevent — add both together.
+
+pub struct SettingEntry {
+    pub tab: SettingsTab,
+    pub group: &'static str,
+    pub title: &'static str,
+    pub keywords: &'static str,
+}
+
+const fn entry(
+    tab: SettingsTab,
+    group: &'static str,
+    title: &'static str,
+    keywords: &'static str,
+) -> SettingEntry {
+    SettingEntry {
+        tab,
+        group,
+        title,
+        keywords,
+    }
+}
+
+pub const SEARCH_ENTRIES: &[SettingEntry] = &[
+    // General
+    entry(SettingsTab::General, "Vault", "Vault name", "vault"),
+    entry(
+        SettingsTab::General,
+        "Vault",
+        "Vault path",
+        "vault folder location",
+    ),
+    entry(
+        SettingsTab::General,
+        "Vault",
+        "Per-vault settings",
+        "config .mindvault state scope",
+    ),
+    entry(
+        SettingsTab::General,
+        "Recent vaults",
+        "Recent vaults",
+        "switch vault open",
+    ),
+    entry(
+        SettingsTab::General,
+        "Recent vaults",
+        "Open another vault",
+        "switch vault add",
+    ),
+    entry(
+        SettingsTab::General,
+        "MCP server",
+        "Enable MCP server for this vault",
+        "mcp agent claude",
+    ),
+    entry(
+        SettingsTab::General,
+        "MCP server",
+        "Allow MCP clients to write",
+        "mcp agent write",
+    ),
+    entry(
+        SettingsTab::General,
+        "Search",
+        "Show search context",
+        "search snippet",
+    ),
+    entry(
+        SettingsTab::General,
+        "Search",
+        "Sort search results by title",
+        "search sort",
+    ),
+    entry(
+        SettingsTab::General,
+        "File explorer",
+        "Sort order",
+        "explorer sort manual",
+    ),
+    entry(
+        SettingsTab::General,
+        "File explorer",
+        "Auto-reveal active file",
+        "explorer reveal",
+    ),
+    entry(SettingsTab::General, "Saving", "Autosave", "save automatic"),
+    entry(
+        SettingsTab::General,
+        "Print & export",
+        "Embed images in HTML export",
+        "export html images",
+    ),
+    entry(
+        SettingsTab::General,
+        "Print & export",
+        "Include note title in exports",
+        "export title",
+    ),
+    entry(
+        SettingsTab::General,
+        "Print & export",
+        "Open exported site",
+        "export site browser",
+    ),
+    entry(
+        SettingsTab::General,
+        "Developer",
+        "Performance overlay",
+        "fps stats perf",
+    ),
+    entry(
+        SettingsTab::General,
+        "Advanced",
+        "Notify when startup is slow",
+        "startup slow performance launch",
+    ),
+    entry(
+        SettingsTab::General,
+        "Git integration",
+        "Enable Git integration",
+        "git",
+    ),
+    entry(
+        SettingsTab::General,
+        "Git integration",
+        "Git auto-commit (this vault)",
+        "git commit automatic",
+    ),
+    entry(
+        SettingsTab::General,
+        "Git integration",
+        "Auto-commit interval",
+        "git commit minutes",
+    ),
+    // Appearance
+    entry(
+        SettingsTab::Appearance,
+        "Color scheme",
+        "Base color scheme",
+        "dark light mode",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Glass opacity",
+        "Glass intensity",
+        "glass translucent opacity blur",
+    ),
+    entry(SettingsTab::Appearance, "Themes", "Themes", "theme family"),
+    entry(
+        SettingsTab::Appearance,
+        "Fonts",
+        "Editor font",
+        "font family size source",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Fonts",
+        "Reading font",
+        "font family size live preview",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Fonts",
+        "Monospace font",
+        "font mono code",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Fonts",
+        "Zoom",
+        "zoom font size ctrl",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Custom theme",
+        "Custom theme",
+        "accent colour color tint radius",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Custom theme",
+        "Accent hue",
+        "accent colour color",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Custom theme",
+        "Accent strength",
+        "accent saturation",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Custom theme",
+        "Corner radius",
+        "radius rounded corners",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Interface",
+        "Show ribbon",
+        "ribbon sidebar icons",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Interface",
+        "Show tab title bar",
+        "title bar header note",
+    ),
+    // Editor
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Default view for new tabs",
+        "reading editing view default",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Default editing mode",
+        "live preview source default",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Display",
+        "Inline title",
+        "title filename heading",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Display",
+        "Properties in document",
+        "frontmatter properties yaml",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Display",
+        "Show editing mode in status bar",
+        "status bar mode",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Readable line length",
+        "line width readable",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Typewriter / focus mode",
+        "focus typewriter caret",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Show line numbers",
+        "line numbers gutter",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Render math",
+        "math latex tex",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Indent using tabs",
+        "indent tabs spaces",
+    ),
+    entry(SettingsTab::Editor, "Editor", "Tab size", "indent width"),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Auto pair brackets and markdown syntax",
+        "auto pair brackets quotes",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Strict line breaks",
+        "line breaks markdown",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Fold heading",
+        "fold collapse heading",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Fold indent",
+        "fold collapse list",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Show indentation guides",
+        "indent guides lines",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Vim key bindings",
+        "vim modal",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Links",
+        "Page preview",
+        "hover preview wikilink",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Links",
+        "Require Ctrl for page preview",
+        "hover ctrl preview",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Links",
+        "Page preview delay",
+        "hover delay preview",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Links",
+        "Ctrl+click opens web viewer",
+        "web link browser",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Links",
+        "Fetch link previews",
+        "link preview card favicon",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Links",
+        "Backlinks in document",
+        "backlinks footer mentions",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Writing",
+        "Word count goal",
+        "words goal",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Writing",
+        "Date format",
+        "insert date format",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Writing",
+        "Time format",
+        "insert time format",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Writing",
+        "Date and time format",
+        "insert datetime format",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Writing",
+        "Emoji picker",
+        "emoji shortcode",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Spellcheck",
+        "Spellcheck",
+        "spelling underline",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Spellcheck",
+        "Dictionary",
+        "spellcheck language dictionary",
+    ),
+    // Files & links
+    entry(
+        SettingsTab::FilesLinks,
+        "New files",
+        "Default file to open",
+        "startup open last tab",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "New files",
+        "Always focus new tabs",
+        "focus tab background",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "New files",
+        "Default location for new notes",
+        "new note folder location",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "New files",
+        "New notes folder",
+        "new note folder",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "New files",
+        "Attachments folder",
+        "attachments images paste folder",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "New files",
+        "Drawings folder",
+        "excalidraw drawings folder",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "Links",
+        "Use [[Wikilinks]]",
+        "wikilink markdown link format",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "Links",
+        "New link format",
+        "link path shortest relative absolute",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "Link maintenance",
+        "Automatically update internal links",
+        "rename move update links",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "Link maintenance",
+        "Show all file types",
+        "unsupported files extensions explorer",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "Link maintenance",
+        "Excluded files",
+        "excluded ignore patterns hide",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "Trash",
+        "Confirm before deleting",
+        "delete confirm trash",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "Trash",
+        "Delete attachments when deleting",
+        "delete attachments trash orphan",
+    ),
+    entry(
+        SettingsTab::FilesLinks,
+        "Trash",
+        "Deleted files",
+        "trash delete system",
+    ),
+    // Hotkeys
+    entry(
+        SettingsTab::Hotkeys,
+        "Hotkeys",
+        "Hotkeys",
+        "keyboard shortcut binding chord conflicts",
+    ),
+    entry(
+        SettingsTab::Hotkeys,
+        "Hotkeys",
+        "Reset all hotkeys",
+        "hotkey reset defaults",
+    ),
+    // Templates
+    entry(
+        SettingsTab::Templates,
+        "Templates",
+        "Templates folder",
+        "templates folder",
+    ),
+    entry(
+        SettingsTab::Templates,
+        "Dynamic templates",
+        "Allow system commands in templates",
+        "templater shell command",
+    ),
+    entry(
+        SettingsTab::Templates,
+        "Daily notes",
+        "Enable daily notes",
+        "daily periodic calendar",
+    ),
+    entry(
+        SettingsTab::Templates,
+        "Daily notes",
+        "Filename format",
+        "daily date format filename",
+    ),
+    entry(
+        SettingsTab::Templates,
+        "Weekly notes",
+        "Weekly notes",
+        "weekly periodic",
+    ),
+    entry(
+        SettingsTab::Templates,
+        "Monthly notes",
+        "Monthly notes",
+        "monthly periodic",
+    ),
+    entry(
+        SettingsTab::Templates,
+        "Quarterly notes",
+        "Quarterly notes",
+        "quarterly periodic",
+    ),
+    entry(
+        SettingsTab::Templates,
+        "Yearly notes",
+        "Yearly notes",
+        "yearly annual periodic",
+    ),
+    // Canvas
+    entry(
+        SettingsTab::Canvas,
+        "Canvas",
+        "Default location for new canvas files",
+        "canvas folder location",
+    ),
+    entry(
+        SettingsTab::Canvas,
+        "Behaviour",
+        "Snap to objects",
+        "canvas snap grid",
+    ),
+    entry(
+        SettingsTab::Canvas,
+        "Behaviour",
+        "Show card names",
+        "canvas card names title",
+    ),
+    entry(
+        SettingsTab::Canvas,
+        "Behaviour",
+        "Zoom threshold for hiding card content",
+        "canvas zoom hide content performance",
+    ),
+    // Linter
+    entry(
+        SettingsTab::Linter,
+        "Linter",
+        "Format on save",
+        "linter format save",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "YAML frontmatter",
+        "YAML title",
+        "linter yaml title",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Headings",
+        "Heading spacing",
+        "linter heading",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Spacing",
+        "Trailing spaces",
+        "linter whitespace",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "YAML frontmatter",
+        "YAML date",
+        "linter yaml date",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "YAML frontmatter",
+        "YAML tags",
+        "linter yaml tags",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Headings",
+        "Blank lines around headings",
+        "linter heading blank",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Headings",
+        "Heading capitalization",
+        "linter heading case",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Headings",
+        "Capitalization style",
+        "linter title sentence case",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Headings",
+        "File name and first heading",
+        "linter filename heading sync",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Spacing",
+        "Blank lines around lists",
+        "linter list blank",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Spacing",
+        "Blank lines around code blocks",
+        "linter code blank",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Spacing",
+        "Multiple blank lines",
+        "linter blank collapse",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Spacing",
+        "Maximum blank lines",
+        "linter blank maximum",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Lists and emphasis",
+        "Ordered list renumbering",
+        "linter ordered renumber",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Lists and emphasis",
+        "Emphasis style",
+        "linter italic bold",
+    ),
+    entry(
+        SettingsTab::Linter,
+        "Lists and emphasis",
+        "Emphasis delimiters",
+        "linter asterisk underscore",
+    ),
+    // Plugins
+    entry(
+        SettingsTab::Plugins,
+        "Plugin safety",
+        "Safe mode",
+        "plugin safe restricted",
+    ),
+    entry(
+        SettingsTab::Plugins,
+        "Installed plugins",
+        "Installed plugins",
+        "plugin install enable",
+    ),
+    entry(
+        SettingsTab::Plugins,
+        "Secrets (OS keychain)",
+        "Secrets (OS keychain)",
+        "secrets api keys keychain",
+    ),
+    // About
+    entry(SettingsTab::About, "App", "Version", "version about update"),
+    entry(
+        SettingsTab::About,
+        "App",
+        "Config locations",
+        "config path state.json",
+    ),
+];
+
+/// Settings matching `query`: every whitespace-separated word must
+/// appear in the title, group, tab name or keywords. Core plugins
+/// are searchable by name too. Empty query matches nothing (the
+/// caller shows the tab instead).
+pub fn search_entries(query: &str) -> Vec<&'static SettingEntry> {
+    let words: Vec<String> = query
+        .split_whitespace()
+        .map(|word| word.to_lowercase())
+        .collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let matches = |haystack: &str| {
+        let haystack = haystack.to_lowercase();
+        words.iter().all(|word| haystack.contains(word.as_str()))
+    };
+    let mut results: Vec<&'static SettingEntry> = SEARCH_ENTRIES
+        .iter()
+        .filter(|entry| {
+            matches(&format!(
+                "{} {} {} {}",
+                entry.title,
+                entry.group,
+                entry.tab.name(),
+                entry.keywords
+            ))
+        })
+        .collect();
+    // Core plugins surface as their own entries, built once.
+    for entry in core_plugin_entries() {
+        if matches(&format!(
+            "{} {} {} {}",
+            entry.title,
+            entry.group,
+            entry.tab.name(),
+            entry.keywords
+        )) {
+            results.push(entry);
+        }
+    }
+    results.sort_by_key(|entry| (entry.tab.id(), entry.title));
+    results
+}
+
+fn core_plugin_entries() -> &'static [SettingEntry] {
+    use std::sync::OnceLock;
+    static ENTRIES: OnceLock<Vec<SettingEntry>> = OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        CORE_PLUGINS
+            .iter()
+            .map(|plugin| SettingEntry {
+                tab: SettingsTab::CorePlugins,
+                group: "Core plugins",
+                // Names are &'static str in the registry; leak the
+                // formatted title once, like theme family names do.
+                title: Box::leak(format!("{} (core plugin)", plugin.name).into_boxed_str()),
+                keywords: plugin.description,
+            })
+            .collect()
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn every_tab_has_search_entries_and_titles_are_unique_per_tab() {
+        let mut seen = HashSet::new();
+        for entry in SEARCH_ENTRIES {
+            assert!(
+                seen.insert((entry.tab.id(), entry.title)),
+                "duplicate search entry {} / {}",
+                entry.tab.id(),
+                entry.title
+            );
+            assert!(
+                !entry.keywords.is_empty(),
+                "{} has no keywords",
+                entry.title
+            );
+        }
+        for tab in SettingsTab::ALL {
+            assert!(
+                SEARCH_ENTRIES.iter().any(|entry| entry.tab == tab)
+                    || tab == SettingsTab::CorePlugins,
+                "{} has no search entries",
+                tab.name()
+            );
+        }
+    }
+
+    #[test]
+    fn search_finds_rows_across_tabs() {
+        let delete = search_entries("delete attachments");
+        assert!(
+            delete
+                .iter()
+                .any(|entry| entry.title == "Delete attachments when deleting"),
+            "delete-attachments row must be findable"
+        );
+        let font = search_entries("font");
+        assert!(font.len() >= 3, "font rows: {}", font.len());
+        assert!(search_entries("").is_empty());
+        assert!(search_entries("zzz-no-such-setting").is_empty());
+        let graph = search_entries("graph view");
+        assert!(
+            graph
+                .iter()
+                .any(|entry| entry.tab == SettingsTab::CorePlugins),
+            "core plugins are searchable"
+        );
+    }
+
+    #[test]
+    fn core_plugin_commands_exist_and_belong_to_one_plugin() {
+        let mut seen = HashSet::new();
+        for plugin in CORE_PLUGINS {
+            for command in plugin.commands {
+                assert!(
+                    crate::commands::COMMANDS
+                        .iter()
+                        .any(|registered| registered.id == *command),
+                    "{} names unknown command {command}",
+                    plugin.id
+                );
+                assert!(seen.insert(*command), "{command} in two core plugins");
+                assert_eq!(
+                    core_plugin_for_command(command).map(|p| p.id),
+                    Some(plugin.id)
+                );
+            }
+        }
+        let mut ids = HashSet::new();
+        for plugin in CORE_PLUGINS {
+            assert!(ids.insert(plugin.id), "duplicate core plugin {}", plugin.id);
+        }
+    }
+
+    #[test]
+    fn choice_ids_round_trip_and_unknown_falls_back() {
+        assert_eq!(
+            DeleteAttachments::from_id("always"),
+            DeleteAttachments::Always
+        );
+        assert_eq!(DeleteAttachments::from_id("bogus"), DeleteAttachments::Ask);
+        assert_eq!(LinkPathStyle::from_id("relative"), LinkPathStyle::Relative);
+        for tab in SettingsTab::ALL {
+            assert_eq!(SettingsTab::from_id(tab.id()), Some(tab));
+        }
+        // Every tab is in exactly one nav group.
+        let grouped: Vec<SettingsTab> = SettingsTab::GROUPS
+            .iter()
+            .flat_map(|(_, tabs)| tabs.iter().copied())
+            .collect();
+        assert_eq!(grouped.len(), SettingsTab::ALL.len());
+        for tab in SettingsTab::ALL {
+            assert!(grouped.contains(&tab), "{} missing from nav", tab.name());
+        }
+    }
 }

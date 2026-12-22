@@ -11,6 +11,32 @@ impl NotesApp {
     /// Every note a wikilink can name, in explorer order: title, the
     /// vault-relative path that disambiguates a shared title, and the
     /// frontmatter aliases the index parsed.
+    /// The link spelling Settings -> Files & links asks for,
+    /// relative to the active note's folder.
+    pub(crate) fn link_format(&self) -> crate::wikilinks::LinkFormat {
+        let from_dir = self
+            .active_note()
+            .and_then(|note| self.notes.get(note))
+            .and_then(|note| note.path.as_ref())
+            .and_then(|path| {
+                let vault = self.vault_path.as_deref()?;
+                let relative = path.parent()?.strip_prefix(vault).ok()?;
+                Some(
+                    relative
+                        .components()
+                        .filter_map(|component| component.as_os_str().to_str())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                )
+            })
+            .unwrap_or_default();
+        crate::wikilinks::LinkFormat {
+            wikilinks: self.settings.use_wikilinks,
+            style: self.settings.link_path_style,
+            from_dir,
+        }
+    }
+
     pub(crate) fn wikilink_candidates(&self) -> Vec<crate::wikilinks::Candidate> {
         self.notes
             .iter()

@@ -79,7 +79,16 @@ impl NotesApp {
         let dir = folder
             .and_then(|folder| self.folders.get(folder))
             .and_then(|folder| folder.path.clone())
-            .unwrap_or_else(|| vault.clone());
+            .unwrap_or_else(|| {
+                // Default location for new canvas files (Canvas tab).
+                let configured = self.settings.canvas_folder.trim();
+                if configured.is_empty() {
+                    vault.clone()
+                } else {
+                    crate::quick_capture::resolve_in_vault(&vault, configured)
+                        .unwrap_or_else(|| vault.clone())
+                }
+            });
         let taken: Vec<String> = std::fs::read_dir(&dir)
             .map(|entries| {
                 entries
@@ -157,11 +166,24 @@ impl NotesApp {
             .clone()
             .or_else(|| path.parent().map(Path::to_path_buf))
             .unwrap_or_default();
+        let show_card_names =
+            self.settings.canvas_card_names == crate::settings::CanvasCardNames::Always;
+        let zoom_threshold = self.settings.canvas_zoom_threshold;
+        let snap_reach = if self.settings.canvas_snap_objects {
+            canvas::Options::default().snap_reach
+        } else {
+            0.0
+        };
         let view = cx.new(|cx| {
             canvas::CanvasView::new(board, canvas::layout::FREE, cx)
-                .with_kinds(crate::canvas_pane::kinds(&root))
+                .with_kinds(crate::canvas_pane::kinds(
+                    &root,
+                    show_card_names,
+                    zoom_threshold,
+                ))
                 .with_options(canvas::Options {
                     external_drops: true,
+                    snap_reach,
                     ..canvas::Options::default()
                 })
         });

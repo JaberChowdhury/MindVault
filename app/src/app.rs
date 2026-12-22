@@ -409,6 +409,12 @@ struct PendingDelete {
     name: String,
     path: Option<PathBuf>,
     bulk_paths: Vec<PathBuf>,
+    /// Attachments only the deleting note(s) reference, per the
+    /// Delete attachments policy (Files & links).
+    attachments: Vec<PathBuf>,
+    /// Whether confirming also trashes `attachments` (the Ask
+    /// policy's checkbox; Always sets it, Never empties the list).
+    delete_attachments: bool,
 }
 
 /// The file-recovery dialog's state: snapshots of one note, listed
@@ -621,6 +627,14 @@ pub struct NotesApp {
     excluded_files: Vec<String>,
     /// Settings text field mirroring `excluded_files` (comma list).
     excluded_field: Entity<TextField>,
+    /// Settings search box (nav) and hotkeys filter box; session
+    /// state, the query lives in the field.
+    settings_search_field: Entity<TextField>,
+    hotkey_filter_field: Entity<TextField>,
+    /// Files & links / Canvas folder fields (per vault,
+    /// write-through like the attachments field).
+    new_notes_folder_field: Entity<TextField>,
+    canvas_folder_field: Entity<TextField>,
     /// Debounced rescan after excluded patterns change, so files
     /// that stop being excluded reappear without reopening the vault.
     excluded_rescan_task: Option<gpui::Task<()>>,
@@ -1028,6 +1042,7 @@ struct VersionHistoryState {
 
 impl NotesApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let startup_started = std::time::Instant::now();
         // Read global state before anything can persist over it: the
         // first theme install below must already carry the saved
         // custom overrides, radius and font size.
@@ -1329,6 +1344,47 @@ impl NotesApp {
             }
         })
         .detach();
+        let settings_search_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder("Search settings\u{2026}"));
+        cx.subscribe(&settings_search_field, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
+        let hotkey_filter_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder("Filter hotkeys\u{2026}"));
+        cx.subscribe(&hotkey_filter_field, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
+        let new_notes_folder_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder("(vault root)"));
+        cx.subscribe(&new_notes_folder_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.new_notes_folder {
+                    this.settings.new_notes_folder = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let canvas_folder_field = cx.new(|cx| TextField::new(cx).with_placeholder("(vault root)"));
+        cx.subscribe(&canvas_folder_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.canvas_folder {
+                    this.settings.canvas_folder = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
         let theme_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Theme name"));
         if let Some(active) = &initial_global.active_custom_theme {
             let active = active.clone();
@@ -1459,6 +1515,10 @@ impl NotesApp {
             auto_reveal_active_file: false,
             excluded_files: Vec::new(),
             excluded_field,
+            settings_search_field,
+            hotkey_filter_field,
+            new_notes_folder_field,
+            canvas_folder_field,
             excluded_rescan_task: None,
             explorer_selected: std::collections::BTreeSet::new(),
             explorer_anchor: None,
@@ -1489,6 +1549,8 @@ impl NotesApp {
                     .and_then(|v| {
                         if v == "light" {
                             Some("DBDelve Light")
+                        } else if v == "glass" {
+                            Some("DBDelve Dark Glass")
                         } else if v == "dark" {
                             Some("DBDelve Dark")
                         } else {
@@ -1773,6 +1835,29 @@ impl NotesApp {
             this.switcher
                 .query
                 .update(cx, |field, cx| field.set_content(query, cx));
+        }
+        // SHOT_SETTINGS=<tab>: Settings open on the named tab
+        // (general/editor/appearance/templates/linter/plugins/
+        // hotkeys/about, plus any tab added later by name), for
+        // settings-completeness before/after shots on one seed.
+        if let Ok(tab) = std::env::var("SHOT_SETTINGS") {
+            if let Some(tab) = crate::settings::SettingsTab::from_id(&tab) {
+                this.settings.open = true;
+                this.settings.tab = tab;
+            }
+        }
+        // SHOT_SETTINGS_QUERY=<text>: settings search seeded, for
+        // the search-results shot. SHOT_HOTKEY_FILTER=<chip id>
+        // seeds the hotkeys filter chip.
+        if let Ok(query) = std::env::var("SHOT_SETTINGS_QUERY") {
+            this.settings.open = true;
+            this.settings_search_field
+                .update(cx, |field, cx| field.set_content(query, cx));
+        }
+        if let Ok(chip) = std::env::var("SHOT_HOTKEY_FILTER") {
+            this.settings.open = true;
+            this.settings.tab = crate::settings::SettingsTab::Hotkeys;
+            this.settings.hotkey_filter = crate::settings::Choice::from_id(&chip);
         }
         if std::env::var_os("SHOT_HOTKEYS").is_some() {
             this.settings.open = true;
@@ -2974,6 +3059,25 @@ impl NotesApp {
                 });
             }
         }
+        // Slow-startup diagnostic (Settings -> General): the time
+        // to a restored, interactive vault, reported when it is
+        // slow enough to wonder about. Shot seeds skip it: their
+        // clock is the harness's, not the app's.
+        this.settings.startup_ms =
+            u64::try_from(startup_started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if this.settings.notify_slow_startup
+            && this.settings.startup_ms > 3_000
+            && std::env::var_os("SHOT_APPEARANCE").is_none()
+        {
+            let ms = this.settings.startup_ms;
+            this.show_notice(
+                format!(
+                    "Startup took {:.1}s (vault restore included).                      Settings \u{2192} General \u{2192} Advanced can turn this notice off.",
+                    ms as f64 / 1000.0
+                ),
+                cx,
+            );
+        }
         this
     }
 
@@ -3472,7 +3576,9 @@ impl Render for NotesApp {
                         .flex_1()
                         .min_h_0()
                         .gap(px(0.0))
-                        .child(self.ribbon(&theme, window, cx))
+                        .when(self.settings.show_ribbon, |row| {
+                            row.child(self.ribbon(&theme, window, cx))
+                        })
                         .child(self.workspace(&theme, window, cx)),
                 )
                 .when(self.terminal.open, |column| {

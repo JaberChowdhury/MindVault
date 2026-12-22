@@ -1974,17 +1974,19 @@ impl NotesApp {
                         })),
                 )
             })
-            .child(
-                shell::item(theme, "status-mode")
-                    .tooltip(shell::command_tip(
-                        "View mode — click to cycle reading / live preview / source",
-                        "toggle-reading-view",
-                        &self.hotkey_overrides,
-                    ))
-                    .px(px(3.0))
-                    .child(view_mode.label())
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_view_mode(cx))),
-            )
+            .when(self.settings.show_editing_mode_status, |bar| {
+                bar.child(
+                    shell::item(theme, "status-mode")
+                        .tooltip(shell::command_tip(
+                            "View mode — click to cycle reading / live preview / source",
+                            "toggle-reading-view",
+                            &self.hotkey_overrides,
+                        ))
+                        .px(px(3.0))
+                        .child(view_mode.label())
+                        .on_click(cx.listener(|this, _, _, cx| this.cycle_view_mode(cx))),
+                )
+            })
             .into_any_element()
     }
 }

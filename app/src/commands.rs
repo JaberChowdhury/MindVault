@@ -2108,7 +2108,11 @@ pub(crate) struct PaletteRow {
 /// plus loaded plugin commands, one fuzzy ranking over both.
 pub(crate) fn palette_rows(app: &NotesApp, query: &str) -> Vec<PaletteRow> {
     let mut scored: Vec<(i32, usize, PaletteRow)> = Vec::new();
-    for (index, command) in palette_filter(query).into_iter().enumerate() {
+    for (index, command) in palette_filter(query)
+        .into_iter()
+        .filter(|command| app.disabled_core_plugin_for(command.id).is_none())
+        .enumerate()
+    {
         let score = fuzzy_score(query, command).unwrap_or(0);
         scored.push((
             score,
@@ -2484,6 +2488,71 @@ pub(crate) fn conflict<'a>(overrides: &Overrides, id: &str, chord: &Chord) -> Op
     COMMANDS
         .iter()
         .find(|other| other.id != id && effective_chord(other, overrides).as_ref() == Some(chord))
+}
+
+/// Every command sharing its effective chord with another,
+/// mapped to the other commands' titles. Empty when the
+/// keymap is clean (the registry defaults are unique; only
+/// user overrides can collide).
+pub(crate) fn hotkey_conflicts(
+    overrides: &Overrides,
+) -> std::collections::BTreeMap<&'static str, Vec<&'static str>> {
+    let mut by_chord: std::collections::BTreeMap<String, Vec<&'static Command>> =
+        std::collections::BTreeMap::new();
+    for command in COMMANDS {
+        if let Some(chord) = effective_chord(command, overrides) {
+            by_chord.entry(chord.canonical()).or_default().push(command);
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    for group in by_chord.values() {
+        if group.len() > 1 {
+            for command in group {
+                out.insert(
+                    command.id,
+                    group
+                        .iter()
+                        .filter(|other| other.id != command.id)
+                        .map(|other| other.title)
+                        .collect(),
+                );
+            }
+        }
+    }
+    out
+}
+
+/// Whether a command passes the Hotkeys filter chip + text.
+pub(crate) fn hotkey_matches(
+    command: &Command,
+    overrides: &Overrides,
+    filter: crate::settings::HotkeyFilter,
+    query: &str,
+    conflicts: &std::collections::BTreeMap<&str, Vec<&str>>,
+) -> bool {
+    use crate::settings::HotkeyFilter;
+    let chord = effective_chord(command, overrides);
+    let chip_ok = match filter {
+        HotkeyFilter::All => true,
+        HotkeyFilter::Conflicts => conflicts.contains_key(command.id),
+        HotkeyFilter::Assigned => chord.is_some(),
+        HotkeyFilter::AssignedByMe => overrides.contains_key(command.id) && chord.is_some(),
+        HotkeyFilter::Unassigned => chord.is_none(),
+    };
+    if !chip_ok {
+        return false;
+    }
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let chord_text = chord.map(|chord| chord.display()).unwrap_or_default();
+    format!(
+        "{} {} {} {}",
+        command.title, command.description, command.category, chord_text
+    )
+    .to_lowercase()
+    .contains(&query)
 }
 
 /// Drop overrides for unknown commands and canonicalize the rest, so what
@@ -3073,8 +3142,69 @@ pub(crate) fn render_hotkeys(
         cx.listener(|this, _, _, cx| this.reset_all_hotkeys(cx)),
     )));
 
+    // Filter chips + text, Obsidian's order: Conflicts first,
+    // with its live count.
+    let overrides = app.hotkey_overrides();
+    let conflicts = hotkey_conflicts(overrides);
+    let active_filter = app.settings_hotkey_filter();
+    let query = app.hotkey_filter_query(cx);
+    let mut chips = stack::row().flex_wrap().items_center().gap(px(6.0));
+    for filter in [
+        crate::settings::HotkeyFilter::Conflicts,
+        crate::settings::HotkeyFilter::All,
+        crate::settings::HotkeyFilter::Assigned,
+        crate::settings::HotkeyFilter::AssignedByMe,
+        crate::settings::HotkeyFilter::Unassigned,
+    ] {
+        let label = if filter == crate::settings::HotkeyFilter::Conflicts {
+            format!("Conflicts ({})", conflicts.len())
+        } else {
+            crate::settings::Choice::label(filter).to_string()
+        };
+        let selected = filter == active_filter;
+        let hover = theme.element_hover;
+        chips = chips.child(
+            gpui::div()
+                .id(SharedString::from(format!(
+                    "hotkey-filter-{}",
+                    crate::settings::Choice::id(filter)
+                )))
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(999.0))
+                .bg(if selected {
+                    theme.accent
+                } else {
+                    theme.surface_raised
+                })
+                .border_1()
+                .border_color(if selected {
+                    theme.accent
+                } else {
+                    theme.border_faint
+                })
+                .text_size(px(12.0))
+                .text_color(if selected {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(move |style| style.bg(hover))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.set_hotkey_filter(filter, cx)))
+                .child(label),
+        );
+    }
+    col = col.child(chips);
+    col = col.child(app.hotkey_filter_field());
+
+    let mut shown = 0usize;
     let mut category = "";
     for command in COMMANDS {
+        if !hotkey_matches(command, overrides, active_filter, &query, &conflicts) {
+            continue;
+        }
+        shown += 1;
         if command.category != category {
             category = command.category;
             col = col.child(
@@ -3086,7 +3216,31 @@ pub(crate) fn render_hotkeys(
                     .child(category.to_uppercase()),
             );
         }
-        col = col.child(hotkey_row(app, theme, command, window, cx));
+        col = col.child(hotkey_row(
+            app,
+            theme,
+            command,
+            conflicts.get(command.id),
+            window,
+            cx,
+        ));
+    }
+    if shown == 0 {
+        col = col.child(
+            gpui::div()
+                .py(px(16.0))
+                .text_size(px(13.0))
+                .text_color(theme.text_muted)
+                .child(
+                    if active_filter == crate::settings::HotkeyFilter::Conflicts
+                        && query.trim().is_empty()
+                    {
+                        "No conflicts \u{2014} every shortcut is unique."
+                    } else {
+                        "No commands match this filter."
+                    },
+                ),
+        );
     }
     col.into_any_element()
 }
@@ -3095,6 +3249,7 @@ fn hotkey_row(
     app: &NotesApp,
     theme: &Theme,
     command: &'static Command,
+    conflicts_with: Option<&Vec<&'static str>>,
     window: &Window,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
@@ -3118,7 +3273,7 @@ fn hotkey_row(
     } else {
         match effective_chord(command, overrides) {
             Some(chord) => chord.display(),
-            None => "Unbound".to_string(),
+            None => "Blank".to_string(),
         }
     };
     let hover = theme.element_hover;
@@ -3199,7 +3354,15 @@ fn hotkey_row(
                         .text_size(px(12.0))
                         .text_color(theme.text_muted)
                         .child(command.description),
-                ),
+                )
+                .when_some(conflicts_with, |col, others| {
+                    col.child(
+                        gpui::div()
+                            .text_size(px(12.0))
+                            .text_color(theme.danger)
+                            .child(format!("Conflicts with {}", others.join(", "))),
+                    )
+                }),
         )
         .child(controls)
         .into_any_element()
@@ -3246,6 +3409,61 @@ pub(crate) fn shortcuts(overrides: &Overrides) -> Vec<(&'static str, &'static st
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn hotkey_conflicts_and_filters_follow_overrides() {
+        use crate::settings::HotkeyFilter;
+        let clean = Overrides::new();
+        assert!(hotkey_conflicts(&clean).is_empty());
+        // Rebind the palette onto quick-switcher's chord.
+        let switcher = command("quick-switcher").expect("switcher");
+        let chord = default_chord(switcher).expect("default chord");
+        let mut overrides = Overrides::new();
+        overrides.insert("open-command-palette".to_string(), chord.canonical());
+        let conflicts = hotkey_conflicts(&overrides);
+        assert!(conflicts.contains_key("open-command-palette"));
+        assert!(conflicts.contains_key("quick-switcher"));
+        let palette = command("open-command-palette").expect("palette");
+        assert!(hotkey_matches(
+            palette,
+            &overrides,
+            HotkeyFilter::Conflicts,
+            "",
+            &conflicts
+        ));
+        assert!(hotkey_matches(
+            palette,
+            &overrides,
+            HotkeyFilter::AssignedByMe,
+            "",
+            &conflicts
+        ));
+        assert!(!hotkey_matches(
+            switcher,
+            &overrides,
+            HotkeyFilter::AssignedByMe,
+            "",
+            &conflicts
+        ));
+        // Unbind: Blank side of the filter.
+        overrides.insert("open-command-palette".to_string(), String::new());
+        let conflicts = hotkey_conflicts(&overrides);
+        assert!(conflicts.is_empty());
+        assert!(hotkey_matches(
+            palette,
+            &overrides,
+            HotkeyFilter::Unassigned,
+            "palette",
+            &conflicts
+        ));
+        assert!(!hotkey_matches(
+            palette,
+            &overrides,
+            HotkeyFilter::Assigned,
+            "",
+            &conflicts
+        ));
+    }
 
     #[test]
     fn registry_ids_and_default_chords_are_unique() {

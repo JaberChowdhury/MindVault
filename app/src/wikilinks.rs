@@ -137,6 +137,71 @@ pub(crate) fn target_for(ix: usize, candidates: &[Candidate]) -> String {
     }
 }
 
+/// How a new link is spelled (Settings -> Files & links):
+/// wikilink or Markdown, and how much path it carries.
+/// `from_dir` is the current note's vault-relative folder, for
+/// the relative style.
+#[derive(Clone, Debug)]
+pub(crate) struct LinkFormat {
+    pub(crate) wikilinks: bool,
+    pub(crate) style: crate::settings::LinkPathStyle,
+    pub(crate) from_dir: String,
+}
+
+impl Default for LinkFormat {
+    fn default() -> Self {
+        Self {
+            wikilinks: true,
+            style: crate::settings::LinkPathStyle::Shortest,
+            from_dir: String::new(),
+        }
+    }
+}
+
+/// Relative path from folder `from` to vault-relative `to`
+/// (`a/b` -> `a/c/Note` is `../c/Note`).
+fn relative_path(from: &str, to: &str) -> String {
+    let from_parts: Vec<&str> = from.split('/').filter(|part| !part.is_empty()).collect();
+    let to_parts: Vec<&str> = to.split('/').filter(|part| !part.is_empty()).collect();
+    let mut common = 0;
+    while common < from_parts.len()
+        && common < to_parts.len()
+        && from_parts[common] == to_parts[common]
+    {
+        common += 1;
+    }
+    let mut parts: Vec<String> = vec!["..".to_string(); from_parts.len() - common];
+    parts.extend(to_parts[common..].iter().map(|part| part.to_string()));
+    parts.join("/")
+}
+
+/// The destination to write for a candidate under `format`.
+pub(crate) fn spell_target(ix: usize, candidates: &[Candidate], format: &LinkFormat) -> String {
+    let candidate = &candidates[ix];
+    let vault_path = candidate
+        .relative
+        .clone()
+        .unwrap_or_else(|| candidate.title.clone());
+    let spelled = match format.style {
+        crate::settings::LinkPathStyle::Shortest => target_for(ix, candidates),
+        crate::settings::LinkPathStyle::Absolute => vault_path,
+        crate::settings::LinkPathStyle::Relative => {
+            if candidate.relative.is_some() {
+                relative_path(&format.from_dir, &vault_path)
+            } else {
+                candidate.title.clone()
+            }
+        }
+    };
+    if format.wikilinks {
+        spelled
+    } else {
+        // Markdown links name the file, extension and all, with
+        // spaces encoded so the destination parses.
+        format!("{spelled}.md").replace(' ', "%20")
+    }
+}
+
 /// Rows for the `[[` popup: title, alias and path matches, best first,
 /// at most `limit`. An alias row inserts `[[Title|alias]]`; a note whose
 /// title is shared inserts its path with the title as display.
@@ -144,6 +209,7 @@ pub(crate) fn suggestions(
     query: &str,
     candidates: &[Candidate],
     limit: usize,
+    format: &LinkFormat,
 ) -> Vec<editor::WikilinkSuggestion> {
     let mut rows: Vec<(u8, usize, usize, editor::WikilinkSuggestion)> = Vec::new();
     for (ix, candidate) in candidates.iter().enumerate() {
@@ -164,7 +230,7 @@ pub(crate) fn suggestions(
             .flatten()
             .min();
         let Some(rank) = best else { continue };
-        let target = target_for(ix, candidates);
+        let target = spell_target(ix, candidates, format);
         let (label, display, description) = match alias {
             Some((alias_rank, alias)) if Some(alias_rank) == best && title_rank != best => (
                 alias.clone(),
@@ -194,6 +260,7 @@ pub(crate) fn suggestions(
                 description: description.map(Into::into),
                 target,
                 display,
+                markdown: !format.wikilinks,
             },
         ));
     }
@@ -312,7 +379,7 @@ fn suggestions_source(query: &str, cx: &App) -> Vec<editor::WikilinkSuggestion> 
     };
     host.0
         .read_with(cx, |app, _| {
-            suggestions(query, &app.wikilink_candidates(), 50)
+            suggestions(query, &app.wikilink_candidates(), 50, &app.link_format())
         })
         .unwrap_or_default()
 }
@@ -521,30 +588,75 @@ mod tests {
     }
 
     #[test]
+    fn link_format_spells_wikilink_and_markdown_paths() {
+        let candidates = vec![
+            Candidate {
+                title: "Plan".into(),
+                relative: Some("projects/Plan".into()),
+                aliases: vec![],
+            },
+            Candidate {
+                title: "Roadmap".into(),
+                relative: Some("Roadmap".into()),
+                aliases: vec![],
+            },
+        ];
+        let absolute = LinkFormat {
+            style: crate::settings::LinkPathStyle::Absolute,
+            ..LinkFormat::default()
+        };
+        assert_eq!(spell_target(0, &candidates, &absolute), "projects/Plan");
+        let relative = LinkFormat {
+            style: crate::settings::LinkPathStyle::Relative,
+            from_dir: "notes/daily".into(),
+            ..LinkFormat::default()
+        };
+        assert_eq!(
+            spell_target(0, &candidates, &relative),
+            "../../projects/Plan"
+        );
+        let markdown = LinkFormat {
+            wikilinks: false,
+            style: crate::settings::LinkPathStyle::Absolute,
+            ..LinkFormat::default()
+        };
+        assert_eq!(spell_target(0, &candidates, &markdown), "projects/Plan.md");
+        let rows = suggestions("plan", &candidates, 50, &markdown);
+        assert!(rows[0].markdown);
+        assert_eq!(rows[0].target, "projects/Plan.md");
+    }
+
+    #[test]
     fn suggestions_rank_and_spell_their_targets() {
         let candidates = vault();
-        let rows = suggestions("road", &candidates, 50);
+        let rows = suggestions("road", &candidates, 50, &LinkFormat::default());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].target, "Roadmap");
         assert_eq!(rows[0].display, "Roadmap");
 
         // An alias row keeps the alias as the display text.
-        let rows = suggestions("plan", &candidates, 50);
+        let rows = suggestions("plan", &candidates, 50, &LinkFormat::default());
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].target, "Roadmap");
         assert_eq!(rows[0].display, "Plan");
 
         // A shared title is spelled as a path, shown as the title.
-        let rows = suggestions("notes", &candidates, 50);
+        let rows = suggestions("notes", &candidates, 50, &LinkFormat::default());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].target, "a/Notes");
         assert_eq!(rows[0].display, "Notes");
         assert_eq!(rows[1].target, "b/deep/Notes");
 
         // Subsequence matching, and the empty query lists the vault.
-        assert_eq!(suggestions("rdmp", &candidates, 50)[0].target, "Roadmap");
-        assert_eq!(suggestions("", &candidates, 2).len(), 2);
-        assert!(suggestions("zzzz", &candidates, 50).is_empty());
+        assert_eq!(
+            suggestions("rdmp", &candidates, 50, &LinkFormat::default())[0].target,
+            "Roadmap"
+        );
+        assert_eq!(
+            suggestions("", &candidates, 2, &LinkFormat::default()).len(),
+            2
+        );
+        assert!(suggestions("zzzz", &candidates, 50, &LinkFormat::default()).is_empty());
     }
 
     #[test]
