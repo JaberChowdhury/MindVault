@@ -30,7 +30,6 @@ use ui::scroll::{self, Axes};
 use ui::stack;
 
 use crate::app::NotesApp;
-use crate::shell;
 
 /// Where templates live when the vault has not configured a folder,
 /// relative to the vault root.
