@@ -12,7 +12,7 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
-## [0.0.2] - 2026-12-22
+## [0.0.2] - 2026-12-23
 
 ### Features
 
@@ -48,6 +48,7 @@ banner shows them under "What's new".
 - **wave14:** dedupe roadmap README line (`a6bee60`)
 - README v0.0.2 status (`f972e34`)
 - **changelog:** regen v0.0.2 incl folder rename (`4717ca2`)
+- **changelog:** regenerate 0.0.2 notes (`50e5392`)
 
 ### Other changes
 
