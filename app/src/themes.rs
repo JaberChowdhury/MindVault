@@ -191,24 +191,88 @@ pub fn build(def: &ThemeDef, glass_opacity: u8) -> Theme {
     t
 }
 
-fn apply_glass(t: &mut Theme, appearance: Appearance, opacity_pct: u8) {
-    let is_dark = matches!(appearance, Appearance::Dark);
+/// Glass coverage at slider position `pct` (0 = solid, 100 = most
+/// transparent): `(vibrancy_alpha, content_opacity)`.
+///
+/// The shell paints two layers everywhere — the root's
+/// `window_bg` (vibrancy tone at `vibrancy_alpha`) under the
+/// sidebar's `sidebar_bg` (same again) or the note pane's
+/// `content_bg` (bg at `content_opacity`) — so the coverage the
+/// eye gets is `1-(1-v)²` in the chrome and `1-(1-v)(1-c)` in the
+/// editor. The curve is tuned on those effective covers, measured
+/// with the `theme_audit` example over white/black/saturated
+/// backdrops with no blur assumed (the worst case: a compositor
+/// without behind-window blur, X11, or a bright wallpaper):
+///
+/// - slider 0 is honestly solid (both alphas 1.0; the old curve
+///   stopped at 0.90 and called it solid);
+/// - at the default 65 the chrome covers ≈0.84 (dark) / 0.88
+///   (light) and the editor ≈0.92 / 0.94 — glass reads in the
+///   sidebar and titlebar, body text keeps its contrast over a
+///   white backdrop (the old single alpha for both put the editor
+///   at 0.76 cover, muted text at 2.9:1 over white);
+/// - at 100 the editor still covers ≈0.80 / 0.86, so max glass
+///   stays readable; only the chrome goes truly translucent.
+///   Light runs heavier throughout: a translucent white tint
+///   separates from a bright backdrop by less (Bezel's own light
+///   glass tokens sit near 85% for the same reason).
+fn glass_alphas(appearance: Appearance, opacity_pct: u8) -> (f32, f32) {
     let pct = (opacity_pct as f32 / 100.0).clamp(0.0, 1.0);
-    // 0 = solid/opaque, 100 = most transparent/glassy.
-    let base = if is_dark { 0.30 } else { 0.45 };
-    let range = if is_dark { 0.60 } else { 0.45 };
-    let alpha = (base + range * (1.0 - pct)).clamp(0.05, 0.98);
+    match appearance {
+        Appearance::Dark => (1.0 - 0.62 * pct, 1.0 - 0.32 * pct),
+        Appearance::Light => (1.0 - 0.54 * pct, 1.0 - 0.26 * pct),
+    }
+}
+
+fn apply_glass(t: &mut Theme, appearance: Appearance, opacity_pct: u8) {
+    let (vibrancy_alpha, content_opacity) = glass_alphas(appearance, opacity_pct);
+    // Floating plates cover more than the pane they float over, in
+    // proportion to how much of the backdrop the pane still lets
+    // through: dialogs/menus most, then inputs, raised chips,
+    // cards. At slider 0 every derived alpha is 1.0 (solid).
+    let plate = |share: f32| 1.0 - (1.0 - content_opacity) * share;
     t.vibrancy = true;
     t.glass = true;
+    // The chrome tone is the sidebar surface, not the family's
+    // declared vibrancy_tone (which tracks bg): titlebar, ribbon
+    // and side panes all paint sidebar_bg, so the frost must be
+    // that tone or the chrome shifts colour against the panes.
     t.vibrancy_tone = t.surface;
-    t.vibrancy_alpha = alpha;
+    t.vibrancy_alpha = vibrancy_alpha;
+    // The editor is a full-height page, not Bezel's floating
+    // content card, so its fill is the family bg — not the
+    // material tone (grey 47 / 235) the shipped palette carries
+    // for cards, which would wash every family toward grey.
     t.content_background = t.bg;
-    t.content_opacity = alpha;
-    t.surface_raised = t.surface_raised.opacity((alpha * 0.90).clamp(0.05, 0.98));
-    t.surface_card = t.surface_card.opacity((alpha * 0.95).clamp(0.05, 0.98));
-    t.surface_dialog = t.surface_dialog.opacity((alpha + 0.12).clamp(0.05, 0.98));
-    t.surface_overlay = t.surface_overlay.opacity((alpha + 0.12).clamp(0.05, 0.98));
-    t.input_bg = t.input_bg.opacity((alpha * 0.75).clamp(0.05, 0.98));
+    t.content_opacity = content_opacity;
+    t.surface_dialog = t.surface_dialog.opacity(plate(0.35));
+    t.surface_overlay = t.surface_overlay.opacity(plate(0.35));
+    t.surface_raised = t.surface_raised.opacity(plate(0.60));
+    t.surface_raised_hover = t.surface_raised_hover.opacity(plate(0.60));
+    t.surface_card = t.surface_card.opacity(plate(0.70));
+    // Dark families carry input_bg as a faint white *wash*
+    // (alpha ≈0.03), light families as an opaque white plate.
+    // Raising a wash to plate alpha paints a near-white slab
+    // under light text — the old curve did exactly that
+    // (input text 2.2:1 over a white backdrop). A wash stays a
+    // wash, deepened slightly so the plate still reads over a
+    // translucent pane; a plate takes the plate alpha.
+    t.input_bg = if t.input_bg.a < 0.5 {
+        t.input_bg.opacity((t.input_bg.a * 3.0).min(0.12))
+    } else {
+        t.input_bg.opacity(plate(0.50))
+    };
+    // Hairlines and state washes are calibrated for an opaque
+    // field (border ≈1.1–1.2:1 even there); over a varied
+    // backdrop they vanish, taking pane separation and the
+    // selected-row read with them. Double their ink in glass,
+    // capped so they stay hairlines, not rules.
+    let boost = |color: gpui::Hsla, cap: f32| color.opacity((color.a * 2.0).min(cap));
+    t.border_faint = boost(t.border_faint, 0.22);
+    t.border = boost(t.border, 0.30);
+    t.border_strong = boost(t.border_strong, 0.38);
+    t.element_hover = boost(t.element_hover, 0.18);
+    t.element_active = boost(t.element_active, 0.26);
 }
 
 /// The same family's theme in `appearance`, keeping the glass variant:
@@ -618,10 +682,23 @@ pub fn build_custom(def: &ThemeDef, glass_opacity: u8, custom: &CustomTheme) -> 
 /// palette builder. Ink alphas are read off the built text tokens,
 /// which is where family palettes expect them to come from.
 pub fn brand_for(built: &Theme, def: &ThemeDef, custom: &CustomTheme) -> Brand {
+    // Ink floors: the alphas read off the built tokens are Bezel's
+    // AppKit label alphas (muted 0.55/0.50, faint 0.25/0.26),
+    // calibrated for the shipped near-black/white palettes. On
+    // family backgrounds — and compounded over glass — they put
+    // muted text at 2.0–3.6:1 and faint at 1.7–2.6:1 across the
+    // bundled families (theme_audit, Wave 11), well under the
+    // 4.5:1 / 3:1 the roles need at 11–13px. The floors below
+    // keep the hierarchy (text > muted > faint) while bringing
+    // typical families to ≈5:1 muted / ≈4:1 faint opaque; the
+    // remaining failures are families whose body text itself is
+    // under 4.5:1 (Solarized), where no alpha can help. A custom
+    // text colour's derived alphas (0.62/0.42) are floored the
+    // same way.
     let ink = TextInk {
-        text: built.text.a,
-        muted: built.text_muted.a,
-        faint: built.text_faint.a,
+        text: built.text.a.max(0.92),
+        muted: built.text_muted.a.max(0.70),
+        faint: built.text_faint.a.max(0.52),
     };
     Brand {
         tint: Tint::new(custom.tint_hue, custom.tint_chroma),
@@ -813,6 +890,75 @@ mod tests {
         );
         assert!(parse_shot_override(None, None, Some("65")).is_none());
         assert!(parse_shot_override(Some("Nope"), Some("system"), None).is_none());
+    }
+
+    #[test]
+    fn glass_curve_solid_at_zero_and_floored_at_max() {
+        for appearance in [Appearance::Dark, Appearance::Light] {
+            // Slider 0 means solid.
+            assert_eq!(glass_alphas(appearance, 0), (1.0, 1.0));
+            // Monotonic: more slider, less coverage, and the
+            // editor always covers more than the chrome.
+            let mut prev = (1.0, 1.0);
+            for pct in [25, 50, 65, 80, 100] {
+                let (v, c) = glass_alphas(appearance, pct);
+                assert!(v < prev.0 && c < prev.1, "{appearance:?} {pct}");
+                assert!(c > v, "{appearance:?} {pct}");
+                prev = (v, c);
+            }
+            // Effective covers (root layer + pane layer) at the
+            // default and at max glass stay readable over any
+            // backdrop; light covers more than dark throughout.
+            let cover = |v: f32, c: f32| (1.0 - (1.0 - v) * (1.0 - v), 1.0 - (1.0 - v) * (1.0 - c));
+            let (v, c) = glass_alphas(appearance, 65);
+            let (sidebar, content) = cover(v, c);
+            assert!(sidebar > 0.80 && content > 0.90, "{appearance:?} default");
+            let (v, c) = glass_alphas(appearance, 100);
+            let (_, content) = cover(v, c);
+            assert!(content > 0.78, "{appearance:?} max glass");
+        }
+        let (dark_v, dark_c) = glass_alphas(Appearance::Dark, 65);
+        let (light_v, light_c) = glass_alphas(Appearance::Light, 65);
+        assert!(light_v > dark_v && light_c > dark_c);
+    }
+
+    #[test]
+    fn glass_plates_and_washes() {
+        // Dark: input_bg is a white wash and must stay one;
+        // dialog/input plates cover more than the content pane.
+        let def = find_def("DBDelve Dark Glass").unwrap();
+        let t = build(&def, 65);
+        assert!(t.vibrancy && t.glass);
+        assert!(t.input_bg.a <= 0.12, "wash raised to plate: {}", t.input_bg.a);
+        assert!(t.surface_dialog.a > t.content_opacity);
+        assert!(t.surface_overlay.a > t.content_opacity);
+        assert!(t.surface_card.a > t.content_opacity);
+        // Hairlines doubled against the opaque def's.
+        let opaque = build(&find_def("DBDelve Dark").unwrap(), 65);
+        assert!(t.border.a > opaque.border.a * 1.9);
+        assert!(t.element_active.a > opaque.element_active.a * 1.9);
+        // Slider 0: every plate solid.
+        let solid = build(&def, 0);
+        assert_eq!(solid.vibrancy_alpha, 1.0);
+        assert_eq!(solid.content_opacity, 1.0);
+        assert_eq!(solid.surface_dialog.a, 1.0);
+        // Light: input_bg is an opaque plate and takes plate alpha.
+        let light = build(&find_def("DBDelve Light Glass").unwrap(), 65);
+        assert!(light.input_bg.a > light.content_opacity);
+        assert!(light.input_bg.a < 1.0);
+    }
+
+    #[test]
+    fn brand_ink_floors() {
+        for name in ["DBDelve Dark", "DBDelve Light Glass", "Solarized Light"] {
+            let def = find_def(name).unwrap();
+            let built = build_custom(&def, 65, &CustomTheme::default());
+            let brand = brand_for(&built, &def, &CustomTheme::default());
+            assert!(brand.ink.dark.muted >= 0.70, "{name}");
+            assert!(brand.ink.dark.faint >= 0.52, "{name}");
+            assert!(brand.ink.dark.text > brand.ink.dark.muted);
+            assert!(brand.ink.dark.muted > brand.ink.dark.faint);
+        }
     }
 
     #[test]

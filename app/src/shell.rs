@@ -114,11 +114,14 @@ pub fn line(value: impl Into<SharedString>) -> Div {
         .child(value.into())
 }
 
-/// What a panel says when it has nothing to paint.
+/// What a panel says when it has nothing to paint. Muted, not
+/// faint: this is the panel's only copy, at Callout size — the
+/// same role `theme.empty_state` gives its hint — and faint
+/// measured 1.7–3.3:1 across families before the ink floors.
 pub fn hint(theme: &Theme, copy: impl Into<SharedString>) -> Div {
     stack::column()
         .p(px(10.0))
-        .child(text(TextStyle::Callout, theme.text_faint, copy))
+        .child(text(TextStyle::Callout, theme.text_muted, copy))
 }
 
 /// The stretch that pushes a bar's clusters to its ends.

@@ -466,7 +466,7 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         ));
 
     // Glass opacity slider
-    let selected_is_glass = app.theme_name().contains("Glass");
+    let selected_is_glass = themes::find_def(app.theme_name()).is_some_and(|def| def.glass);
     let opacity = app.settings().glass_opacity as f32 / 100.0;
     let slider_id: gpui::ElementId = "glass-opacity-slider".into();
     let mut slider = theme.slider(opacity).id(slider_id.clone()).w(px(220.0));
@@ -503,7 +503,12 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
             theme,
             "Glass intensity",
             if selected_is_glass {
-                "Adjust glass effect (0 = solid, 100 = most transparent)."
+                "0 = solid, 100 = most transparent. The editor stays \
+                 more opaque than the sidebar so text keeps its \
+                 contrast. Blur behind the window needs compositor \
+                 support (KWin/ext-background-effect on Linux, \
+                 vibrancy on macOS); without it, glass is plain \
+                 translucency over the desktop."
             } else {
                 "Select a Glass theme to enable this slider."
             },
@@ -1351,18 +1356,25 @@ fn theme_card(
 ) -> AnyElement {
     let name = def.name;
     let active = app.theme_name() == name;
-    let preview = if active {
-        themes::build_custom(&def, app.settings().glass_opacity, app.custom_theme())
+    // Preview as installed (Brand applied: ink alphas, glass), and
+    // paint the card in the *preview's* colours. The card used to
+    // take its text from the current theme, so in a dark UI every
+    // light family's card was pale text on a pale surface
+    // (≈1.5:1), and glass cards previewed as opaque slabs.
+    let custom = if active {
+        app.custom_theme().clone()
     } else {
-        themes::build(&def, app.settings().glass_opacity)
+        themes::CustomTheme::default()
     };
+    let mut preview = themes::build_custom(&def, app.settings().glass_opacity, &custom);
+    themes::brand_for(&preview, &def, &custom).apply(&mut preview);
     let border = if active {
         theme.accent
     } else {
-        theme.border_faint
+        preview.border_faint
     };
-    let hover = theme.element_hover;
-    let text = if active { theme.text } else { theme.text_muted };
+    let hover_border = preview.accent;
+    let text = preview.text;
     let kind = match (def.appearance, def.glass) {
         (Appearance::Dark, false) => "Dark",
         (Appearance::Dark, true) => "Dark Glass",
@@ -1381,16 +1393,16 @@ fn theme_card(
                 .rounded(px(4.0))
                 .bg(preview.bg)
                 .border_1()
-                .border_color(theme.border_faint),
+                .border_color(preview.border_faint),
         )
         .child(
             gpui::div()
                 .w(px(18.0))
                 .h(px(18.0))
                 .rounded(px(4.0))
-                .bg(preview.surface)
+                .bg(preview.sidebar_bg())
                 .border_1()
-                .border_color(theme.border_faint),
+                .border_color(preview.border_faint),
         )
         .child(
             gpui::div()
@@ -1399,7 +1411,7 @@ fn theme_card(
                 .rounded(px(4.0))
                 .bg(preview.accent)
                 .border_1()
-                .border_color(theme.border_faint),
+                .border_color(preview.border_faint),
         )
         .child(
             gpui::div()
@@ -1408,7 +1420,7 @@ fn theme_card(
                 .rounded(px(4.0))
                 .bg(preview.text)
                 .border_1()
-                .border_color(theme.border_faint),
+                .border_color(preview.border_faint),
         );
 
     gpui::div()
@@ -1421,10 +1433,13 @@ fn theme_card(
         .h(px(52.0))
         .px(px(12.0))
         .rounded(px(10.0))
-        .bg(preview.surface)
+        .bg(preview.sidebar_bg())
         .border_1()
         .border_color(border)
-        .hover(move |s| s.bg(hover))
+        // Hover rings the card in its own accent: a wash bg
+        // would replace the preview surface and strand the
+        // preview-coloured label on the settings tone.
+        .hover(move |s| s.border_color(hover_border))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, window, cx| {
             this.apply_theme(name, window, cx);
@@ -1434,11 +1449,17 @@ fn theme_card(
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .child(gpui::div().text_size(px(13.0)).text_color(text).child(name))
+                .child(
+                    gpui::div()
+                        .text_size(px(13.0))
+                        .when(active, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+                        .text_color(text)
+                        .child(name),
+                )
                 .child(
                     gpui::div()
                         .text_size(px(10.0))
-                        .text_color(theme.text_faint)
+                        .text_color(preview.text_muted)
                         .child(kind),
                 ),
         )
