@@ -140,6 +140,7 @@ actions!(
         CmdOpenSettings,
         CmdOpenHotkeys,
         CmdOpenHelp,
+        CmdCheckForUpdates,
         CmdToggleAutosave,
         CmdToggleGit,
         CmdShowGitPanel,
@@ -1807,6 +1808,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         Some("f1"),
         glyph::CircleQuestionMark,
         CmdOpenHelp
+    ),
+    command!(
+        "check-for-updates",
+        "Check for updates",
+        "App",
+        "Check GitHub Releases for a newer MindVault",
+        "update upgrade version release download",
+        None,
+        glyph::RefreshCw,
+        CmdCheckForUpdates
     ),
     command!(
         "toggle-autosave",
@@ -3614,6 +3625,7 @@ where
     let root = on!(root, CmdOpenSettings, "open-settings");
     let root = on!(root, CmdOpenHotkeys, "open-hotkeys");
     let root = on!(root, CmdOpenHelp, "open-help");
+    let root = on!(root, CmdCheckForUpdates, "check-for-updates");
     let root = on!(root, CmdToggleAutosave, "toggle-autosave");
     let root = on!(root, CmdToggleGit, "toggle-git-integration");
     let root = on!(root, CmdShowGitPanel, "show-git-panel");

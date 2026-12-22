@@ -571,6 +571,7 @@ impl NotesApp {
                 cx.notify();
             }
             "open-help" => self.open_help(cx),
+            "check-for-updates" => self.check_for_updates(cx),
             "toggle-terminal" => self.toggle_terminal(cx),
             "new-terminal" => self.new_terminal_tab(cx),
             "new-tab" => self.add_note(cx),

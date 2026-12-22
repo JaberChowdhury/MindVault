@@ -1045,6 +1045,9 @@ pub struct NotesApp {
     /// Recently closed tabs, most recent last: (path, title) so a
     /// reopen survives index shifts from deletes. Session state.
     closed_tabs: Vec<(Option<PathBuf>, String)>,
+    /// Auto-update state (see `update.rs` / `app/update_pane.rs`):
+    /// the banner, download progress and the dismissed version.
+    updater: crate::update::Updater,
 }
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
@@ -1723,6 +1726,7 @@ impl NotesApp {
             plugin_settings: crate::plugins::PluginVaultSettings::default(),
             plugin_setting_fields: HashMap::new(),
             closed_tabs: Vec::new(),
+            updater: crate::update::Updater::default(),
         };
         // PDF export numeric fields write through on every change,
         // like every other setting; the restore echo is swallowed by
@@ -3129,6 +3133,35 @@ impl NotesApp {
         // to a restored, interactive vault, reported when it is
         // slow enough to wonder about. Shot seeds skip it: their
         // clock is the harness's, not the app's.
+        // SHOT_UPDATE_BANNER=1 seeds an available update so the
+        // banner photographs without a release or the network.
+        // In-memory only; the check loop below stands down in shot
+        // runs, so nothing overwrites the seed.
+        if std::env::var_os("SHOT_UPDATE_BANNER").is_some()
+            && let Ok(version) = crate::update::Version::parse("0.2.0")
+        {
+            let platform = crate::update::Platform::current()
+                .unwrap_or(crate::update::Platform::LinuxX86_64);
+            this.updater.state = crate::update::UpdateState::Available(Box::new(
+                crate::update::AvailableUpdate {
+                    version: version.clone(),
+                    tag: format!("v{version}"),
+                    release_name: format!("MindVault v{version}"),
+                    html_url:
+                        "https://github.com/JaberChowdhury/MindVault/releases".to_string(),
+                    asset: crate::update::Asset {
+                        name: platform.asset_name(&version),
+                        url: "https://example.invalid/update".to_string(),
+                        size: 48_200_000,
+                    },
+                    sums: None,
+                    allow_local_urls: false,
+                },
+            ));
+        }
+        // Auto-update: startup check (when the setting is on) plus
+        // the 6-hour re-check loop. Never installs without a click.
+        this.start_update_loop(cx);
         this.settings.startup_ms =
             u64::try_from(startup_started.elapsed().as_millis()).unwrap_or(u64::MAX);
         if this.settings.notify_slow_startup
@@ -3410,6 +3443,7 @@ mod plugin_host;
 mod reading_pane;
 mod settings_panes;
 mod templates_capture;
+mod update_pane;
 mod vault;
 mod vault_changes;
 mod vault_replace_pane;
@@ -3662,6 +3696,9 @@ impl Render for NotesApp {
                 .on_action(cx.listener(Self::on_vault_replace_confirm))
                 .on_action(cx.listener(Self::on_vault_replace_dismiss))
                 .child(self.title_bar(&theme, window, cx))
+                .when_some(self.update_banner(&theme, cx), |column, banner| {
+                    column.child(banner)
+                })
                 .child(
                     stack::row()
                         .flex_1()
