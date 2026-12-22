@@ -5,7 +5,7 @@ Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `
 
 ![MindVault](assets/mindvault.webp)
 
-> **Status:** v0.0.1 is the current release; **v0.0.2 is upcoming** with Wave 14
+> **Status:** v0.0.2 with Wave 14
 > (release packaging, docs, final polish). 224 of 242 Obsidian-parity roadmap items
 > were done at the Wave 13 close ([roadmap](context/obsidian-parity-roadmap.md)).
 > Early but usable daily — expect rough edges, and keep backups of important vaults.
