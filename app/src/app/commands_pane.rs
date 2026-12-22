@@ -483,6 +483,7 @@ impl NotesApp {
                     self.show_notice("Open a note first", cx);
                 }
             }
+            "rename-folder" => self.rename_selected_folder(window, cx),
             "delete-note" => {
                 self.with_active_note(cx, |this, note, cx| this.request_delete_note(note, cx))
             }
