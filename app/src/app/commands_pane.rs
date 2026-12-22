@@ -210,9 +210,10 @@ impl NotesApp {
             for filter in crate::commands::HotkeyFilter::ALL {
                 keys.push(format!("hotkey-filter-{}", filter.id()));
             }
-            for command in
-                crate::commands::visible_hotkey_commands(self.settings.hotkey_filter, &self.hotkey_overrides)
-            {
+            for command in crate::commands::visible_hotkey_commands(
+                self.settings.hotkey_filter,
+                &self.hotkey_overrides,
+            ) {
                 keys.push(format!("hotkey-chord-{}", command.id));
                 for surface in crate::commands::PinSurface::ALL {
                     keys.push(format!("hotkey-pin-{}-{}", surface.letter(), command.id));
@@ -461,6 +462,7 @@ impl NotesApp {
             "export-dialog" => self.open_export_dialog(cx),
             "export-html" => self.run_export(crate::export::ExportFormat::Html, cx),
             "export-site" => self.run_export(crate::export::ExportFormat::Site, cx),
+            "export-web-app" => self.run_export(crate::export::ExportFormat::WebApp, cx),
             "export-docx" => self.run_export(crate::export::ExportFormat::Docx, cx),
             "export-odt" => self.run_export(crate::export::ExportFormat::Odt, cx),
             "export-text" => self.run_export(crate::export::ExportFormat::Text, cx),
