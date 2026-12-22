@@ -55,6 +55,18 @@ impl NotesApp {
         self.theme_open_slot
     }
 
+    pub(crate) fn style_catalog(&self) -> &crate::user_themes::Catalog {
+        &self.style_catalog
+    }
+
+    pub(crate) fn active_user_theme(&self) -> Option<&str> {
+        self.active_user_theme.as_deref()
+    }
+
+    pub(crate) fn snippet_enabled(&self, id: &str) -> bool {
+        self.enabled_snippets.iter().any(|enabled| enabled == id)
+    }
+
     // ---- fonts & zoom -----------------------------------------------------
     //
     // Editor (source mode) / reading (live preview) / monospace
