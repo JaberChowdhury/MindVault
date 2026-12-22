@@ -3101,6 +3101,10 @@ impl NotesApp {
         };
         cx.open_window(
             gpui::WindowOptions {
+                // Same launcher identity as the main window (see
+                // uri::APP_ID) so extra windows group under the
+                // MindVault dock icon instead of appearing separate.
+                app_id: Some(crate::uri::APP_ID.to_string()),
                 window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
                 window_decorations: client_frame.then_some(gpui::WindowDecorations::Client),
                 titlebar: Some(gpui::TitlebarOptions {
