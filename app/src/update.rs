@@ -1102,7 +1102,10 @@ impl Updater {
                 self.state = UpdateState::Available(update);
                 None
             }
-            other => {
+            other @ (CheckOutcome::UpToDate { .. }
+            | CheckOutcome::NoReleases { .. }
+            | CheckOutcome::DevBuild { .. }
+            | CheckOutcome::NoAsset { .. }) => {
                 // A re-check that finds nothing newer clears a
                 // stale banner, but never interrupts a download.
                 if !matches!(
@@ -1261,7 +1264,10 @@ mod tests {
                 assert_eq!(update.version.to_string(), "0.2.0");
                 assert!(update.sums.is_some());
             }
-            other => panic!("expected Available, got {other:?}"),
+            other @ (CheckOutcome::UpToDate { .. }
+            | CheckOutcome::NoReleases { .. }
+            | CheckOutcome::DevBuild { .. }
+            | CheckOutcome::NoAsset { .. }) => panic!("expected Available, got {other:?}"),
         }
         // Newer without our platform's archive: honest NoAsset.
         let outcome =
