@@ -216,9 +216,14 @@ fn serve_one(mut stream: TcpStream, root: &Path) {
         "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(&body);
-    let _ = stream.flush();
+    // A preview client that hung up mid-response is routine; log at
+    // warn so a systematically broken preview is still traceable.
+    crate::diagnostics::warn_on_err(
+        "writing publish preview response",
+        stream.write_all(head.as_bytes()),
+    );
+    crate::diagnostics::warn_on_err("writing publish preview body", stream.write_all(&body));
+    crate::diagnostics::warn_on_err("flushing publish preview response", stream.flush());
 }
 
 fn not_found_body(root: &Path) -> Vec<u8> {

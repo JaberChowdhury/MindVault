@@ -67,7 +67,10 @@ pub fn atomic_write_bytes(path: &Path, contents: &[u8]) -> io::Result<()> {
     let (temp_path, temp) = create_temp(dir, file_name)?;
     let result = write_and_replace(temp, &temp_path, path, dir, contents, permissions);
     if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
+        crate::diagnostics::warn_on_err(
+            &format!("removing failed-save temp file {}", temp_path.display()),
+            fs::remove_file(&temp_path),
+        );
     }
     result
 }
@@ -137,8 +140,15 @@ fn write_contents(writer: &mut impl Write, contents: &[u8]) -> io::Result<()> {
 fn sync_dir(dir: &Path) {
     #[cfg(unix)]
     {
-        if let Ok(handle) = fs::File::open(dir) {
-            let _ = handle.sync_all();
+        match fs::File::open(dir) {
+            Ok(handle) => crate::diagnostics::warn_on_err(
+                &format!("syncing directory {} after save", dir.display()),
+                handle.sync_all(),
+            ),
+            Err(error) => crate::diagnostics::warn(
+                &format!("opening directory {} to sync after save", dir.display()),
+                &error,
+            ),
         }
     }
     #[cfg(not(unix))]
@@ -362,6 +372,41 @@ mod tests {
         fs::set_permissions(&dir.0, fs::Permissions::from_mode(0o755))?;
         assert!(result.is_err(), "save into a read-only dir must fail");
         assert_eq!(fs::read_to_string(&path)?, "original");
+        assert_eq!(dir.entries()?, vec!["note.md".to_string()]);
+        Ok(())
+    }
+
+    #[test]
+    fn saving_over_a_directory_errors_and_leaves_no_temp() -> io::Result<()> {
+        let dir = TempDir::new("is-dir")?;
+        let path = dir.0.join("folder.md");
+        fs::create_dir_all(&path)?;
+        assert!(atomic_write(&path, "nope").is_err());
+        assert!(path.is_dir(), "the directory must survive the failed save");
+        assert_eq!(dir.entries()?, vec!["folder.md".to_string()]);
+        Ok(())
+    }
+
+    #[test]
+    fn empty_and_large_contents_round_trip() -> io::Result<()> {
+        let dir = TempDir::new("sizes")?;
+        let path = dir.0.join("note.md");
+        atomic_write(&path, "")?;
+        assert_eq!(fs::read_to_string(&path)?, "");
+        let large = "line of text\n".repeat(200_000);
+        atomic_write(&path, &large)?;
+        assert_eq!(fs::read_to_string(&path)?, large);
+        Ok(())
+    }
+
+    #[test]
+    fn save_recreates_a_note_deleted_externally() -> io::Result<()> {
+        let dir = TempDir::new("recreate")?;
+        let path = dir.0.join("note.md");
+        atomic_write(&path, "first")?;
+        fs::remove_file(&path)?;
+        atomic_write(&path, "restored")?;
+        assert_eq!(fs::read_to_string(&path)?, "restored");
         assert_eq!(dir.entries()?, vec!["note.md".to_string()]);
         Ok(())
     }

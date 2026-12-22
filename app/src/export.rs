@@ -1330,11 +1330,26 @@ pub fn export_site_with_options(
             continue;
         }
         let dest = out_dir.join(&rel);
-        if let Some(parent) = dest.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        if let Some(parent) = dest.parent()
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            crate::diagnostics::warn(
+                &format!("creating exported-asset folder {}", parent.display()),
+                &error,
+            );
         }
-        if std::fs::copy(&from, &dest).is_ok() {
-            report.assets_copied += 1;
+        match std::fs::copy(&from, &dest) {
+            Ok(_) => report.assets_copied += 1,
+            // A missing asset in the export must not be silent: the
+            // published page would show a broken image.
+            Err(error) => crate::diagnostics::error(
+                &format!(
+                    "copying exported asset {} to {}",
+                    from.display(),
+                    dest.display()
+                ),
+                &error,
+            ),
         }
     }
 
@@ -1818,7 +1833,12 @@ pub(crate) fn run_pandoc(
         .spawn()
         .map_err(|error| format!("could not run pandoc: {error}"))?;
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(body.as_bytes());
+        // A pandoc that died early closes stdin; its exit status
+        // below is the real error, this is just the trace.
+        crate::diagnostics::warn_on_err(
+            "feeding pandoc on stdin",
+            stdin.write_all(body.as_bytes()),
+        );
     }
     let output = child
         .wait_with_output()

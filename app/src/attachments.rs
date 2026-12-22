@@ -265,7 +265,10 @@ pub fn store_file(dir: &Path, source: &Path) -> std::io::Result<PathBuf> {
     let tmp = unique_path(dir, &format!(".{file_name}.mindvault-tmp"));
     let copied = std::fs::copy(source, &tmp).and_then(|_| std::fs::rename(&tmp, &path));
     if copied.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+        crate::diagnostics::warn_on_err(
+            &format!("removing failed attachment copy {}", tmp.display()),
+            std::fs::remove_file(&tmp),
+        );
     }
     copied.map(|()| path)
 }

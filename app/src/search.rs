@@ -1054,7 +1054,11 @@ impl SearchEngine {
         self.persist_pending = 0;
         self.last_persist = Some(std::time::Instant::now());
         let dir = root.join(crate::vault_config::CONFIG_DIR_NAME);
-        if std::fs::create_dir_all(&dir).is_err() {
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            crate::diagnostics::warn(
+                &format!("creating search-index folder {}", dir.display()),
+                &error,
+            );
             return;
         }
         let persisted = PersistedIndex {
@@ -1064,8 +1068,12 @@ impl SearchEngine {
         };
         if let Ok(raw) = serde_json::to_string(&persisted) {
             // Best-effort cache: a failed write costs a re-tokenise
-            // next launch, never user data.
-            let _ = crate::save::atomic_write(&dir.join(INDEX_FILE), &raw);
+            // next launch, never user data — but log it, so a
+            // permanently cold index is explainable.
+            crate::diagnostics::warn_on_err(
+                "persisting the search index cache",
+                crate::save::atomic_write(&dir.join(INDEX_FILE), &raw),
+            );
         }
     }
 
@@ -1773,5 +1781,63 @@ mod tests {
             "Projects/Release plan.md"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_limit_and_no_match() {
+        let f = fixture();
+        let docs: Vec<DocRef<'_>> = f
+            .notes
+            .iter()
+            .zip(&f.rels)
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        let mut engine = SearchEngine::default();
+        engine.sync(1, None, &docs, false);
+        let query = parse_query("release").expect("parse");
+        assert_eq!(
+            engine.search(&query, &docs, SortMode::Relevance, 1).len(),
+            1
+        );
+        let none = parse_query("zzqqxxyy").expect("parse");
+        assert!(
+            engine
+                .search(&none, &docs, SortMode::Relevance, 100)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn deleted_note_leaves_search_after_resync() {
+        let f = fixture();
+        let docs: Vec<DocRef<'_>> = f
+            .notes
+            .iter()
+            .zip(&f.rels)
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        let mut engine = SearchEngine::default();
+        engine.sync(1, None, &docs, false);
+        let query = parse_query("gardening").expect("parse");
+        assert!(
+            !engine
+                .search(&query, &docs, SortMode::Relevance, 100)
+                .is_empty()
+        );
+        // Delete every gardening note, resync, and it must be gone —
+        // a stale hit would open a file that no longer exists.
+        let remaining: Vec<DocRef<'_>> = f
+            .notes
+            .iter()
+            .zip(&f.rels)
+            .filter(|(_, rel)| !rel.contains("Ideas") && !rel.contains("Notes"))
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        engine.sync(1, None, &remaining, false);
+        assert!(
+            engine
+                .search(&query, &remaining, SortMode::Relevance, 100)
+                .is_empty()
+        );
     }
 }

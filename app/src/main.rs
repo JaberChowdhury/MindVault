@@ -19,6 +19,10 @@ fn md_highlight(
 }
 
 fn main() {
+    // Local log file + opt-in-gated panic hook, before anything can
+    // fail. The persisted crash-report opt-in is applied when state
+    // is restored (the hook reads it live); nothing is uploaded.
+    markdown_editor::diagnostics::init(false);
     // mindvault:// URI handed over by the OS scheme handler
     // (Linux .desktop Exec %u; see docs/publish-uri.md). Stashed
     // until the app has a window to route it in.
@@ -30,8 +34,10 @@ fn main() {
         markdown_editor::uri::set_pending_uri(raw);
     }
     gpui_platform::application().run(|cx: &mut App| {
-        if let Err(_err) = ui::init(appearance::AppearanceMode::System, cx) {
-            // Font registration failure is non-fatal; UI may fall back to system fonts.
+        if let Err(err) = ui::init(appearance::AppearanceMode::System, cx) {
+            // Font registration failure is non-fatal; UI may fall back
+            // to system fonts, but it must not be silent.
+            markdown_editor::diagnostics::warn("registering bundled fonts", &err);
         }
         editor::init(cx);
         syntax::grammars::install();
