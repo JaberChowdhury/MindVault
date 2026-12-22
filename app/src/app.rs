@@ -701,6 +701,14 @@ pub struct NotesApp {
     theme_name_field: Entity<TextField>,
     theme_open_slot: Option<crate::themes::ColorSlot>,
     theme_message: Option<String>,
+    /// User theme files + CSS snippets found on disk (vault +
+    /// global), the enabled file theme / snippets, and the folder
+    /// watcher that live-reloads them (see `user_themes.rs`).
+    style_catalog: crate::user_themes::Catalog,
+    active_user_theme: Option<String>,
+    enabled_snippets: Vec<String>,
+    style_watcher: Option<crate::user_themes::StyleWatcher>,
+    style_watcher_generation: u64,
     /// Editor/reading/monospace fonts + zoom (global state; see
     /// `fonts.rs`). Every change applies live and persists
     /// write-through, like the theme editor above.
@@ -726,6 +734,7 @@ pub struct NotesApp {
     lint_suppressed: HashSet<usize>,
     pdf_export: crate::pdf_export::PdfExportState,
     export_dialog: crate::export::ExportDialogState,
+    publish_dialog: crate::publish::PublishDialogState,
     mermaid_viewer: Option<String>,
     mermaid_viewer_zoom: f32,
     mermaid_viewer_pan: gpui::Point<gpui::Pixels>,
@@ -768,6 +777,8 @@ pub struct NotesApp {
     git_status_pending: bool,
     /// Source-control panel state (see `git_panel.rs`).
     pub(crate) git_panel: crate::git_panel::GitPanelState,
+    /// Sync dialog state: git sync + WebDAV/S3 remote (see `sync_panel.rs`).
+    pub(crate) sync_panel: crate::sync_panel::SyncPanelState,
     /// External-change watcher for the open vault (see `watcher.rs`).
     watcher: Option<crate::watcher::VaultWatcher>,
     /// Bumped on every vault switch so a stale drain loop exits.
@@ -935,6 +946,14 @@ pub struct NotesApp {
     pub(crate) vault_replace: crate::vault_replace::VaultReplaceState,
     /// Persisted hotkey overrides + Commander pins/macros (global).
     hotkey_overrides: crate::commands::Overrides,
+    /// Named hotkey profiles + the active one's name (global;
+    /// Settings → Migration). The live overrides above mirror the
+    /// active profile; switching saves them back first.
+    hotkey_profiles: Vec<crate::obsidian_import::HotkeyProfile>,
+    active_hotkey_profile: Option<String>,
+    /// Obsidian config import state (Settings → Migration): the
+    /// dry-run plan, its report, and the profile-name field.
+    obsidian_import: obsidian_pane::ObsidianImportState,
     commander: crate::commands::Commander,
     /// Formatting toolbar above the editor (global, on by default).
     formatting_toolbar: bool,
@@ -1051,6 +1070,19 @@ pub struct NotesApp {
     /// Host-rendered text fields for plugin settings, keyed
     /// `"<plugin-id>:<key>"`; rebuilt on every plugin (re)load.
     plugin_setting_fields: HashMap<String, Entity<TextField>>,
+    /// Plugin registry/browser (Wave 12): last fetched index,
+    /// its status line, and the browser's fields. Session state;
+    /// the registry URL itself persists per vault in
+    /// `plugin_settings.registry_url` (write-through).
+    plugin_registry_entries: Vec<crate::plugin_registry::RegistryEntry>,
+    plugin_registry_status: String,
+    plugin_registry_busy: bool,
+    plugin_search_field: Entity<TextField>,
+    plugin_registry_url_field: Entity<TextField>,
+    plugin_install_url_field: Entity<TextField>,
+    /// Plugin id whose Uninstall button is armed (second click
+    /// confirms); cleared on any other plugin action.
+    plugin_pending_uninstall: Option<String>,
     /// Recently closed tabs, most recent last: (path, title) so a
     /// reopen survives index shifts from deletes. Session state.
     closed_tabs: Vec<(Option<PathBuf>, String)>,
@@ -1346,6 +1378,7 @@ impl NotesApp {
         // (persist_state); restore sets the config before the field
         // contents, so the change echo compares equal and is a no-op.
         let macro_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Macro name…"));
+        let obsidian_import = obsidian_pane::ObsidianImportState::new(cx);
         let templates_field =
             cx.new(|cx| TextField::new(cx).with_placeholder(crate::templates::DEFAULT_FOLDER));
         templates_field.update(cx, |field, cx| {
@@ -1400,6 +1433,36 @@ impl NotesApp {
             }
         })
         .detach();
+        // Plugin browser fields (Wave 12): registry URL writes
+        // through to per-vault plugin settings on every edit (the
+        // restore/sync echo compares equal and is a no-op); search
+        // and install-URL are session-only.
+        let plugin_search_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder("Search plugins\u{2026}"));
+        cx.subscribe(&plugin_search_field, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
+        let plugin_registry_url_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Registry index URL (https://\u{2026}/plugins.json)")
+        });
+        cx.subscribe(&plugin_registry_url_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().trim().to_string();
+                if value != this.plugin_settings.registry_url {
+                    this.plugin_settings.registry_url = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let plugin_install_url_field = cx.new(|cx| {
+            TextField::new(cx).with_placeholder("Plugin .zip URL (https://\u{2026}/plugin.zip)")
+        });
         let hotkey_filter_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Filter hotkeys\u{2026}"));
         cx.subscribe(&hotkey_filter_field, |_, _, event, cx| {
@@ -1599,12 +1662,18 @@ impl NotesApp {
             theme_name_field,
             theme_open_slot: None,
             theme_message: None,
+            style_catalog: crate::user_themes::Catalog::default(),
+            active_user_theme: initial_global.active_user_theme.clone(),
+            enabled_snippets: initial_global.enabled_snippets.clone(),
+            style_watcher: None,
+            style_watcher_generation: 0,
             fonts: Self::fonts_from_global(&initial_global),
             font_picker: None,
             font_filter,
             settings: crate::settings::SettingsState::default(),
             pdf_export: crate::pdf_export::PdfExportState::new(cx),
             export_dialog: crate::export::ExportDialogState::default(),
+            publish_dialog: crate::publish::PublishDialogState::default(),
             mermaid_viewer: None,
             mermaid_viewer_zoom: 1.0,
             mermaid_viewer_pan: gpui::Point::default(),
@@ -1629,6 +1698,7 @@ impl NotesApp {
             git_status_loading: false,
             git_status_pending: false,
             git_panel: crate::git_panel::GitPanelState::new(cx),
+            sync_panel: crate::sync_panel::SyncPanelState::new(cx),
             watcher: None,
             watcher_generation: 0,
             own_writes: crate::watcher::OwnWrites::default(),
@@ -1693,6 +1763,9 @@ impl NotesApp {
             find,
             vault_replace,
             hotkey_overrides: crate::commands::Overrides::new(),
+            hotkey_profiles: Vec::new(),
+            active_hotkey_profile: None,
+            obsidian_import,
             commander: crate::commands::Commander::default(),
             formatting_toolbar: true,
             macro_name_field,
@@ -1735,6 +1808,13 @@ impl NotesApp {
             plugins: crate::plugins::PluginHost::default(),
             plugin_settings: crate::plugins::PluginVaultSettings::default(),
             plugin_setting_fields: HashMap::new(),
+            plugin_registry_entries: Vec::new(),
+            plugin_registry_status: String::new(),
+            plugin_registry_busy: false,
+            plugin_search_field,
+            plugin_registry_url_field,
+            plugin_install_url_field,
+            plugin_pending_uninstall: None,
             closed_tabs: Vec::new(),
             updater: crate::update::Updater::default(),
         };
@@ -1879,6 +1959,15 @@ impl NotesApp {
             this.export_dialog.refresh_detection();
             this.export_dialog.open = true;
         }
+        // SHOT_PUBLISH=1: the Publish dialog (Wave 12), seeded with
+        // the active note selected. SHOT_URI=<mindvault://…> routes
+        // a URI once the first frame has a window.
+        if std::env::var_os("SHOT_PUBLISH").is_some() {
+            this.open_publish_dialog(cx);
+        }
+        if let Ok(raw) = std::env::var("SHOT_URI") {
+            crate::uri::set_pending_uri(raw);
+        }
         // SHOT_SWITCHER=<query> opens the quick switcher seeded with
         // the query (empty value: the recent-files list), for the
         // shot example. The snapshot refreshes itself once the vault
@@ -1948,6 +2037,12 @@ impl NotesApp {
         // compositor. Seeded in memory after restore; run the shot
         // against a seeded/temp vault (a later write-through would
         // otherwise persist the seeded toggles).
+        // SHOT_SYNC=1: the Sync dialog seeded in memory (git sync on,
+        // WebDAV target, one conflict, dry-run plan) for the Wave 12
+        // screenshot. Nothing persists, no network/keychain.
+        if std::env::var_os("SHOT_SYNC").is_some() {
+            this.seed_sync_shot(cx);
+        }
         if std::env::var_os("SHOT_MCP").is_some() {
             this.settings.open = true;
             this.settings.tab = crate::settings::SettingsTab::General;
@@ -1984,6 +2079,7 @@ impl NotesApp {
         if std::env::var_os("SHOT_PLUGINS").is_some() {
             this.settings.open = true;
             this.settings.tab = crate::settings::SettingsTab::Plugins;
+            this.seed_plugin_registry_shot(cx);
         }
         // SHOT_THEMES=1: Settings → Appearance with a seeded custom
         // theme (violet accent, slate tint, rounder corners) so the
@@ -1991,6 +2087,11 @@ impl NotesApp {
         // only: nothing here persists.
         if std::env::var_os("SHOT_THEMES").is_some() {
             this.seed_theme_editor_shot(cx);
+        }
+        // SHOT_USER_THEMES=1: Settings -> Appearance with a seeded
+        // user-theme browser + snippet list (in-memory catalog).
+        if std::env::var_os("SHOT_USER_THEMES").is_some() {
+            this.seed_user_themes_shot(cx);
         }
         // SHOT_FONTS=1: Settings → Appearance → Fonts seeded with
         // large sizes + zoom, for the font-settings screenshot.
@@ -2007,6 +2108,17 @@ impl NotesApp {
         // also seeds that source and runs the dry-run preview, so
         // the shot photographs a real plan. Preview only: the shot
         // never confirms, nothing is written.
+        // SHOT_OBSIDIAN=<path>: Settings → Migration with the
+        // dry-run report for that vault/.obsidian seeded (preview
+        // only; the shot never applies). SHOT_OBSIDIAN=1 just opens
+        // the tab.
+        if let Ok(spec) = std::env::var("SHOT_OBSIDIAN") {
+            this.settings.open = true;
+            this.settings.tab = crate::settings::SettingsTab::Migration;
+            if spec != "1" {
+                this.seed_obsidian_import(&spec, cx);
+            }
+        }
         if let Ok(spec) = std::env::var("SHOT_IMPORT") {
             this.open_import_wizard(cx);
             if spec != "1" {
@@ -3447,10 +3559,13 @@ mod import_pane;
 mod inspector;
 mod links_tasks;
 mod media_pane;
+mod obsidian_pane;
+pub(crate) use obsidian_pane::render_migration;
 mod organise;
 mod paint;
 mod panes;
 mod plugin_host;
+mod publish_pane;
 mod reading_pane;
 mod settings_panes;
 mod templates_capture;
@@ -3469,6 +3584,7 @@ impl Render for NotesApp {
         // adjustment directly; adopt + persist it here so zoom
         // survives restart however it was changed.
         self.sync_zoom_from_editor(cx);
+        self.apply_pending_uri(window, cx);
         if !self.window_close_hook_installed {
             self.window_close_hook_installed = true;
             // OS-initiated close (compositor/window-manager close button,
@@ -3773,6 +3889,9 @@ impl Render for NotesApp {
         if self.export_dialog.open {
             frame = frame.child(crate::export::render(self, &theme, window, cx));
         }
+        if self.publish_dialog.open {
+            frame = frame.child(crate::publish::render(self, &theme, window, cx));
+        }
         if self.mermaid_viewer.is_some() {
             frame = frame.child(self.render_mermaid_viewer(&theme, window, cx));
         }
@@ -3792,6 +3911,9 @@ impl Render for NotesApp {
             frame = frame.child(self.render_tag_rename(&theme, cx));
         }
         frame = frame.child(self.render_git_overlays(&theme, cx));
+        if self.sync_panel.open {
+            frame = frame.child(self.render_sync_dialog(&theme, cx));
+        }
         if self.snapshot_browser.is_some() {
             frame = frame.child(self.render_snapshot_browser(&theme, cx));
         }

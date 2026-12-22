@@ -18,6 +18,7 @@ pub enum SettingsTab {
     Editor,
     FilesLinks,
     Hotkeys,
+    Migration,
     CorePlugins,
     Templates,
     Canvas,
@@ -27,12 +28,13 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::General,
         Self::Appearance,
         Self::Editor,
         Self::FilesLinks,
         Self::Hotkeys,
+        Self::Migration,
         Self::CorePlugins,
         Self::Templates,
         Self::Canvas,
@@ -52,6 +54,7 @@ impl SettingsTab {
                 Self::Editor,
                 Self::FilesLinks,
                 Self::Hotkeys,
+                Self::Migration,
                 Self::About,
             ],
         ),
@@ -75,6 +78,7 @@ impl SettingsTab {
             Self::Editor => "editor",
             Self::FilesLinks => "files-links",
             Self::Hotkeys => "hotkeys",
+            Self::Migration => "migration",
             Self::CorePlugins => "core-plugins",
             Self::Templates => "templates",
             Self::Canvas => "canvas",
@@ -95,6 +99,7 @@ impl SettingsTab {
             Self::Editor => "Editor",
             Self::FilesLinks => "Files & links",
             Self::Hotkeys => "Hotkeys",
+            Self::Migration => "Migration",
             Self::CorePlugins => "Core plugins",
             Self::Templates => "Templates",
             Self::Canvas => "Canvas",
@@ -111,6 +116,7 @@ impl SettingsTab {
             Self::Editor => glyph::SquarePen,
             Self::FilesLinks => glyph::Link2,
             Self::Hotkeys => glyph::Keyboard,
+            Self::Migration => glyph::ArrowRightLeft,
             Self::CorePlugins => glyph::LayoutGrid,
             Self::Templates => glyph::CopyPlus,
             Self::Canvas => glyph::Frame,
@@ -131,6 +137,9 @@ impl SettingsTab {
                 "Where new files go, how links are written, and what deleting does. Stored per vault."
             }
             Self::Hotkeys => "Keyboard shortcuts: filter, conflicts, rebinding and ribbon pins.",
+            Self::Migration => {
+                "Import an Obsidian vault's configuration and manage named hotkey profiles."
+            }
             Self::CorePlugins => {
                 "Turn built-in feature modules on or off. A disabled module's commands, ribbon buttons and panes go away."
             }
@@ -265,6 +274,10 @@ pub struct SettingsState {
     /// Git auto-commit for the open vault (per-vault, off by
     /// default; see `git.rs` / `git_panel.rs`).
     pub git_auto_commit: crate::git::GitAutoCommitSettings,
+    /// Sync strategy for the open vault: git sync + WebDAV/S3 remote
+    /// target (per vault, opt-in, off by default; see `sync.rs`).
+    /// The secret is never here — OS keychain only.
+    pub sync: crate::sync::SyncSettings,
     pub mcp_enabled: bool,
     /// MCP write capability for the open vault; only takes effect
     /// while `mcp_enabled` is on.
@@ -357,6 +370,11 @@ pub struct SettingsState {
     pub export_include_title: bool,
     /// Open the exported site index in the default browser.
     pub export_open_site: bool,
+    /// Publish (global, write-through; see `publish.rs`): site
+    /// colour scheme, selection scope, preview after publishing.
+    pub publish_theme: crate::export::SiteTheme,
+    pub publish_scope: crate::publish::PublishScope,
+    pub publish_open_preview: bool,
     // ---- Wave 11 settings completeness -----------------------------------
     /// Interface chrome (global, write-through): the ribbon rail.
     pub show_ribbon: bool,
@@ -428,6 +446,7 @@ impl Default for SettingsState {
             reduce_motion: false,
             attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
             git_auto_commit: crate::git::GitAutoCommitSettings::default(),
+            sync: crate::sync::SyncSettings::default(),
             mcp_enabled: false,
             mcp_allow_write: false,
             search_show_context: true,
@@ -460,6 +479,9 @@ impl Default for SettingsState {
             export_embed_images: true,
             export_include_title: true,
             export_open_site: true,
+            publish_theme: crate::export::SiteTheme::Auto,
+            publish_scope: crate::publish::PublishScope::All,
+            publish_open_preview: true,
             show_ribbon: true,
             show_tab_title_bar: true,
             default_view: DefaultView::default(),
@@ -905,6 +927,7 @@ fn content_body(
         SettingsTab::Linter => crate::linter::settings_section(app, theme, cx),
         SettingsTab::Plugins => plugins_tab(app, theme, cx),
         SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
+        SettingsTab::Migration => crate::app::render_migration(app, theme, cx),
         SettingsTab::About => about_tab(app, theme, cx),
     };
     stack::column()
@@ -951,6 +974,11 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
             "Choose how the app follows light or dark appearance.",
             mode_control(theme, cx),
         ));
+
+    // User theme files + snippets sit with the other theme
+    // choices, before the glass slider that modifies them.
+    col = col.child(user_themes_section(app, theme, cx));
+    col = col.child(snippets_section(app, theme, cx));
 
     // Glass opacity slider
     let selected_is_glass = themes::find_def(app.theme_name()).is_some_and(|def| def.glass);
@@ -1421,6 +1449,327 @@ fn font_picker_row(
         row = row.font_family(SharedString::from(name.clone()));
     }
     row.into_any_element()
+}
+
+// ---- user themes + CSS snippets ---------------------------------------------
+//
+// Theme browser over the files in `<vault>/.mindvault/themes` and
+// `~/.config/mindvault/themes` (vault shadows global), plus the
+// snippet list from the sibling `snippets/` folders. Preview
+// swatches are built from each theme itself (base family + its
+// overrides + its tokens), so the card shows what enabling paints.
+// See `user_themes.rs` / `docs/themes.md` for the formats.
+
+fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let catalog = app.style_catalog();
+    let mut col = stack::column().gap(px(4.0));
+    col = col
+        .child(group_title_scoped(theme, "User themes", Scope::Vault))
+        .child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(
+                    "Theme files (JSON) from this vault's .mindvault/themes and the global \
+                     themes folder. Vault themes shadow global ones of the same name; \
+                     editing a file reloads it live.",
+                ),
+        )
+        .child(
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .child(action_button(
+                    theme,
+                    "user-theme-install",
+                    "Install from file\u{2026}",
+                    cx.listener(|this, _, _, cx| this.install_user_theme_from_file(cx)),
+                ))
+                .child(action_button(
+                    theme,
+                    "user-theme-folder",
+                    "Themes folder",
+                    cx.listener(|this, _, _, cx| this.open_style_folder("themes", cx)),
+                ))
+                .child(action_button(
+                    theme,
+                    "style-reload",
+                    "Reload",
+                    cx.listener(|this, _, _, cx| this.reload_styles_now(cx)),
+                ))
+                .when(app.active_user_theme().is_some(), |row| {
+                    row.child(action_button(
+                        theme,
+                        "user-theme-disable",
+                        "Disable file theme",
+                        cx.listener(|this, _, _, cx| this.disable_user_theme(cx)),
+                    ))
+                }),
+        );
+    if catalog.themes.is_empty() {
+        col = col.child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child(
+                    "No user themes yet. Install one from a file, or drop a theme JSON \
+                     into the themes folder.",
+                ),
+        );
+    }
+    for user_theme in &catalog.themes {
+        let active = app.active_user_theme() == Some(user_theme.id.as_str());
+        let id = user_theme.id.clone();
+        let def = themes::find_def(&user_theme.custom.base_theme)
+            .or_else(|| themes::find_def(app.theme_name()));
+        // Preview as installed (Brand ink/glass, then file tokens),
+        // and paint the card in the preview's own colours so a light
+        // theme's card stays readable in a dark UI (and vice versa).
+        let preview = def.map(|def| {
+            let mut preview =
+                themes::build_custom(&def, user_theme.custom.glass_opacity, &user_theme.custom);
+            themes::brand_for(&preview, &def, &user_theme.custom).apply(&mut preview);
+            themes::apply_token_overrides(&mut preview, &user_theme.tokens, def.appearance);
+            preview
+        });
+        let (bg, surface, accent, text, muted, faint) = match &preview {
+            Some(preview) => (
+                preview.bg,
+                preview.surface,
+                preview.accent,
+                preview.text,
+                preview.text_muted,
+                preview.text_faint,
+            ),
+            None => (
+                theme.bg,
+                theme.surface,
+                theme.accent,
+                theme.text,
+                theme.text_muted,
+                theme.text_faint,
+            ),
+        };
+        let swatch = |color: gpui::Hsla| {
+            gpui::div()
+                .w(px(22.0))
+                .h(px(22.0))
+                .rounded(px(6.0))
+                .bg(color)
+                .border_1()
+                .border_color(theme.border_faint)
+        };
+        let mut meta = user_theme.scope.label().to_string();
+        if !user_theme.author.is_empty() {
+            meta.push_str(&format!(" \u{b7} by {}", user_theme.author));
+        }
+        if !user_theme.version.is_empty() {
+            meta.push_str(&format!(" \u{b7} v{}", user_theme.version));
+        }
+        if !user_theme.custom.base_theme.is_empty() {
+            meta.push_str(&format!(" \u{b7} on {}", user_theme.custom.base_theme));
+        }
+        if user_theme.shadowed {
+            meta.push_str(" \u{b7} shadowed by the vault theme of this name");
+        }
+        let mut info = stack::column()
+            .flex_1()
+            .min_w_0()
+            .child(
+                gpui::div()
+                    .text_size(px(13.0))
+                    .when(active, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
+                    .text_color(text)
+                    .child(user_theme.name.clone()),
+            )
+            .child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(faint)
+                    .child(meta),
+            );
+        if !user_theme.description.is_empty() {
+            info = info.child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(muted)
+                    .child(user_theme.description.clone()),
+            );
+        }
+        for warning in &user_theme.warnings {
+            info = info.child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(theme.warning)
+                    .child(warning.clone()),
+            );
+        }
+        col = col.child(
+            stack::row()
+                .items_center()
+                .gap(px(10.0))
+                .py(px(8.0))
+                .px(px(12.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(if active {
+                    theme.accent
+                } else {
+                    theme.border_faint
+                })
+                .bg(bg)
+                .child(swatch(bg))
+                .child(swatch(surface))
+                .child(swatch(accent))
+                .child(swatch(text))
+                .child(info)
+                .child(small_button(
+                    theme,
+                    SharedString::from(format!("user-theme-reveal-{}", user_theme.id)),
+                    "Reveal",
+                    false,
+                    cx.listener({
+                        let path = user_theme.path.clone();
+                        move |this, _, _, cx| this.reveal_style_file(&path, cx)
+                    }),
+                ))
+                .child(small_button(
+                    theme,
+                    SharedString::from(format!("user-theme-enable-{}", user_theme.id)),
+                    if active {
+                        "Active"
+                    } else if user_theme.shadowed {
+                        "Shadowed"
+                    } else {
+                        "Enable"
+                    },
+                    active,
+                    cx.listener(move |this, _, _, cx| {
+                        if !active {
+                            this.enable_user_theme(&id, cx);
+                        }
+                    }),
+                )),
+        );
+    }
+    for error in &catalog.errors {
+        col = col.child(
+            gpui::div()
+                .text_size(px(11.0))
+                .text_color(theme.danger)
+                .child(format!("{}: {}", error.path.display(), error.message)),
+        );
+    }
+    col.into_any_element()
+}
+
+fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let catalog = app.style_catalog();
+    let mut col = stack::column().gap(px(4.0));
+    col = col
+        .child(group_title_scoped(theme, "CSS snippets", Scope::Vault))
+        .child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(
+                    "Snippet files (.css) from .mindvault/snippets and the global snippets \
+                     folder. A documented subset maps onto theme tokens (variables, \
+                     semantic selectors, radius/font/line-width); unsupported pieces are \
+                     listed per snippet. Edits reload live; toggles save immediately.",
+                ),
+        )
+        .child(
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .child(action_button(
+                    theme,
+                    "snippet-folder",
+                    "Snippets folder",
+                    cx.listener(|this, _, _, cx| this.open_style_folder("snippets", cx)),
+                )),
+        );
+    if catalog.snippets.is_empty() {
+        col = col.child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child("No snippets yet. Drop a .css file into the snippets folder."),
+        );
+    }
+    for snippet in &catalog.snippets {
+        let enabled = app.snippet_enabled(&snippet.id) && !snippet.shadowed;
+        let id = snippet.id.clone();
+        let mut meta = snippet.scope.label().to_string();
+        if snippet.shadowed {
+            meta.push_str(" \u{b7} shadowed by the vault snippet of this name");
+        }
+        if snippet.warning_count > 0 {
+            meta.push_str(&format!(
+                " \u{b7} {} unsupported piece{}",
+                snippet.warning_count,
+                if snippet.warning_count == 1 { "" } else { "s" }
+            ));
+        }
+        let mut info = stack::column()
+            .flex_1()
+            .min_w_0()
+            .child(
+                gpui::div()
+                    .text_size(px(13.0))
+                    .text_color(theme.text)
+                    .child(snippet.name.clone()),
+            )
+            .child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_faint)
+                    .child(meta),
+            );
+        for warning in &snippet.warnings {
+            info = info.child(
+                gpui::div()
+                    .text_size(px(11.0))
+                    .text_color(theme.warning)
+                    .child(warning.clone()),
+            );
+        }
+        col = col.child(
+            stack::row()
+                .items_center()
+                .gap(px(10.0))
+                .py(px(6.0))
+                .px(px(12.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(if enabled {
+                    theme.accent
+                } else {
+                    theme.border_faint
+                })
+                .child(info)
+                .child(small_button(
+                    theme,
+                    SharedString::from(format!("snippet-reveal-{}", snippet.id)),
+                    "Reveal",
+                    false,
+                    cx.listener({
+                        let path = snippet.path.clone();
+                        move |this, _, _, cx| this.reveal_style_file(&path, cx)
+                    }),
+                ))
+                .child(toggle_switch(
+                    theme,
+                    enabled,
+                    SharedString::from(format!("snippet-{}-toggle", snippet.id)),
+                    cx.listener(move |this, _, _, cx| this.toggle_snippet(&id, cx)),
+                )),
+        );
+    }
+    col.into_any_element()
 }
 
 // ---- custom theme editor ----------------------------------------------------
@@ -1958,7 +2307,7 @@ fn theme_card(
         .hover(move |s| s.border_color(hover_border))
         .cursor_pointer()
         .on_click(cx.listener(move |this, _, window, cx| {
-            this.apply_theme(name, window, cx);
+            this.apply_family_theme(name, window, cx);
         }))
         .child(
             gpui::div()
@@ -2289,6 +2638,56 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_export_open_site(cx)),
             ),
         ))
+        .child(group_title_scoped(theme, "Publish", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Published site theme",
+            "Colour scheme of the published static site. Auto follows each reader's system preference; readers can toggle on the site itself. Click to cycle.",
+            gpui::div()
+                .id("publish-theme-setting")
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(px(999.0))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.surface_raised)
+                .text_size(px(12.0))
+                .text_color(theme.text)
+                .cursor_pointer()
+                .child(app.settings().publish_theme.label())
+                .on_click(cx.listener(|this, _, _, cx| this.cycle_publish_theme(cx)))
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Publish scope",
+            "Which notes Publish includes by default: the whole vault, one folder, or the notes ticked in the Publish dialog. Notes with publish: false frontmatter are always excluded. Click to cycle.",
+            gpui::div()
+                .id("publish-scope-setting")
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(px(999.0))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.surface_raised)
+                .text_size(px(12.0))
+                .text_color(theme.text)
+                .cursor_pointer()
+                .child(app.settings().publish_scope.label())
+                .on_click(cx.listener(|this, _, _, cx| this.cycle_publish_scope(cx)))
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Preview after publish",
+            "Serve the published folder on 127.0.0.1 and open it in the browser right after publishing.",
+            toggle_switch(
+                theme,
+                app.settings().publish_open_preview,
+                "publish-open-preview-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_publish_open_preview(cx)),
+            ),
+        ))
         .child(group_title_scoped(theme, "Advanced", Scope::Global))
         .child(setting_row(
             theme,
@@ -2347,6 +2746,24 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
             "Auto-commit interval",
             "Minutes between interval auto-commits. Only applies in Interval mode.",
             auto_commit_interval_control(app, theme, cx),
+        ))
+        .child(group_title_scoped(theme, "Sync", Scope::Vault))
+        .child(setting_row(
+            theme,
+            "Git sync (this vault)",
+            "Opt-in, per vault, off by default. On a timer: auto-commit the vault, pull, then push (never forced). A conflicting pull pauses and the Sync dialog offers keep mine / theirs / both per file; status shows in the status bar.",
+            sync_git_control(app, theme, cx),
+        ))
+        .child(setting_row(
+            theme,
+            "Remote sync — WebDAV / S3 (this vault)",
+            "Sync this vault's files to a WebDAV server or S3-compatible bucket with a hash manifest and three-way diff (dry-run preview first; both-sides-changed files conflict and are never auto-overwritten). The password/secret key lives only in the OS keychain.",
+            action_button(
+                theme,
+                "open-sync-dialog",
+                "Open Sync dialog…",
+                cx.listener(|this, _, _, cx| this.open_sync_dialog(cx)),
+            ),
         ))
         .into_any_element()
 }
@@ -2436,6 +2853,70 @@ fn auto_commit_interval_control(
                     }))
                     .child(format!("{minutes} min")),
             );
+    }
+    row.into_any_element()
+}
+
+/// Git-sync on/off + interval chips (Settings → General → Sync;
+/// the same setters the Sync dialog uses, write-through).
+fn sync_git_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let git = &app.settings().sync.git;
+    let mut row = stack::row().gap(px(6.0));
+    for (label, enabled) in [("Off", false), ("On", true)] {
+        let active = git.enabled == enabled;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("sync-git-{label}")))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .text_size(px(13.0))
+                .text_color(if active {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(move |style| style.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.set_git_sync_enabled(enabled, cx)))
+                .child(label),
+        );
+    }
+    for minutes in [5_u32, 15, 30, 60] {
+        let active = git.interval_minutes == minutes;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("sync-git-interval-{minutes}")))
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded(px(8.0))
+                .bg(bg)
+                .text_size(px(13.0))
+                .text_color(if active {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(move |style| style.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.set_git_sync_interval(minutes, cx)),
+                )
+                .child(format!("{minutes} min")),
+        );
     }
     row.into_any_element()
 }
@@ -3562,6 +4043,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
 fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let settings = app.plugin_settings();
     let entries = app.plugin_entries();
+    let busy = app.plugin_registry_busy();
     let mut col = stack::column().gap(px(6.0));
 
     col = col
@@ -3590,25 +4072,8 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                      through the permissions you grant. Plugins are disabled by \
                      default; enabling one grants its declared permissions except \
                      network and secrets, which always need their own toggles. JavaScript inside \
-                     notes is never executed.",
+                     notes is never executed. Installing or updating a plugin never runs it.",
                 ),
-        )
-        .child(
-            stack::row()
-                .gap(px(8.0))
-                .py(px(4.0))
-                .child(action_button(
-                    theme,
-                    "plugins-rescan",
-                    "Rescan plugins",
-                    cx.listener(|this, _, _, cx| this.rescan_plugins(cx)),
-                ))
-                .child(action_button(
-                    theme,
-                    "plugins-install-example",
-                    "Install example plugin",
-                    cx.listener(|this, _, _, cx| this.install_example_plugin(cx)),
-                )),
         );
 
     if app.vault_path().is_none() {
@@ -3623,6 +4088,127 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
             .into_any_element();
     }
 
+    // ---- registry browser -------------------------------------------------
+    col = col
+        .child(group_title_scoped(theme, "Browse plugins", Scope::Vault))
+        .child(setting_row(
+            theme,
+            "Registry index URL",
+            "A JSON index of plugins ({\"plugins\": [{id, name, version, download_url, \
+             permissions}]}). MindVault ships no default registry yet; point this at one \
+             you trust. Saved for this vault as you type.",
+            gpui::div()
+                .w(px(300.0))
+                .child(app.plugin_registry_url_field())
+                .into_any_element(),
+        ))
+        .child(
+            stack::row()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .flex_wrap()
+                .child(action_button_tip(
+                    theme,
+                    "plugins-registry-refresh",
+                    if busy {
+                        "Working…"
+                    } else {
+                        "Refresh registry"
+                    },
+                    "Fetch the registry index and check installed plugins for updates",
+                    cx.listener(|this, _, _, cx| this.refresh_plugin_registry(cx)),
+                ))
+                .child(gpui::div().w(px(260.0)).child(app.plugin_search_field())),
+        );
+    let status = app.plugin_registry_status();
+    if !status.is_empty() {
+        col = col.child(
+            gpui::div()
+                .py(px(2.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(status.to_string()),
+        );
+    }
+    let query = app.plugin_search_field().read(cx).content().to_string();
+    let registry = crate::plugin_registry::filter_entries(app.plugin_registry_entries(), &query);
+    if app.plugin_registry_entries().is_empty() {
+        col = col.child(
+            gpui::div()
+                .py(px(4.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child(
+                    "Nothing fetched yet. Refresh the registry, or install a plugin \
+                     directly below.",
+                ),
+        );
+    } else if registry.is_empty() {
+        col = col.child(
+            gpui::div()
+                .py(px(4.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child(format!("No registry plugins match {query:?}.")),
+        );
+    }
+    for entry in registry.into_iter().take(50) {
+        col = col.child(registry_card(theme, entry, &entries, cx));
+    }
+
+    // ---- direct install ---------------------------------------------------
+    col = col
+        .child(group_title_scoped(theme, "Install directly", Scope::Vault))
+        .child(
+            stack::row()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .flex_wrap()
+                .child(action_button_tip(
+                    theme,
+                    "plugins-install-local",
+                    "Install from folder or .zip…",
+                    "Pick a plugin folder (manifest.json + main.js) or a .zip package; \
+                     an installed plugin with the same id is updated in place",
+                    cx.listener(|this, _, _, cx| this.install_plugin_from_local(cx)),
+                ))
+                .child(action_button_tip(
+                    theme,
+                    "plugins-install-example",
+                    "Install example plugin",
+                    "Copy the bundled Word Count example into this vault (starts disabled)",
+                    cx.listener(|this, _, _, cx| this.install_example_plugin(cx)),
+                ))
+                .child(action_button_tip(
+                    theme,
+                    "plugins-rescan",
+                    "Rescan plugins",
+                    "Re-discover plugin folders copied into .mindvault/plugins by hand",
+                    cx.listener(|this, _, _, cx| this.rescan_plugins(cx)),
+                )),
+        )
+        .child(
+            stack::row()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .flex_wrap()
+                .items_center()
+                .child(
+                    gpui::div()
+                        .w(px(380.0))
+                        .child(app.plugin_install_url_field()),
+                )
+                .child(action_button_tip(
+                    theme,
+                    "plugins-install-url",
+                    "Install from URL",
+                    "Download a plugin .zip over https and install it (starts disabled; \
+                     an installed plugin with the same id is updated)",
+                    cx.listener(|this, _, _, cx| this.install_plugin_from_url_field(cx)),
+                )),
+        );
+
+    // ---- installed --------------------------------------------------------
     col = col.child(group_title_scoped(theme, "Installed plugins", Scope::Vault));
     if entries.is_empty() {
         col = col.child(
@@ -3631,12 +4217,11 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 .text_size(px(12.0))
                 .text_color(theme.text_faint)
                 .child(
-                    "No plugins in this vault yet. Install the example plugin above, \
-                     or copy a plugin folder into .mindvault/plugins/ and rescan.",
+                    "No plugins in this vault yet. Install one above, or copy a plugin \
+                     folder into .mindvault/plugins/ and rescan.",
                 ),
         );
     }
-
     for entry in &entries {
         col = col.child(plugin_card(app, theme, entry, cx));
     }
@@ -3699,6 +4284,203 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         );
     }
     col.into_any_element()
+}
+
+/// `action_button` with a hover tooltip saying what it will do.
+fn action_button_tip(
+    theme: &Theme,
+    id: impl Into<gpui::ElementId>,
+    label: &'static str,
+    tip: &'static str,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let hover = theme.element_hover;
+    gpui::div()
+        .id(id.into())
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .px(px(12.0))
+        .py(px(6.0))
+        .rounded(px(8.0))
+        .bg(theme.surface_raised)
+        .border_1()
+        .border_color(theme.border_faint)
+        .text_size(px(13.0))
+        .text_color(theme.text)
+        .hover(move |s| s.bg(hover))
+        .cursor_pointer()
+        .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tip, window, cx))
+        .on_click(on_click)
+        .child(label)
+        .into_any_element()
+}
+
+/// Declared capabilities as chips: granted ones lit, the rest muted;
+/// hovering a chip explains the capability in plain words. Shown
+/// before install (registry), before enabling, and while running —
+/// the same display everywhere so there is one thing to learn.
+fn capability_chips(
+    theme: &Theme,
+    id_prefix: &str,
+    permissions: &[crate::plugins::Permission],
+    granted: &[crate::plugins::Permission],
+    enabled: bool,
+) -> AnyElement {
+    if permissions.is_empty() {
+        return gpui::div()
+            .py(px(2.0))
+            .text_size(px(12.0))
+            .text_color(theme.text_faint)
+            .child("Declares no permissions.")
+            .into_any_element();
+    }
+    let mut row = stack::row().gap(px(6.0)).py(px(3.0)).flex_wrap();
+    for permission in permissions {
+        let is_granted = enabled && granted.contains(permission);
+        let tip = permission.description();
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!(
+                    "capability-chip-{id_prefix}-{}-{}",
+                    permission.as_str(),
+                    if is_granted { "granted" } else { "off" }
+                )))
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(px(8.0))
+                .bg(if is_granted {
+                    theme.accent
+                } else {
+                    theme.surface_raised
+                })
+                .border_1()
+                .border_color(theme.border_faint)
+                .text_size(px(11.0))
+                .text_color(if is_granted {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tip, window, cx))
+                .child(format!(
+                    "{} {}",
+                    if is_granted { "✓" } else { "○" },
+                    permission.label()
+                )),
+        );
+    }
+    row.into_any_element()
+}
+
+/// One registry entry in the browser: identity, description,
+/// declared capabilities, and Install / Update / Installed state
+/// against what is actually in the vault.
+fn registry_card(
+    theme: &Theme,
+    entry: &crate::plugin_registry::RegistryEntry,
+    installed: &[crate::plugins::EntryInfo],
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let installed_version = installed
+        .iter()
+        .find(|known| known.id() == entry.id)
+        .and_then(|known| known.manifest.as_ref())
+        .map(|manifest| manifest.version.clone());
+    let update = installed_version.as_deref().is_some_and(|version| {
+        crate::plugin_registry::compare_versions(&entry.version, version)
+            == std::cmp::Ordering::Greater
+    });
+    let author = entry.author.clone().unwrap_or_default();
+    let mut card = stack::column()
+        .w_full()
+        .gap(px(2.0))
+        .py(px(10.0))
+        .px(px(12.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme.border_faint)
+        .bg(theme.surface_card)
+        .child(
+            stack::row()
+                .w_full()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    stack::column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.0))
+                        .child(
+                            gpui::div()
+                                .text_size(px(14.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.text)
+                                .child(format!("{} {}", entry.name, entry.version)),
+                        )
+                        .child(
+                            gpui::div()
+                                .text_size(px(11.0))
+                                .text_color(theme.text_faint)
+                                .child(match (&installed_version, author.is_empty()) {
+                                    (Some(version), true) => {
+                                        format!("{} · installed {version}", entry.id)
+                                    }
+                                    (Some(version), false) => {
+                                        format!("{} · by {author} · installed {version}", entry.id)
+                                    }
+                                    (None, true) => entry.id.clone(),
+                                    (None, false) => format!("{} · by {author}", entry.id),
+                                }),
+                        ),
+                )
+                .child(if installed_version.is_some() && !update {
+                    gpui::div()
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(8.0))
+                        .bg(theme.surface_raised)
+                        .border_1()
+                        .border_color(theme.border_faint)
+                        .text_size(px(11.0))
+                        .text_color(theme.success)
+                        .child("Installed")
+                        .into_any_element()
+                } else {
+                    let picked = entry.clone();
+                    action_button_tip(
+                        theme,
+                        SharedString::from(format!("registry-install-{}", entry.id)),
+                        if update { "Update" } else { "Install" },
+                        if update {
+                            "Download the newer package and replace the installed copy; \
+                             enable/grant decisions are kept (new permissions start ungranted)"
+                        } else {
+                            "Download this plugin package; it installs disabled so you can \
+                             review its permissions first"
+                        },
+                        cx.listener(move |this, _, _, cx| {
+                            this.install_registry_plugin(picked.clone(), cx)
+                        }),
+                    )
+                }),
+        );
+    if !entry.description.is_empty() {
+        card = card.child(
+            gpui::div()
+                .py(px(2.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(entry.description.clone()),
+        );
+    }
+    card = card.child(capability_chips(
+        theme,
+        &entry.id,
+        &entry.permissions,
+        &[],
+        false,
+    ));
+    card.into_any_element()
 }
 
 fn plugin_card(
@@ -3807,6 +4589,94 @@ fn plugin_card(
                 .child(description),
         );
     }
+    if entry
+        .manifest
+        .as_ref()
+        .is_some_and(|manifest| manifest.obsidian_shim)
+    {
+        card = card.child(
+            gpui::div()
+                .py(px(2.0))
+                .text_size(px(12.0))
+                .text_color(theme.warning)
+                .child(
+                    "Obsidian plugin, run through the compatibility shim: commands, ribbon, \
+                     notices, code-block processors and saved data map onto MindVault's \
+                     sandboxed API; DOM, views, editor extensions and network do not. \
+                     The permissions below are the shim's surface, each revocable.",
+                ),
+        );
+    }
+
+    // Provenance + update/uninstall (Wave 12). Update re-fetches the
+    // recorded source (or a newer registry entry); uninstall is a
+    // two-click confirm that also deletes keychain secrets and every
+    // persisted decision about the plugin.
+    if let Some(manifest) = &entry.manifest {
+        let source_line = match settings.sources.get(&plugin_id) {
+            Some(source) => format!("Installed from {}: {}", source.kind, source.origin),
+            None => "Copied into .mindvault/plugins by hand (no recorded source)".to_string(),
+        };
+        let update_available = app
+            .plugin_update_available(&plugin_id, &manifest.version)
+            .map(|entry| entry.version);
+        card = card.child(
+            gpui::div()
+                .py(px(2.0))
+                .text_size(px(11.0))
+                .text_color(theme.text_faint)
+                .child(match &update_available {
+                    Some(version) => format!("{source_line} · update {version} available"),
+                    None => source_line,
+                }),
+        );
+        card = card.child(capability_chips(
+            theme,
+            &plugin_id,
+            &manifest.permissions,
+            settings.grants(&plugin_id),
+            enabled,
+        ));
+        let armed = app.plugin_pending_uninstall() == Some(plugin_id.as_str());
+        let update_id = plugin_id.clone();
+        let uninstall_id = plugin_id.clone();
+        let mut actions = stack::row()
+            .gap(px(8.0))
+            .py(px(4.0))
+            .flex_wrap()
+            .child(action_button_tip(
+                theme,
+                SharedString::from(format!("plugin-update-{plugin_id}")),
+                if update_available.is_some() {
+                    "Update"
+                } else {
+                    "Check for update"
+                },
+                "Re-fetch this plugin from its recorded source (or the registry);                  enable/grant decisions are kept, new permissions start ungranted",
+                cx.listener(move |this, _, _, cx| this.update_plugin(&update_id, cx)),
+            ))
+            .child(action_button_tip(
+                theme,
+                SharedString::from(format!("plugin-uninstall-{plugin_id}")),
+                if armed {
+                    "Click again to uninstall"
+                } else {
+                    "Uninstall"
+                },
+                "Remove the plugin folder, its keychain secrets, and its saved                  settings/decisions from this vault",
+                cx.listener(move |this, _, _, cx| this.uninstall_plugin(&uninstall_id, cx)),
+            ));
+        if armed {
+            actions = actions.child(action_button_tip(
+                theme,
+                SharedString::from(format!("plugin-uninstall-cancel-{plugin_id}")),
+                "Keep plugin",
+                "Cancel uninstalling this plugin",
+                cx.listener(|this, _, _, cx| this.cancel_plugin_uninstall(cx)),
+            ));
+        }
+        card = card.child(actions);
+    }
 
     // The plugin's own settings, host-rendered (loaded plugins only).
     if entry.status == PluginStatus::Loaded {
@@ -3877,20 +4747,14 @@ fn plugin_card(
                 ));
             }
         } else {
-            let declared = manifest
-                .permissions
-                .iter()
-                .map(|permission| permission.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
             card = card.child(
                 gpui::div()
                     .py(px(2.0))
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child(format!(
-                        "Declares: {declared}. Enabling grants these except network/secrets."
-                    )),
+                    .child(
+                        "Enabling grants the declared permissions above except                          network/secrets, which always need their own toggles.",
+                    ),
             );
         }
     }
@@ -4388,7 +5252,15 @@ pub const CORE_PLUGINS: &[CorePlugin] = &[
         id: "git",
         name: "Git",
         description: "Source-control panel, version history and auto-commit.",
-        commands: &["show-git-panel", "git-commit", "git-pull", "git-push"],
+        commands: &[
+            "show-git-panel",
+            "git-commit",
+            "git-pull",
+            "git-push",
+            "open-sync",
+            "git-sync-now",
+            "remote-sync-now",
+        ],
         tab: Some(SettingsTab::General),
     },
     CorePlugin {
@@ -4661,6 +5533,18 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Glass opacity",
         "Glass intensity",
         "glass translucent opacity blur",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "User themes",
+        "User themes",
+        "theme file install browser json",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "CSS snippets",
+        "CSS snippets",
+        "css snippet style override",
     ),
     entry(SettingsTab::Appearance, "Themes", "Themes", "theme family"),
     entry(
@@ -4997,6 +5881,25 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Reset all hotkeys",
         "hotkey reset defaults",
     ),
+    // Migration
+    entry(
+        SettingsTab::Migration,
+        "Obsidian import",
+        "Import Obsidian configuration",
+        "obsidian import migrate .obsidian settings hotkeys bookmarks plugins",
+    ),
+    entry(
+        SettingsTab::Migration,
+        "Hotkey profiles",
+        "Hotkey profiles",
+        "hotkey profile switch export import named bindings",
+    ),
+    entry(
+        SettingsTab::Migration,
+        "Hotkey profiles",
+        "Export hotkey profile",
+        "export profile obsidian hotkeys.json",
+    ),
     // Templates
     entry(
         SettingsTab::Templates,
@@ -5183,9 +6086,21 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
     ),
     entry(
         SettingsTab::Plugins,
+        "Browse plugins",
+        "Registry index URL",
+        "plugin registry browse discover download update",
+    ),
+    entry(
+        SettingsTab::Plugins,
+        "Install directly",
+        "Install from folder or .zip",
+        "plugin install zip folder url local",
+    ),
+    entry(
+        SettingsTab::Plugins,
         "Installed plugins",
         "Installed plugins",
-        "plugin install enable",
+        "plugin install enable disable uninstall update permissions",
     ),
     entry(
         SettingsTab::Plugins,

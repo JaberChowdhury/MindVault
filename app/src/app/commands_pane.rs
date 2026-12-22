@@ -452,6 +452,8 @@ impl NotesApp {
             "export-dialog" => self.open_export_dialog(cx),
             "export-html" => self.run_export(crate::export::ExportFormat::Html, cx),
             "export-site" => self.run_export(crate::export::ExportFormat::Site, cx),
+            "export-web-app" => self.run_export(crate::export::ExportFormat::WebApp, cx),
+            "publish-site" => self.open_publish_dialog(cx),
             "export-docx" => self.run_export(crate::export::ExportFormat::Docx, cx),
             "export-odt" => self.run_export(crate::export::ExportFormat::Odt, cx),
             "export-text" => self.run_export(crate::export::ExportFormat::Text, cx),
@@ -700,6 +702,9 @@ impl NotesApp {
                 self.show_git_panel(cx);
                 self.git_push(cx);
             }
+            "open-sync" => self.open_sync_dialog(cx),
+            "git-sync-now" => self.run_git_sync(cx),
+            "remote-sync-now" => self.run_remote_sync(false, cx),
             "toggle-git-integration" => {
                 self.toggle_git_integration(cx);
                 let state = if self.settings.git_integration_enabled {

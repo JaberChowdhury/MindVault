@@ -156,6 +156,32 @@ pub(crate) struct PluginVaultSettings {
     /// "api-key" are metadata, not credentials.
     #[serde(default)]
     pub(crate) secret_keys: BTreeMap<String, Vec<String>>,
+    /// Registry index URL for the plugin browser (Wave 12), per
+    /// vault, written through on every edit. Empty = no registry
+    /// configured; MindVault ships no default registry yet, so the
+    /// browser says so instead of phoning a made-up host.
+    #[serde(default)]
+    pub(crate) registry_url: String,
+    /// Plugin id -> where the installed copy came from (folder path,
+    /// zip path, or download URL) and its version at install time.
+    /// Drives "Update" (re-fetch the same source) and the source
+    /// line on each card. Manually copied folders have no entry.
+    #[serde(default)]
+    pub(crate) sources: BTreeMap<String, PluginSource>,
+}
+
+/// Provenance of one installed plugin (see `sources` above).
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PluginSource {
+    /// `folder`, `zip`, `url`, or `registry`.
+    #[serde(default)]
+    pub(crate) kind: String,
+    /// Path or URL the package came from.
+    #[serde(default)]
+    pub(crate) origin: String,
+    /// Version installed from that origin.
+    #[serde(default)]
+    pub(crate) version: String,
 }
 
 impl PluginVaultSettings {
@@ -196,6 +222,28 @@ impl PluginVaultSettings {
 
     /// Flip one grant. Only meaningful for a declared permission; the
     /// caller (Settings UI) only offers those.
+    /// After an update replaces a plugin: keep the enable decision,
+    /// but intersect grants with the *new* declared set, so an
+    /// update can never widen what the user granted (a newly
+    /// declared permission starts ungranted and is toggled on
+    /// explicitly in Settings).
+    pub(crate) fn reconcile_after_update(&mut self, plugin_id: &str, declared: &[Permission]) {
+        if let Some(grants) = self.granted.get_mut(plugin_id) {
+            grants.retain(|permission| declared.contains(permission));
+        }
+    }
+
+    /// Uninstall: forget every decision about this plugin. Secret
+    /// *values* are deleted from the keychain by the caller first;
+    /// this drops the name index with everything else.
+    pub(crate) fn forget(&mut self, plugin_id: &str) {
+        self.enabled.remove(plugin_id);
+        self.granted.remove(plugin_id);
+        self.data.remove(plugin_id);
+        self.secret_keys.remove(plugin_id);
+        self.sources.remove(plugin_id);
+    }
+
     pub(crate) fn toggle_grant(&mut self, plugin_id: &str, permission: Permission) {
         let grants = self.granted.entry(plugin_id.to_string()).or_default();
         if let Some(at) = grants.iter().position(|granted| *granted == permission) {
@@ -223,6 +271,16 @@ pub(crate) struct Manifest {
     pub(crate) main: String,
     #[serde(default)]
     pub(crate) permissions: Vec<Permission>,
+    /// Project page, shown in the browser; https (or loopback http).
+    #[serde(default)]
+    pub(crate) homepage: Option<String>,
+    /// Minimum app version. MindVault manifests use `min_app_version`;
+    /// Obsidian manifests carry `minAppVersion` and no permissions —
+    /// its presence marks an Obsidian plugin for the compat shim.
+    #[serde(default, alias = "minAppVersion")]
+    pub(crate) min_app_version: Option<String>,
+    #[serde(skip)]
+    pub(crate) obsidian_shim: bool,
 }
 
 fn default_main() -> String {
@@ -276,6 +334,31 @@ pub(crate) fn discover(vault: &Path) -> Vec<DiscoveredPlugin> {
     found
 }
 
+/// Read + validate the manifest of an installed plugin folder
+/// (folder name must match the manifest id).
+pub(crate) fn read_manifest_dir(dir: &Path) -> Result<Manifest, String> {
+    let dir_name = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    read_manifest(dir, &dir_name)
+}
+
+/// Parse + validate manifest text from a package not yet installed:
+/// the folder will be created from the manifest id, so the id is
+/// validated against itself (slug shape still enforced).
+pub(crate) fn parse_manifest_text(text: &str) -> Result<Manifest, String> {
+    if text.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(format!(
+            "manifest.json is larger than {MAX_MANIFEST_BYTES} bytes"
+        ));
+    }
+    let manifest: Manifest =
+        serde_json::from_str(text).map_err(|error| format!("manifest.json: {error}"))?;
+    validate_manifest(&manifest, &manifest.id.clone())?;
+    Ok(manifest)
+}
+
 fn read_manifest(dir: &Path, dir_name: &str) -> Result<Manifest, String> {
     let path = dir.join("manifest.json");
     let size = std::fs::metadata(&path)
@@ -287,9 +370,25 @@ fn read_manifest(dir: &Path, dir_name: &str) -> Result<Manifest, String> {
         ));
     }
     let text = std::fs::read_to_string(&path).map_err(|error| format!("manifest.json: {error}"))?;
-    let manifest: Manifest =
+    let mut manifest: Manifest =
         serde_json::from_str(&text).map_err(|error| format!("manifest.json: {error}"))?;
     validate_manifest(&manifest, dir_name)?;
+    // An Obsidian manifest (minAppVersion, no permissions of its
+    // own): declare exactly what the compatibility shim can reach,
+    // so Settings shows the real surface before the user enables
+    // it and each grant stays individually revocable. Network and
+    // secrets are never synthesized — the shim has no network API
+    // and Obsidian plugins have no keychain contract to honour.
+    if manifest.min_app_version.is_some() && manifest.permissions.is_empty() {
+        manifest.obsidian_shim = true;
+        manifest.permissions = vec![
+            Permission::ReadNotes,
+            Permission::WriteNotes,
+            Permission::Commands,
+            Permission::Ribbon,
+            Permission::Settings,
+        ];
+    }
     Ok(manifest)
 }
 
@@ -306,27 +405,57 @@ fn validate_manifest(manifest: &Manifest, dir_name: &str) -> Result<(), String> 
             manifest.id
         ));
     }
-    if manifest.name.trim().is_empty() {
-        return Err("manifest name is empty".to_string());
+    if manifest.name.trim().is_empty() || manifest.name.len() > 120 {
+        return Err("manifest name must be 1-120 characters".to_string());
     }
-    if manifest.version.trim().is_empty() {
-        return Err("manifest version is empty".to_string());
+    if !crate::plugin_registry::is_version(&manifest.version) {
+        return Err(format!(
+            "manifest version {:?} is not a version (x.y.z)",
+            manifest.version
+        ));
+    }
+    if manifest.description.len() > 500 {
+        return Err("manifest description is longer than 500 characters".to_string());
+    }
+    if manifest
+        .author
+        .as_ref()
+        .is_some_and(|author| author.len() > 120)
+    {
+        return Err("manifest author is longer than 120 characters".to_string());
+    }
+    if let Some(homepage) = &manifest.homepage {
+        crate::plugin_registry::validate_fetch_url(homepage)
+            .map_err(|error| format!("manifest homepage: {error}"))?;
+    }
+    if let Some(minimum) = &manifest.min_app_version
+        && !crate::plugin_registry::is_version(minimum)
+    {
+        return Err(format!(
+            "manifest min_app_version {minimum:?} is not a version (x.y.z)"
+        ));
+    }
+    let mut declared = manifest.permissions.clone();
+    declared.sort();
+    declared.dedup();
+    if declared.len() != manifest.permissions.len() {
+        return Err("manifest permissions contain duplicates".to_string());
     }
     // `main` is a plain file name inside the plugin folder in v1:
     // no subdirectories, no traversal, no absolute paths.
     let main = Path::new(&manifest.main);
     let plain = main.components().count() == 1
         && matches!(main.components().next(), Some(Component::Normal(_)));
-    if !plain {
+    if !plain || !manifest.main.to_ascii_lowercase().ends_with(".js") {
         return Err(format!(
-            "manifest main {:?} must be a plain file name in the plugin folder",
+            "manifest main {:?} must be a plain .js file name in the plugin folder",
             manifest.main
         ));
     }
     Ok(())
 }
 
-fn is_slug(text: &str) -> bool {
+pub(crate) fn is_slug(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 64
         && text
@@ -1556,6 +1685,22 @@ impl PluginEntry {
         self.deadline
             .store(limit.as_millis() as u64, Ordering::Relaxed);
         let result = context.with(work);
+        // Pump the microtask queue while the deadline is still
+        // armed: async plugin code (`await this.loadData()` in an
+        // Obsidian plugin's onload, an async command callback)
+        // registers its commands from promise continuations, which
+        // would otherwise never run in a host with no event loop.
+        // Bounded, and the interrupt handler still applies.
+        if let Some(context) = &self.context {
+            let drained = context.with(|ctx| ctx.drain_jobs());
+            if let Err(error) = drained
+                && let Some(state) = &self.state
+            {
+                state
+                    .borrow_mut()
+                    .log(format!("async plugin code failed: {error}"));
+            }
+        }
         self.deadline.store(0, Ordering::Relaxed);
         result
     }
@@ -2103,6 +2248,45 @@ impl PluginHost {
     }
 }
 
+/// The Obsidian compatibility shim source (see the file header).
+const OBSIDIAN_SHIM_JS: &str = include_str!("obsidian_shim.js");
+
+/// Wrap an Obsidian plugin bundle: shim prelude (require, Plugin,
+/// Notice, …), the bundle itself, then a postlude that
+/// instantiates the exported Plugin subclass and exposes its
+/// onunload through the host's normal lifecycle hook. An async
+/// onload's continuations run via the job pump in `with_deadline`.
+fn obsidian_shim_wrap(code: &str, manifest: &Manifest) -> String {
+    let id = serde_json::to_string(&manifest.id).unwrap_or_else(|_| "\"\"".to_string());
+    let name = serde_json::to_string(&manifest.name).unwrap_or_else(|_| "\"\"".to_string());
+    let version = serde_json::to_string(&manifest.version).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        "{OBSIDIAN_SHIM_JS}\n;\n{code}\n;\n\
+         (function () {{\
+           var exported = module.exports;\
+           var Klass = (exported && exported.default) || exported;\
+           if (typeof Klass === \"function\") {{\
+             var instance = new Klass(__mvObsidian.__mvApp, {{\
+               id: {id}, name: {name}, version: {version},\
+               minAppVersion: \"\", author: \"\", description: \"\"\
+             }});\
+             var loaded = instance.onload ? instance.onload() : null;\
+             if (loaded && typeof loaded.catch === \"function\") {{\
+               loaded.catch(function (error) {{\
+                 console.error(\"onload failed: \" + error);\
+               }});\
+             }}\
+             module.exports = {{\
+               onload: function () {{}},\
+               onunload: function () {{\
+                 if (instance.onunload) instance.onunload();\
+               }}\
+             }};\
+           }}\
+         }})();"
+    )
+}
+
 /// Load one discovered plugin according to the user's decisions.
 fn load_entry(
     discovered: DiscoveredPlugin,
@@ -2254,6 +2438,15 @@ fn load_entry(
         fail(&mut entry, error);
         return entry;
     }
+    // Obsidian-shaped bundles run inside the compatibility shim
+    // (see obsidian_shim.js / context/obsidian-compat.md). Detection
+    // is the bundle's own require("obsidian"); a MindVault-native
+    // plugin never pays for the wrapper.
+    let code = if manifest.obsidian_shim || code.contains("require(\"obsidian\")") {
+        obsidian_shim_wrap(&code, &manifest)
+    } else {
+        code
+    };
     let evaluated = entry.with_deadline(load_deadline, |ctx| {
         ctx.eval::<(), _>(code.as_str())
             .map_err(|error| exception_message(&ctx, &error))
@@ -2428,6 +2621,114 @@ mod tests {
         let (out, _, errors) = host.apply_post_processors("# Hi\n\nbody text", Some("Note.md"));
         assert!(errors.is_empty());
         assert!(out.contains("words (Word Count plugin)"), "{out}");
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn obsidian_plugin_runs_through_the_shim() {
+        // A bundle in Obsidian's compiled shape: require("obsidian"),
+        // a Plugin subclass, async onload awaiting loadData, a
+        // command, a ribbon icon, a code-block processor, a setting
+        // tab. The shim maps each onto the host API; the manifest
+        // (minAppVersion, no permissions) gets the synthesized
+        // declared set, visible before enabling.
+        let vault = temp_vault("obsidian-shim");
+        write_plugin(
+            &vault,
+            "tiny-helper",
+            r#"{"id":"tiny-helper","name":"Tiny Helper","version":"1.0.0",
+                "minAppVersion":"1.0.0","author":"Test"}"#,
+            r#"
+            const obsidian = require("obsidian");
+            class TinySettingTab extends obsidian.PluginSettingTab {
+              display() {
+                new obsidian.Setting(this.containerEl)
+                  .setName("Shout")
+                  .addToggle((toggle) => toggle.setValue(true).onChange(() => {}));
+              }
+            }
+            class Tiny extends obsidian.Plugin {
+              async onload() {
+                const data = await this.loadData();
+                this.shout = !!(data && data.shout);
+                this.addCommand({
+                  id: "greet",
+                  name: "Greet",
+                  callback: () => new obsidian.Notice(this.shout ? "HELLO" : "hello"),
+                });
+                this.addRibbonIcon("zap", "Greet", () => new obsidian.Notice("ribbon"));
+                this.registerMarkdownCodeBlockProcessor("tiny", (source, el) => {
+                  el.createEl("div", { text: "tiny: " + source.trim() });
+                });
+                this.addSettingTab(new TinySettingTab(this.app, this));
+                await this.saveData({ shout: true });
+              }
+            }
+            module.exports = Tiny;
+            "#,
+        );
+        std::fs::write(vault.join("Note.md"), "one two").unwrap();
+        let host = PluginHost::default();
+        // Disabled by default like every plugin; declared set is the
+        // shim surface, with no network/secrets synthesized.
+        host.load(Some(&vault), &PluginVaultSettings::default());
+        let entry = &host.entries()[0];
+        assert_eq!(entry.status, PluginStatus::Disabled);
+        let manifest = entry.manifest.clone().unwrap();
+        assert!(manifest.obsidian_shim);
+        assert!(manifest.permissions.contains(&Permission::Commands));
+        assert!(!manifest.permissions.contains(&Permission::Network));
+        assert!(!manifest.permissions.contains(&Permission::Secrets));
+
+        let settings = enabled_settings("tiny-helper", &manifest.permissions);
+        host.load(Some(&vault), &settings);
+        let entry = &host.entries()[0];
+        assert_eq!(entry.status, PluginStatus::Loaded, "{:?}", entry.log);
+        // greet + the ribbon's backing command; ribbon + fence +
+        // saved-data/shout settings registered.
+        assert_eq!(entry.commands.len(), 2, "{:?}", entry.log);
+        assert_eq!(entry.ribbon.len(), 1);
+        assert_eq!(entry.fence_languages, vec!["tiny".to_string()]);
+        assert!(
+            entry
+                .setting_defs
+                .iter()
+                .any(|def| def.key == "obsidian-data")
+        );
+        assert!(entry.setting_defs.iter().any(|def| def.key == "shout"));
+        // saveData persisted through the host settings store.
+        assert_eq!(
+            entry.data.get("obsidian-data"),
+            Some(&Json::String("{\"shout\":true}".to_string()))
+        );
+        let (effects, result) = host.run_command("tiny-helper", "greet");
+        result.unwrap();
+        assert_eq!(effects.notices, vec!["hello".to_string()]);
+        assert_eq!(
+            host.render_fence("tiny", "  hi ").unwrap().unwrap(),
+            "tiny: hi"
+        );
+        // A DOM/Node bundle fails loudly through the shim, not silently.
+        write_plugin(
+            &vault,
+            "dom-heavy",
+            r#"{"id":"dom-heavy","name":"DOM Heavy","version":"1.0.0",
+                "minAppVersion":"1.0.0"}"#,
+            "const fs = require(\"fs\"); module.exports = class extends require(\"obsidian\").Plugin {};",
+        );
+        let mut settings = enabled_settings("tiny-helper", &manifest.permissions);
+        settings.enable("dom-heavy", &manifest.permissions);
+        host.load(Some(&vault), &settings);
+        let dom = host
+            .entries()
+            .into_iter()
+            .find(|entry| entry.id() == "dom-heavy")
+            .unwrap();
+        assert!(
+            matches!(&dom.status, PluginStatus::Failed(error) if error.contains("fs")),
+            "{:?}",
+            dom.status
+        );
         let _ = std::fs::remove_dir_all(&vault);
     }
 

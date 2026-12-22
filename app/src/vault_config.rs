@@ -139,6 +139,13 @@ pub(crate) struct GlobalState {
     pub(crate) export_include_title: bool,
     #[serde(default = "default_true")]
     pub(crate) export_open_site: bool,
+    /// Publish (see `publish.rs`): theme id, scope id, preview.
+    #[serde(default = "default_publish_theme")]
+    pub(crate) publish_theme: String,
+    #[serde(default = "default_publish_scope")]
+    pub(crate) publish_scope: String,
+    #[serde(default = "default_true")]
+    pub(crate) publish_open_preview: bool,
     /// Bundled dictionary id (`en_US`, `en_GB`).
     #[serde(default = "default_spellcheck_dictionary")]
     pub(crate) spellcheck_dictionary: String,
@@ -180,6 +187,13 @@ pub(crate) struct GlobalState {
     /// See `commands.rs`; missing entries use the registry default.
     #[serde(default)]
     pub(crate) hotkey_overrides: std::collections::BTreeMap<String, String>,
+    /// Named hotkey profiles (Settings → Migration): saved override
+    /// sets the user can switch between and export. The active
+    /// profile's set is mirrored into `hotkey_overrides` above.
+    #[serde(default)]
+    pub(crate) hotkey_profiles: Vec<crate::obsidian_import::HotkeyProfile>,
+    #[serde(default)]
+    pub(crate) active_hotkey_profile: Option<String>,
     /// Command ids pinned to the ribbon, in ribbon order. Legacy
     /// mirror of `commander.ribbon`, kept for downgrade.
     #[serde(default)]
@@ -202,6 +216,16 @@ pub(crate) struct GlobalState {
     /// Editing any control clears it (the overrides no longer match).
     #[serde(default)]
     pub(crate) active_custom_theme: Option<String>,
+    /// Active user-theme file id (`vault:<name>` / `global:<name>`,
+    /// see `user_themes.rs`), if a file theme is enabled. Its
+    /// overrides are also copied into `custom_theme`, so a missing
+    /// file degrades to those overrides instead of a reset.
+    #[serde(default)]
+    pub(crate) active_user_theme: Option<String>,
+    /// Enabled CSS-snippet ids (`vault:<name>` / `global:<name>`),
+    /// in enable order; application order is alphabetical by name.
+    #[serde(default)]
+    pub(crate) enabled_snippets: Vec<String>,
     /// Editor/reading/monospace font family + size and the zoom
     /// adjustment (see `fonts.rs`). Global like the theme.
     /// `None` in state files from before font settings existed:
@@ -281,6 +305,9 @@ impl Default for GlobalState {
             export_embed_images: true,
             export_include_title: true,
             export_open_site: true,
+            publish_theme: default_publish_theme(),
+            publish_scope: default_publish_scope(),
+            publish_open_preview: true,
             spellcheck_dictionary: default_spellcheck_dictionary(),
             word_goal: 0,
             date_format: default_date_format(),
@@ -297,12 +324,16 @@ impl Default for GlobalState {
             reduce_motion: false,
             pdf: PersistedPdfState::default(),
             hotkey_overrides: std::collections::BTreeMap::new(),
+            hotkey_profiles: Vec::new(),
+            active_hotkey_profile: None,
             pinned_commands: Vec::new(),
             commander: crate::commands::Commander::default(),
             formatting_toolbar: true,
             custom_theme: crate::themes::CustomTheme::default(),
             saved_themes: Vec::new(),
             active_custom_theme: None,
+            active_user_theme: None,
+            enabled_snippets: Vec::new(),
             fonts: None,
             show_ribbon: true,
             show_tab_title_bar: true,
@@ -454,6 +485,10 @@ pub(crate) struct VaultState {
     /// Per vault like MCP: opting one vault in never commits another.
     #[serde(default)]
     pub(crate) git_auto_commit: crate::git::GitAutoCommitSettings,
+    /// Sync settings for this vault (git sync + WebDAV/S3 target;
+    /// off by default, secret in OS keychain only — see `sync.rs`).
+    #[serde(default)]
+    pub(crate) sync: crate::sync::SyncSettings,
     #[serde(default)]
     pub(crate) terminal_open: bool,
     #[serde(default = "default_terminal_height")]
@@ -538,6 +573,7 @@ impl Default for VaultState {
             visual: crate::visual::VisualSettings::default(),
             file_icons: crate::iconize::IconMap::new(),
             git_auto_commit: crate::git::GitAutoCommitSettings::default(),
+            sync: crate::sync::SyncSettings::default(),
             terminal_open: false,
             terminal_height: default_terminal_height(),
             linter: crate::linter::LinterConfig::default(),
@@ -665,6 +701,14 @@ fn default_true() -> bool {
     true
 }
 
+fn default_publish_theme() -> String {
+    "auto".to_string()
+}
+
+fn default_publish_scope() -> String {
+    "all".to_string()
+}
+
 fn default_default_view() -> String {
     "editing".to_string()
 }
@@ -726,14 +770,36 @@ fn default_terminal_height() -> f32 {
 
 // ---- paths ----------------------------------------------------------------
 
-/// `~/.config/mindvault/state.json` for a given home directory.
+/// `~/.config/mindvault/state.json` for a given home directory
+/// (the Unix location; see `platform::config_dir`).
 pub(crate) fn global_state_file_in(home: &Path) -> PathBuf {
     home.join(".config").join("mindvault").join("state.json")
 }
 
-/// The global state file for the current user, if `$HOME` is set.
+/// The global state file for the current user: `%APPDATA%\MindVault`
+/// on Windows, `~/.config/mindvault` elsewhere. `None` only when no
+/// home/config location can be determined at all.
 pub(crate) fn global_state_file() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| global_state_file_in(Path::new(&home)))
+    crate::platform::config_dir().map(|dir| dir.join("state.json"))
+}
+
+/// Where the global state file may live for a given home: the
+/// platform config dir (when `home` is the real home) and the Unix
+/// `~/.config` spelling. The CLI reads through this so a state file
+/// written by the app on Windows (`%APPDATA%`) is found, while
+/// injected-home tests still read only under their fixture home.
+pub(crate) fn global_state_candidates(home: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if crate::platform::home_dir().as_deref() == Some(home)
+        && let Some(file) = global_state_file()
+    {
+        candidates.push(file);
+    }
+    let unix = global_state_file_in(home);
+    if !candidates.contains(&unix) {
+        candidates.push(unix);
+    }
+    candidates
 }
 
 /// `<vault>/.mindvault`.
@@ -914,6 +980,7 @@ fn load_global_from(path: &Path) -> GlobalState {
         state.commander.palette.truncate(256);
         state.commander.macros.truncate(256);
         state.saved_themes.truncate(256);
+        state.enabled_snippets.truncate(256);
         if state.hotkey_overrides.len() > 1024 {
             state.hotkey_overrides = state.hotkey_overrides.into_iter().take(1024).collect();
         }
@@ -1365,6 +1432,13 @@ mod tests {
             hotkey_overrides: [("save".to_string(), "ctrl-shift-s".to_string())]
                 .into_iter()
                 .collect(),
+            hotkey_profiles: vec![crate::obsidian_import::HotkeyProfile {
+                name: "Writing".to_string(),
+                overrides: [("toggle-bold".to_string(), "primary-shift-b".to_string())]
+                    .into_iter()
+                    .collect(),
+            }],
+            active_hotkey_profile: Some("Writing".to_string()),
             pinned_commands: vec!["open-daily-note".to_string()],
             commander: crate::commands::Commander {
                 ribbon: vec!["daily-note".to_string()],
@@ -1380,6 +1454,8 @@ mod tests {
             custom_theme: crate::themes::CustomTheme::default(),
             saved_themes: Vec::new(),
             active_custom_theme: None,
+            active_user_theme: None,
+            enabled_snippets: Vec::new(),
             show_stats: true,
             search_show_context: false,
             search_sort_title: true,
@@ -1400,6 +1476,9 @@ mod tests {
             export_embed_images: false,
             export_include_title: false,
             export_open_site: false,
+            publish_theme: "dark".to_string(),
+            publish_scope: "folder".to_string(),
+            publish_open_preview: false,
             spellcheck_dictionary: "en_GB".to_string(),
             fonts: Some(crate::fonts::FontSettings {
                 editor_family: Some("Geist Mono".to_string()),
@@ -1454,6 +1533,9 @@ mod tests {
             loaded.hotkey_overrides.get("save").map(String::as_str),
             Some("ctrl-shift-s")
         );
+        assert_eq!(loaded.hotkey_profiles.len(), 1);
+        assert_eq!(loaded.hotkey_profiles[0].name, "Writing");
+        assert_eq!(loaded.active_hotkey_profile.as_deref(), Some("Writing"));
         assert_eq!(loaded.pinned_commands, vec!["open-daily-note".to_string()]);
         assert_eq!(loaded.commander.ribbon, vec!["daily-note".to_string()]);
         assert_eq!(loaded.commander.palette, vec!["toggle-bold".to_string()]);
@@ -1488,6 +1570,9 @@ mod tests {
         assert!(!loaded.export_embed_images);
         assert!(!loaded.export_include_title);
         assert!(!loaded.export_open_site);
+        assert_eq!(loaded.publish_theme, "dark");
+        assert_eq!(loaded.publish_scope, "folder");
+        assert!(!loaded.publish_open_preview);
         assert_eq!(loaded.spellcheck_dictionary, "en_GB");
         // Font settings round-trip exactly, zoom included.
         assert_eq!(loaded.fonts, state.fonts);
