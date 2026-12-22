@@ -53,13 +53,60 @@ impl NotesApp {
     }
 
     /// The "Check for updates" command: always runs, always answers.
-    pub(super) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
         if self.updater.busy() {
             self.show_notice("An update check is already running.", cx);
             return;
         }
         self.show_notice("Checking for updates\u{2026}", cx);
         self.spawn_update_check(true, cx);
+    }
+
+    /// One-line updater status for Settings → About, in the
+    /// interface language. The banner remains the install surface;
+    /// this only reports where the updater stands.
+    pub(crate) fn update_status_text(&self) -> String {
+        let locale = self.settings.locale;
+        match &self.updater.state {
+            UpdateState::Idle => crate::i18n::t(locale, "about.update_idle").to_string(),
+            UpdateState::Checking => crate::i18n::t(locale, "about.checking").to_string(),
+            UpdateState::Available(update) => crate::i18n::tf(
+                locale,
+                "about.update_available",
+                &[("version", &update.version.to_string())],
+            ),
+            UpdateState::Downloading { update, downloaded } => {
+                let percent = if update.asset.size > 0 {
+                    (*downloaded as f64 / update.asset.size as f64).min(1.0)
+                } else {
+                    0.0
+                };
+                crate::i18n::tf(
+                    locale,
+                    "about.update_downloading",
+                    &[
+                        ("version", &update.version.to_string()),
+                        (
+                            "percent",
+                            &crate::i18n::format_integer(locale, (percent * 100.0).round() as i64),
+                        ),
+                    ],
+                )
+            }
+            UpdateState::Installing { update } => crate::i18n::tf(
+                locale,
+                "about.update_installing",
+                &[("version", &update.version.to_string())],
+            ),
+            UpdateState::Failed { message, .. } => {
+                crate::i18n::tf(locale, "about.update_failed", &[("message", message)])
+            }
+        }
+    }
+
+    /// Whether a check/download is in flight (About button label).
+    pub(crate) fn update_busy(&self) -> bool {
+        self.updater.busy()
     }
 
     fn spawn_update_check(&mut self, manual: bool, cx: &mut Context<Self>) {

@@ -1,6 +1,7 @@
 //! MindVault - the library half, so the shell can also be mounted
 //! offscreen (see `examples/shot.rs`) without opening a real window.
 
+mod about;
 pub mod ai;
 pub mod app;
 mod attachments;
@@ -28,6 +29,7 @@ mod git;
 mod git_panel;
 mod graph;
 mod graph_view;
+mod i18n;
 mod iconize;
 mod importer;
 mod kanban;
