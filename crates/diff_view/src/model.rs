@@ -49,6 +49,9 @@ pub enum DiffDisplayRow {
         new: Option<u32>,
         kind: DiffLineKind,
         text: Arc<str>,
+        /// Word-level highlights within a paired del/add run, like
+        /// split mode's (GitHub parity; empty for context/unpaired).
+        highlights: Vec<Range<usize>>,
     },
     Split {
         left: Option<DiffSide>,
@@ -255,31 +258,82 @@ pub fn display_rows(rows: &[DiffRow], mode: DiffViewMode) -> Vec<DiffDisplayRow>
         }];
     }
     match mode {
-        DiffViewMode::Unified => rows
-            .iter()
-            .map(|row| match row {
-                DiffRow::Hunk { header } => DiffDisplayRow::Hunk {
-                    header: header.clone(),
-                },
-                DiffRow::Notice { text } => DiffDisplayRow::Notice {
-                    text: text.clone(),
-                    tone: DiffNoticeTone::Info,
-                },
-                DiffRow::Line {
-                    old,
-                    new,
-                    kind,
-                    text,
-                } => DiffDisplayRow::Unified {
-                    old: *old,
-                    new: *new,
-                    kind: *kind,
-                    text: text.clone(),
-                },
-            })
-            .collect(),
+        DiffViewMode::Unified => unified_rows(rows),
         DiffViewMode::Split => split_rows(rows),
     }
+}
+
+/// Unified rows, with word highlights: within a del/add run the
+/// i-th deletion pairs with the i-th addition (split mode's pairing),
+/// so the changed words light up in both modes.
+fn unified_rows(rows: &[DiffRow]) -> Vec<DiffDisplayRow> {
+    // Highlights per row index, filled by pairing runs.
+    let mut highlights: Vec<Vec<Range<usize>>> = vec![Vec::new(); rows.len()];
+    let mut i = 0usize;
+    while i < rows.len() {
+        let is_change = matches!(
+            &rows[i],
+            DiffRow::Line {
+                kind: DiffLineKind::Add | DiffLineKind::Del,
+                ..
+            }
+        );
+        if !is_change {
+            i += 1;
+            continue;
+        }
+        let (mut dels, mut adds) = (Vec::new(), Vec::new());
+        while i < rows.len() {
+            match &rows[i] {
+                DiffRow::Line {
+                    kind: DiffLineKind::Del,
+                    text,
+                    ..
+                } => dels.push((i, text.clone())),
+                DiffRow::Line {
+                    kind: DiffLineKind::Add,
+                    text,
+                    ..
+                } => adds.push((i, text.clone())),
+                DiffRow::Hunk { .. }
+                | DiffRow::Notice { .. }
+                | DiffRow::Line {
+                    kind: DiffLineKind::Context,
+                    ..
+                } => break,
+            }
+            i += 1;
+        }
+        for ((del_ix, del), (add_ix, add)) in dels.iter().zip(adds.iter()) {
+            let (lh, rh) = word_diff(del, add);
+            highlights[*del_ix] = lh;
+            highlights[*add_ix] = rh;
+        }
+    }
+    rows.iter()
+        .enumerate()
+        .map(|(ix, row)| match row {
+            DiffRow::Hunk { header } => DiffDisplayRow::Hunk {
+                header: header.clone(),
+            },
+            DiffRow::Notice { text } => DiffDisplayRow::Notice {
+                text: text.clone(),
+                tone: DiffNoticeTone::Info,
+            },
+            DiffRow::Line {
+                old,
+                new,
+                kind,
+                text,
+            } => DiffDisplayRow::Unified {
+                old: *old,
+                new: *new,
+                kind: *kind,
+                text: text.clone(),
+                highlights: highlights[ix].clone(),
+            },
+        })
+        .collect()
 }
 
 fn split_rows(rows: &[DiffRow]) -> Vec<DiffDisplayRow> {
@@ -614,6 +668,31 @@ mod tests {
     fn empty_diff_shows_notice_not_blank() {
         let display = display_rows(&[], DiffViewMode::Split);
         assert!(matches!(&display[0], DiffDisplayRow::Notice { .. }));
+    }
+
+    #[test]
+    fn unified_rows_carry_word_highlights() {
+        let (rows, _, _) = parse_unified_diff(
+            "@@ -1,2 +1,2 @@\n ctx\n-the quick brown fox jumps\n+the quick red fox leaps\n",
+        );
+        let display = display_rows(&rows, DiffViewMode::Unified);
+        let lit: Vec<(&str, Vec<Range<usize>>)> = display
+            .iter()
+            .filter_map(|row| {
+                if let DiffDisplayRow::Unified {
+                    text, highlights, ..
+                } = row
+                    && !highlights.is_empty()
+                {
+                    Some((text.as_ref(), highlights.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(lit.len(), 2, "both sides of the pair light up: {lit:?}");
+        assert!(lit[0].1.iter().any(|r| &lit[0].0[r.clone()] == "brown"));
+        assert!(lit[1].1.iter().any(|r| &lit[1].0[r.clone()] == "red"));
     }
 
     #[test]

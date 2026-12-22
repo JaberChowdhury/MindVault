@@ -375,7 +375,7 @@ impl NotesApp {
         );
     }
 
-    fn git_init_repo(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn git_init_repo(&mut self, cx: &mut Context<Self>) {
         let Some(vault) = self.vault_path.clone() else {
             return;
         };
@@ -390,14 +390,20 @@ impl NotesApp {
             this.update(cx, |this, cx| {
                 this.git_panel.busy = None;
                 match result {
-                    Ok(output) => this.git_panel.set_message(
-                        if output.is_empty() {
-                            "Repository initialised.".to_string()
-                        } else {
-                            output
-                        },
-                        false,
-                    ),
+                    Ok(output) => {
+                        this.git_panel.set_message(
+                            if output.is_empty() {
+                                "Repository initialised.".to_string()
+                            } else {
+                                output
+                            },
+                            false,
+                        );
+                        // History opened on a non-git vault (its CTA
+                        // lands here) re-scans instead of keeping the
+                        // "not a git repository" state.
+                        this.reopen_version_history(cx);
+                    }
                     Err(error) => this.git_panel.set_message(error, true),
                 }
                 this.refresh_git_status(cx);
@@ -1575,10 +1581,14 @@ impl NotesApp {
             return gpui::div().into_any_element();
         };
         let mode = diff.mode;
+        let wrap_chip = crate::shell::diff_wrap_chip(theme, self.settings().diff_wrap, cx);
         let mode_btn = |label: &'static str, target: DiffViewMode| {
             let active = mode == target;
             gpui::div()
                 .id(SharedString::from(format!("git-diff-mode-{label}")))
+                .role(gpui::Role::RadioButton)
+                .aria_label(format!("{label} diff"))
+                .aria_selected(active)
                 .px(px(10.0))
                 .py(px(5.0))
                 .rounded(px(6.0))
@@ -1663,6 +1673,7 @@ impl NotesApp {
                         this.open_git_history_for_path(history_path.clone(), cx)
                     })),
             )
+            .child(wrap_chip)
             .child(
                 stack::row()
                     .gap(px(6.0))
@@ -1680,11 +1691,11 @@ impl NotesApp {
                 scroll::pane("git-diff-scroll", Axes::Both)
                     .flex_1()
                     .min_h_0()
-                    .child(
-                        gpui::div()
-                            .min_w_full()
-                            .child(diff_view::render_rows(theme, &diff.display)),
-                    ),
+                    .child(gpui::div().min_w_full().child(diff_view::render_rows(
+                        theme,
+                        &diff.display,
+                        self.settings().diff_wrap,
+                    ))),
             )
             .into_any_element()
     }

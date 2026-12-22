@@ -167,6 +167,13 @@ pub(crate) struct GlobalState {
     pub(crate) diff_view_mode: String,
     #[serde(default = "default_true")]
     pub(crate) diff_show_commits: bool,
+    /// Diff panes soft-wrap long lines instead of ellipsising them.
+    #[serde(default)]
+    pub(crate) diff_wrap: bool,
+    /// Reduce motion: animations snap, hover fades and caret blink
+    /// hold still (Settings → Appearance → Accessibility).
+    #[serde(default)]
+    pub(crate) reduce_motion: bool,
     #[serde(default)]
     pub(crate) pdf: PersistedPdfState,
     /// Hotkey overrides: command id -> canonical chord (`""` = unbound).
@@ -282,6 +289,8 @@ impl Default for GlobalState {
             git_integration_enabled: true,
             diff_view_mode: default_diff_view_mode(),
             diff_show_commits: true,
+            diff_wrap: false,
+            reduce_motion: false,
             pdf: PersistedPdfState::default(),
             hotkey_overrides: std::collections::BTreeMap::new(),
             pinned_commands: Vec::new(),
@@ -1338,6 +1347,8 @@ mod tests {
             git_integration_enabled: false,
             diff_view_mode: "unified".to_string(),
             diff_show_commits: false,
+            diff_wrap: true,
+            reduce_motion: true,
             pdf: PersistedPdfState {
                 theme: Some("github".to_string()),
                 page_size: Some("A3".to_string()),
@@ -1427,6 +1438,8 @@ mod tests {
         assert!(!loaded.git_integration_enabled);
         assert_eq!(loaded.diff_view_mode, "unified");
         assert!(!loaded.diff_show_commits);
+        assert!(loaded.diff_wrap);
+        assert!(loaded.reduce_motion);
         assert_eq!(loaded.pdf.theme.as_deref(), Some("github"));
         assert_eq!(loaded.pdf.page_size.as_deref(), Some("A3"));
         assert!(loaded.pdf.toc);

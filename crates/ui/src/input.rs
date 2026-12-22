@@ -192,7 +192,8 @@ impl Blink {
     }
 
     /// Blink while `focused` and carets blink ([`crate::AppExt::caret_blink`]),
-    /// and hold the caret lit otherwise. Called on every render of the view
+    /// and hold the caret lit otherwise — reduced motion included: a
+    /// blinking caret is exactly the motion that setting removes. Called on every render of the view
     /// holding it; `of` reaches this blink inside that view.
     pub fn run<T: 'static>(
         &mut self,
@@ -200,7 +201,7 @@ impl Blink {
         of: fn(&mut T) -> &mut Blink,
         cx: &mut Context<T>,
     ) {
-        if !focused || !caret_blink(cx) {
+        if !focused || !caret_blink(cx) || cx.reduce_motion() {
             self.task = None;
             self.on = true;
             return;

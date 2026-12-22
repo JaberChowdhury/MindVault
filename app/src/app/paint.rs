@@ -2604,11 +2604,18 @@ impl NotesApp {
                                     )
                                 })
                                 .when_some(git_status, |row, (status, staged)| {
+                                    // ● staged / ○ worktree-only is
+                                    // unexplained glyphs without this.
+                                    let explain = Self::git_status_explain(status, staged);
                                     row.child(
                                         gpui::div()
+                                            .id(SharedString::from(format!("git-badge-{index}")))
                                             .text_size(px(10.0))
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(git_color.unwrap_or(theme.text_faint))
+                                            .tooltip(move |window, cx| {
+                                                Tooltip::text(explain.clone(), window, cx)
+                                            })
                                             .child(Self::git_status_label(status, staged)),
                                     )
                                 })

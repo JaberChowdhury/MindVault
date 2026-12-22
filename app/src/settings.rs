@@ -251,6 +251,11 @@ pub struct SettingsState {
     pub git_integration_enabled: bool,
     pub diff_view_mode: String,
     pub diff_show_commits: bool,
+    /// Diff panes soft-wrap long lines (global, write-through).
+    pub diff_wrap: bool,
+    /// Reduce motion (global, write-through; applied live via
+    /// `motion::AppExt::set_reduced_motion`).
+    pub reduce_motion: bool,
     /// Folder inside the vault where pasted/dropped images are stored,
     /// relative to the vault root (see `attachments.rs`).
     pub attachments_folder: String,
@@ -414,6 +419,8 @@ impl Default for SettingsState {
             git_integration_enabled: true,
             diff_view_mode: "split".to_string(),
             diff_show_commits: true,
+            diff_wrap: false,
+            reduce_motion: false,
             attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
             git_auto_commit: crate::git::GitAutoCommitSettings::default(),
             mcp_enabled: false,
@@ -906,6 +913,30 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
 
     let mut col = stack::column().gap(px(8.0));
 
+    col = col
+        .child(group_title(theme, "Accessibility"))
+        .child(setting_row(
+            theme,
+            "Reduce motion",
+            "Animations snap to their end state, hover fades and the caret blink hold still.",
+            toggle_switch(
+                theme,
+                app.settings().reduce_motion,
+                "reduce-motion-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_reduce_motion(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Wrap long lines in diffs",
+            "Version history and Git diffs soft-wrap long lines instead of cutting them off.",
+            toggle_switch(
+                theme,
+                app.settings().diff_wrap,
+                "diff-wrap-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_diff_wrap(cx)),
+            ),
+        ));
     col = col
         .child(group_title_scoped(theme, "Color scheme", Scope::Global))
         .child(setting_row(
@@ -2528,6 +2559,8 @@ fn action_button(
     let hover = theme.element_hover;
     gpui::div()
         .id(id.into())
+        .role(gpui::Role::Button)
+        .aria_label(label)
         .px(px(12.0))
         .py(px(6.0))
         .rounded(px(8.0))
@@ -2549,8 +2582,23 @@ fn toggle_switch(
     id: impl Into<gpui::ElementId>,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
+    let id: gpui::ElementId = id.into();
+    // Switch role + name + state for the a11y tree (Wave 11): the id
+    // is a descriptive slug ("readable-line-length-toggle").
+    let name = if let gpui::ElementId::Name(name) = &id {
+        crate::shell::a11y_name(name.trim_end_matches("-toggle"))
+    } else {
+        "Toggle".to_string()
+    };
     gpui::div()
-        .id(id.into())
+        .id(id)
+        .role(gpui::Role::Switch)
+        .aria_label(name)
+        .aria_toggled(if enabled {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
         .cursor_pointer()
         .on_click(on_click)
         .child(theme.toggle(enabled))

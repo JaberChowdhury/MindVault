@@ -652,6 +652,12 @@ impl NotesApp {
                             Some(
                                 gpui::div()
                                     .id(("vh-commit", i))
+                                    .role(gpui::Role::Button)
+                                    .aria_label(format!(
+                                        "Commit {}: {}",
+                                        commit.short_hash, commit.summary
+                                    ))
+                                    .aria_selected(selected)
                                     .mx(px(8.0))
                                     .my(px(2.0))
                                     .h(px(52.0))
@@ -706,18 +712,35 @@ impl NotesApp {
         );
         let mut column = stack::column().h_full().min_h_0().child(header);
         if state.commits.is_empty() && !state.loading {
+            let not_repo = state.is_repo == Some(false);
             column = column.child(
                 gpui::div()
                     .px(px(16.0))
                     .py(px(6.0))
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child(if state.is_repo == Some(false) {
-                        "Not a git repository — initialise one from the Git panel to track versions."
+                    .child(if not_repo {
+                        "This vault is not a git repository, so there is no version history yet."
                     } else {
                         "No commits for this file yet."
                     }),
             );
+            if not_repo {
+                // CTA, not just an explanation (scenario audit): init
+                // here, history re-scans on success.
+                column = column.child(
+                    gpui::div().px(px(16.0)).py(px(6.0)).child(
+                        theme
+                            .button(
+                                "Initialise repository",
+                                ui::widgets::ButtonStyle::Prominent,
+                                None,
+                            )
+                            .id("vh-init-repo")
+                            .on_click(cx.listener(|this, _, _, cx| this.git_init_repo(cx))),
+                    ),
+                );
+            }
         }
         column = column.child(gpui::div().relative().flex_1().min_h_0().child(list));
         if let Some(total) = state.total_commits
@@ -742,6 +765,8 @@ impl NotesApp {
                     .child(
                         gpui::div()
                             .id("vh-load-more")
+                            .role(gpui::Role::Button)
+                            .aria_label("Load older commits")
                             .px(px(10.0))
                             .py(px(5.0))
                             .rounded(px(6.0))
@@ -782,10 +807,14 @@ impl NotesApp {
         let path = state.path.display().to_string();
         let selected_commit = state.selected.and_then(|i| state.commits.get(i));
 
+        let wrap_chip = shell::diff_wrap_chip(theme, self.settings.diff_wrap, cx);
         let mode_btn = |label: &'static str, m: DiffViewMode, theme: &Theme| {
             let active = mode == m;
             gpui::div()
                 .id(SharedString::from(format!("vh-mode-{label}")))
+                .role(gpui::Role::RadioButton)
+                .aria_label(format!("{label} diff"))
+                .aria_selected(active)
                 .px(px(10.0))
                 .py(px(5.0))
                 .rounded(px(6.0))
@@ -818,6 +847,13 @@ impl NotesApp {
             let active = show_commits;
             gpui::div()
                 .id("vh-toggle-commits")
+                .role(gpui::Role::Switch)
+                .aria_label("Show commits")
+                .aria_toggled(if active {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
                 .px(px(10.0))
                 .py(px(5.0))
                 .rounded(px(6.0))
@@ -900,6 +936,8 @@ impl NotesApp {
             .child(
                 gpui::div()
                     .id("vh-restore-version")
+                    .role(gpui::Role::Button)
+                    .aria_label("Restore this version")
                     .px(px(10.0))
                     .py(px(5.0))
                     .rounded(px(6.0))
@@ -921,6 +959,7 @@ impl NotesApp {
                     .child("Restore this version"),
             )
             .child(commits_toggle)
+            .child(wrap_chip)
             .child(
                 gpui::div()
                     .flex()
@@ -930,7 +969,7 @@ impl NotesApp {
                     .child(mode_btn("Unified", DiffViewMode::Unified, theme)),
             );
 
-        let diff_content = diff_view::render_rows(theme, &state.display);
+        let diff_content = diff_view::render_rows(theme, &state.display, self.settings.diff_wrap);
         let diff_pane = gpui::div()
             .flex_1()
             .min_w_0()

@@ -8,7 +8,7 @@
 //! dark theme at 100% (screenshot 2026-12-08 11-31-16) and is the host's
 //! deliberate override.
 
-use gpui::{Div, Hsla, SharedString, Stateful, prelude::*, px};
+use gpui::{AnyElement, Context, Div, Hsla, SharedString, Stateful, prelude::*, px};
 use motion::{Fade, Painter};
 use theme::{TextStyle, Theme, Typeset};
 use ui::icons::Icon;
@@ -46,18 +46,36 @@ pub fn page(theme: &Theme) -> Div {
         .bg(theme.content_bg())
 }
 
+/// An accessible name from a control key/id: `sidebar-new-note` →
+/// "Sidebar new note". Keys are already descriptive slugs; a screen
+/// reader announcing the slug beats an unnamed button (Wave 11 a11y).
+/// Callers with a better name chain `.aria_label(..)` after, which wins.
+pub fn a11y_name(key: &str) -> String {
+    let mut name = key.replace(['-', '_'], " ");
+    if let Some(first) = name.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    name
+}
+
 /// A ghost icon control in the platform's hover fade. `active` paints the
-/// resting wash a lit toggle keeps.
+/// resting wash a lit toggle keeps. Carries Button role + a name from
+/// `key` for the accessibility tree; the caller adds id/click/tooltip.
 pub fn icon(
     theme: &Theme,
     painter: Painter,
     key: impl Into<SharedString>,
     icon: impl Into<Icon>,
     active: bool,
-) -> Div {
-    let fade = Fade::new(painter, key);
+) -> Stateful<Div> {
+    let key: SharedString = key.into();
+    let fade = Fade::new(painter, key.clone());
     theme
         .icon_button(icon, ButtonStyle::Ghost, Some(fade))
+        .id(key.clone())
+        .role(gpui::Role::Button)
+        .aria_label(a11y_name(&key))
+        .when(active, |button| button.aria_selected(true))
         .w(px(32.0))
         .h(px(32.0))
         .when(active, |button| button.bg(theme.element_hover))
@@ -85,6 +103,8 @@ pub fn caption_button(
     };
     gpui::div()
         .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(a11y_name(id))
         .flex_none()
         .flex()
         .items_center()
@@ -94,6 +114,46 @@ pub fn caption_button(
         .cursor_pointer()
         .hover(move |chip| chip.bg(wash))
         .child(ui::icons::icon(icon).size(px(14.0)).text_color(theme.text))
+}
+
+/// The diff panes' Wrap toggle chip: one control, both headers
+/// (version history + Git diff), persisted via `toggle_diff_wrap`.
+pub fn diff_wrap_chip(
+    theme: &Theme,
+    wrap: bool,
+    cx: &mut Context<crate::app::NotesApp>,
+) -> AnyElement {
+    gpui::div()
+        .id("diff-wrap")
+        .role(gpui::Role::Switch)
+        .aria_label("Wrap long lines")
+        .aria_toggled(if wrap {
+            gpui::Toggled::True
+        } else {
+            gpui::Toggled::False
+        })
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(6.0))
+        .text_size(px(11.0))
+        .cursor_pointer()
+        .bg(if wrap {
+            theme.accent
+        } else {
+            theme.surface_raised
+        })
+        .text_color(if wrap {
+            theme.on_accent
+        } else {
+            theme.text_muted
+        })
+        .hover(|s| s.bg(theme.element_hover))
+        .tooltip(|window, cx| {
+            ui::tooltip::Tooltip::text("Wrap long lines instead of cutting them off", window, cx)
+        })
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_diff_wrap(cx)))
+        .child("Wrap")
+        .into_any_element()
 }
 
 /// A line of shell text: the ladder owns the size, the caller the tone.
@@ -149,5 +209,17 @@ pub fn command_tip(
     move |window, cx| match &chord {
         Some(chord) => ui::tooltip::Tooltip::with_keystroke(label, chord.clone(), window, cx),
         None => ui::tooltip::Tooltip::text(label, window, cx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::a11y_name;
+
+    #[test]
+    fn a11y_name_humanises_keys() {
+        assert_eq!(a11y_name("sidebar-new-note"), "Sidebar new note");
+        assert_eq!(a11y_name("window-close"), "Window close");
+        assert_eq!(a11y_name(""), "");
     }
 }

@@ -214,6 +214,21 @@ pub(crate) fn parse_status_z(text: &str, root: &Path) -> ParsedStatus {
 /// Is `path` (a file or directory) inside a git work tree? Lets the
 /// history pane explain a non-git vault instead of showing an empty
 /// commit list. Background-thread use only (spawns git).
+/// Whether note text carries git merge-conflict markers. Both fences
+/// must appear at line starts, so prose quoting one marker (or a
+/// `=======` heading underline) does not raise the banner.
+pub fn has_conflict_markers(text: &str) -> bool {
+    let mut open = false;
+    for line in text.lines() {
+        if line.starts_with("<<<<<<< ") || line == "<<<<<<<" {
+            open = true;
+        } else if open && (line.starts_with(">>>>>>> ") || line == ">>>>>>>") {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn is_repo(path: &Path) -> bool {
     let dir = if path.is_dir() {
         path
@@ -1117,6 +1132,16 @@ pub fn working_diff(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conflict_markers_need_both_fences() {
+        assert!(has_conflict_markers(
+            "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n"
+        ));
+        assert!(!has_conflict_markers("<<<<<<< HEAD\nonly open\n"));
+        assert!(!has_conflict_markers("Title\n=======\nprose\n"));
+        assert!(!has_conflict_markers("a <<<<<<< b\n>>>>>>> c\n"));
+    }
 
     #[test]
     fn branch_header_variants() {
