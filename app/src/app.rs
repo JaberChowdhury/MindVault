@@ -3509,6 +3509,7 @@ impl NotesApp {
                     tag: format!("v{version}"),
                     release_name: format!("MindVault v{version}"),
                     html_url: "https://github.com/JaberChowdhury/MindVault/releases".to_string(),
+                    notes: "## What's new in v0.2.0\n\nAll changes since v0.0.1.\n\n### \u{2728} Features\n\n- **cli:** `mindvault open` launches the GUI\n- **wave14:** i18n framework + locales\n\n### \u{1f41b} Bug fixes\n\n- **icon:** dock icon groups with running dot\n- **modal:** unified modal shell, topbar close X\n- **panel:** left/right panel text contrast\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.1...v0.2.0".to_string(),
                     asset: crate::update::Asset {
                         name: platform.asset_name(&version),
                         url: "https://example.invalid/update".to_string(),
@@ -3517,6 +3518,7 @@ impl NotesApp {
                     sums: None,
                     allow_local_urls: false,
                 }));
+            this.updater.show_notes = true;
         }
         // Auto-update: startup check (when the setting is on) plus
         // the 6-hour re-check loop. Never installs without a click.
