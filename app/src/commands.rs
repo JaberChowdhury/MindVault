@@ -1062,10 +1062,15 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Globe,
         CmdExportWebApp
+    ),
+    command!(
         "publish-site",
         "Publish static site…",
+        "File",
         "Publish selected notes / a folder / the vault as a deployable static site with backlinks, graph and search",
         "publish website deploy static site share",
+        None,
+        glyph::Globe,
         CmdPublishSite
     ),
     command!(
