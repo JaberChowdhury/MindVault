@@ -1,106 +1,186 @@
 # MindVault
 
-[![CI](https://github.com/JaberChowdhury/MindVault/actions/workflows/ci.yml/badge.svg)](https://github.com/JaberChowdhury/MindVault/actions/workflows/ci.yml)
-[![Dependency audit](https://github.com/JaberChowdhury/MindVault/actions/workflows/audit.yml/badge.svg)](https://github.com/JaberChowdhury/MindVault/actions/workflows/audit.yml)
+**A local-first markdown vault that aims to be a better Obsidian — native, fast, and yours.**
+Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `.md` files in a folder you own: no account, no lock-in, works offline.
 
-**MindVault** is a standalone, Obsidian-style markdown vault app written in Rust with a GPU-rendered UI (GPUI/Bezel).
+![MindVault](assets/mindvault.webp)
 
-It is an experimental Rust-flavored notes workspace: file explorer, tabs, live markdown editing/preview, outline/backlinks panels, DBDelve-inspired theme support (including glass themes), and an in-app settings UI.
+> **Status:** v0.0.1, early but usable daily. 201 of 242 Obsidian-parity roadmap items done
+> ([roadmap](context/obsidian-parity-roadmap.md)). Ecosystem/sync/publish/mobile are in progress;
+> quality + release polish follow. Expect rough edges, and keep backups of important vaults.
 
-> Status: early prototype. You can open an existing folder as a vault (reads `.md` files). Editing is in-memory; `Ctrl/Cmd+S` saves the active note to disk when it came from a file.
+## Install
+
+**Linux / macOS**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.sh | sh
+```
+
+**Windows (PowerShell)**
+
+```powershell
+irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex
+```
+
+The installer detects your OS/architecture, downloads the latest release from `main`,
+verifies its SHA-256 checksum, and installs the app (Linux: `~/.local/bin` + desktop entry;
+macOS: `~/Applications/MindVault.app`; Windows: `%LOCALAPPDATA%` + Start Menu).
+Prefer manual downloads? Grab an archive from
+[GitHub Releases](https://github.com/JaberChowdhury/MindVault/releases).
+
+**Auto-update:** MindVault checks GitHub Releases and shows an update option in-app —
+click to download, it verifies, installs, and restarts for you (Zed-style). Stable
+releases are built from `main` only.
+
+## Why MindVault
+
+Obsidian's most-loved community plugins are **built in**, not bolted on: Dataview,
+Excalidraw, Templater, Tasks, Kanban, Calendar, Advanced Tables, Omnisearch-style
+ranked search, Git, Linter, QuickAdd-style capture, Iconize, Commander — native Rust,
+format-compatible with your existing vault. Plus a capability-gated plugin runtime,
+an MCP server, and a headless CLI for automation.
 
 ## Features
 
-- **Obsidian-like workspace shell**: ribbon, left sidebar (files/search/bookmarks), tabbed editor, right inspector (outline/backlinks), status bar.
-- **Vault explorer**: open an existing Markdown vault/folder from your system, browse folders/notes with icons, and use row context menus (open, reveal, copy path, close tab).
-- **Markdown editor**: live preview/source mode with the Bezel editor/markdown stack.
-- **GPU-rendered desktop UI**: built on `bezel-gpui` / `gpui_platform`.
-- **Theme system**: bundled dark/light themes, including DBDelve-inspired glass variants.
-- **In-app settings**: Obsidian-style settings modal (Appearance/themes, editor/view options, hotkeys/about).
-- **Client-decorated window**: app-drawn titlebar and window controls (minimize/maximize/close).
-- **Keyboard-first workflow**: common note/navigation chords (`Cmd` on macOS, `Ctrl` on Linux/Windows).
+**Editor & writing**
+- Live preview / source / reading view (`Ctrl+E`), typewriter & focus mode, readable line length
+- Math (native TeX subset), footnotes, callouts, comments, highlights, safe HTML, Mermaid diagrams
+- Folding, indent guides, vim mode, offline spellcheck, multi-cursor, block drag
+- Smart lists, auto-pair, HTML→markdown paste, RTL/IME grapheme handling, emoji & slash insert
+- Advanced tables: sort, align, CSV, formulas-lite
 
-## Screenshot / Shot
+**Navigation & organisation**
+- Pinned/stacked/grouped tabs with overflow handling, split panes, named workspaces
+- Quick switcher (fuzzy, headings, aliases, recents), command palette, rebindable Obsidian hotkeys
+- Vault-wide search & replace (BM25 ranking, operators, PDF text), bookmarks, hover previews
+- Explorer drag-move with link rewriting, multi-select, folder notes, properties & tag rename/merge
+- Backlinks/outgoing/unlinked mentions, orphan & broken-link reports, vault statistics
 
-You can render a headless frame (no compositor required):
+**Knowledge tools**
+- Iconic graph + local graph with relations panel
+- Canvas (`.canvas` compatible), Excalidraw (`.excalidraw.md` compatible, SVG/PNG export)
+- Dataview DQL, Bases (`.base` table/cards/list), Kanban boards, Tasks, calendar & periodic notes
+- Templates + Templater-compatible scripting (system commands gated off by default)
+- Slides/present mode, mind maps, native chart blocks
 
-```sh
-cargo run -p markdown-editor --example shot -- /tmp/mindvault.png
-SHOT_APPEARANCE=dark cargo run -p markdown-editor --example shot -- /tmp/mindvault-dark.png
+**Viewers, import & export**
+- In-app PDF viewer (search, thumbnails, page embeds), image viewer (EXIF), audio/video, recorder
+- Web reader-mode with clip-to-note and link preview cards
+- Importers: Obsidian vaults, Notion, Evernote, Bear, Roam, Keep, Zotero, plain markdown
+- Export: **vector PDF** (Mermaid diagrams stay crisp and selectable, not pixelated),
+  HTML, whole-vault static site, DOCX/ODT via pandoc, print, copy-as
+
+**Platform**
+- 90+ themes including glassmorphic variants with audited contrast; settings write through instantly
+- Git panel + version history diffs, recovery snapshots, atomic saves, file-watcher conflict handling
+- Integrated PTY terminal, plugin registry, secrets keychain, MCP server (off by default), CLI
+- Stress-tested: 10k-note vaults, hostile/corrupt files, memory soak with flat RSS
+
+**In progress (honest status):** plugin/theme ecosystem polish, git/S3/WebDAV sync,
+publish, mobile companion, web build, macOS/Windows release hardening (unsigned for now).
+
+## Examples
+
+Wikilinks, embeds, and frontmatter properties just work:
+
+```markdown
+---
+title: Project Apollo
+status: active
+tags: [space, research]
+due: 2026-12-30
+---
+
+See [[Apollo Overview|the overview]], [[Notes#Section]], and ![[diagram.png]].
 ```
 
-## Run
+Query your vault with Dataview:
 
-```sh
-cargo run -p markdown-editor
+````markdown
+```dataview
+TABLE status, due FROM #space WHERE status = "active" SORT due ASC
+```
+````
+
+Track tasks anywhere:
+
+```markdown
+- [ ] Ship v0.0.1 📅 2026-12-22 ⏫
+- [x] Approve the app icon ✅ 2026-12-22
 ```
 
-## Build
+Kanban boards are plain markdown:
 
-```sh
-cargo build -p markdown-editor
+```markdown
+## To do
+- [ ] Write README
+## Doing
+- [ ] Cut the release
+## Done
+- [x] Glass theme audit
 ```
 
-## Keyboard Shortcuts
+Callouts and Mermaid render natively (and export as vectors):
+
+````markdown
+> [!tip] Local-first
+> Your vault is a folder. Sync it however you like.
+
+```mermaid
+graph LR
+  Idea --> Note --> Graph --> Insight
+```
+````
+
+Automate from the terminal:
+
+```sh
+mindvault search "apollo"        # full-text search
+mindvault daily                  # open/create today's note
+mindvault capture "idea…"        # quick capture
+mindvault export --pdf note.md   # vector PDF export
+```
+
+## Keyboard shortcuts
+
+`Ctrl` is `Cmd` on macOS. All bindings are rebindable in Settings → Hotkeys.
 
 | Chord | Action |
 | --- | --- |
-| `Ctrl+Shift+N` | New note |
-| `Ctrl+W` | Close current tab |
-| `Ctrl+O` | Quick switcher (find or create a note; `#` jumps to a heading) |
-| `Ctrl+S` | Save editor content back to the in-memory vault |
-| `Ctrl+Shift+E` | Toggle Live preview / Source |
-| `Ctrl+Shift+B` | Toggle left sidebar |
-| `Ctrl+Shift+R` | Toggle right sidebar |
-| `Ctrl+,` | Open settings |
-| `Esc` | Close settings |
-| `Ctrl+B` / `Ctrl+I` / `Ctrl+E` | Bold / italic / inline code (editor) |
+| `Ctrl+O` | Quick switcher |
+| `Ctrl+P` | Command palette |
+| `Ctrl+E` | Toggle reading view |
+| `Ctrl+Shift+F` | Vault search |
+| `Ctrl+N` / `Ctrl+Shift+N` | New note / new tab |
+| `Ctrl+1`–`Ctrl+9` | Jump to tab |
+| `Ctrl+,` | Settings |
+| `Ctrl+S` | Save (autosave is on by default) |
 
-`Cmd` replaces `Ctrl` on macOS.
+## Build from source
 
-## Project Layout
+Requires Rust 1.90+ (see `rust-toolchain.toml`).
 
-```text
-.
-├── app/                  # MindVault desktop app shell (window, app state, settings, themes)
-│   ├── src/app.rs        # Main app shell/state
-│   ├── src/main.rs       # Window/bootstrap
-│   ├── src/settings.rs   # Settings UI
-│   └── src/themes.rs     # Theme definitions (including glass variants)
-├── crates/
-│   ├── editor/           # Markdown editor component
-│   ├── markdown/         # Markdown parsing/rendering
-│   ├── ui/               # Shared UI widgets
-│   ├── theme/            # Theme primitives
-│   ├── motion/           # Animation helpers
-│   └── icons/            # Icon set
-└── Cargo.toml            # Workspace
+```sh
+git clone https://github.com/JaberChowdhury/MindVault.git
+cd MindVault
+cargo run --release -p markdown-editor
 ```
 
-## Notes
+Headless screenshot (no compositor needed):
 
-- The current vault content is sample/in-memory data.
-- Glass/vibrancy appearance depends on platform/compositor support.
-- On Linux, this project enables both Wayland and X11 GPUI platform backends (`gpui_platform` features).
-
-## Linux backend note
-
-`app/Cargo.toml` enables both Linux backends so the app opens a window on Wayland/X11 setups:
-
-```toml
-gpui_platform = { workspace = true, features = ["wayland", "x11"] }
+```sh
+cargo run -p markdown-editor --example shot -- /tmp/mindvault.png
 ```
 
-## CI & dependencies
+## Roadmap & contributing
 
-GitHub Actions (`.github/workflows/ci.yml`) builds and tests the workspace on
-Linux, macOS, and Windows, and gates on `cargo fmt --check` and
-`./script/clippy` (`-D warnings`). `cargo audit` runs in
-`.github/workflows/audit.yml` (weekly and on dependency changes), and
-Dependabot proposes weekly Cargo/Actions updates. The Bezel framework is
-vendored under `crates/`; how it is pinned and synced from upstream is
-documented in [`context/bezel-sync-process.md`](context/bezel-sync-process.md).
+Progress lives in [`context/obsidian-parity-roadmap.md`](context/obsidian-parity-roadmap.md)
+(201/242 at v0.0.1) with the wave plan in [`context/waves-plan.md`](context/waves-plan.md).
+`main` is the stable branch; releases are cut from `main` only.
+See [CONTRIBUTING.md](CONTRIBUTING.md) before sending changes — strict lints, no `unwrap`
+in app code, screenshot-verified UI.
 
 ## License
 
-MIT (see workspace/crate metadata). If you publish this repository publicly, add a top-level `LICENSE` file that matches your intended licensing.
+[MIT](LICENSE)
