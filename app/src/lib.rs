@@ -14,6 +14,7 @@ pub mod cli;
 mod commands;
 mod data_safety;
 mod dataview;
+pub mod diagnostics;
 mod embeds;
 mod excalidraw;
 mod explorer_drag;

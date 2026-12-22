@@ -126,8 +126,14 @@ impl TermTab {
                 Ok(TermEvent::Data(bytes)) => {
                     let reply = self.emulator.feed(&bytes);
                     if !reply.is_empty() {
-                        let _ = self.writer.write_all(&reply);
-                        let _ = self.writer.flush();
+                        crate::diagnostics::warn_on_err(
+                            "writing terminal reply to PTY",
+                            self.writer.write_all(&reply),
+                        );
+                        crate::diagnostics::warn_on_err(
+                            "flushing terminal PTY",
+                            self.writer.flush(),
+                        );
                     }
                     changed = true;
                 }
@@ -148,8 +154,11 @@ impl TermTab {
         if self.exited || bytes.is_empty() {
             return;
         }
-        let _ = self.writer.write_all(bytes);
-        let _ = self.writer.flush();
+        crate::diagnostics::warn_on_err(
+            "writing input to terminal PTY",
+            self.writer.write_all(bytes),
+        );
+        crate::diagnostics::warn_on_err("flushing terminal PTY", self.writer.flush());
     }
 
     /// The grid measured a new size: resize the emulator now and the
@@ -163,12 +172,17 @@ impl TermTab {
         self.cols = cols;
         self.rows = rows;
         self.emulator.resize(cols, rows);
-        let _ = self.master.resize(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        });
+        crate::diagnostics::warn_on_err(
+            "resizing terminal PTY",
+            self.master
+                .resize(PtySize {
+                    rows,
+                    cols,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                })
+                .map_err(|error| error.to_string()),
+        );
     }
 
     fn snapshot(&self) -> GridSnapshot {
@@ -195,7 +209,8 @@ fn read_loop(reader: &mut (dyn std::io::Read + Send), sender: &Sender<TermEvent>
             }
         }
     }
-    let _ = sender.send(TermEvent::Exit);
+    // The tab may already be closed; nobody left to notify.
+    drop(sender.send(TermEvent::Exit));
 }
 
 /// The shell to spawn: `$SHELL`, else bash/sh on Unix and
@@ -311,7 +326,7 @@ impl NotesApp {
     fn close_terminal_tab(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(index) = self.terminal.tabs.iter().position(|tab| tab.id == id) {
             let mut tab = self.terminal.tabs.remove(index);
-            let _ = tab.child.kill();
+            crate::diagnostics::warn_on_err("killing closed terminal shell", tab.child.kill());
             if self.terminal.active == Some(id) {
                 self.terminal.active = self
                     .terminal

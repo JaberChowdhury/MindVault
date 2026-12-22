@@ -435,27 +435,42 @@ fn install_files(
         Ok(())
     })();
     if let Err(error) = staged {
-        let _ = std::fs::remove_dir_all(&staging);
+        crate::diagnostics::warn_on_err(
+            "removing plugin staging folder",
+            std::fs::remove_dir_all(&staging),
+        );
         return Err(error);
     }
 
     if dest.exists()
         && let Err(error) = std::fs::rename(&dest, &backup)
     {
-        let _ = std::fs::remove_dir_all(&staging);
+        crate::diagnostics::warn_on_err(
+            "removing plugin staging folder",
+            std::fs::remove_dir_all(&staging),
+        );
         return Err(format!("replacing {}: {error}", dest.display()));
     }
     if let Err(error) = std::fs::rename(&staging, &dest) {
         // Roll the previous install back: an update must never leave
         // the user with no plugin (or half of one).
         if backup.exists() {
-            let _ = std::fs::rename(&backup, &dest);
+            crate::diagnostics::error_on_err(
+                &format!("rolling back plugin install to {}", dest.display()),
+                std::fs::rename(&backup, &dest),
+            );
         }
-        let _ = std::fs::remove_dir_all(&staging);
+        crate::diagnostics::warn_on_err(
+            "removing plugin staging folder",
+            std::fs::remove_dir_all(&staging),
+        );
         return Err(format!("installing {}: {error}", dest.display()));
     }
     if backup.exists() {
-        let _ = std::fs::remove_dir_all(&backup);
+        crate::diagnostics::warn_on_err(
+            "removing plugin backup folder",
+            std::fs::remove_dir_all(&backup),
+        );
     }
     Ok(InstallOutcome {
         manifest,

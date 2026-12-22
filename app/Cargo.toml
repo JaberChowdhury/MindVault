@@ -76,6 +76,9 @@ lopdf = "0.44"
 hayro = "0.10"
 # Auto-update checksum verification (see update.rs); already in the lockfile.
 sha2 = "0.10"
+# Local file log sink + opt-in crash log (see diagnostics.rs); already
+# in the workspace lockfile, no tracing-subscriber needed.
+tracing.workspace = true
 
 [dev-dependencies]
 # The shell renders offscreen for `examples/shot.rs`: a test platform, a real

@@ -570,7 +570,10 @@ pub fn probe_image(path: &Path) -> ImageInfo {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let mut head = Vec::new();
     if let Ok(file) = std::fs::File::open(path) {
-        let _ = file.take(1024 * 1024).read_to_end(&mut head);
+        crate::diagnostics::warn_on_err(
+            &format!("reading image header {}", path.display()),
+            file.take(1024 * 1024).read_to_end(&mut head).map(|_| ()),
+        );
     }
     parse_image_head(&head, size)
 }
@@ -915,7 +918,10 @@ pub fn probe_media(path: &Path) -> MediaInfo {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let mut head = Vec::new();
     if let Ok(file) = std::fs::File::open(path) {
-        let _ = file.take(512 * 1024).read_to_end(&mut head);
+        crate::diagnostics::warn_on_err(
+            &format!("reading media header {}", path.display()),
+            file.take(512 * 1024).read_to_end(&mut head).map(|_| ()),
+        );
     }
     let native = parse_wav(&head, size)
         .or_else(|| parse_flac(&head))
@@ -1064,10 +1070,16 @@ pub fn waveform(path: &Path, buckets: usize) -> Option<Vec<f32>> {
     if let Some(stdout) = child.stdout.take() {
         // 16 MiB ≈ 17 minutes at 8 kHz s16; longer files show the
         // waveform of their head rather than eating memory.
-        let _ = stdout.take(16 * 1024 * 1024).read_to_end(&mut raw);
+        crate::diagnostics::warn_on_err(
+            "reading waveform samples from ffmpeg",
+            stdout
+                .take(16 * 1024 * 1024)
+                .read_to_end(&mut raw)
+                .map(|_| ()),
+        );
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    crate::diagnostics::warn_on_err("stopping waveform ffmpeg", child.kill());
+    crate::diagnostics::warn_on_err("waiting for waveform ffmpeg", child.wait().map(|_| ()));
     let samples: Vec<i16> = raw
         .chunks_exact(2)
         .filter_map(|c| Some(i16::from_le_bytes([*c.first()?, *c.get(1)?])))
@@ -1320,21 +1332,25 @@ impl Player {
 
     fn signal(&mut self, sig: &str) {
         if let Some(child) = self.child.as_ref() {
-            let _ = Command::new("kill")
-                .arg(sig)
-                .arg(child.id().to_string())
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            crate::diagnostics::warn_on_err(
+                &format!("signalling media player ({sig})"),
+                Command::new("kill")
+                    .arg(sig)
+                    .arg(child.id().to_string())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|_| ()),
+            );
         }
     }
 
     fn kill_child(&mut self) {
         if let Some(mut child) = self.child.take() {
             // A SIGSTOPped process still dies on SIGKILL.
-            let _ = child.kill();
-            let _ = child.wait();
+            crate::diagnostics::warn_on_err("stopping media player", child.kill());
+            crate::diagnostics::warn_on_err("waiting for media player", child.wait().map(|_| ()));
         }
     }
 }
@@ -1455,7 +1471,10 @@ impl Recorder {
                 Ok(Some(status)) => {
                     let mut err = String::new();
                     if let Some(mut stderr) = child.stderr.take() {
-                        let _ = stderr.read_to_string(&mut err);
+                        crate::diagnostics::warn_on_err(
+                            "reading recorder stderr",
+                            stderr.read_to_string(&mut err).map(|_| ()),
+                        );
                     }
                     let tail = err.lines().last().unwrap_or("").trim().to_string();
                     failures.push(if tail.is_empty() {
@@ -1463,7 +1482,10 @@ impl Recorder {
                     } else {
                         format!("{label}: {tail}")
                     });
-                    let _ = std::fs::remove_file(&path);
+                    crate::diagnostics::warn_on_err(
+                        "removing failed recording file",
+                        std::fs::remove_file(&path),
+                    );
                 }
                 Ok(None) => {
                     return Ok(Self {
@@ -1486,20 +1508,24 @@ impl Recorder {
     /// file is an error, not a silent embed of nothing.
     pub fn stop(mut self) -> Result<PathBuf, String> {
         if crate::platform::has_posix_signals(crate::platform::current_os()) {
-            let _ = Command::new("kill")
-                .arg("-INT")
-                .arg(self.child.id().to_string())
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            crate::diagnostics::warn_on_err(
+                "interrupting audio recorder",
+                Command::new("kill")
+                    .arg("-INT")
+                    .arg(self.child.id().to_string())
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|_| ()),
+            );
         } else if let Some(stdin) = self.child.stdin.as_mut() {
             // No SIGINT on Windows: ffmpeg's `q` finalises the WAV
             // header the same way; the deadline below falls back to
             // kill if the recorder ignores it.
             use std::io::Write as _;
-            let _ = stdin.write_all(b"q\n");
-            let _ = stdin.flush();
+            crate::diagnostics::warn_on_err("asking recorder to finalise", stdin.write_all(b"q\n"));
+            crate::diagnostics::warn_on_err("flushing recorder stdin", stdin.flush());
         }
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
@@ -1509,15 +1535,24 @@ impl Recorder {
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 _ => {
-                    let _ = self.child.kill();
-                    let _ = self.child.wait();
+                    crate::diagnostics::warn_on_err(
+                        "stopping unresponsive recorder",
+                        self.child.kill(),
+                    );
+                    crate::diagnostics::warn_on_err(
+                        "waiting for recorder",
+                        self.child.wait().map(|_| ()),
+                    );
                     break;
                 }
             }
         }
         let size = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
         if size <= 44 {
-            let _ = std::fs::remove_file(&self.path);
+            crate::diagnostics::warn_on_err(
+                "removing empty recording",
+                std::fs::remove_file(&self.path),
+            );
             return Err("Recording produced no audio — check the microphone and try again".into());
         }
         Ok(self.path.clone())
@@ -1525,9 +1560,15 @@ impl Recorder {
 
     /// Abandon: kill and remove the partial file.
     pub fn cancel(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        let _ = std::fs::remove_file(&self.path);
+        crate::diagnostics::warn_on_err("cancelling recorder", self.child.kill());
+        crate::diagnostics::warn_on_err(
+            "waiting for cancelled recorder",
+            self.child.wait().map(|_| ()),
+        );
+        crate::diagnostics::warn_on_err(
+            "removing cancelled recording",
+            std::fs::remove_file(&self.path),
+        );
     }
 }
 

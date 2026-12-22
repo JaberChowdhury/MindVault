@@ -1827,4 +1827,62 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].rel_path, "Ideas.md");
     }
+
+#[test]
+    fn search_limit_and_no_match() {
+        let f = fixture();
+        let docs: Vec<DocRef<'_>> = f
+            .notes
+            .iter()
+            .zip(&f.rels)
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        let mut engine = SearchEngine::default();
+        engine.sync(1, None, &docs, false);
+        let query = parse_query("release").expect("parse");
+        assert_eq!(
+            engine.search(&query, &docs, SortMode::Relevance, 1).len(),
+            1
+        );
+        let none = parse_query("zzqqxxyy").expect("parse");
+        assert!(
+            engine
+                .search(&none, &docs, SortMode::Relevance, 100)
+                .is_empty()
+        );
+    }
+
+#[test]
+    fn deleted_note_leaves_search_after_resync() {
+        let f = fixture();
+        let docs: Vec<DocRef<'_>> = f
+            .notes
+            .iter()
+            .zip(&f.rels)
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        let mut engine = SearchEngine::default();
+        engine.sync(1, None, &docs, false);
+        let query = parse_query("gardening").expect("parse");
+        assert!(
+            !engine
+                .search(&query, &docs, SortMode::Relevance, 100)
+                .is_empty()
+        );
+        // Delete every gardening note, resync, and it must be gone —
+        // a stale hit would open a file that no longer exists.
+        let remaining: Vec<DocRef<'_>> = f
+            .notes
+            .iter()
+            .zip(&f.rels)
+            .filter(|(_, rel)| !rel.contains("Ideas") && !rel.contains("Notes"))
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        engine.sync(1, None, &remaining, false);
+        assert!(
+            engine
+                .search(&query, &remaining, SortMode::Relevance, 100)
+                .is_empty()
+        );
+    }
 }
