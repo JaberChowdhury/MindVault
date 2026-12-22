@@ -1035,6 +1035,14 @@ impl NotesApp {
             progress_label: "Scanning git history…".to_string(),
             additions: 0,
             deletions: 0,
+            pane: HistoryPane::Diff,
+            preview: None,
+            preview_for: None,
+            preview_loading: false,
+            blame: Vec::new(),
+            blame_loading: false,
+            blame_error: None,
+            blame_scroll: gpui::UniformListScrollHandle::default(),
         });
         self.history_tab_active = true;
         self.refresh_diff_display();
@@ -1161,6 +1169,19 @@ impl NotesApp {
                 {
                     this.refresh_diff_display();
                 }
+                // Opened straight into the time machine (command /
+                // screenshot): preview the newest version at once.
+                if this
+                    .version_history
+                    .as_ref()
+                    .is_some_and(|state| state.pane == HistoryPane::TimeMachine)
+                    && let Some(index) = this
+                        .version_history
+                        .as_ref()
+                        .and_then(|state| state.selected)
+                {
+                    this.load_time_machine_preview(index, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -1254,6 +1275,13 @@ impl NotesApp {
             (state.path.clone(), commit.hash.clone())
         };
         self.refresh_diff_display();
+        if self
+            .version_history
+            .as_ref()
+            .is_some_and(|state| state.pane == HistoryPane::TimeMachine)
+        {
+            self.load_time_machine_preview(index, cx);
+        }
         cx.notify();
 
         cx.spawn(async move |this, cx| {
@@ -1297,6 +1325,181 @@ impl NotesApp {
             .ok();
         })
         .detach();
+    }
+
+    /// Open a note's history straight on one face (Diff / Time
+    /// machine / Blame) — the palette commands and screenshot hook.
+    pub(crate) fn open_history_pane_for_note(
+        &mut self,
+        note: usize,
+        pane: HistoryPane,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_version_history_for_note(note, cx);
+        self.set_history_pane(pane, cx);
+    }
+
+    /// Switch the history pane's face, loading what it needs
+    /// (preview for the selected commit, blame lines) on demand.
+    pub(super) fn set_history_pane(&mut self, pane: HistoryPane, cx: &mut Context<Self>) {
+        let selected = {
+            let Some(state) = self.version_history.as_mut() else {
+                return;
+            };
+            state.pane = pane;
+            state.selected
+        };
+        match pane {
+            HistoryPane::TimeMachine => {
+                if let Some(index) = selected {
+                    self.load_time_machine_preview(index, cx);
+                }
+            }
+            HistoryPane::Blame => self.load_blame(cx),
+            HistoryPane::Diff => {}
+        }
+        cx.notify();
+    }
+
+    /// Load the read-only preview of the note at commit `index`.
+    /// Display-capped only; Restore re-reads the full version from
+    /// git (see `restore_history_version`), so a capped preview can
+    /// never truncate a restore.
+    fn load_time_machine_preview(&mut self, index: usize, cx: &mut Context<Self>) {
+        let (path, hash) = {
+            let Some(state) = self.version_history.as_mut() else {
+                return;
+            };
+            let Some(commit) = state.commits.get(index) else {
+                return;
+            };
+            if state.preview_for.as_deref() == Some(commit.hash.as_str()) && state.preview.is_some()
+            {
+                return;
+            }
+            state.preview_loading = true;
+            (state.path.clone(), commit.hash.clone())
+        };
+        cx.spawn(async move |this, cx| {
+            let path_bg = path.clone();
+            let hash_bg = hash.clone();
+            let preview = cx
+                .background_spawn(async move {
+                    crate::git::show_commit_file(&path_bg, &hash_bg)
+                        .map(|text| crate::git::cap_diff(&text).0)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(state) = this.version_history.as_mut()
+                    && state.path == path
+                    && state
+                        .selected
+                        .and_then(|i| state.commits.get(i))
+                        .is_some_and(|commit| commit.hash == hash)
+                {
+                    state.preview_loading = false;
+                    state.preview_for = Some(hash);
+                    state.preview = Some(preview.unwrap_or_else(|| {
+                        "This note did not exist in that commit (or git could not read it)."
+                            .to_string()
+                    }));
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Time-machine scrub slider: fraction 0 = oldest loaded
+    /// commit, 1 = newest. Selecting loads diff + preview through
+    /// the normal selection path; scrubbing within one commit is a
+    /// no-op, so a drag spawns at most one git read per commit step.
+    pub(super) fn scrub_time_machine(&mut self, fraction: f32, cx: &mut Context<Self>) {
+        let index = {
+            let Some(state) = self.version_history.as_ref() else {
+                return;
+            };
+            if state.commits.is_empty() {
+                return;
+            }
+            let last = state.commits.len() - 1;
+            let index = ((1.0 - fraction.clamp(0.0, 1.0)) * last as f32).round() as usize;
+            if state.selected == Some(index) {
+                return;
+            }
+            index.min(last)
+        };
+        self.select_version_history_commit(index, cx);
+    }
+
+    /// Step one commit older (`+1`) or newer (`-1`) in the scrub.
+    pub(super) fn step_time_machine(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let index = {
+            let Some(state) = self.version_history.as_ref() else {
+                return;
+            };
+            if state.commits.is_empty() {
+                return;
+            }
+            let current = state.selected.unwrap_or(0) as isize;
+            (current + delta).clamp(0, state.commits.len() as isize - 1) as usize
+        };
+        self.select_version_history_commit(index, cx);
+    }
+
+    fn load_blame(&mut self, cx: &mut Context<Self>) {
+        let path = {
+            let Some(state) = self.version_history.as_mut() else {
+                return;
+            };
+            if state.blame_loading || !state.blame.is_empty() {
+                return;
+            }
+            state.blame_loading = true;
+            state.blame_error = None;
+            state.path.clone()
+        };
+        cx.spawn(async move |this, cx| {
+            let path_bg = path.clone();
+            let result = cx
+                .background_spawn(async move { crate::git::blame(&path_bg) })
+                .await;
+            this.update(cx, |this, cx| {
+                if let Some(state) = this.version_history.as_mut()
+                    && state.path == path
+                {
+                    state.blame_loading = false;
+                    match result {
+                        Ok(lines) => state.blame = lines,
+                        Err(error) => state.blame_error = Some(error),
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Clicking a blame line jumps to that commit's diff when it is
+    /// in the loaded history; older commits say so honestly instead
+    /// of pretending.
+    pub(super) fn blame_jump_to_commit(&mut self, hash: String, cx: &mut Context<Self>) {
+        let index = self
+            .version_history
+            .as_ref()
+            .and_then(|state| state.commits.iter().position(|commit| commit.hash == hash));
+        match index {
+            Some(index) => {
+                self.set_history_pane(HistoryPane::Diff, cx);
+                self.select_version_history_commit(index, cx);
+            }
+            None => self.show_notice(
+                "That commit is older than the loaded history \u{2014} load older commits in the Diff view first",
+                cx,
+            ),
+        }
     }
 
     pub(super) fn toggle_version_history_mode(

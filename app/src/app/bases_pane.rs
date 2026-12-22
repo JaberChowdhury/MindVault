@@ -800,7 +800,8 @@ impl NotesApp {
         };
 
         let mode = state.mode;
-        let show_commits = state.show_commits;
+        let pane = state.pane;
+        let show_commits = state.show_commits && pane != HistoryPane::Blame;
         let additions = state.additions;
         let deletions = state.deletions;
         let title = state.title.clone();
@@ -874,6 +875,52 @@ impl NotesApp {
                 })
         };
 
+        let pane_chip = |target: HistoryPane| {
+            let active = pane == target;
+            gpui::div()
+                .id(SharedString::from(format!("vh-pane-{}", target.label())))
+                .role(gpui::Role::RadioButton)
+                .aria_label(target.label())
+                .aria_selected(active)
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .text_size(px(11.0))
+                .cursor_pointer()
+                .bg(if active {
+                    theme.accent
+                } else {
+                    theme.surface_raised
+                })
+                .text_color(if active {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .hover(|s| {
+                    s.bg(if active {
+                        theme.accent
+                    } else {
+                        theme.element_hover
+                    })
+                })
+                .tooltip(move |window, cx| {
+                    Tooltip::text(
+                        match target {
+                            HistoryPane::Diff => "Per-commit diff",
+                            HistoryPane::TimeMachine => {
+                                "Scrub through this note's history (read-only preview)"
+                            }
+                            HistoryPane::Blame => "Who last touched each line",
+                        },
+                        window,
+                        cx,
+                    )
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.set_history_pane(target, cx)))
+                .child(target.label())
+        };
+
         let header = gpui::div()
             .flex()
             .flex_row()
@@ -904,7 +951,14 @@ impl NotesApp {
                                     .text_color(theme.text)
                                     .text_size(px(14.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child(format!("Version history — {title}")),
+                                    .child(format!(
+                                        "{} \u{2014} {title}",
+                                        match pane {
+                                            HistoryPane::Diff => "Version history",
+                                            HistoryPane::TimeMachine => "Time machine",
+                                            HistoryPane::Blame => "Blame",
+                                        }
+                                    )),
                             )
                             .child(
                                 gpui::div()
@@ -958,16 +1012,28 @@ impl NotesApp {
                     )
                     .child("Restore this version"),
             )
-            .child(commits_toggle)
-            .child(wrap_chip)
             .child(
                 gpui::div()
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(mode_btn("Split", DiffViewMode::Split, theme))
-                    .child(mode_btn("Unified", DiffViewMode::Unified, theme)),
-            );
+                    .child(pane_chip(HistoryPane::Diff))
+                    .child(pane_chip(HistoryPane::TimeMachine))
+                    .child(pane_chip(HistoryPane::Blame)),
+            )
+            .when(pane != HistoryPane::Blame, |header| {
+                header.child(commits_toggle)
+            })
+            .when(pane == HistoryPane::Diff, |header| {
+                header.child(wrap_chip).child(
+                    gpui::div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(mode_btn("Split", DiffViewMode::Split, theme))
+                        .child(mode_btn("Unified", DiffViewMode::Unified, theme)),
+                )
+            });
 
         let diff_content = diff_view::render_rows(theme, &state.display, self.settings.diff_wrap);
         let diff_pane = gpui::div()
@@ -1034,7 +1100,11 @@ impl NotesApp {
                     .child(self.render_commit_list(theme, state, cx)),
             );
         }
-        body = body.child(diff_pane);
+        body = body.child(match pane {
+            HistoryPane::Diff => diff_pane.into_any_element(),
+            HistoryPane::TimeMachine => self.render_time_machine_pane(theme, state, cx),
+            HistoryPane::Blame => self.render_blame_pane(theme, state, cx),
+        });
 
         // Full-panel view (like a note/editor panel), not a modal overlay.
         gpui::div()
@@ -1049,6 +1119,362 @@ impl NotesApp {
             .bg(theme.content_bg())
             .child(header)
             .child(body)
+            .into_any_element()
+    }
+
+    /// Time machine: scrub slider (oldest left, newest right) over
+    /// the loaded commits + a read-only preview of the note exactly
+    /// as it was at the selected commit. Restore (header) re-reads
+    /// the full version and snapshots the current text first.
+    fn render_time_machine_pane(
+        &self,
+        theme: &Theme,
+        state: &VersionHistoryState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use ui::widgets::{Controls as _, SliderDrag, slider_fraction};
+        let total = state.commits.len();
+        let selected = state.selected.unwrap_or(0);
+        let fraction = if total > 1 {
+            1.0 - selected as f32 / (total - 1) as f32
+        } else {
+            1.0
+        };
+        let commit_label = match state.commits.get(selected) {
+            Some(commit) => format!(
+                "Version {} of {total}  \u{b7}  {}  \u{b7}  {}  \u{b7}  {}  \u{b7}  {}",
+                total - selected,
+                commit.date,
+                commit.author,
+                commit.short_hash,
+                commit.summary
+            ),
+            None => {
+                if state.loading {
+                    "Scanning git history\u{2026}".to_string()
+                } else if state.is_repo == Some(false) {
+                    "This vault is not a git repository, so there is no history to scrub."
+                        .to_string()
+                } else {
+                    "No commits for this file yet \u{2014} commit it from the Git panel and its history will appear here."
+                        .to_string()
+                }
+            }
+        };
+        let step_btn = |id: &'static str, label: &'static str, delta: isize| {
+            gpui::div()
+                .id(id)
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .text_size(px(11.0))
+                .cursor_pointer()
+                .bg(theme.surface_raised)
+                .text_color(theme.text_muted)
+                .hover(|s| s.bg(theme.element_hover))
+                .on_click(cx.listener(move |this, _, _, cx| this.step_time_machine(delta, cx)))
+                .child(label)
+        };
+        let slider_id: gpui::ElementId = "vh-time-machine-scrub".into();
+        let scrub = theme
+            .slider(fraction.clamp(0.0, 1.0))
+            .id(slider_id.clone())
+            .flex_1()
+            .on_drag(SliderDrag(slider_id), |_, _, _, cx| cx.new(|_| gpui::Empty))
+            .on_drag_move(cx.listener(
+                move |this, event: &gpui::DragMoveEvent<SliderDrag>, _, cx| {
+                    let Some(fraction) = slider_fraction(event, "vh-time-machine-scrub", cx) else {
+                        return;
+                    };
+                    this.scrub_time_machine(fraction, cx);
+                },
+            ));
+        let preview_text = if state.preview_loading && state.preview.is_none() {
+            "Loading this version\u{2026}".to_string()
+        } else {
+            state.preview.clone().unwrap_or_default()
+        };
+        let total_lines = preview_text.lines().count();
+        let shown_lines = total_lines.min(3000);
+        let mut lines = stack::column().px(px(14.0)).py(px(10.0));
+        for (index, line) in preview_text.lines().take(shown_lines).enumerate() {
+            lines = lines.child(
+                stack::row()
+                    .gap(px(12.0))
+                    .child(
+                        gpui::div()
+                            .w(px(44.0))
+                            .flex_none()
+                            .text_size(px(11.0))
+                            .text_color(theme.text_faint)
+                            .child(format!("{}", index + 1)),
+                    )
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.5))
+                            .text_color(theme.text)
+                            .child(if line.is_empty() {
+                                " ".to_string()
+                            } else {
+                                line.to_string()
+                            }),
+                    ),
+            );
+        }
+        if total_lines > shown_lines {
+            lines = lines.child(
+                gpui::div()
+                    .pt(px(8.0))
+                    .text_size(px(11.0))
+                    .text_color(theme.text_faint)
+                    .child(format!(
+                        "Preview truncated: showing {shown_lines} of {total_lines} lines. Restore still uses the full version."
+                    )),
+            );
+        }
+        gpui::div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .child(
+                stack::column()
+                    .size_full()
+                    .child(
+                        stack::column()
+                            .gap(px(8.0))
+                            .px(px(14.0))
+                            .py(px(10.0))
+                            .border_b_1()
+                            .border_color(theme.border_faint)
+                            .bg(theme.sidebar_bg())
+                            .child(
+                                stack::row()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(
+                                        gpui::div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(12.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(theme.text)
+                                            .child(commit_label),
+                                    )
+                                    .child(
+                                        gpui::div()
+                                            .flex_none()
+                                            .px(px(8.0))
+                                            .py(px(3.0))
+                                            .rounded(px(6.0))
+                                            .bg(theme.surface_raised)
+                                            .text_size(px(11.0))
+                                            .text_color(theme.text_muted)
+                                            .child("Read-only preview"),
+                                    ),
+                            )
+                            .child(
+                                stack::row()
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .child(step_btn("vh-tm-older", "\u{2190} Older", 1))
+                                    .child(
+                                        gpui::div()
+                                            .text_size(px(11.0))
+                                            .text_color(theme.text_faint)
+                                            .child("Oldest"),
+                                    )
+                                    .child(scrub)
+                                    .child(
+                                        gpui::div()
+                                            .text_size(px(11.0))
+                                            .text_color(theme.text_faint)
+                                            .child("Newest"),
+                                    )
+                                    .child(step_btn("vh-tm-newer", "Newer \u{2192}", -1)),
+                            ),
+                    )
+                    .child(
+                        scroll::pane("vh-time-machine-scroll", Axes::Both)
+                            .flex_1()
+                            .min_h_0()
+                            .child(gpui::div().min_w_full().child(lines)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Blame: one row per line, author/date/commit gutter (repeated
+    /// only when the commit changes), click a row to jump to that
+    /// commit's diff. Virtualised for long notes.
+    fn render_blame_pane(
+        &self,
+        theme: &Theme,
+        state: &VersionHistoryState,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if state.blame_loading {
+            return gpui::div()
+                .flex_1()
+                .p(px(16.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child("Running git blame\u{2026}")
+                .into_any_element();
+        }
+        if let Some(error) = &state.blame_error {
+            return gpui::div()
+                .flex_1()
+                .p(px(16.0))
+                .text_size(px(12.0))
+                .text_color(theme.danger)
+                .child(error.clone())
+                .into_any_element();
+        }
+        if state.blame.is_empty() {
+            return gpui::div()
+                .flex_1()
+                .p(px(16.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(
+                    "No blame yet \u{2014} this file has no committed lines (untracked, empty, or not in a git repository).",
+                )
+                .into_any_element();
+        }
+        let view = cx.entity().downgrade();
+        let list = ui::list::virtual_list(
+            "vh-blame",
+            state.blame.len(),
+            px(24.0),
+            &state.blame_scroll,
+            move |range, _window, cx| {
+                let Some(view) = view.upgrade() else {
+                    return Vec::new();
+                };
+                view.update(cx, |this, cx| {
+                    let theme = Theme::of(cx).clone();
+                    let Some(state) = this.version_history.as_ref() else {
+                        return Vec::new();
+                    };
+                    range
+                        .filter_map(|i| {
+                            let line = state.blame.get(i)?;
+                            // Gutter repeats only when the commit
+                            // changes, so a run of lines by one
+                            // author reads as one block.
+                            let first_of_block = i == 0
+                                || state
+                                    .blame
+                                    .get(i - 1)
+                                    .is_none_or(|prev| prev.hash != line.hash);
+                            let hash = line.hash.clone();
+                            let gutter = if !first_of_block {
+                                String::new()
+                            } else if line.uncommitted {
+                                line.author.clone()
+                            } else {
+                                format!("{}  {}  {}", line.author, line.date, line.short_hash)
+                            };
+                            Some(
+                                stack::row()
+                                    .id(("vh-blame-row", i))
+                                    .role(gpui::Role::Button)
+                                    .aria_label(format!(
+                                        "Line {}: {} ({})",
+                                        line.line_no, line.author, line.summary
+                                    ))
+                                    .items_center()
+                                    .gap(px(12.0))
+                                    .px(px(14.0))
+                                    .h(px(24.0))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(theme.element_hover))
+                                    .tooltip({
+                                        let tip = if line.uncommitted {
+                                            "Not committed yet".to_string()
+                                        } else {
+                                            format!(
+                                                "{} \u{b7} {} \u{b7} {}",
+                                                line.short_hash, line.summary, line.date
+                                            )
+                                        };
+                                        move |window, cx| Tooltip::text(tip.clone(), window, cx)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.blame_jump_to_commit(hash.clone(), cx)
+                                    }))
+                                    .child(
+                                        gpui::div()
+                                            .w(px(250.0))
+                                            .flex_none()
+                                            .truncate()
+                                            .text_size(px(11.0))
+                                            .text_color(if line.uncommitted {
+                                                theme.warning
+                                            } else {
+                                                theme.text_muted
+                                            })
+                                            .child(gutter),
+                                    )
+                                    .child(
+                                        gpui::div()
+                                            .w(px(44.0))
+                                            .flex_none()
+                                            .text_size(px(11.0))
+                                            .text_color(theme.text_faint)
+                                            .child(format!("{}", line.line_no)),
+                                    )
+                                    .child(
+                                        gpui::div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(px(12.5))
+                                            .text_color(theme.text)
+                                            .child(if line.content.is_empty() {
+                                                " ".to_string()
+                                            } else {
+                                                line.content.clone()
+                                            }),
+                                    )
+                                    .into_any_element(),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+            },
+        );
+        let truncated = state.blame.len() >= crate::git::MAX_BLAME_LINES;
+        stack::column()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                gpui::div()
+                    .px(px(14.0))
+                    .py(px(8.0))
+                    .border_b_1()
+                    .border_color(theme.border_faint)
+                    .bg(theme.sidebar_bg())
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .child(format!(
+                        "{} lines blamed{} \u{b7} click a line to see its commit",
+                        state.blame.len(),
+                        if truncated {
+                            " (truncated for performance)"
+                        } else {
+                            ""
+                        }
+                    )),
+            )
+            .child(gpui::div().relative().flex_1().min_h_0().child(list))
             .into_any_element()
     }
 
