@@ -180,6 +180,13 @@ pub struct SettingsState {
     /// means cards show the host only and no request is made until
     /// the user opens the web viewer. Global, write-through.
     pub link_previews_enabled: bool,
+    /// Print & export (global, write-through; see `export.rs`):
+    /// inline local images as data URIs in HTML/site export.
+    pub export_embed_images: bool,
+    /// Add the note title as a heading in exports that lack one.
+    pub export_include_title: bool,
+    /// Open the exported site index in the default browser.
+    pub export_open_site: bool,
 }
 
 impl Default for SettingsState {
@@ -224,6 +231,9 @@ impl Default for SettingsState {
             backlinks_in_document: false,
             web_ctrl_click_viewer: true,
             link_previews_enabled: true,
+            export_embed_images: true,
+            export_include_title: true,
+            export_open_site: true,
         }
     }
 }
@@ -1690,6 +1700,40 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 .w(px(220.0))
                 .child(app.drawings_field())
                 .into_any_element(),
+        ))
+        .child(group_title(theme, "Print & export"))
+        .child(setting_row(
+            theme,
+            "Embed images in HTML export",
+            "Inline local images as data URIs so a single-file HTML export is self-contained and a site export needs no asset files. Off: site export copies image files alongside the pages; single-file HTML keeps relative paths. Mermaid diagrams always export as inline SVG.",
+            toggle_switch(
+                theme,
+                app.settings().export_embed_images,
+                "export-embed-images-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_export_embed_images(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Include note title in exports",
+            "Add the note title as a heading when the note does not start with one (HTML, plain text and site pages).",
+            toggle_switch(
+                theme,
+                app.settings().export_include_title,
+                "export-include-title-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_export_include_title(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Open exported site",
+            "Open the site index in the default browser after Export vault as static site. DOCX/ODT export uses the pandoc program when installed; print uses lp when present and otherwise opens the PDF in your viewer.",
+            toggle_switch(
+                theme,
+                app.settings().export_open_site,
+                "export-open-site-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_export_open_site(cx)),
+            ),
         ))
         .child(group_title(theme, "Developer"))
         .child(setting_row(

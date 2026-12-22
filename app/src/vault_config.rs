@@ -131,6 +131,14 @@ pub(crate) struct GlobalState {
     /// Fetch link preview metadata for cards. On by default.
     #[serde(default = "default_true")]
     pub(crate) link_previews_enabled: bool,
+    /// Print & export (see `export.rs`): embed images in HTML/site
+    /// export, include the note title, open the exported site.
+    #[serde(default = "default_true")]
+    pub(crate) export_embed_images: bool,
+    #[serde(default = "default_true")]
+    pub(crate) export_include_title: bool,
+    #[serde(default = "default_true")]
+    pub(crate) export_open_site: bool,
     /// Bundled dictionary id (`en_US`, `en_GB`).
     #[serde(default = "default_spellcheck_dictionary")]
     pub(crate) spellcheck_dictionary: String,
@@ -216,6 +224,9 @@ impl Default for GlobalState {
             backlinks_in_document: false,
             web_ctrl_click_viewer: true,
             link_previews_enabled: true,
+            export_embed_images: true,
+            export_include_title: true,
+            export_open_site: true,
             spellcheck_dictionary: default_spellcheck_dictionary(),
             word_goal: 0,
             date_format: default_date_format(),
@@ -1238,6 +1249,9 @@ mod tests {
             backlinks_in_document: true,
             web_ctrl_click_viewer: false,
             link_previews_enabled: false,
+            export_embed_images: false,
+            export_include_title: false,
+            export_open_site: false,
             spellcheck_dictionary: "en_GB".to_string(),
             fonts: Some(crate::fonts::FontSettings {
                 editor_family: Some("Geist Mono".to_string()),
@@ -1293,6 +1307,9 @@ mod tests {
         assert!(loaded.backlinks_in_document);
         assert!(!loaded.web_ctrl_click_viewer);
         assert!(!loaded.link_previews_enabled);
+        assert!(!loaded.export_embed_images);
+        assert!(!loaded.export_include_title);
+        assert!(!loaded.export_open_site);
         assert_eq!(loaded.spellcheck_dictionary, "en_GB");
         // Font settings round-trip exactly, zoom included.
         assert_eq!(loaded.fonts, state.fonts);

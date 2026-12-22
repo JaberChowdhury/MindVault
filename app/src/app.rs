@@ -663,6 +663,7 @@ pub struct NotesApp {
     /// buffer but must not re-mark the note dirty.
     lint_suppressed: HashSet<usize>,
     pdf_export: crate::pdf_export::PdfExportState,
+    export_dialog: crate::export::ExportDialogState,
     mermaid_viewer: Option<String>,
     mermaid_viewer_zoom: f32,
     mermaid_viewer_pan: gpui::Point<gpui::Pixels>,
@@ -1419,6 +1420,7 @@ impl NotesApp {
             font_filter,
             settings: crate::settings::SettingsState::default(),
             pdf_export: crate::pdf_export::PdfExportState::new(cx),
+            export_dialog: crate::export::ExportDialogState::default(),
             mermaid_viewer: None,
             mermaid_viewer_zoom: 1.0,
             mermaid_viewer_pan: gpui::Point::default(),
@@ -1663,6 +1665,12 @@ impl NotesApp {
         }
         if std::env::var_os("SHOT_PALETTE").is_some() {
             this.palette_open = true;
+        }
+        // SHOT_EXPORT=1: the print & export dialog (Wave 10), with
+        // live pandoc/lp detection rows.
+        if std::env::var_os("SHOT_EXPORT").is_some() {
+            this.export_dialog.refresh_detection();
+            this.export_dialog.open = true;
         }
         // SHOT_SWITCHER=<query> opens the quick switcher seeded with
         // the query (empty value: the recent-files list), for the
@@ -3051,6 +3059,7 @@ mod bases_pane;
 mod bookmarks_pane;
 mod canvas_drawings;
 mod commands_pane;
+mod export_pane;
 mod graph_kanban;
 mod inspector;
 mod links_tasks;
@@ -3316,6 +3325,9 @@ impl Render for NotesApp {
         }
         if self.pdf_export.open {
             frame = frame.child(crate::pdf_export::render(self, &theme, window, cx));
+        }
+        if self.export_dialog.open {
+            frame = frame.child(crate::export::render(self, &theme, window, cx));
         }
         if self.mermaid_viewer.is_some() {
             frame = frame.child(self.render_mermaid_viewer(&theme, window, cx));
