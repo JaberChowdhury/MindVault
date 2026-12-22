@@ -3811,9 +3811,7 @@ impl Render for NotesApp {
         // survives restart however it was changed.
         self.sync_zoom_from_editor(cx);
         self.flush_shared_broadcasts(cx);
-        if window.is_window_active()
-            && crate::multi_window::claim_global_host(self.window_id)
-        {
+        if window.is_window_active() && crate::multi_window::claim_global_host(self.window_id) {
             self.install_global_hosts(cx);
         }
         self.apply_pending_uri(window, cx);

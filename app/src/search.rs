@@ -1828,7 +1828,7 @@ mod tests {
         assert_eq!(hits[0].rel_path, "Ideas.md");
     }
 
-#[test]
+    #[test]
     fn search_limit_and_no_match() {
         let f = fixture();
         let docs: Vec<DocRef<'_>> = f
@@ -1852,7 +1852,7 @@ mod tests {
         );
     }
 
-#[test]
+    #[test]
     fn deleted_note_leaves_search_after_resync() {
         let f = fixture();
         let docs: Vec<DocRef<'_>> = f
