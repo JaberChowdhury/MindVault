@@ -192,6 +192,9 @@ pub(crate) struct GlobalState {
     /// Custom app icon path; empty = packaged icon.
     #[serde(default)]
     pub(crate) custom_icon: String,
+    /// Hold-Ctrl/Cmd which-key shortcut hints. On by default.
+    #[serde(default = "default_true")]
+    pub(crate) whichkey_hints: bool,
     #[serde(default)]
     pub(crate) pdf: PersistedPdfState,
     /// Hotkey overrides: command id -> canonical chord (`""` = unbound).
@@ -353,6 +356,7 @@ impl Default for GlobalState {
             reduce_motion: false,
             use_system_accent: false,
             custom_icon: String::new(),
+            whichkey_hints: true,
             pdf: PersistedPdfState::default(),
             hotkey_overrides: std::collections::BTreeMap::new(),
             hotkey_profiles: Vec::new(),
@@ -1484,6 +1488,7 @@ mod tests {
             reduce_motion: true,
             use_system_accent: true,
             custom_icon: "/home/md/icon.png".to_string(),
+            whichkey_hints: false,
             pdf: PersistedPdfState {
                 theme: Some("github".to_string()),
                 page_size: Some("A3".to_string()),
@@ -1596,6 +1601,7 @@ mod tests {
         assert!(loaded.reduce_motion);
         assert!(loaded.use_system_accent);
         assert_eq!(loaded.custom_icon, "/home/md/icon.png");
+        assert!(!loaded.whichkey_hints);
         assert_eq!(loaded.pdf.theme.as_deref(), Some("github"));
         assert_eq!(loaded.pdf.page_size.as_deref(), Some("A3"));
         assert!(loaded.pdf.toc);

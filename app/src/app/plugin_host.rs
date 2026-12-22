@@ -825,6 +825,15 @@ impl NotesApp {
         cx.notify();
     }
 
+    pub(crate) fn toggle_whichkey_hints(&mut self, cx: &mut Context<Self>) {
+        self.settings.whichkey_hints = !self.settings.whichkey_hints;
+        if !self.settings.whichkey_hints {
+            self.dismiss_whichkey(cx);
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     /// Wrap long lines in diff panes (history + Git diff headers and
     /// Settings → Appearance share this one switch).
     pub(crate) fn toggle_diff_wrap(&mut self, cx: &mut Context<Self>) {
