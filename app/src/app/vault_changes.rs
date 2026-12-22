@@ -532,6 +532,9 @@ impl NotesApp {
             backlinks_in_document: self.settings.backlinks_in_document,
             web_ctrl_click_viewer: self.settings.web_ctrl_click_viewer,
             link_previews_enabled: self.settings.link_previews_enabled,
+            export_embed_images: self.settings.export_embed_images,
+            export_include_title: self.settings.export_include_title,
+            export_open_site: self.settings.export_open_site,
             spellcheck_enabled: self.settings.spellcheck_enabled,
             spellcheck_dictionary: self.settings.spellcheck_dictionary.id().to_string(),
             word_goal: self.settings.word_goal,
@@ -789,6 +792,16 @@ impl NotesApp {
             menu::Item::action("Add tab to new group")
                 .with_icon(glyph::Group)
                 .disabled(!has_note),
+            menu::Item::Separator,
+            menu::Item::action("Print note...").with_icon(glyph::Printer),
+            menu::Item::action("Print & export...").with_icon(glyph::Share),
+            menu::Item::action("Export to HTML...").with_icon(glyph::FileCode),
+            menu::Item::action("Export vault as static site...").with_icon(glyph::Globe),
+            menu::Item::action("Export to DOCX (pandoc)...").with_icon(glyph::FileText),
+            menu::Item::action("Export to ODT (pandoc)...").with_icon(glyph::FileText),
+            menu::Item::action("Export as plain text...").with_icon(glyph::FileText),
+            menu::Item::action("Copy as HTML").with_icon(glyph::Copy),
+            menu::Item::action("Copy as plain text").with_icon(glyph::Copy),
         ]
     }
 
@@ -926,6 +939,16 @@ impl NotesApp {
                     self.new_group_for_tab(note, cx);
                 }
             }
+            // Print & export section (appended; 43 is the separator).
+            44 => self.run_export(crate::export::ExportFormat::Print, cx),
+            45 => self.open_export_dialog(cx),
+            46 => self.run_export(crate::export::ExportFormat::Html, cx),
+            47 => self.run_export(crate::export::ExportFormat::Site, cx),
+            48 => self.run_export(crate::export::ExportFormat::Docx, cx),
+            49 => self.run_export(crate::export::ExportFormat::Odt, cx),
+            50 => self.run_export(crate::export::ExportFormat::Text, cx),
+            51 => self.run_export(crate::export::ExportFormat::CopyHtml, cx),
+            52 => self.run_export(crate::export::ExportFormat::CopyPlain, cx),
             _ => {}
         }
     }
@@ -980,6 +1003,9 @@ impl NotesApp {
         self.settings.backlinks_in_document = global.backlinks_in_document;
         self.settings.web_ctrl_click_viewer = global.web_ctrl_click_viewer;
         self.settings.link_previews_enabled = global.link_previews_enabled;
+        self.settings.export_embed_images = global.export_embed_images;
+        self.settings.export_include_title = global.export_include_title;
+        self.settings.export_open_site = global.export_open_site;
         <App as markdown::AppExt>::set_parse_options(
             cx,
             markdown::ParseOptions {
@@ -2132,6 +2158,16 @@ impl NotesApp {
                                 self.notes.get(_note).and_then(|n| n.path.as_deref()),
                             ),
                         ),
+                    menu::Item::Separator,
+                    menu::Item::action("Print note...").with_icon(glyph::Printer),
+                    menu::Item::action("Print & export...").with_icon(glyph::Share),
+                    menu::Item::action("Export to HTML...").with_icon(glyph::FileCode),
+                    menu::Item::action("Export to PDF...").with_icon(glyph::FileDown),
+                    menu::Item::action("Export to DOCX (pandoc)...").with_icon(glyph::FileText),
+                    menu::Item::action("Export to ODT (pandoc)...").with_icon(glyph::FileText),
+                    menu::Item::action("Export as plain text...").with_icon(glyph::FileText),
+                    menu::Item::action("Copy as HTML").with_icon(glyph::Copy),
+                    menu::Item::action("Copy as plain text").with_icon(glyph::Copy),
                 ]
             }
             ExplorerMenu::Attachment(index) => {
@@ -2398,6 +2434,24 @@ impl NotesApp {
                     21 => {
                         let path = self.note_path(note);
                         self.remove_icon_for_path(path.as_deref(), cx);
+                    }
+                    // Print & export section (22 is the separator);
+                    // exports act on this note, not the active tab.
+                    23 => self.run_export_for(Some(note), crate::export::ExportFormat::Print, cx),
+                    24 => self.open_export_dialog(cx),
+                    25 => self.run_export_for(Some(note), crate::export::ExportFormat::Html, cx),
+                    26 => {
+                        self.show(note, cx);
+                        self.open_pdf_export(cx);
+                    }
+                    27 => self.run_export_for(Some(note), crate::export::ExportFormat::Docx, cx),
+                    28 => self.run_export_for(Some(note), crate::export::ExportFormat::Odt, cx),
+                    29 => self.run_export_for(Some(note), crate::export::ExportFormat::Text, cx),
+                    30 => {
+                        self.run_export_for(Some(note), crate::export::ExportFormat::CopyHtml, cx)
+                    }
+                    31 => {
+                        self.run_export_for(Some(note), crate::export::ExportFormat::CopyPlain, cx)
                     }
                     _ => {}
                 }

@@ -16,6 +16,7 @@ mod embeds;
 mod excalidraw;
 mod explorer_drag;
 mod explorer_ops;
+pub mod export;
 mod find_replace;
 mod folding;
 mod fonts;

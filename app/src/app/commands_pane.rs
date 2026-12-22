@@ -184,6 +184,15 @@ impl NotesApp {
             }
             "export-pdf" => self.open_pdf_export(cx),
             "export-pdf-batch" => self.open_pdf_export_batch(cx),
+            "print-note" => self.run_export(crate::export::ExportFormat::Print, cx),
+            "export-dialog" => self.open_export_dialog(cx),
+            "export-html" => self.run_export(crate::export::ExportFormat::Html, cx),
+            "export-site" => self.run_export(crate::export::ExportFormat::Site, cx),
+            "export-docx" => self.run_export(crate::export::ExportFormat::Docx, cx),
+            "export-odt" => self.run_export(crate::export::ExportFormat::Odt, cx),
+            "export-text" => self.run_export(crate::export::ExportFormat::Text, cx),
+            "copy-as-html" => self.run_export(crate::export::ExportFormat::CopyHtml, cx),
+            "copy-as-plain-text" => self.run_export(crate::export::ExportFormat::CopyPlain, cx),
             "version-history" => self.with_active_note(cx, |this, note, cx| {
                 this.open_version_history_for_note(note, cx)
             }),
