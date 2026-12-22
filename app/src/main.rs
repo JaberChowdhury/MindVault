@@ -5,8 +5,8 @@
 //! app's chords, and a client-decorated window the app paints the frame of.
 
 use gpui::{
-    App, AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowDecorations, WindowOptions, point, px, size,
+    App, AppContext as _, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
+    WindowDecorations, WindowOptions, point, px, size,
 };
 use markdown_editor::app::NotesApp;
 use theme::{Theme, appearance};
@@ -30,7 +30,36 @@ fn main() {
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    if let Some(raw) = markdown_editor::uri::uri_from_args(&args) {
+    let pending_uri = markdown_editor::uri::uri_from_args(&args);
+    // Single instance: when MindVault is already running, hand it
+    // this launch's request (focus, or the URI) and exit instead
+    // of opening a second copy. The update restart sets
+    // MINDVAULT_RESTARTING so the new binary waits for the old
+    // one to release the slot rather than forwarding to it.
+    let mut _instance_guard = None;
+    if let Some(config_dir) = markdown_editor::single_instance::default_config_dir() {
+        if std::env::var_os("MINDVAULT_RESTARTING").is_some() {
+            markdown_editor::single_instance::wait_until_free(
+                &config_dir,
+                std::time::Duration::from_secs(10),
+            );
+        }
+        let request = match &pending_uri {
+            Some(raw) => markdown_editor::single_instance::OpenRequest::Uri { uri: raw.clone() },
+            None => markdown_editor::single_instance::OpenRequest::Focus,
+        };
+        match markdown_editor::single_instance::claim_or_forward(&config_dir, &request) {
+            Ok(markdown_editor::single_instance::Claim::Forwarded) => return,
+            Ok(markdown_editor::single_instance::Claim::Primary(guard)) => {
+                _instance_guard = Some(guard);
+            }
+            Err(message) => {
+                // A duplicate window beats no window.
+                markdown_editor::diagnostics::warn("single-instance claim", &message);
+            }
+        }
+    }
+    if let Some(raw) = pending_uri {
         markdown_editor::uri::set_pending_uri(raw);
     }
     gpui_platform::application().run(|cx: &mut App| {
@@ -50,7 +79,7 @@ fn main() {
         // asked for, so the app may as well own its own chrome on all of them.
         // `ui::window::frame` reads back what was granted.
         let client_frame = cfg!(any(target_os = "linux", target_os = "freebsd"));
-        cx.open_window(
+        let window_handle = cx.open_window(
             WindowOptions {
                 // Wayland app_id / X11 WM_CLASS: must match
                 // mindvault.desktop's StartupWMClass or GNOME/KDE
@@ -97,8 +126,41 @@ fn main() {
                 window.set_background_blur(theme.window_blur.into());
                 view
             },
-        )
-        .detach_and_log_err(cx);
+        );
+        // open_window resolves asynchronously to the window handle.
+        cx.spawn(async move |cx| {
+            let handle = match window_handle.await {
+                Ok(handle) => handle,
+                Err(error) => {
+                    markdown_editor::diagnostics::warn("opening the main window", &error);
+                    return;
+                }
+            };
+            // Poll for requests forwarded by later launches /
+            // `mindvault open`: activate + route them here.
+            // 200ms keeps the handoff feeling instant without
+            // waking the app meaningfully when idle.
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(200))
+                    .await;
+                let requests = markdown_editor::single_instance::take_requests();
+                if requests.is_empty() {
+                    continue;
+                }
+                let alive = handle
+                    .update(cx, |app, window, cx| {
+                        for request in requests {
+                            app.handle_open_request(request, window, cx);
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }

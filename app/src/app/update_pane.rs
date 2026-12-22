@@ -321,7 +321,13 @@ impl NotesApp {
     /// Spawn the freshly swapped binary and quit this one. The
     /// quit flush (on_app_quit) still runs, so nothing is lost.
     fn restart_into(&mut self, exe: &std::path::Path, cx: &mut Context<Self>) {
-        match std::process::Command::new(exe).spawn() {
+        // MINDVAULT_RESTARTING tells the new process to wait for
+        // this one to release the single-instance slot instead of
+        // forwarding a focus request to the dying process.
+        match std::process::Command::new(exe)
+            .env("MINDVAULT_RESTARTING", "1")
+            .spawn()
+        {
             Ok(_) => {
                 self.sync_recovery_now(cx);
                 cx.quit();

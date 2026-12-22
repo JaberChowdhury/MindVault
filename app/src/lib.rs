@@ -72,6 +72,7 @@ mod secrets;
 mod semantic;
 mod settings;
 mod shell;
+pub mod single_instance;
 mod slides;
 mod spellcheck;
 mod switcher;
