@@ -47,6 +47,7 @@ mod pdf_text;
 pub mod pdf_viewer;
 pub mod perf;
 mod periodic;
+mod plugin_registry;
 mod plugins;
 mod properties;
 mod quick_capture;

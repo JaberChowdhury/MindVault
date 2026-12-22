@@ -3545,6 +3545,7 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
 fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let settings = app.plugin_settings();
     let entries = app.plugin_entries();
+    let busy = app.plugin_registry_busy();
     let mut col = stack::column().gap(px(6.0));
 
     col = col
@@ -3573,25 +3574,8 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                      through the permissions you grant. Plugins are disabled by \
                      default; enabling one grants its declared permissions except \
                      network and secrets, which always need their own toggles. JavaScript inside \
-                     notes is never executed.",
+                     notes is never executed. Installing or updating a plugin never runs it.",
                 ),
-        )
-        .child(
-            stack::row()
-                .gap(px(8.0))
-                .py(px(4.0))
-                .child(action_button(
-                    theme,
-                    "plugins-rescan",
-                    "Rescan plugins",
-                    cx.listener(|this, _, _, cx| this.rescan_plugins(cx)),
-                ))
-                .child(action_button(
-                    theme,
-                    "plugins-install-example",
-                    "Install example plugin",
-                    cx.listener(|this, _, _, cx| this.install_example_plugin(cx)),
-                )),
         );
 
     if app.vault_path().is_none() {
@@ -3606,6 +3590,127 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
             .into_any_element();
     }
 
+    // ---- registry browser -------------------------------------------------
+    col = col
+        .child(group_title_scoped(theme, "Browse plugins", Scope::Vault))
+        .child(setting_row(
+            theme,
+            "Registry index URL",
+            "A JSON index of plugins ({\"plugins\": [{id, name, version, download_url, \
+             permissions}]}). MindVault ships no default registry yet; point this at one \
+             you trust. Saved for this vault as you type.",
+            gpui::div()
+                .w(px(300.0))
+                .child(app.plugin_registry_url_field())
+                .into_any_element(),
+        ))
+        .child(
+            stack::row()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .flex_wrap()
+                .child(action_button_tip(
+                    theme,
+                    "plugins-registry-refresh",
+                    if busy {
+                        "Working…"
+                    } else {
+                        "Refresh registry"
+                    },
+                    "Fetch the registry index and check installed plugins for updates",
+                    cx.listener(|this, _, _, cx| this.refresh_plugin_registry(cx)),
+                ))
+                .child(gpui::div().w(px(260.0)).child(app.plugin_search_field())),
+        );
+    let status = app.plugin_registry_status();
+    if !status.is_empty() {
+        col = col.child(
+            gpui::div()
+                .py(px(2.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(status.to_string()),
+        );
+    }
+    let query = app.plugin_search_field().read(cx).content().to_string();
+    let registry = crate::plugin_registry::filter_entries(app.plugin_registry_entries(), &query);
+    if app.plugin_registry_entries().is_empty() {
+        col = col.child(
+            gpui::div()
+                .py(px(4.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child(
+                    "Nothing fetched yet. Refresh the registry, or install a plugin \
+                     directly below.",
+                ),
+        );
+    } else if registry.is_empty() {
+        col = col.child(
+            gpui::div()
+                .py(px(4.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child(format!("No registry plugins match {query:?}.")),
+        );
+    }
+    for entry in registry.into_iter().take(50) {
+        col = col.child(registry_card(theme, entry, &entries, cx));
+    }
+
+    // ---- direct install ---------------------------------------------------
+    col = col
+        .child(group_title_scoped(theme, "Install directly", Scope::Vault))
+        .child(
+            stack::row()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .flex_wrap()
+                .child(action_button_tip(
+                    theme,
+                    "plugins-install-local",
+                    "Install from folder or .zip…",
+                    "Pick a plugin folder (manifest.json + main.js) or a .zip package; \
+                     an installed plugin with the same id is updated in place",
+                    cx.listener(|this, _, _, cx| this.install_plugin_from_local(cx)),
+                ))
+                .child(action_button_tip(
+                    theme,
+                    "plugins-install-example",
+                    "Install example plugin",
+                    "Copy the bundled Word Count example into this vault (starts disabled)",
+                    cx.listener(|this, _, _, cx| this.install_example_plugin(cx)),
+                ))
+                .child(action_button_tip(
+                    theme,
+                    "plugins-rescan",
+                    "Rescan plugins",
+                    "Re-discover plugin folders copied into .mindvault/plugins by hand",
+                    cx.listener(|this, _, _, cx| this.rescan_plugins(cx)),
+                )),
+        )
+        .child(
+            stack::row()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .flex_wrap()
+                .items_center()
+                .child(
+                    gpui::div()
+                        .w(px(380.0))
+                        .child(app.plugin_install_url_field()),
+                )
+                .child(action_button_tip(
+                    theme,
+                    "plugins-install-url",
+                    "Install from URL",
+                    "Download a plugin .zip over https and install it (starts disabled; \
+                     an installed plugin with the same id is updated)",
+                    cx.listener(|this, _, _, cx| this.install_plugin_from_url_field(cx)),
+                )),
+        );
+
+    // ---- installed --------------------------------------------------------
     col = col.child(group_title_scoped(theme, "Installed plugins", Scope::Vault));
     if entries.is_empty() {
         col = col.child(
@@ -3614,12 +3719,11 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 .text_size(px(12.0))
                 .text_color(theme.text_faint)
                 .child(
-                    "No plugins in this vault yet. Install the example plugin above, \
-                     or copy a plugin folder into .mindvault/plugins/ and rescan.",
+                    "No plugins in this vault yet. Install one above, or copy a plugin \
+                     folder into .mindvault/plugins/ and rescan.",
                 ),
         );
     }
-
     for entry in &entries {
         col = col.child(plugin_card(app, theme, entry, cx));
     }
@@ -3682,6 +3786,203 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         );
     }
     col.into_any_element()
+}
+
+/// `action_button` with a hover tooltip saying what it will do.
+fn action_button_tip(
+    theme: &Theme,
+    id: impl Into<gpui::ElementId>,
+    label: &'static str,
+    tip: &'static str,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let hover = theme.element_hover;
+    gpui::div()
+        .id(id.into())
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .px(px(12.0))
+        .py(px(6.0))
+        .rounded(px(8.0))
+        .bg(theme.surface_raised)
+        .border_1()
+        .border_color(theme.border_faint)
+        .text_size(px(13.0))
+        .text_color(theme.text)
+        .hover(move |s| s.bg(hover))
+        .cursor_pointer()
+        .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tip, window, cx))
+        .on_click(on_click)
+        .child(label)
+        .into_any_element()
+}
+
+/// Declared capabilities as chips: granted ones lit, the rest muted;
+/// hovering a chip explains the capability in plain words. Shown
+/// before install (registry), before enabling, and while running —
+/// the same display everywhere so there is one thing to learn.
+fn capability_chips(
+    theme: &Theme,
+    id_prefix: &str,
+    permissions: &[crate::plugins::Permission],
+    granted: &[crate::plugins::Permission],
+    enabled: bool,
+) -> AnyElement {
+    if permissions.is_empty() {
+        return gpui::div()
+            .py(px(2.0))
+            .text_size(px(12.0))
+            .text_color(theme.text_faint)
+            .child("Declares no permissions.")
+            .into_any_element();
+    }
+    let mut row = stack::row().gap(px(6.0)).py(px(3.0)).flex_wrap();
+    for permission in permissions {
+        let is_granted = enabled && granted.contains(permission);
+        let tip = permission.description();
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!(
+                    "capability-chip-{id_prefix}-{}-{}",
+                    permission.as_str(),
+                    if is_granted { "granted" } else { "off" }
+                )))
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(px(8.0))
+                .bg(if is_granted {
+                    theme.accent
+                } else {
+                    theme.surface_raised
+                })
+                .border_1()
+                .border_color(theme.border_faint)
+                .text_size(px(11.0))
+                .text_color(if is_granted {
+                    theme.on_accent
+                } else {
+                    theme.text_muted
+                })
+                .tooltip(move |window, cx| ui::tooltip::Tooltip::text(tip, window, cx))
+                .child(format!(
+                    "{} {}",
+                    if is_granted { "✓" } else { "○" },
+                    permission.label()
+                )),
+        );
+    }
+    row.into_any_element()
+}
+
+/// One registry entry in the browser: identity, description,
+/// declared capabilities, and Install / Update / Installed state
+/// against what is actually in the vault.
+fn registry_card(
+    theme: &Theme,
+    entry: &crate::plugin_registry::RegistryEntry,
+    installed: &[crate::plugins::EntryInfo],
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let installed_version = installed
+        .iter()
+        .find(|known| known.id() == entry.id)
+        .and_then(|known| known.manifest.as_ref())
+        .map(|manifest| manifest.version.clone());
+    let update = installed_version.as_deref().is_some_and(|version| {
+        crate::plugin_registry::compare_versions(&entry.version, version)
+            == std::cmp::Ordering::Greater
+    });
+    let author = entry.author.clone().unwrap_or_default();
+    let mut card = stack::column()
+        .w_full()
+        .gap(px(2.0))
+        .py(px(10.0))
+        .px(px(12.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme.border_faint)
+        .bg(theme.surface_card)
+        .child(
+            stack::row()
+                .w_full()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    stack::column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.0))
+                        .child(
+                            gpui::div()
+                                .text_size(px(14.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.text)
+                                .child(format!("{} {}", entry.name, entry.version)),
+                        )
+                        .child(
+                            gpui::div()
+                                .text_size(px(11.0))
+                                .text_color(theme.text_faint)
+                                .child(match (&installed_version, author.is_empty()) {
+                                    (Some(version), true) => {
+                                        format!("{} · installed {version}", entry.id)
+                                    }
+                                    (Some(version), false) => {
+                                        format!("{} · by {author} · installed {version}", entry.id)
+                                    }
+                                    (None, true) => entry.id.clone(),
+                                    (None, false) => format!("{} · by {author}", entry.id),
+                                }),
+                        ),
+                )
+                .child(if installed_version.is_some() && !update {
+                    gpui::div()
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(8.0))
+                        .bg(theme.surface_raised)
+                        .border_1()
+                        .border_color(theme.border_faint)
+                        .text_size(px(11.0))
+                        .text_color(theme.success)
+                        .child("Installed")
+                        .into_any_element()
+                } else {
+                    let picked = entry.clone();
+                    action_button_tip(
+                        theme,
+                        SharedString::from(format!("registry-install-{}", entry.id)),
+                        if update { "Update" } else { "Install" },
+                        if update {
+                            "Download the newer package and replace the installed copy; \
+                             enable/grant decisions are kept (new permissions start ungranted)"
+                        } else {
+                            "Download this plugin package; it installs disabled so you can \
+                             review its permissions first"
+                        },
+                        cx.listener(move |this, _, _, cx| {
+                            this.install_registry_plugin(picked.clone(), cx)
+                        }),
+                    )
+                }),
+        );
+    if !entry.description.is_empty() {
+        card = card.child(
+            gpui::div()
+                .py(px(2.0))
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child(entry.description.clone()),
+        );
+    }
+    card = card.child(capability_chips(
+        theme,
+        &entry.id,
+        &entry.permissions,
+        &[],
+        false,
+    ));
+    card.into_any_element()
 }
 
 fn plugin_card(
@@ -3791,6 +4092,76 @@ fn plugin_card(
         );
     }
 
+    // Provenance + update/uninstall (Wave 12). Update re-fetches the
+    // recorded source (or a newer registry entry); uninstall is a
+    // two-click confirm that also deletes keychain secrets and every
+    // persisted decision about the plugin.
+    if let Some(manifest) = &entry.manifest {
+        let source_line = match settings.sources.get(&plugin_id) {
+            Some(source) => format!("Installed from {}: {}", source.kind, source.origin),
+            None => "Copied into .mindvault/plugins by hand (no recorded source)".to_string(),
+        };
+        let update_available = app
+            .plugin_update_available(&plugin_id, &manifest.version)
+            .map(|entry| entry.version);
+        card = card.child(
+            gpui::div()
+                .py(px(2.0))
+                .text_size(px(11.0))
+                .text_color(theme.text_faint)
+                .child(match &update_available {
+                    Some(version) => format!("{source_line} · update {version} available"),
+                    None => source_line,
+                }),
+        );
+        card = card.child(capability_chips(
+            theme,
+            &plugin_id,
+            &manifest.permissions,
+            settings.grants(&plugin_id),
+            enabled,
+        ));
+        let armed = app.plugin_pending_uninstall() == Some(plugin_id.as_str());
+        let update_id = plugin_id.clone();
+        let uninstall_id = plugin_id.clone();
+        let mut actions = stack::row()
+            .gap(px(8.0))
+            .py(px(4.0))
+            .flex_wrap()
+            .child(action_button_tip(
+                theme,
+                SharedString::from(format!("plugin-update-{plugin_id}")),
+                if update_available.is_some() {
+                    "Update"
+                } else {
+                    "Check for update"
+                },
+                "Re-fetch this plugin from its recorded source (or the registry);                  enable/grant decisions are kept, new permissions start ungranted",
+                cx.listener(move |this, _, _, cx| this.update_plugin(&update_id, cx)),
+            ))
+            .child(action_button_tip(
+                theme,
+                SharedString::from(format!("plugin-uninstall-{plugin_id}")),
+                if armed {
+                    "Click again to uninstall"
+                } else {
+                    "Uninstall"
+                },
+                "Remove the plugin folder, its keychain secrets, and its saved                  settings/decisions from this vault",
+                cx.listener(move |this, _, _, cx| this.uninstall_plugin(&uninstall_id, cx)),
+            ));
+        if armed {
+            actions = actions.child(action_button_tip(
+                theme,
+                SharedString::from(format!("plugin-uninstall-cancel-{plugin_id}")),
+                "Keep plugin",
+                "Cancel uninstalling this plugin",
+                cx.listener(|this, _, _, cx| this.cancel_plugin_uninstall(cx)),
+            ));
+        }
+        card = card.child(actions);
+    }
+
     // The plugin's own settings, host-rendered (loaded plugins only).
     if entry.status == PluginStatus::Loaded {
         for def in &entry.setting_defs {
@@ -3860,20 +4231,14 @@ fn plugin_card(
                 ));
             }
         } else {
-            let declared = manifest
-                .permissions
-                .iter()
-                .map(|permission| permission.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
             card = card.child(
                 gpui::div()
                     .py(px(2.0))
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
-                    .child(format!(
-                        "Declares: {declared}. Enabling grants these except network/secrets."
-                    )),
+                    .child(
+                        "Enabling grants the declared permissions above except                          network/secrets, which always need their own toggles.",
+                    ),
             );
         }
     }
@@ -5160,9 +5525,21 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
     ),
     entry(
         SettingsTab::Plugins,
+        "Browse plugins",
+        "Registry index URL",
+        "plugin registry browse discover download update",
+    ),
+    entry(
+        SettingsTab::Plugins,
+        "Install directly",
+        "Install from folder or .zip",
+        "plugin install zip folder url local",
+    ),
+    entry(
+        SettingsTab::Plugins,
         "Installed plugins",
         "Installed plugins",
-        "plugin install enable",
+        "plugin install enable disable uninstall update permissions",
     ),
     entry(
         SettingsTab::Plugins,

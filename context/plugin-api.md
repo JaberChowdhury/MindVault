@@ -319,9 +319,11 @@ inject API, eval `main.js`, call `onload`) → registrations live in
 palette/ribbon/settings/fences → disable/safe-mode/vault-switch
 (call `onunload` best-effort, drop runtime, registrations vanish).
 Rescan re-discovers and reloads enabled plugins. Settings data and
-grants persist per vault across restarts; a plugin removed from
-disk keeps its persisted grants/data (harmless, and reinstalling
-restores them) but loads nothing.
+grants persist per vault across restarts; a plugin folder removed
+by hand keeps its persisted grants/data (harmless, and reinstalling
+restores them) but loads nothing. **Uninstall** in Settings is the
+explicit path: folder, keychain secrets, and every persisted
+decision about the plugin are deleted.
 
 ## 10. Example plugin
 
@@ -333,3 +335,53 @@ active note, a text + toggle setting that shape the notice, a
 has **Install example plugin**, which copies it into the open vault
 (refusing to overwrite) — then enable it like any other plugin.
 It is also loaded from a temp vault in the host tests.
+
+## 11. Registry / browser (Wave 12)
+
+Settings → Community plugins is now a browser, not just a list
+(`app/src/plugin_registry.rs` + the tab in `settings.rs`):
+
+- **Registry index**: a JSON document at a user-configured https URL
+  (per vault, write-through; no default registry ships yet, and the
+  UI says so): `{"plugins": [{"id", "name", "version",
+  "description", "author", "homepage", "download_url",
+  "permissions": [...]}]}` (a bare array also parses). Invalid rows
+  are skipped with a count, duplicate ids keep the first, search
+  filters id/name/description/author, and entries show declared
+  capabilities as chips before anything is downloaded. A registry
+  version newer than the installed one surfaces as an update on both
+  the registry card and the installed card.
+- **Install sources**: registry entry, direct https `.zip` URL,
+  local folder, local `.zip`, and the bundled example. Fetches shell
+  out to system `curl` like the web viewer (https only, http on
+  loopback for local registry development; redirects pinned to
+  http(s), size/time capped). Zip reading is hand-rolled
+  (stored/deflate via the already-vendored `flate2`): entry names
+  are containment-checked, symlinks/hidden components refused,
+  CRC-32 verified, count/size caps enforced before and during
+  inflation, and a single wrapping top folder (GitHub archives) is
+  stripped. Folder installs refuse symlinks. Packages are capped at
+  128 files / 8 MB unpacked / 1 MB `main.js`.
+- **Manifest validation** is shared between install and discovery
+  and now also checks: version is `x.y.z[-pre]`, name/description/
+  author length caps, no duplicate permissions, `main` is a plain
+  `.js` file name that exists in the package, optional `homepage`
+  (https/loopback) and `min_app_version` (version-shaped; recorded
+  and validated, not yet enforced against the app version).
+- **Install/update mechanics**: files land in a staging folder under
+  `.mindvault/plugins/` and are rename-swapped into place; a failed
+  update restores the previous folder. Installing never runs code:
+  fresh installs start disabled, updates keep the enable decision
+  and intersect grants with the new declared set (newly declared
+  permissions start ungranted), safe mode is untouched. Provenance
+  (`kind` + origin path/URL + version) persists per vault in
+  `plugins.sources` and powers per-plugin **Update** (registry
+  first, else re-fetch/re-copy the recorded origin).
+- **Uninstall**: two-click confirm; deletes the folder (canonical
+  containment checked), its OS-keychain secrets, and all persisted
+  decisions/data for the plugin.
+
+Not yet: a hosted default registry, signature/checksum verification
+of packages (the manifest id is pinned to the picked entry, but
+authenticity rests on https + the registry you chose), and
+`min_app_version` enforcement.

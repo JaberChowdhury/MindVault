@@ -1042,6 +1042,19 @@ pub struct NotesApp {
     /// Host-rendered text fields for plugin settings, keyed
     /// `"<plugin-id>:<key>"`; rebuilt on every plugin (re)load.
     plugin_setting_fields: HashMap<String, Entity<TextField>>,
+    /// Plugin registry/browser (Wave 12): last fetched index,
+    /// its status line, and the browser's fields. Session state;
+    /// the registry URL itself persists per vault in
+    /// `plugin_settings.registry_url` (write-through).
+    plugin_registry_entries: Vec<crate::plugin_registry::RegistryEntry>,
+    plugin_registry_status: String,
+    plugin_registry_busy: bool,
+    plugin_search_field: Entity<TextField>,
+    plugin_registry_url_field: Entity<TextField>,
+    plugin_install_url_field: Entity<TextField>,
+    /// Plugin id whose Uninstall button is armed (second click
+    /// confirms); cleared on any other plugin action.
+    plugin_pending_uninstall: Option<String>,
     /// Recently closed tabs, most recent last: (path, title) so a
     /// reopen survives index shifts from deletes. Session state.
     closed_tabs: Vec<(Option<PathBuf>, String)>,
@@ -1388,6 +1401,36 @@ impl NotesApp {
             }
         })
         .detach();
+        // Plugin browser fields (Wave 12): registry URL writes
+        // through to per-vault plugin settings on every edit (the
+        // restore/sync echo compares equal and is a no-op); search
+        // and install-URL are session-only.
+        let plugin_search_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder("Search plugins\u{2026}"));
+        cx.subscribe(&plugin_search_field, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
+        let plugin_registry_url_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Registry index URL (https://\u{2026}/plugins.json)")
+        });
+        cx.subscribe(&plugin_registry_url_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().trim().to_string();
+                if value != this.plugin_settings.registry_url {
+                    this.plugin_settings.registry_url = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let plugin_install_url_field = cx.new(|cx| {
+            TextField::new(cx).with_placeholder("Plugin .zip URL (https://\u{2026}/plugin.zip)")
+        });
         let hotkey_filter_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Filter hotkeys\u{2026}"));
         cx.subscribe(&hotkey_filter_field, |_, _, event, cx| {
@@ -1722,6 +1765,13 @@ impl NotesApp {
             plugins: crate::plugins::PluginHost::default(),
             plugin_settings: crate::plugins::PluginVaultSettings::default(),
             plugin_setting_fields: HashMap::new(),
+            plugin_registry_entries: Vec::new(),
+            plugin_registry_status: String::new(),
+            plugin_registry_busy: false,
+            plugin_search_field,
+            plugin_registry_url_field,
+            plugin_install_url_field,
+            plugin_pending_uninstall: None,
             closed_tabs: Vec::new(),
         };
         // PDF export numeric fields write through on every change,
@@ -1970,6 +2020,7 @@ impl NotesApp {
         if std::env::var_os("SHOT_PLUGINS").is_some() {
             this.settings.open = true;
             this.settings.tab = crate::settings::SettingsTab::Plugins;
+            this.seed_plugin_registry_shot(cx);
         }
         // SHOT_THEMES=1: Settings → Appearance with a seeded custom
         // theme (violet accent, slate tint, rounder corners) so the
@@ -3817,7 +3868,13 @@ fn shot_backdrop() -> Option<AnyElement> {
         std::sync::LazyLock::new(|| std::env::var("SHOT_BACKDROP").ok());
     let spec = BACKDROP.as_deref()?;
     if spec == "photo" {
-        let mut grid = gpui::div().absolute().top_0().left_0().size_full().flex().flex_col();
+        let mut grid = gpui::div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .flex_col();
         for row in 0..7 {
             let mut strip = gpui::div().flex().flex_1();
             for col in 0..12 {
@@ -3827,11 +3884,10 @@ fn shot_backdrop() -> Option<AnyElement> {
                     (_, 1) => "#e8c832",
                     _ => "#2040c0",
                 };
-                strip = strip.child(
-                    gpui::div()
-                        .flex_1()
-                        .bg(crate::themes::parse_hex(color).unwrap_or(gpui::hsla(0.0, 0.0, 0.5, 1.0))),
-                );
+                strip =
+                    strip.child(gpui::div().flex_1().bg(
+                        crate::themes::parse_hex(color).unwrap_or(gpui::hsla(0.0, 0.0, 0.5, 1.0)),
+                    ));
             }
             grid = grid.child(strip);
         }
