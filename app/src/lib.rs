@@ -1,6 +1,7 @@
 //! MindVault - the library half, so the shell can also be mounted
 //! offscreen (see `examples/shot.rs`) without opening a real window.
 
+pub mod ai;
 pub mod app;
 mod attachments;
 mod autosave;
@@ -63,6 +64,7 @@ mod recovery;
 mod save;
 mod scale_bench;
 mod search;
+mod semantic;
 mod secrets;
 mod settings;
 mod shell;

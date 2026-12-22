@@ -215,6 +215,10 @@ actions!(
         CmdInsertTasksQuery,
         CmdShowWordCount,
         CmdShowReports,
+        CmdShowAiPanel,
+        CmdSemanticSearch,
+        CmdAiChat,
+        CmdSuggestTags,
         CmdShowVaultStats,
         CmdRandomNote,
         CmdRandomNoteFromSearch,
@@ -1287,6 +1291,46 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::ClipboardList,
         CmdShowReports
+    ),
+    command!(
+        "show-ai-panel",
+        "Show AI panel",
+        "View",
+        "Semantic search, AI chat and tag suggestions",
+        "ai semantic embeddings related sparkles",
+        None,
+        glyph::Sparkles,
+        CmdShowAiPanel
+    ),
+    command!(
+        "semantic-search",
+        "Semantic search",
+        "Search",
+        "Find notes by meaning, fully on-device",
+        "semantic meaning related embeddings offline",
+        None,
+        glyph::Sparkles,
+        CmdSemanticSearch
+    ),
+    command!(
+        "ai-chat",
+        "Chat with your vault (AI)",
+        "View",
+        "Ask questions answered from retrieved notes; bring your own key",
+        "ai chat ask llm gpt",
+        None,
+        glyph::Sparkles,
+        CmdAiChat
+    ),
+    command!(
+        "suggest-tags",
+        "Suggest tags for active note",
+        "View",
+        "Auto-tagging suggestions from similar notes; never auto-applied",
+        "tags auto-tag suggestions labels",
+        None,
+        glyph::Tag,
+        CmdSuggestTags
     ),
     command!(
         "show-vault-statistics",
@@ -3710,6 +3754,10 @@ where
     let root = on!(root, CmdShowRelatedNotes, "show-related-notes");
     let root = on!(root, CmdShowProperties, "show-properties");
     let root = on!(root, CmdShowReports, "show-reports");
+    let root = on!(root, CmdShowAiPanel, "show-ai-panel");
+    let root = on!(root, CmdSemanticSearch, "semantic-search");
+    let root = on!(root, CmdAiChat, "ai-chat");
+    let root = on!(root, CmdSuggestTags, "suggest-tags");
     let root = on!(root, CmdShowVaultStats, "show-vault-statistics");
     let root = on!(root, CmdRandomNote, "random-note");
     let root = on!(root, CmdRandomNoteFromSearch, "random-note-from-search");

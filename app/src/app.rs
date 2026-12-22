@@ -55,6 +55,7 @@ actions!(
         CommitProperty,
         CancelProperty,
         SubmitCapture,
+        AiChatSend,
         SubmitTemplatePrompt,
         CommitBookmarkRename,
         CancelBookmarkRename,
@@ -352,6 +353,7 @@ pub(crate) enum LeftView {
     Calendar,
     Git,
     Reports,
+    Ai,
 }
 
 /// What a sidebar divider is being dragged by. Two markers, because the two
@@ -621,6 +623,15 @@ pub struct NotesApp {
     search_engine: std::cell::RefCell<crate::search::SearchEngine>,
     /// Keyboard cursor into the current search results (↑/↓ + Enter).
     search_cursor: usize,
+    /// AI panel (Wave 13, see `app/ai_pane.rs`): semantic query, chat
+    /// input, and the Settings → AI fields. The key field is secure
+    /// and write-only; it is cleared on save and never repopulated.
+    ai_panel: ai_pane::AiPanelState,
+    semantic_query: Entity<TextField>,
+    ai_chat_input: Entity<TextField>,
+    ai_endpoint_field: Entity<TextField>,
+    ai_model_field: Entity<TextField>,
+    ai_key_field: Entity<TextField>,
     /// Explorer sort mode + manual order (per vault, write-through;
     /// see `explorer_ops`).
     explorer_sort: crate::explorer_ops::SortMode,
@@ -1202,6 +1213,49 @@ impl NotesApp {
             }
         })
         .detach();
+        let semantic_query =
+            cx.new(|cx| TextField::new(cx).with_placeholder("Describe it in plain words…"));
+        cx.subscribe(&semantic_query, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
+        let ai_chat_input = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Ask about your vault…")
+                .with_key_context(ai_pane::AI_CHAT_CONTEXT)
+        });
+        let ai_endpoint_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder("https://api.openai.com/v1"));
+        cx.subscribe(&ai_endpoint_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.ai.endpoint {
+                    this.settings.ai.endpoint = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let ai_model_field = cx.new(|cx| TextField::new(cx).with_placeholder("gpt-4o-mini"));
+        cx.subscribe(&ai_model_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.ai.model {
+                    this.settings.ai.model = value;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
+        let ai_key_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("sk-…")
+                .with_secure(true)
+        });
         let workspace_name_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Workspace name…"));
         let tab_group_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Group name…"));
@@ -1676,6 +1730,12 @@ impl NotesApp {
             filter: String::new(),
             search_engine: std::cell::RefCell::new(crate::search::SearchEngine::default()),
             search_cursor: 0,
+            ai_panel: ai_pane::AiPanelState::default(),
+            semantic_query,
+            ai_chat_input,
+            ai_endpoint_field,
+            ai_model_field,
+            ai_key_field,
             explorer_sort: crate::explorer_ops::SortMode::default(),
             explorer_manual_order: Vec::new(),
             explorer_mode: crate::explorer_ops::ExplorerMode::default(),
@@ -2003,6 +2063,41 @@ impl NotesApp {
             this.filter = query.clone();
             this.search
                 .update(cx, |field, cx| field.set_content(query, cx));
+        }
+        // SHOT_SEMANTIC=<query>: AI panel on the Semantic tab seeded
+        // with the query (Wave 13). SHOT_AI=semantic|chat|tags picks
+        // the tab; =chat also seeds a ready status + a mock exchange
+        // in memory (no keychain, no network, nothing persists).
+        if let Ok(query) = std::env::var("SHOT_SEMANTIC") {
+            this.left_open = true;
+            this.left_view = LeftView::Ai;
+            this.ai_panel.tab = ai_pane::AiTab::Semantic;
+            this.semantic_query
+                .update(cx, |field, cx| field.set_content(query, cx));
+        }
+        if let Ok(tab) = std::env::var("SHOT_AI") {
+            this.left_open = true;
+            this.left_view = LeftView::Ai;
+            this.ai_panel.tab = match tab.as_str() {
+                "chat" => ai_pane::AiTab::Chat,
+                "tags" => ai_pane::AiTab::Tags,
+                _ => ai_pane::AiTab::Semantic,
+            };
+            if tab == "chat" {
+                this.settings.ai.enabled = true;
+                *this.ai_panel.key_state.borrow_mut() = Some(Ok(true));
+                this.ai_panel.context_titles = vec!["Watering plants while travelling".to_string()];
+                this.ai_panel.messages = vec![
+                    crate::ai::ChatMessage::new(
+                        "user",
+                        "How do I keep my plants alive on a long trip?",
+                    ),
+                    crate::ai::ChatMessage::new(
+                        "assistant",
+                        "From “Watering plants while travelling”: self-watering pots keep houseplants alive on a long trip, and a neighbour can top up the reservoir every week.",
+                    ),
+                ];
+            }
         }
         if std::env::var_os("SHOT_PALETTE").is_some() {
             this.palette_open = true;
@@ -3488,6 +3583,7 @@ impl NotesApp {
         cx.bind_keys([
             KeyBinding::new("enter", OpenSearchResult, Some(SEARCH_CONTEXT)),
             KeyBinding::new("down", SearchNextResult, Some(SEARCH_CONTEXT)),
+            KeyBinding::new("enter", AiChatSend, Some(ai_pane::AI_CHAT_CONTEXT)),
             KeyBinding::new("up", SearchPreviousResult, Some(SEARCH_CONTEXT)),
             KeyBinding::new("enter", CommitProperty, Some(PROPERTY_CONTEXT)),
             KeyBinding::new("escape", CancelProperty, Some(PROPERTY_CONTEXT)),
@@ -3675,6 +3771,8 @@ impl NotesApp {
 // private methods widened to `pub(super)`. Types, state and
 // construction stay here; behaviour is unchanged.
 mod actions;
+mod ai_pane;
+pub(crate) use ai_pane::render_ai_settings;
 mod bases_pane;
 mod bookmarks_pane;
 mod canvas_drawings;
@@ -3946,6 +4044,7 @@ impl Render for NotesApp {
                 .on_action(cx.listener(Self::cancel_bookmark_rename_action))
                 .on_action(cx.listener(Self::cancel_property_action))
                 .on_action(cx.listener(Self::on_submit_capture))
+                .on_action(cx.listener(Self::on_ai_chat_send))
                 .on_action(cx.listener(Self::on_submit_template_prompt))
                 .on_action(cx.listener(|this, _: &web_pane::WebAddressConfirm, _, cx| {
                     this.web_address_confirm(cx)
