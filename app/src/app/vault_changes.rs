@@ -668,6 +668,9 @@ impl NotesApp {
             canvas_snap_objects: self.settings.canvas_snap_objects,
             canvas_card_names: self.settings.canvas_card_names.id().to_string(),
             canvas_zoom_threshold: self.settings.canvas_zoom_threshold,
+            ai_enabled: self.settings.ai.enabled,
+            ai_endpoint: self.settings.ai.endpoint.clone(),
+            ai_model: self.settings.ai.model.clone(),
         });
         // Vault-scoped: workspace + panel state into `<vault>/.mindvault/`.
         if let Some(vault) = self.vault_path.as_deref() {
@@ -1314,6 +1317,19 @@ impl NotesApp {
         self.settings.canvas_card_names =
             crate::settings::Choice::from_id(&global.canvas_card_names);
         self.settings.canvas_zoom_threshold = global.canvas_zoom_threshold.min(100);
+        self.settings.ai = crate::ai::AiSettings {
+            enabled: global.ai_enabled,
+            endpoint: global.ai_endpoint.clone(),
+            model: global.ai_model.clone(),
+        };
+        // Settings fields mirror the restored values (key field stays
+        // empty: the key is never read back into the UI).
+        let ai_endpoint = global.ai_endpoint.clone();
+        self.ai_endpoint_field
+            .update(cx, |field, cx| field.set_content(ai_endpoint, cx));
+        let ai_model = global.ai_model.clone();
+        self.ai_model_field
+            .update(cx, |field, cx| field.set_content(ai_model, cx));
         // Writing settings fields mirror the restored values; setting
         // the settings first makes each field-change echo a no-op.
         let word_goal = if global.word_goal == 0 {
@@ -1667,6 +1683,7 @@ impl NotesApp {
             Some("calendar") => LeftView::Calendar,
             Some("git") => LeftView::Git,
             Some("reports") => LeftView::Reports,
+            Some("ai") => LeftView::Ai,
             _ => LeftView::Files,
         };
         self.right_tab = match state.right_tab.as_deref() {

@@ -2003,7 +2003,7 @@ impl NotesApp {
             LeftView::Tags => Some("tags"),
             LeftView::Calendar => Some("daily-notes"),
             LeftView::Git => Some("git"),
-            LeftView::Files | LeftView::Reports => None,
+            LeftView::Files | LeftView::Reports | LeftView::Ai => None,
         };
         if let Some(core) = core
             && !self.core_plugin_enabled(core)
