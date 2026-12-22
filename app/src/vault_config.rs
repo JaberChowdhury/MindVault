@@ -173,9 +173,16 @@ pub(crate) struct GlobalState {
     /// See `commands.rs`; missing entries use the registry default.
     #[serde(default)]
     pub(crate) hotkey_overrides: std::collections::BTreeMap<String, String>,
-    /// Command ids pinned to the ribbon, in ribbon order.
+    /// Command ids pinned to the ribbon, in ribbon order. Legacy
+    /// mirror of `commander.ribbon`, kept for downgrade.
     #[serde(default)]
     pub(crate) pinned_commands: Vec<String>,
+    /// Commander pins (ribbon/titlebar/statusbar/palette) + macros.
+    #[serde(default)]
+    pub(crate) commander: crate::commands::Commander,
+    /// Formatting toolbar above the editor; on by default.
+    #[serde(default = "default_true")]
+    pub(crate) formatting_toolbar: bool,
     /// Live custom-theme overrides on top of `theme_name` (see
     /// `themes.rs`). Global like the theme itself, so a saved theme
     /// is available in every vault.
@@ -242,6 +249,8 @@ impl Default for GlobalState {
             pdf: PersistedPdfState::default(),
             hotkey_overrides: std::collections::BTreeMap::new(),
             pinned_commands: Vec::new(),
+            commander: crate::commands::Commander::default(),
+            formatting_toolbar: true,
             custom_theme: crate::themes::CustomTheme::default(),
             saved_themes: Vec::new(),
             active_custom_theme: None,
@@ -778,6 +787,11 @@ fn load_global_from(path: &Path) -> GlobalState {
         // commands, and restore walks all of them.
         state.recent_vaults.truncate(MAX_RECENT_VAULTS);
         state.pinned_commands.truncate(256);
+        state.commander.ribbon.truncate(256);
+        state.commander.titlebar.truncate(256);
+        state.commander.statusbar.truncate(256);
+        state.commander.palette.truncate(256);
+        state.commander.macros.truncate(256);
         state.saved_themes.truncate(256);
         if state.hotkey_overrides.len() > 1024 {
             state.hotkey_overrides = state.hotkey_overrides.into_iter().take(1024).collect();
@@ -1229,6 +1243,17 @@ mod tests {
                 .into_iter()
                 .collect(),
             pinned_commands: vec!["open-daily-note".to_string()],
+            commander: crate::commands::Commander {
+                ribbon: vec!["daily-note".to_string()],
+                titlebar: vec!["new-note".to_string()],
+                statusbar: Vec::new(),
+                palette: vec!["toggle-bold".to_string()],
+                macros: vec![crate::commands::Macro {
+                    name: "Save + daily".to_string(),
+                    steps: vec!["save-all-notes".to_string(), "daily-note".to_string()],
+                }],
+            },
+            formatting_toolbar: false,
             custom_theme: crate::themes::CustomTheme::default(),
             saved_themes: Vec::new(),
             active_custom_theme: None,
@@ -1290,6 +1315,11 @@ mod tests {
             Some("ctrl-shift-s")
         );
         assert_eq!(loaded.pinned_commands, vec!["open-daily-note".to_string()]);
+        assert_eq!(loaded.commander.ribbon, vec!["daily-note".to_string()]);
+        assert_eq!(loaded.commander.palette, vec!["toggle-bold".to_string()]);
+        assert_eq!(loaded.commander.macros.len(), 1);
+        assert_eq!(loaded.commander.macros[0].name, "Save + daily");
+        assert!(!loaded.formatting_toolbar);
         assert_eq!(loaded.recent_vaults, vec!["/vaults/notes".to_string()]);
         assert!(!loaded.search_show_context);
         assert!(loaded.search_sort_title);

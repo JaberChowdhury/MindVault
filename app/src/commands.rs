@@ -224,6 +224,25 @@ actions!(
         CmdMediaCopyPath,
         CmdMediaPlayPause,
         CmdRecordAudio,
+        CmdToggleBold,
+        CmdToggleItalic,
+        CmdToggleStrikethrough,
+        CmdToggleHighlight,
+        CmdToggleInlineCode,
+        CmdToggleUnderline,
+        CmdHeading1,
+        CmdHeading2,
+        CmdHeading3,
+        CmdToggleBulletList,
+        CmdToggleNumberedList,
+        CmdToggleTaskList,
+        CmdToggleBlockquote,
+        CmdToggleFormattingToolbar,
+        CmdCreateNoteToRight,
+        CmdCloseTabGroup,
+        CmdCloseWindow,
+        CmdCopyPathAppUrl,
+        CmdCopyPathVault,
     ]
 );
 
@@ -236,8 +255,246 @@ actions!(
 /// "the palette" only while its field holds the keyboard.
 pub(crate) const PALETTE_CONTEXT: &str = "MindVaultPalette";
 
-/// How many commands may be pinned to the ribbon (Commander-lite).
+/// How many commands may be pinned to the ribbon (Commander).
 pub(crate) const MAX_PINNED: usize = 8;
+/// Titlebar / statusbar pin caps: both bars already carry fixed
+/// controls, so pins there stay a short row.
+pub(crate) const MAX_BAR_PINS: usize = 6;
+/// Palette pins (reference #14): pinned commands lead the empty-query
+/// list, so the cap keeps that list scannable.
+pub(crate) const MAX_PALETTE_PINS: usize = 12;
+/// Macros: at most this many, each at most this many steps.
+pub(crate) const MAX_MACROS: usize = 12;
+pub(crate) const MAX_MACRO_STEPS: usize = 8;
+
+/// A surface a command can be pinned to (Commander, Wave 11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PinSurface {
+    Ribbon,
+    Titlebar,
+    Statusbar,
+    Palette,
+}
+
+impl PinSurface {
+    pub(crate) const ALL: [PinSurface; 4] = [
+        PinSurface::Ribbon,
+        PinSurface::Titlebar,
+        PinSurface::Statusbar,
+        PinSurface::Palette,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            PinSurface::Ribbon => "Ribbon",
+            PinSurface::Titlebar => "Titlebar",
+            PinSurface::Statusbar => "Status bar",
+            PinSurface::Palette => "Command palette",
+        }
+    }
+
+    /// The one-letter toggle in Settings → Hotkeys rows.
+    pub(crate) fn letter(self) -> &'static str {
+        match self {
+            PinSurface::Ribbon => "R",
+            PinSurface::Titlebar => "T",
+            PinSurface::Statusbar => "S",
+            PinSurface::Palette => "P",
+        }
+    }
+
+    pub(crate) fn cap(self) -> usize {
+        match self {
+            PinSurface::Ribbon => MAX_PINNED,
+            PinSurface::Titlebar | PinSurface::Statusbar => MAX_BAR_PINS,
+            PinSurface::Palette => MAX_PALETTE_PINS,
+        }
+    }
+}
+
+/// One macro: a named sequence of command ids run in order.
+/// Steps are built-in or `plugin:` ids, never another macro, so a
+/// macro cannot recurse. Steps run immediately one after another;
+/// a step that opens a dialog does not pause the macro (the dialog
+/// simply ends up on top of whatever later steps did).
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Macro {
+    #[serde(default)]
+    pub(crate) name: String,
+    #[serde(default)]
+    pub(crate) steps: Vec<String>,
+}
+
+impl Macro {
+    /// The id the palette / dispatch use for this macro.
+    pub(crate) fn id(&self) -> String {
+        format!("macro:{}", self.name)
+    }
+}
+
+/// Commander state, persisted in the global state file: pins per
+/// surface (in display order) plus macros. The legacy
+/// `pinned_commands` field mirrors `ribbon` for downgrade.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Commander {
+    #[serde(default)]
+    pub(crate) ribbon: Vec<String>,
+    #[serde(default)]
+    pub(crate) titlebar: Vec<String>,
+    #[serde(default)]
+    pub(crate) statusbar: Vec<String>,
+    #[serde(default)]
+    pub(crate) palette: Vec<String>,
+    #[serde(default)]
+    pub(crate) macros: Vec<Macro>,
+}
+
+impl Commander {
+    pub(crate) fn pins(&self, surface: PinSurface) -> &[String] {
+        match surface {
+            PinSurface::Ribbon => &self.ribbon,
+            PinSurface::Titlebar => &self.titlebar,
+            PinSurface::Statusbar => &self.statusbar,
+            PinSurface::Palette => &self.palette,
+        }
+    }
+
+    fn pins_mut(&mut self, surface: PinSurface) -> &mut Vec<String> {
+        match surface {
+            PinSurface::Ribbon => &mut self.ribbon,
+            PinSurface::Titlebar => &mut self.titlebar,
+            PinSurface::Statusbar => &mut self.statusbar,
+            PinSurface::Palette => &mut self.palette,
+        }
+    }
+
+    pub(crate) fn is_pinned(&self, surface: PinSurface, id: &str) -> bool {
+        self.pins(surface).iter().any(|pinned| pinned == id)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ribbon.is_empty()
+            && self.titlebar.is_empty()
+            && self.statusbar.is_empty()
+            && self.palette.is_empty()
+            && self.macros.is_empty()
+    }
+
+    /// Pin or unpin; `Err` says why not (unknown command, surface
+    /// full) so the settings UI can show it instead of failing mute.
+    pub(crate) fn toggle_pin(&mut self, surface: PinSurface, id: &str) -> Result<bool, String> {
+        if command(id).is_none() {
+            return Err(format!("Unknown command: {id}"));
+        }
+        let cap = surface.cap();
+        let pins = self.pins_mut(surface);
+        if let Some(at) = pins.iter().position(|pinned| pinned == id) {
+            pins.remove(at);
+            Ok(false)
+        } else if pins.len() >= cap {
+            Err(format!(
+                "The {} holds at most {cap} pinned commands. Unpin one first.",
+                surface.label().to_lowercase()
+            ))
+        } else {
+            pins.push(id.to_string());
+            Ok(true)
+        }
+    }
+
+    /// Move the pin at `index` one step; false at either end.
+    pub(crate) fn move_pin(&mut self, surface: PinSurface, index: usize, delta: isize) -> bool {
+        let pins = self.pins_mut(surface);
+        let target = index as isize + delta;
+        if index >= pins.len() || target < 0 || target as usize >= pins.len() {
+            return false;
+        }
+        pins.swap(index, target as usize);
+        true
+    }
+
+    pub(crate) fn macro_named(&self, name: &str) -> Option<&Macro> {
+        self.macros
+            .iter()
+            .find(|held| held.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Add a macro after validating it the way the settings UI
+    /// promises: a fresh name and 2..=MAX steps of real commands.
+    pub(crate) fn add_macro(&mut self, name: &str, steps: &[String]) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Give the macro a name first.".to_string());
+        }
+        if self.macro_named(name).is_some() {
+            return Err(format!("A macro named “{name}” already exists."));
+        }
+        if self.macros.len() >= MAX_MACROS {
+            return Err(format!("At most {MAX_MACROS} macros. Delete one first."));
+        }
+        if steps.len() < 2 {
+            return Err("A macro needs at least two steps — add commands with ＋.".to_string());
+        }
+        if steps.len() > MAX_MACRO_STEPS {
+            return Err(format!("A macro holds at most {MAX_MACRO_STEPS} steps."));
+        }
+        for step in steps {
+            if step.starts_with("macro:") {
+                return Err("Macros cannot run other macros.".to_string());
+            }
+            if command(step).is_none() && !step.starts_with("plugin:") {
+                return Err(format!("Unknown command in macro: {step}"));
+            }
+        }
+        self.macros.push(Macro {
+            name: name.to_string(),
+            steps: steps.to_vec(),
+        });
+        Ok(())
+    }
+
+    /// Drop unknown/duplicate pins, enforce caps, and drop macros
+    /// that no longer validate — what is persisted and reloaded is
+    /// exactly what the registry understands.
+    pub(crate) fn clean(&mut self) {
+        for surface in PinSurface::ALL {
+            let cleaned = clean_pins(self.pins(surface), surface.cap());
+            *self.pins_mut(surface) = cleaned;
+        }
+        let mut seen: Vec<String> = Vec::new();
+        self.macros.retain(|held| {
+            let name = held.name.trim();
+            let key = name.to_lowercase();
+            !name.is_empty()
+                && !seen.contains(&key)
+                && {
+                    seen.push(key);
+                    true
+                }
+                && !held.steps.is_empty()
+                && held
+                    .steps
+                    .iter()
+                    .all(|step| command(step).is_some() || step.starts_with("plugin:"))
+        });
+        self.macros.truncate(MAX_MACROS);
+        for held in &mut self.macros {
+            held.name = held.name.trim().to_string();
+            held.steps.truncate(MAX_MACRO_STEPS);
+        }
+    }
+}
+
+/// Known ids, no duplicates, capped — one surface's pin list.
+pub(crate) fn clean_pins(pinned: &[String], cap: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in pinned {
+        if command(id).is_some() && !out.contains(id) && out.len() < cap {
+            out.push(id.clone());
+        }
+    }
+    out
+}
 
 /// One registered command. `default_chord` is canonical (see [`Chord`]);
 /// `None` means the command ships unbound and can be given a chord in
@@ -554,10 +811,10 @@ pub(crate) const COMMANDS: &[Command] = &[
     ),
     command!(
         "copy-note-path",
-        "Copy note path",
+        "Copy path from system root",
         "File",
-        "Copy the active note's path to the clipboard",
-        "clipboard",
+        "Copy the active note's absolute path to the clipboard",
+        "clipboard absolute full",
         None,
         glyph::Copy,
         CmdCopyNotePath
@@ -1277,7 +1534,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Zoom in",
         "View",
         "Increase the document font size by one point (persisted)",
-        "font size bigger larger text",
+        "increase font size bigger larger text",
         Some("primary-="),
         glyph::ZoomIn,
         CmdZoomIn
@@ -1287,7 +1544,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Zoom out",
         "View",
         "Decrease the document font size by one point (persisted)",
-        "font size smaller text",
+        "decrease font size smaller text",
         Some("primary--"),
         glyph::ZoomOut,
         CmdZoomOut
@@ -2036,6 +2293,200 @@ pub(crate) const COMMANDS: &[Command] = &[
         glyph::LayoutGrid,
         CmdManageWorkspaces
     ),
+    // Formatting (Wave 11 toolbar). No default chords: the editor
+    // already owns Ctrl/Cmd+B/I/E/… in its own context, and a global
+    // binding would steal those keys from text fields. Bind them in
+    // Settings → Hotkeys if wanted; the toolbar shows the editor chord.
+    command!(
+        "toggle-bold",
+        "Toggle bold",
+        "Editor",
+        "Bold the selection (or the next typed text)",
+        "format strong b",
+        None,
+        glyph::Bold,
+        CmdToggleBold
+    ),
+    command!(
+        "toggle-italic",
+        "Toggle italic",
+        "Editor",
+        "Italicise the selection (or the next typed text)",
+        "format emphasis i",
+        None,
+        glyph::Italic,
+        CmdToggleItalic
+    ),
+    command!(
+        "toggle-strikethrough",
+        "Toggle strikethrough",
+        "Editor",
+        "Strike through the selection",
+        "format strike delete",
+        None,
+        glyph::Strikethrough,
+        CmdToggleStrikethrough
+    ),
+    command!(
+        "toggle-highlight",
+        "Toggle highlight",
+        "Editor",
+        "Highlight the selection with ==marks==",
+        "format mark == yellow",
+        None,
+        glyph::Highlighter,
+        CmdToggleHighlight
+    ),
+    command!(
+        "toggle-inline-code",
+        "Toggle inline code",
+        "Editor",
+        "Code-format the selection; a multi-line selection becomes a fence",
+        "format code fence monospace",
+        None,
+        glyph::Code,
+        CmdToggleInlineCode
+    ),
+    command!(
+        "toggle-underline",
+        "Toggle underline",
+        "Editor",
+        "Underline the selection",
+        "format u",
+        None,
+        glyph::Underline,
+        CmdToggleUnderline
+    ),
+    command!(
+        "heading-1",
+        "Heading 1",
+        "Editor",
+        "Turn the current block into a heading 1 (again for plain text)",
+        "format h1 title block",
+        None,
+        glyph::Heading1,
+        CmdHeading1
+    ),
+    command!(
+        "heading-2",
+        "Heading 2",
+        "Editor",
+        "Turn the current block into a heading 2 (again for plain text)",
+        "format h2 block",
+        None,
+        glyph::Heading2,
+        CmdHeading2
+    ),
+    command!(
+        "heading-3",
+        "Heading 3",
+        "Editor",
+        "Turn the current block into a heading 3 (again for plain text)",
+        "format h3 block",
+        None,
+        glyph::Heading3,
+        CmdHeading3
+    ),
+    command!(
+        "toggle-bullet-list",
+        "Toggle bullet list",
+        "Editor",
+        "Turn the current block into a bullet (again for plain text)",
+        "format list unordered block",
+        None,
+        glyph::List,
+        CmdToggleBulletList
+    ),
+    command!(
+        "toggle-numbered-list",
+        "Toggle numbered list",
+        "Editor",
+        "Turn the current block into a numbered item (again for plain text)",
+        "format list ordered block",
+        None,
+        glyph::ListOrdered,
+        CmdToggleNumberedList
+    ),
+    command!(
+        "toggle-task-list",
+        "Toggle task list",
+        "Editor",
+        "Turn the current block into a checkbox task (again for plain text)",
+        "format list checkbox todo block",
+        None,
+        glyph::ListChecks,
+        CmdToggleTaskList
+    ),
+    command!(
+        "toggle-blockquote",
+        "Toggle blockquote",
+        "Editor",
+        "Quote or unquote the current block",
+        "format quote callout block",
+        None,
+        glyph::Quote,
+        CmdToggleBlockquote
+    ),
+    command!(
+        "toggle-formatting-toolbar",
+        "Toggle formatting toolbar",
+        "View",
+        "Show or hide the formatting toolbar above the editor",
+        "format bar editing toolbar",
+        None,
+        glyph::Pilcrow,
+        CmdToggleFormattingToolbar
+    ),
+    command!(
+        "create-note-to-right",
+        "Create note to the right",
+        "File",
+        "Create a new note in a split to the right",
+        "new split pane",
+        Some("primary-shift-n"),
+        glyph::PanelRight,
+        CmdCreateNoteToRight
+    ),
+    command!(
+        "close-tab-group",
+        "Close this tab group",
+        "Navigate",
+        "Close every tab in the active tab's group (pinned tabs stay)",
+        "tabs group close",
+        None,
+        glyph::Group,
+        CmdCloseTabGroup
+    ),
+    command!(
+        "close-window",
+        "Close window",
+        "App",
+        "Close this window (unsaved notes are guarded)",
+        "quit exit",
+        Some("primary-shift-w"),
+        glyph::X,
+        CmdCloseWindow
+    ),
+    command!(
+        "copy-path-app-url",
+        "Copy path as app URL",
+        "File",
+        "Copy a mindvault:// link to the active note",
+        "clipboard uri link share",
+        None,
+        glyph::Link2,
+        CmdCopyPathAppUrl
+    ),
+    command!(
+        "copy-path-vault",
+        "Copy path from vault folder",
+        "File",
+        "Copy the active note's vault-relative path",
+        "clipboard relative",
+        None,
+        glyph::Copy,
+        CmdCopyPathVault
+    ),
 ];
 
 pub(crate) fn command(id: &str) -> Option<&'static Command> {
@@ -2063,7 +2514,7 @@ impl PaletteState {
         Self {
             query: cx.new(|cx| {
                 TextField::new(cx)
-                    .with_placeholder("Type a command…")
+                    .with_placeholder("Select a command…")
                     .with_key_context(PALETTE_CONTEXT)
             }),
             active: 0,
@@ -2091,45 +2542,87 @@ pub(crate) struct PaletteRow {
     pub(crate) icon: &'static [u8],
     /// Built-ins only; plugin commands have no chord in v1.
     pub(crate) builtin: Option<&'static Command>,
+    /// Pinned to the palette (Commander): leads the empty-query
+    /// list and is boosted while searching.
+    pub(crate) pinned: bool,
 }
 
-/// Palette rows for `query`: built-ins (minus the palette itself)
-/// plus loaded plugin commands, one fuzzy ranking over both.
+/// Palette rows for `query`: built-ins (minus the palette itself),
+/// macros, and loaded plugin commands, one fuzzy ranking over all.
+/// An empty query is reference #22's list with reference #14's
+/// pins on top: pinned commands in pin order, then everything
+/// else alphabetical by title. While searching, pinned rows get a
+/// score boost so a pinned command wins its own name.
 pub(crate) fn palette_rows(app: &NotesApp, query: &str) -> Vec<PaletteRow> {
-    let mut scored: Vec<(i32, usize, PaletteRow)> = Vec::new();
-    for (index, command) in palette_filter(query).into_iter().enumerate() {
-        let score = fuzzy_score(query, command).unwrap_or(0);
-        scored.push((
+    let commander = app.commander();
+    let mut rows: Vec<(i32, PaletteRow)> = Vec::new();
+    for command in palette_filter(query) {
+        let pinned = commander.is_pinned(PinSurface::Palette, command.id);
+        let score = fuzzy_score(query, command).unwrap_or(0) + if pinned { 30 } else { 0 };
+        rows.push((
             score,
-            index,
             PaletteRow {
                 id: command.id.to_string(),
                 title: command.title.to_string(),
                 category: command.category.to_string(),
                 icon: command.icon,
                 builtin: Some(command),
+                pinned,
             },
         ));
     }
-    let offset = scored.len();
-    for (index, command) in app.plugin_commands().into_iter().enumerate() {
+    for held in &commander.macros {
+        let title = held.name.clone();
+        if let Some(score) = fuzzy_score_parts(query, &title, "Macro", "macro run steps") {
+            rows.push((
+                score,
+                PaletteRow {
+                    id: held.id(),
+                    title,
+                    category: "Macro".to_string(),
+                    icon: glyph::Play,
+                    builtin: None,
+                    pinned: false,
+                },
+            ));
+        }
+    }
+    for command in app.plugin_commands() {
         let title = format!("{}: {}", command.plugin_name, command.title);
         if let Some(score) = fuzzy_score_parts(query, &title, &command.plugin_name, "plugin") {
-            scored.push((
+            rows.push((
                 score,
-                offset + index,
                 PaletteRow {
                     id: command.full_id(),
                     title,
                     category: command.plugin_name.clone(),
                     icon: glyph::Sparkles,
                     builtin: None,
+                    pinned: false,
                 },
             ));
         }
     }
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, _, row)| row).collect()
+    if query.trim().is_empty() {
+        let pin_order = |row: &PaletteRow| {
+            commander
+                .palette
+                .iter()
+                .position(|pinned| pinned == &row.id)
+                .unwrap_or(usize::MAX)
+        };
+        rows.sort_by(|a, b| {
+            pin_order(&a.1)
+                .cmp(&pin_order(&b.1))
+                .then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase()))
+        });
+    } else {
+        rows.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase()))
+        });
+    }
+    rows.into_iter().map(|(_, row)| row).collect()
 }
 
 impl NotesApp {
@@ -2492,15 +2985,101 @@ pub(crate) fn clean_overrides(overrides: &Overrides) -> Overrides {
 }
 
 /// Pinned ribbon commands, cleaned the same way: known ids, no duplicates,
-/// capped at [`MAX_PINNED`].
+/// capped at [`MAX_PINNED`]. (Legacy entry point; Commander cleans
+/// every surface through [`clean_pins`].)
 pub(crate) fn clean_pinned(pinned: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for id in pinned {
-        if command(id).is_some() && !out.contains(id) && out.len() < MAX_PINNED {
-            out.push(id.clone());
+    clean_pins(pinned, MAX_PINNED)
+}
+
+/// Which spelling of a file's path "Copy path" copies
+/// (reference #18's submenu).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CopyPath {
+    /// `mindvault://open?vault=…&file=…` — shareable app link.
+    /// (The URI handler itself is Wave 12; the spelling is fixed
+    /// here so links copied today keep working.)
+    AppUrl,
+    /// Vault-relative, forward slashes: `Projects/Roadmap.md`.
+    Vault,
+    /// Absolute, from the system root.
+    System,
+}
+
+impl CopyPath {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            CopyPath::AppUrl => "as MindVault URL",
+            CopyPath::Vault => "from vault folder",
+            CopyPath::System => "from system root",
+        }
+    }
+}
+
+/// The text one copy-path variant puts on the clipboard, or
+/// `None` when that spelling does not exist for this file (a
+/// vault-relative path or app URL for a file outside the vault).
+pub(crate) fn copy_path_text(
+    kind: CopyPath,
+    vault_name: &str,
+    vault: Option<&std::path::Path>,
+    path: &std::path::Path,
+) -> Option<String> {
+    match kind {
+        CopyPath::System => Some(path.display().to_string()),
+        CopyPath::Vault | CopyPath::AppUrl => {
+            let relative = path.strip_prefix(vault?).ok()?;
+            if relative.as_os_str().is_empty() {
+                return None;
+            }
+            let relative = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            match kind {
+                CopyPath::Vault => Some(relative),
+                CopyPath::AppUrl => Some(format!(
+                    "mindvault://open?vault={}&file={}",
+                    percent_encode(vault_name),
+                    relative
+                        .split('/')
+                        .map(percent_encode)
+                        .collect::<Vec<_>>()
+                        .join("/")
+                )),
+                CopyPath::System => Some(path.display().to_string()),
+            }
+        }
+    }
+}
+
+/// RFC 3986 unreserved characters pass; everything else is
+/// percent-encoded UTF-8.
+fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
         }
     }
     out
+}
+
+/// The accelerator a menu row should print for a command: its
+/// effective chord (rebinding moves the hint), or nothing when
+/// unbound — a menu never documents a chord that would not fire.
+pub(crate) fn menu_keystroke(
+    item: ui::menu::Item,
+    command_id: &str,
+    overrides: &Overrides,
+) -> ui::menu::Item {
+    match command(command_id).and_then(|held| effective_chord(held, overrides)) {
+        Some(chord) => item.with_keystroke(chord.display()),
+        None => item,
+    }
 }
 
 // ---- binding ----------------------------------------------------------------
@@ -2780,6 +3359,29 @@ where
     let root = on!(root, CmdSetIcon, "set-icon");
     let root = on!(root, CmdLintCurrentFile, "lint-current-file");
     let root = on!(root, CmdLintVault, "lint-vault");
+    let root = on!(root, CmdToggleBold, "toggle-bold");
+    let root = on!(root, CmdToggleItalic, "toggle-italic");
+    let root = on!(root, CmdToggleStrikethrough, "toggle-strikethrough");
+    let root = on!(root, CmdToggleHighlight, "toggle-highlight");
+    let root = on!(root, CmdToggleInlineCode, "toggle-inline-code");
+    let root = on!(root, CmdToggleUnderline, "toggle-underline");
+    let root = on!(root, CmdHeading1, "heading-1");
+    let root = on!(root, CmdHeading2, "heading-2");
+    let root = on!(root, CmdHeading3, "heading-3");
+    let root = on!(root, CmdToggleBulletList, "toggle-bullet-list");
+    let root = on!(root, CmdToggleNumberedList, "toggle-numbered-list");
+    let root = on!(root, CmdToggleTaskList, "toggle-task-list");
+    let root = on!(root, CmdToggleBlockquote, "toggle-blockquote");
+    let root = on!(
+        root,
+        CmdToggleFormattingToolbar,
+        "toggle-formatting-toolbar"
+    );
+    let root = on!(root, CmdCreateNoteToRight, "create-note-to-right");
+    let root = on!(root, CmdCloseTabGroup, "close-tab-group");
+    let root = on!(root, CmdCloseWindow, "close-window");
+    let root = on!(root, CmdCopyPathAppUrl, "copy-path-app-url");
+    let root = on!(root, CmdCopyPathVault, "copy-path-vault");
     on!(root, CmdToggleStats, "toggle-performance-overlay")
 }
 
@@ -2896,7 +3498,7 @@ pub(crate) fn render_palette(
                 .py(px(8.0))
                 .text_size(px(13.0))
                 .text_color(theme.text_muted)
-                .child("No matching commands"),
+                .child(format!("No commands match “{query}” — try fewer letters")),
         );
     }
     for (offset, row) in rows.iter().skip(start).take(VISIBLE).enumerate() {
@@ -2933,10 +3535,19 @@ pub(crate) fn render_palette(
                     gpui::div()
                         .flex_1()
                         .min_w_0()
+                        .truncate()
                         .text_size(px(13.0))
                         .text_color(theme.text)
                         .child(row.title.clone()),
                 )
+                .when(row.pinned, |row| {
+                    row.child(
+                        ui::icons::icon(glyph::Pin)
+                            .size(px(12.0))
+                            .flex_none()
+                            .text_color(theme.accent),
+                    )
+                })
                 .child(
                     gpui::div()
                         .flex_none()
@@ -2950,9 +3561,45 @@ pub(crate) fn render_palette(
         );
     }
 
+    // Same shell as the quick switcher (reference #22/#25): one
+    // width, a close ✕ beside the field, a centred hint footer.
+    let header = stack::row()
+        .w_full()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            gpui::div()
+                .flex_1()
+                .min_w_0()
+                .child(app.palette.query.clone()),
+        )
+        .child(
+            gpui::div()
+                .id("palette-close")
+                .flex_none()
+                .cursor_pointer()
+                .tooltip(|window, cx| {
+                    ui::tooltip::Tooltip::text("Close command palette (Esc)", window, cx)
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.close_palette(cx)))
+                .child(
+                    ui::icons::icon(glyph::X)
+                        .size(px(15.0))
+                        .text_color(theme.text_muted),
+                ),
+        );
+    let footer = if query.trim().is_empty() && !app.commander().palette.is_empty() {
+        "Pinned commands first · ↑↓ to navigate · ↵ to run · esc to close".to_string()
+    } else {
+        format!(
+            "{} commands · ↑↓ to navigate · ↵ to run · esc to close",
+            rows.len()
+        )
+    };
     let card = gpui::div()
         .id("command-palette-card")
-        .w(px(520.0))
+        .w(px(640.0))
+        .max_w_full()
         .rounded(px(12.0))
         .border_1()
         .border_color(theme.border)
@@ -2963,8 +3610,16 @@ pub(crate) fn render_palette(
         .gap(px(10.0))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-        .child(app.palette.query.clone())
-        .child(list);
+        .child(header)
+        .child(list)
+        .child(
+            gpui::div()
+                .w_full()
+                .text_center()
+                .text_size(px(11.0))
+                .text_color(theme.text_faint)
+                .child(footer),
+        );
 
     gpui::div()
         .id("command-palette-overlay")
@@ -3013,6 +3668,275 @@ fn chord_chip(theme: &Theme, label: &str, capturing: bool) -> AnyElement {
 
 // ---- hotkeys settings UI --------------------------------------------------------
 
+/// Settings → Hotkeys, Commander section (Wave 11): pinned commands
+/// per surface with reorder/remove, macros with run/delete, and the
+/// macro draft the ＋ buttons on command rows feed. Every control
+/// writes through immediately; caps and validation messages land
+/// in the same message line hotkey conflicts use.
+fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let commander = app.commander();
+    let mut col = stack::column().gap(px(6.0)).pt(px(18.0));
+    col = col.child(
+        gpui::div()
+            .pb(px(2.0))
+            .text_size(px(11.0))
+            .text_color(theme.text_faint)
+            .child("COMMANDER — PINNED COMMANDS & MACROS"),
+    );
+    for surface in PinSurface::ALL {
+        let pins = commander.pins(surface);
+        col = col.child(
+            gpui::div()
+                .pt(px(8.0))
+                .text_size(px(13.0))
+                .text_color(theme.text)
+                .child(format!(
+                    "{} ({}/{})",
+                    surface.label(),
+                    pins.len(),
+                    surface.cap()
+                )),
+        );
+        if pins.is_empty() {
+            col = col.child(
+                gpui::div()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(8.0))
+                    .bg(theme.surface_raised)
+                    .border_1()
+                    .border_color(theme.border_faint)
+                    .text_size(px(12.0))
+                    .text_color(theme.text_muted)
+                    .child("No commands pinned yet."),
+            );
+        }
+        for (index, id) in pins.iter().enumerate() {
+            let Some(held) = command(id) else { continue };
+            let last = pins.len() - 1;
+            col = col.child(
+                stack::row()
+                    .w_full()
+                    .items_center()
+                    .gap(px(8.0))
+                    .py(px(4.0))
+                    .child(
+                        ui::icons::icon(held.icon)
+                            .size(px(14.0))
+                            .flex_none()
+                            .text_color(theme.text_muted),
+                    )
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(13.0))
+                            .text_color(theme.text)
+                            .child(held.title),
+                    )
+                    .when(index > 0, |row| {
+                        row.child(small_button_owned(
+                            theme,
+                            SharedString::from(format!("commander-up-{}-{id}", surface.letter())),
+                            "↑".to_string(),
+                            cx.listener(move |this, _, _, cx| {
+                                this.move_pin(surface, index, -1, cx)
+                            }),
+                        ))
+                    })
+                    .when(index < last, |row| {
+                        row.child(small_button_owned(
+                            theme,
+                            SharedString::from(format!("commander-down-{}-{id}", surface.letter())),
+                            "↓".to_string(),
+                            cx.listener(move |this, _, _, cx| this.move_pin(surface, index, 1, cx)),
+                        ))
+                    })
+                    .child(small_button_owned(
+                        theme,
+                        SharedString::from(format!("commander-unpin-{}-{id}", surface.letter())),
+                        "Unpin".to_string(),
+                        cx.listener(move |this, _, _, cx| this.toggle_pin(surface, held.id, cx)),
+                    )),
+            );
+        }
+    }
+
+    col = col.child(
+        gpui::div()
+            .pt(px(14.0))
+            .text_size(px(13.0))
+            .text_color(theme.text)
+            .child(format!("Macros ({}/{MAX_MACROS})", commander.macros.len())),
+    );
+    col = col.child(
+        gpui::div()
+            .text_size(px(12.0))
+            .text_color(theme.text_muted)
+            .child(
+                "A macro runs its commands in order, from the command palette. \
+                 Steps run immediately — a step that opens a dialog does not pause it.",
+            ),
+    );
+    if commander.macros.is_empty() {
+        col = col.child(
+            gpui::div()
+                .px(px(10.0))
+                .py(px(8.0))
+                .rounded(px(8.0))
+                .bg(theme.surface_raised)
+                .border_1()
+                .border_color(theme.border_faint)
+                .text_size(px(12.0))
+                .text_color(theme.text_muted)
+                .child("No macros yet."),
+        );
+    }
+    for held in &commander.macros {
+        let name = held.name.clone();
+        let steps = held
+            .steps
+            .iter()
+            .map(|step| {
+                command(step)
+                    .map(|held| held.title.to_string())
+                    .unwrap_or_else(|| step.clone())
+            })
+            .collect::<Vec<_>>()
+            .join(" → ");
+        let run_name = name.clone();
+        let delete_name = name.clone();
+        col = col.child(
+            stack::row()
+                .w_full()
+                .items_center()
+                .gap(px(8.0))
+                .py(px(4.0))
+                .child(
+                    ui::icons::icon(glyph::Play)
+                        .size(px(14.0))
+                        .flex_none()
+                        .text_color(theme.text_muted),
+                )
+                .child(
+                    stack::column()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.0))
+                        .child(
+                            gpui::div()
+                                .truncate()
+                                .text_size(px(13.0))
+                                .text_color(theme.text)
+                                .child(name),
+                        )
+                        .child(
+                            gpui::div()
+                                .truncate()
+                                .text_size(px(11.0))
+                                .text_color(theme.text_faint)
+                                .child(steps),
+                        ),
+                )
+                .child(small_button_owned(
+                    theme,
+                    SharedString::from(format!("commander-macro-run-{run_name}")),
+                    "Run".to_string(),
+                    cx.listener(move |this, _, window, cx| this.run_macro(&run_name, window, cx)),
+                ))
+                .child(small_button_owned(
+                    theme,
+                    SharedString::from(format!("commander-macro-delete-{delete_name}")),
+                    "Delete".to_string(),
+                    cx.listener(move |this, _, _, cx| this.delete_macro(&delete_name, cx)),
+                )),
+        );
+    }
+
+    // Macro draft: name field + steps added with ＋ on the rows below.
+    col = col.child(
+        gpui::div()
+            .pt(px(10.0))
+            .text_size(px(13.0))
+            .text_color(theme.text)
+            .child("New macro"),
+    );
+    col = col.child(
+        stack::row()
+            .w_full()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                gpui::div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(app.macro_name_field().clone()),
+            )
+            .child(small_button(
+                theme,
+                "commander-macro-save",
+                "Save macro",
+                cx.listener(|this, _, _, cx| this.save_macro_draft(cx)),
+            ))
+            .child(small_button(
+                theme,
+                "commander-macro-clear",
+                "Clear",
+                cx.listener(|this, _, _, cx| this.macro_draft_clear(cx)),
+            )),
+    );
+    let draft = app.macro_draft_steps();
+    if draft.is_empty() {
+        col = col.child(
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child("No steps yet — add commands with ＋ on their rows below."),
+        );
+    } else {
+        let mut steps_row = stack::row().w_full().items_center().gap(px(6.0));
+        for (index, step) in draft.iter().enumerate() {
+            let title = command(step)
+                .map(|held| held.title.to_string())
+                .unwrap_or_else(|| step.clone());
+            steps_row = steps_row.child(small_button_owned(
+                theme,
+                SharedString::from(format!("commander-draft-step-{index}")),
+                format!("{}. {title} ✕", index + 1),
+                cx.listener(move |this, _, _, cx| this.macro_draft_remove(index, cx)),
+            ));
+        }
+        col = col.child(steps_row);
+    }
+    col.into_any_element()
+}
+
+fn small_button_owned(
+    theme: &Theme,
+    id: impl Into<gpui::ElementId>,
+    label: String,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let hover = theme.element_hover;
+    gpui::div()
+        .id(id.into())
+        .flex_none()
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(8.0))
+        .bg(theme.surface_raised)
+        .border_1()
+        .border_color(theme.border_faint)
+        .text_size(px(12.0))
+        .text_color(theme.text_muted)
+        .hover(move |style| style.bg(hover))
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(label)
+        .into_any_element()
+}
+
 /// Settings → Hotkeys: the whole registry, click a chord to capture a new
 /// one, reset/clear per command, pin to the ribbon, reset all.
 pub(crate) fn render_hotkeys(
@@ -3037,7 +3961,8 @@ pub(crate) fn render_hotkeys(
             .child(
                 "Click a shortcut, then press the new keys (Esc cancels). \
                  A chord needs Ctrl/Cmd or Alt, or a function key. \
-                 Pin a command to add it to the ribbon.",
+                 R / T / S / P pin a command to the ribbon, titlebar, \
+                 status bar or command palette; ＋ adds it to a macro.",
             ),
     );
     if let Some(message) = app.hotkey_message() {
@@ -3060,6 +3985,7 @@ pub(crate) fn render_hotkeys(
         "Reset all hotkeys",
         cx.listener(|this, _, _, cx| this.reset_all_hotkeys(cx)),
     )));
+    col = col.child(commander_section(app, theme, cx));
 
     let mut category = "";
     for command in COMMANDS {
@@ -3089,7 +4015,6 @@ fn hotkey_row(
     let overrides = app.hotkey_overrides();
     let capturing = app.capturing_command() == Some(command.id);
     let overridden = overrides.contains_key(command.id);
-    let pinned = app.pinned_commands().iter().any(|id| id == command.id);
     let id = command.id;
 
     // Display truth from the live keymap (Bezel `ui::keys`): the chord
@@ -3135,27 +4060,67 @@ fn hotkey_row(
             cx.listener(move |this, _, _, cx| this.clear_hotkey(id, cx)),
         ));
     }
-    let pin_hover = theme.element_hover;
+    // Commander toggles: one per surface, lit when pinned there.
+    for surface in PinSurface::ALL {
+        let on = app.commander().is_pinned(surface, id);
+        let hover = theme.element_hover;
+        controls = controls.child(
+            gpui::div()
+                .id(SharedString::from(format!(
+                    "hotkey-pin-{}-{id}",
+                    surface.letter()
+                )))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(24.0))
+                .rounded(px(6.0))
+                .bg(if on {
+                    theme.element_active
+                } else {
+                    gpui::transparent_black()
+                })
+                .hover(move |style| style.bg(hover))
+                .cursor_pointer()
+                .tooltip(move |window, cx| {
+                    ui::tooltip::Tooltip::text(
+                        if on {
+                            format!("Unpin from {}", surface.label().to_lowercase())
+                        } else {
+                            format!("Pin to {}", surface.label().to_lowercase())
+                        },
+                        window,
+                        cx,
+                    )
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_pin(surface, id, cx)))
+                .child(
+                    gpui::div()
+                        .text_size(px(11.0))
+                        .text_color(if on { theme.text } else { theme.text_faint })
+                        .child(surface.letter()),
+                ),
+        );
+    }
+    let add_hover = theme.element_hover;
     controls = controls.child(
         gpui::div()
-            .id(SharedString::from(format!("hotkey-pin-{id}")))
+            .id(SharedString::from(format!("hotkey-macro-add-{id}")))
             .flex()
             .items_center()
             .justify_center()
-            .size(px(26.0))
+            .size(px(24.0))
             .rounded(px(6.0))
-            .bg(if pinned {
-                theme.element_active
-            } else {
-                gpui::transparent_black()
-            })
-            .hover(move |style| style.bg(pin_hover))
+            .hover(move |style| style.bg(add_hover))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_pinned(id, cx)))
+            .tooltip(|window, cx| {
+                ui::tooltip::Tooltip::text("Add to macro draft (Commander, above)", window, cx)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.macro_draft_add(id, cx)))
             .child(
-                ui::icons::icon(glyph::Pin)
+                ui::icons::icon(glyph::Plus)
                     .size(px(13.0))
-                    .text_color(if pinned { theme.text } else { theme.text_faint }),
+                    .text_color(theme.text_faint),
             ),
     );
 
@@ -3178,12 +4143,14 @@ fn hotkey_row(
                 .gap(px(3.0))
                 .child(
                     gpui::div()
+                        .truncate()
                         .text_size(px(14.0))
                         .text_color(theme.text)
                         .child(command.title),
                 )
                 .child(
                     gpui::div()
+                        .truncate()
                         .text_size(px(12.0))
                         .text_color(theme.text_muted)
                         .child(command.description),
@@ -3470,5 +4437,129 @@ mod tests {
                 hits.iter().map(|c| c.id).collect::<Vec<_>>()
             );
         }
+    }
+
+    #[test]
+    fn commander_pins_toggle_cap_move_and_clean() {
+        let mut commander = Commander::default();
+        assert!(commander.is_empty());
+        assert_eq!(
+            commander.toggle_pin(PinSurface::Palette, "daily-note"),
+            Ok(true)
+        );
+        assert!(commander.is_pinned(PinSurface::Palette, "daily-note"));
+        // Same command may pin to several surfaces independently.
+        assert_eq!(
+            commander.toggle_pin(PinSurface::Ribbon, "daily-note"),
+            Ok(true)
+        );
+        assert_eq!(
+            commander.toggle_pin(PinSurface::Palette, "daily-note"),
+            Ok(false)
+        );
+        assert!(commander.toggle_pin(PinSurface::Ribbon, "nope").is_err());
+        // Cap is honest, not a silent drop.
+        for held in COMMANDS.iter().take(MAX_BAR_PINS) {
+            let _ = commander.toggle_pin(PinSurface::Titlebar, held.id);
+        }
+        let extra = COMMANDS[MAX_BAR_PINS].id;
+        if !commander.is_pinned(PinSurface::Titlebar, extra) {
+            assert!(commander.toggle_pin(PinSurface::Titlebar, extra).is_err());
+        }
+        // Reorder, bounded at both ends.
+        let first = commander.titlebar[0].clone();
+        assert!(!commander.move_pin(PinSurface::Titlebar, 0, -1));
+        assert!(commander.move_pin(PinSurface::Titlebar, 0, 1));
+        assert_eq!(commander.titlebar[1], first);
+        // Clean drops unknown/duplicate pins and bad macros.
+        commander.palette = vec!["daily-note".into(), "daily-note".into(), "ghost".into()];
+        commander.macros = vec![
+            Macro {
+                name: " Good ".into(),
+                steps: vec!["save-note".into(), "daily-note".into()],
+            },
+            Macro {
+                name: "good".into(),
+                steps: vec!["save-note".into()],
+            },
+            Macro {
+                name: "Bad".into(),
+                steps: vec!["ghost".into()],
+            },
+        ];
+        commander.clean();
+        assert_eq!(commander.palette, vec!["daily-note".to_string()]);
+        assert_eq!(commander.macros.len(), 1);
+        assert_eq!(commander.macros[0].name, "Good");
+    }
+
+    #[test]
+    fn macro_validation_is_honest() {
+        let mut commander = Commander::default();
+        let steps = vec!["save-all-notes".to_string(), "daily-note".to_string()];
+        assert!(commander.add_macro("", &steps).is_err());
+        assert!(commander.add_macro("One", &steps[..1]).is_err());
+        assert!(
+            commander
+                .add_macro("Nested", &["macro:Other".into(), "daily-note".into()])
+                .is_err()
+        );
+        assert!(
+            commander
+                .add_macro("Ghost", &["ghost".into(), "daily-note".into()])
+                .is_err()
+        );
+        assert!(commander.add_macro("Save + daily", &steps).is_ok());
+        assert!(commander.add_macro("save + daily", &steps).is_err());
+        assert_eq!(commander.macros[0].id(), "macro:Save + daily");
+    }
+
+    #[test]
+    fn copy_path_variants_spell_three_ways() {
+        use std::path::Path;
+        let vault = Path::new("/home/user/My Vault");
+        let path = Path::new("/home/user/My Vault/Projects/Road map.md");
+        assert_eq!(
+            copy_path_text(CopyPath::System, "My Vault", Some(vault), path).as_deref(),
+            Some("/home/user/My Vault/Projects/Road map.md")
+        );
+        assert_eq!(
+            copy_path_text(CopyPath::Vault, "My Vault", Some(vault), path).as_deref(),
+            Some("Projects/Road map.md")
+        );
+        assert_eq!(
+            copy_path_text(CopyPath::AppUrl, "My Vault", Some(vault), path).as_deref(),
+            Some("mindvault://open?vault=My%20Vault&file=Projects/Road%20map.md")
+        );
+        // Outside the vault only the system spelling exists.
+        let outside = Path::new("/tmp/elsewhere.md");
+        assert!(copy_path_text(CopyPath::Vault, "My Vault", Some(vault), outside).is_none());
+        assert!(copy_path_text(CopyPath::AppUrl, "My Vault", None, path).is_none());
+        assert!(copy_path_text(CopyPath::System, "My Vault", None, outside).is_some());
+    }
+
+    #[test]
+    fn formatting_and_inventory_commands_registered() {
+        for id in [
+            "toggle-bold",
+            "toggle-italic",
+            "heading-1",
+            "toggle-bullet-list",
+            "toggle-blockquote",
+            "toggle-formatting-toolbar",
+            "create-note-to-right",
+            "close-tab-group",
+            "close-window",
+            "copy-path-app-url",
+            "copy-path-vault",
+        ] {
+            assert!(command(id).is_some(), "{id} registered");
+        }
+        // Font-size search reaches the zoom commands (reference #22).
+        assert!(
+            filter_commands("decrease font size")
+                .iter()
+                .any(|held| held.id == "zoom-out")
+        );
     }
 }

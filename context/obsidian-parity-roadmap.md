@@ -313,8 +313,8 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [x] **Ranked search** — fuzzy + BM25 over the vault index (tantivy evaluated and rejected: ~30 crates + segment store, still no Obsidian operators; see `docs/search.md`), prefix matching, PDF text extraction (dependency-free FlateDecode + text operators; encrypted/scanned/CID-font PDFs are name-only), incremental + persisted index (`.mindvault/search-index.json`, watcher-driven). CLI + MCP search share the engine. (Wave 6)
 
 ### P2
-- [ ] **Commander** — pin commands to ribbon/titlebar/statusbar, macros. _(S-M, needs registry)_
-- [ ] **Formatting toolbar** — toggleable editor toolbar (Editing Toolbar parity). _(S)_
+- [x] **Commander** — pin commands to ribbon/titlebar/statusbar, macros. _(S-M, needs registry)_ — Wave 11: pins on ribbon (8) / titlebar (6) / status bar (6) / palette (12), managed in Settings → Hotkeys (R/T/S/P toggles, reorder, unpin, write-through global state, legacy ribbon pins migrated + mirrored); macros (≤12 × ≤8 steps, no nesting, validated) run from the palette. Honest limit: macro steps run immediately in order — a dialog-opening step does not pause the macro. Detail: `context/wave11-command-surfaces.md`.
+- [x] **Formatting toolbar** — toggleable editor toolbar (Editing Toolbar parity). _(S)_ — Wave 11: block label + H1–H3 / bold / italic / strike / highlight / underline / code / bullet / numbered / task / quote / wikilink / embed, lit from Bezel editor `Formatting`, runs registered formatting commands; toggle in note menu, Settings → Editor and palette (persisted, on by default); hidden in reading view, disabled-with-reason in source mode.
 - [x] **Icons** — per-file/folder Lucide icons + colors (Iconize parity). _(S-M)_ Wave 5: ui::icon_picker overlay from explorer context menus (notes/folders/attachments), colour swatches, folder inherit-to-contents, persisted per-vault in .mindvault/state.json, rename follows.
 - [x] **Linter** — format-on-save rules for YAML/headings/spacing. _(M)_ Wave 6: built-in `linter.rs`, per-vault config in `.mindvault/state.json`, Settings → Linter with a toggle per rule (YAML title/date/tags, heading spacing/capitalization, blank lines around headings/lists/code, trailing spaces, multiple blank lines + max, ordered-list renumber, emphasis style, file name ⇄ first heading); format-on-save opt-in (off by default), Lint current file + Lint whole vault commands; frontmatter byte-exact except intended YAML edits, code/math untouched, idempotent (tested), kanban boards skipped. Screenshot `SHOT_LINTER=1`.
 - [x] **Mind map view** — heading tree map, click-to-jump, export. _(M)_ — Wave 10: heading tree, wikilink toggle, SVG/PNG export.
@@ -418,16 +418,32 @@ Appearance settings; pinned tabs ≠ pinned palette commands).
 - [ ] **Canvas behaviour settings** — default location, mouse-wheel pan,
       Ctrl+drag action, card names, snap grid/objects, zoom threshold
       hiding card content. _(S, W11; zoom threshold perf W6.5)_
-- [ ] **Pinned palette commands** — pin/manage commands in command
-      palette (separate from ribbon pins). _(S, W9/W11)_
-- [ ] **Copy path variants** — as app URL, from vault folder, from
+- [x] **Pinned palette commands** — pin/manage commands in command
+      palette (separate from ribbon pins). _(S, W9/W11)_ — Wave 11:
+      Commander palette pins lead the empty-query palette in pin
+      order (then alphabetical, reference #22), boosted while
+      searching, pin glyph on the row; managed in Settings →
+      Hotkeys (reference #14's list, with reorder/remove).
+- [x] **Copy path variants** — as app URL, from vault folder, from
       system root; submenu in note/explorer menus. _(S, W11/W12 URI)_
+      — Wave 11: `Copy path ▸` submenu (reference #18) in note,
+      explorer-note, attachment and folder menus + palette
+      commands; app URL spelled `mindvault://open?vault=…&file=…`
+      (percent-encoded; the URI handler itself stays W12);
+      confirmation notice; unsaved/outside-vault refusals honest.
 - [ ] **Hotkey conflicts + filter chips** — conflicts count, All/
       Assigned/Assigned-by-me/Unassigned filters, Blank pills. _(S, W11)_
-- [ ] **Palette command inventory gaps** (reference #22) — Close tab
+- [x] **Palette command inventory gaps** (reference #22) — Close tab
       group, Create note to the right, Decrease/Increase font size
       commands, popout-window variants of create commands, namespaced
       command naming audit. _(S, W9/W11; tab groups item exists above)_
+      — Wave 11: Close this tab group, Create note to the right
+      (Ctrl+Shift+N), Close window (Ctrl+Shift+W) added; font-size
+      search reaches Zoom in/out (document font size, keyworded);
+      formatting commands registered. Remaining honestly: popout
+      variants of create commands (new-window exists per note;
+      create-in-popout does not) and full namespacing (category
+      column instead of `Category: Title`).
 - [x] **Quick switcher footer/recents parity** (reference #25) — recents
       on empty query, vault-relative paths, mixed file types, footer
       hints ctrl+Enter new tab / ctrl+alt+Enter right / shift+Enter
