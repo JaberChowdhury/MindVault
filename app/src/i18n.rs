@@ -75,7 +75,7 @@ impl Locale {
     pub fn resolved(self) -> Self {
         match self {
             Self::System => detect_system_locale(),
-            other => other,
+            other @ (Self::En | Self::Bn | Self::Es | Self::De) => other,
         }
     }
 }
@@ -197,6 +197,7 @@ pub fn t(locale: Locale, key: &'static str) -> &'static str {
 /// at the call site) wins over rendering the raw key — for
 /// surfaces like pinned-command tooltips whose titles come from a
 /// registry and are only sometimes extracted.
+#[allow(dead_code)]
 pub fn t_or(locale: Locale, key: &str, fallback: &'static str) -> &'static str {
     match table(locale)
         .get(key)
@@ -222,6 +223,7 @@ pub fn tf(locale: Locale, key: &'static str, args: &[(&str, &str)]) -> String {
 /// number. (Bengali/Spanish/German all split one/other the same
 /// way for these counts; a language needing more forms adds keys
 /// and a branch here.)
+#[allow(dead_code)]
 pub fn plural(locale: Locale, key: &str, count: i64) -> String {
     let form = if count == 1 { "one" } else { "other" };
     let full = format!("{key}.{form}");
@@ -230,6 +232,7 @@ pub fn plural(locale: Locale, key: &str, count: i64) -> String {
 }
 
 /// Every extracted key (the English table is the registry).
+#[allow(dead_code)]
 pub fn keys() -> Vec<&'static str> {
     table(Locale::En).keys().map(String::as_str).collect()
 }
@@ -274,7 +277,11 @@ fn group_digits(locale: Locale, digits: &str) -> String {
     // bn: last group of 3, then groups of 2 (Indian system, used
     // in Bangladesh). Others: groups of 3 throughout.
     let first_group = if locale.resolved() == Locale::Bn && bytes.len() > 3 {
-        if (bytes.len() - 3) % 2 == 0 { 2 } else { 1 }
+        if (bytes.len() - 3).is_multiple_of(2) {
+            2
+        } else {
+            1
+        }
     } else {
         match bytes.len() % 3 {
             0 => 3,
@@ -334,6 +341,7 @@ pub fn format_decimal(locale: Locale, value: f64, places: usize) -> String {
 }
 
 /// `0.42` → `42%` (en/bn), `42 %` (de, DIN style), `42 %` (es).
+#[allow(dead_code)]
 pub fn format_percent(locale: Locale, fraction: f64) -> String {
     let number = format_decimal(locale, fraction * 100.0, 0);
     match locale.resolved() {
@@ -422,6 +430,7 @@ pub fn format_date(locale: Locale, year: i32, month: u32, day: u32) -> String {
 /// Short numeric date in the locale's field order:
 /// `12/22/2026` (en), `২২/১২/২০২৬` (bn), `22/12/2026` (es),
 /// `22.12.2026` (de).
+#[allow(dead_code)]
 pub fn format_date_short(locale: Locale, year: i32, month: u32, day: u32) -> String {
     let text = match locale.resolved() {
         Locale::Es | Locale::Bn => format!("{day:02}/{month:02}/{year}"),
@@ -433,6 +442,7 @@ pub fn format_date_short(locale: Locale, year: i32, month: u32, day: u32) -> Str
 
 /// Time of day: 12-hour with AM/PM for en, 24-hour elsewhere
 /// (Bengali digits for bn).
+#[allow(dead_code)]
 pub fn format_time(locale: Locale, hour: u32, minute: u32) -> String {
     let text = match locale.resolved() {
         Locale::System | Locale::En => {
@@ -449,6 +459,7 @@ pub fn format_time(locale: Locale, hour: u32, minute: u32) -> String {
 }
 
 /// Date + time, comma-joined the way each locale writes it.
+#[allow(dead_code)]
 pub fn format_datetime(
     locale: Locale,
     year: i32,

@@ -1150,9 +1150,12 @@ impl NotesApp {
                         "tab-list",
                         shell::icon(theme, painter, "tab-list", glyph::ChevronDown, false)
                             .id("tab-list")
-                            .tooltip(move |window, cx| Tooltip::text(crate::i18n::t(locale, "common.tabs"), window, cx)),
+                            .tooltip(move |window, cx| {
+                                Tooltip::text(crate::i18n::t(locale, "common.tabs"), window, cx)
+                            }),
                         cx,
-                        |this, window, cx| {                            ContextMenu::toggle(
+                        |this, window, cx| {
+                            ContextMenu::toggle(
                                 this,
                                 |this: &mut NotesApp| &mut this.tabs_menu,
                                 (),
@@ -1265,10 +1268,17 @@ impl NotesApp {
                                     glyph::Minus,
                                     false,
                                 )
-                                .tooltip(move |window, cx| Tooltip::text(crate::i18n::t(locale, "common.minimize"), window, cx)),
+                                .tooltip(move |window, cx| {
+                                    Tooltip::text(
+                                        crate::i18n::t(locale, "common.minimize"),
+                                        window,
+                                        cx,
+                                    )
+                                }),
                                 cx,
                                 |_this, window, _cx| window.minimize_window(),
-                            ),                        )
+                            ),
+                        )
                     })
                     .when(app_captions && controls.maximize, |row| {
                         row.child(
@@ -1283,7 +1293,8 @@ impl NotesApp {
                                     } else {
                                         glyph::Square
                                     },
-                                    false,                                )
+                                    false,
+                                )
                                 .tooltip(move |window, cx| {
                                     Tooltip::text(
                                         if maximized { "Restore" } else { "Maximize" },
@@ -1297,15 +1308,21 @@ impl NotesApp {
                         )
                     })
                     .when(app_captions, |row| {
-                        row.child(
-                            self.tab_press(
-                                theme,
-                                "window-close",
-                                shell::caption_button(theme, "window-close", glyph::X, true)
-                                    .tooltip(move |window, cx| Tooltip::text(crate::i18n::t(locale, "common.close"), window, cx)),
-                                cx,
-                                |this, window, cx| this.request_window_close(window, cx),
-                            ),                        )
+                        row.child(self.tab_press(
+                            theme,
+                            "window-close",
+                            shell::caption_button(theme, "window-close", glyph::X, true).tooltip(
+                                move |window, cx| {
+                                    Tooltip::text(
+                                        crate::i18n::t(locale, "common.close"),
+                                        window,
+                                        cx,
+                                    )
+                                },
+                            ),
+                            cx,
+                            |this, window, cx| this.request_window_close(window, cx),
+                        ))
                     })
             })
             .into_any_element()
@@ -1897,7 +1914,8 @@ impl NotesApp {
                             }
                         }),
                         cx,
-                        move |this, window, cx| this.run_command(id, window, cx),                    ),
+                        move |this, window, cx| this.run_command(id, window, cx),
+                    ),
                 );
             }
         }
@@ -2055,9 +2073,16 @@ impl NotesApp {
             .child(self.tab_press(
                 theme,
                 "ribbon-tags",
-                item("ribbon-tags", glyph::Tag, tags, "Tags".to_string(), Some("show-tags")),
+                item(
+                    "ribbon-tags",
+                    glyph::Tag,
+                    tags,
+                    "Tags".to_string(),
+                    Some("show-tags"),
+                ),
                 cx,
-                |this, _window, cx| {                    if this.left_open && this.left_view == LeftView::Tags {
+                |this, _window, cx| {
+                    if this.left_open && this.left_view == LeftView::Tags {
                         this.left_open = false;
                     } else {
                         this.show_in_left(LeftView::Tags, cx);
@@ -2068,7 +2093,8 @@ impl NotesApp {
             ))
             .child(self.tab_press(
                 theme,
-                "ribbon-git",                item(
+                "ribbon-git",
+                item(
                     "ribbon-git",
                     glyph::Merge,
                     left_visible && self.left_view == LeftView::Git,
@@ -2149,7 +2175,8 @@ impl NotesApp {
                     ),
                     cx,
                     |this, _window, cx| this.open_stats_tab(cx),
-                ),            );
+                ),
+            );
         // The bottom cluster (workspaces / vaults / settings /
         // help) stays pinned; everything above it scrolls when the
         // window is too short for the whole ribbon.

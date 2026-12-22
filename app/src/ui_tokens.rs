@@ -51,6 +51,7 @@ pub const TEXT_TITLE_SM: Pixels = px(18.0);
 /// 20px — overlay titles (help, shortcuts).
 pub const TEXT_TITLE: Pixels = px(20.0);
 /// 24px — settings search heading, large empty states.
+#[allow(dead_code)]
 pub const TEXT_TITLE_LG: Pixels = px(24.0);
 /// 28px — display numerals.
 pub const TEXT_DISPLAY: Pixels = px(28.0);

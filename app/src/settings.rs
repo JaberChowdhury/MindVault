@@ -8,8 +8,8 @@ use ui::stack;
 
 use crate::app::NotesApp;
 use crate::i18n::{self, Locale};
-use crate::themes;
 use crate::modal;
+use crate::themes;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -132,6 +132,7 @@ impl SettingsTab {
         }
     }
 
+    #[allow(dead_code)]
     pub fn description(self) -> &'static str {
         match self {
             Self::General => {
@@ -644,7 +645,8 @@ pub fn render(
         .p(px(if narrow { 8.0 } else { 12.0 }))
         .gap(px(4.0));
     if !narrow {
-        nav = nav.child(app.settings_search_field());    }
+        nav = nav.child(app.settings_search_field());
+    }
     let nav_scroll = {
         let mut col = stack::column().gap(px(4.0));
         for (group, tabs) in SettingsTab::GROUPS {
@@ -858,7 +860,8 @@ fn search_header(theme: &Theme, query: &str, locale: Locale) -> AnyElement {
             query.trim()
         ),
     )
-    .into_any_element()}
+    .into_any_element()
+}
 
 fn section_label(theme: &Theme, label: &str) -> AnyElement {
     gpui::div()
@@ -929,7 +932,13 @@ fn nav_item(
 }
 
 fn content_header(theme: &Theme, tab: SettingsTab, locale: Locale) -> AnyElement {
-    modal::content_header(theme, &tab.name_localized(locale), &tab.description_localized(locale)).into_any_element()}
+    modal::content_header(
+        theme,
+        &tab.name_localized(locale),
+        &tab.description_localized(locale),
+    )
+    .into_any_element()
+}
 
 fn content_body(
     app: &NotesApp,

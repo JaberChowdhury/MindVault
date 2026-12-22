@@ -5746,7 +5746,8 @@ mod tests {
         assert_eq!(
             category_title("Git", "Open Git panel"),
             "Git: Open Git panel"
-        );    }
+        );
+    }
 
     #[test]
     fn palette_filter_is_fuzzy_and_covers_wave3_features() {
