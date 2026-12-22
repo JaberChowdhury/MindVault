@@ -202,6 +202,16 @@ pub(crate) struct GlobalState {
     /// Editing any control clears it (the overrides no longer match).
     #[serde(default)]
     pub(crate) active_custom_theme: Option<String>,
+    /// Active user-theme file id (`vault:<name>` / `global:<name>`,
+    /// see `user_themes.rs`), if a file theme is enabled. Its
+    /// overrides are also copied into `custom_theme`, so a missing
+    /// file degrades to those overrides instead of a reset.
+    #[serde(default)]
+    pub(crate) active_user_theme: Option<String>,
+    /// Enabled CSS-snippet ids (`vault:<name>` / `global:<name>`),
+    /// in enable order; application order is alphabetical by name.
+    #[serde(default)]
+    pub(crate) enabled_snippets: Vec<String>,
     /// Editor/reading/monospace font family + size and the zoom
     /// adjustment (see `fonts.rs`). Global like the theme.
     /// `None` in state files from before font settings existed:
@@ -299,6 +309,8 @@ impl Default for GlobalState {
             custom_theme: crate::themes::CustomTheme::default(),
             saved_themes: Vec::new(),
             active_custom_theme: None,
+            active_user_theme: None,
+            enabled_snippets: Vec::new(),
             fonts: None,
             show_ribbon: true,
             show_tab_title_bar: true,
@@ -909,6 +921,7 @@ fn load_global_from(path: &Path) -> GlobalState {
         state.commander.palette.truncate(256);
         state.commander.macros.truncate(256);
         state.saved_themes.truncate(256);
+        state.enabled_snippets.truncate(256);
         if state.hotkey_overrides.len() > 1024 {
             state.hotkey_overrides = state.hotkey_overrides.into_iter().take(1024).collect();
         }
@@ -1375,6 +1388,8 @@ mod tests {
             custom_theme: crate::themes::CustomTheme::default(),
             saved_themes: Vec::new(),
             active_custom_theme: None,
+            active_user_theme: None,
+            enabled_snippets: Vec::new(),
             show_stats: true,
             search_show_context: false,
             search_sort_title: true,
