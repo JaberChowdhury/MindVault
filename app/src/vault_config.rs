@@ -186,6 +186,9 @@ pub(crate) struct GlobalState {
     /// hold still (Settings → Appearance → Accessibility).
     #[serde(default)]
     pub(crate) reduce_motion: bool,
+    /// Hold-Ctrl/Cmd which-key shortcut hints. On by default.
+    #[serde(default = "default_true")]
+    pub(crate) whichkey_hints: bool,
     #[serde(default)]
     pub(crate) pdf: PersistedPdfState,
     /// Hotkey overrides: command id -> canonical chord (`""` = unbound).
@@ -341,6 +344,7 @@ impl Default for GlobalState {
             diff_show_commits: true,
             diff_wrap: false,
             reduce_motion: false,
+            whichkey_hints: true,
             pdf: PersistedPdfState::default(),
             hotkey_overrides: std::collections::BTreeMap::new(),
             hotkey_profiles: Vec::new(),
@@ -1465,6 +1469,7 @@ mod tests {
             diff_show_commits: false,
             diff_wrap: true,
             reduce_motion: true,
+            whichkey_hints: false,
             pdf: PersistedPdfState {
                 theme: Some("github".to_string()),
                 page_size: Some("A3".to_string()),
@@ -1574,6 +1579,7 @@ mod tests {
         assert!(!loaded.diff_show_commits);
         assert!(loaded.diff_wrap);
         assert!(loaded.reduce_motion);
+        assert!(!loaded.whichkey_hints);
         assert_eq!(loaded.pdf.theme.as_deref(), Some("github"));
         assert_eq!(loaded.pdf.page_size.as_deref(), Some("A3"));
         assert!(loaded.pdf.toc);

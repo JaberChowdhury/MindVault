@@ -990,8 +990,11 @@ pub struct NotesApp {
     /// Which-key hint panel: shown while the primary modifier is held
     /// alone past a short delay; `whichkey_generation` invalidates the
     /// pending show timer when the modifier state changes first.
-    whichkey_visible: bool,
+    whichkey: crate::commands::WhichKey,
     whichkey_generation: u64,
+    /// Window-activation watcher: focus loss dismisses which-key
+    /// (the modifier release may happen in another window).
+    whichkey_activation: Option<gpui::Subscription>,
     /// Bezel `ui::pending` which-key overlay for multi-stroke
     /// sequences, created on first render (it needs the window).
     pending_keys: Option<Entity<ui::pending::PendingKeys>>,
@@ -1891,8 +1894,9 @@ impl NotesApp {
             capturing_command: None,
             hotkey_message: None,
             key_focus: std::cell::RefCell::new(std::collections::HashMap::new()),
-            whichkey_visible: false,
+            whichkey: crate::commands::WhichKey::default(),
             whichkey_generation: 0,
+            whichkey_activation: None,
             pending_keys: None,
             focus_settings_next: false,
             delete_focus_done: false,
@@ -2157,7 +2161,7 @@ impl NotesApp {
         }
         // SHOT_WHICHKEY=1: the hold-the-modifier which-key hint panel.
         if std::env::var_os("SHOT_WHICHKEY").is_some() {
-            this.whichkey_visible = true;
+            this.whichkey = crate::commands::WhichKey::Visible;
         }
         // SHOT_CMD=main|palette|hotkeys: Wave 11 command surfaces
         // seeded in memory (pins on every surface, one macro,
@@ -4236,7 +4240,7 @@ impl Render for NotesApp {
         if self.settings.show_stats {
             frame = frame.child(self.perf.render(window));
         }
-        if self.whichkey_visible {
+        if self.whichkey.visible() {
             frame = frame.child(crate::commands::render_whichkey(self, &theme));
         }
         if let Some(pending) = self.pending_keys.clone() {
@@ -4253,8 +4257,19 @@ impl Render for NotesApp {
         // Tab traps. Without the traversal handler the globally bound
         // FocusNext/FocusPrev actions dispatched to nobody and
         // keyboard-only flow outside the editor was dead (Wave 11).
+        if self.whichkey_activation.is_none() {
+            self.whichkey_activation =
+                Some(cx.observe_window_activation(window, |this, window, cx| {
+                    if !window.is_window_active() && this.whichkey.focus_lost() {
+                        cx.notify();
+                    }
+                }));
+        }
         let frame = ui::focus::traversal(frame)
             .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
+            .on_key_down(cx.listener(|this, _: &gpui::KeyDownEvent, _, cx| {
+                this.dismiss_whichkey(cx);
+            }))
             .on_action(cx.listener(|this, _: &ModalFocusNext, window, cx| {
                 let keys = this.modal_focus_keys();
                 this.focus_step_in(&keys, 1, window, cx);

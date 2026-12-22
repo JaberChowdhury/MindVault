@@ -4346,6 +4346,94 @@ pub(crate) fn comment_wrap(selection: &str) -> (String, std::ops::Range<usize>) 
     }
 }
 
+/// How long the primary modifier must be held *alone* before the
+/// which-key panel appears. Long enough that reaching for a chord
+/// (Ctrl, then P a beat later) never flashes it.
+pub(crate) const WHICHKEY_DELAY_MS: u64 = 600;
+
+/// Hold-the-modifier which-key state machine (pure, unit-tested).
+///
+/// The panel is a hint for a modifier held alone, so anything that
+/// proves the user is doing something else kills it for the rest of
+/// that hold: pressing any key (a chord, Esc), adding another
+/// modifier, or running a command moves to `Suppressed`, which only
+/// a full release of the primary modifier clears. That is what
+/// stops the panel sticking around after Ctrl+P, or reappearing
+/// when Shift is released after Ctrl+Shift+P while Ctrl is still
+/// down. Focus loss resets to `Idle` outright: on Wayland the
+/// release can happen in another window and never reach us, which
+/// is how the panel used to stick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum WhichKey {
+    #[default]
+    Idle,
+    /// Primary held alone; timer armed with this generation.
+    Pending(u64),
+    Visible,
+    /// Dismissed for the rest of this primary hold.
+    Suppressed,
+}
+
+impl WhichKey {
+    pub(crate) fn visible(self) -> bool {
+        self == Self::Visible
+    }
+
+    /// Modifier state changed. Returns the generation to arm the
+    /// show timer with, if this transition starts a fresh hold.
+    pub(crate) fn modifiers(
+        &mut self,
+        primary_held: bool,
+        primary_alone: bool,
+        enabled: bool,
+        generation: u64,
+    ) -> Option<u64> {
+        if !primary_held {
+            *self = Self::Idle;
+            return None;
+        }
+        if primary_alone {
+            if *self == Self::Idle && enabled {
+                *self = Self::Pending(generation);
+                return Some(generation);
+            }
+        } else if matches!(self, Self::Pending(_) | Self::Visible) {
+            // Another modifier joined: this is a chord, not a hold.
+            *self = Self::Suppressed;
+        }
+        None
+    }
+
+    /// The show timer fired; only the still-current pending hold shows.
+    pub(crate) fn timer_fired(&mut self, generation: u64) -> bool {
+        if *self == Self::Pending(generation) {
+            *self = Self::Visible;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Any key press, Esc, or command run: dismiss now and do not
+    /// re-show until the primary modifier is fully released.
+    /// Returns whether the panel was visible (caller repaints).
+    pub(crate) fn dismiss(&mut self) -> bool {
+        let was_visible = self.visible();
+        if matches!(self, Self::Pending(_) | Self::Visible) {
+            *self = Self::Suppressed;
+        }
+        was_visible
+    }
+
+    /// Window lost focus: the release may never arrive, so forget
+    /// the hold entirely rather than leaving a sticky panel.
+    pub(crate) fn focus_lost(&mut self) -> bool {
+        let was_visible = self.visible();
+        *self = Self::Idle;
+        was_visible
+    }
+}
+
 /// Rows for the hold-the-modifier which-key panel: bound commands in
 /// registry order, capped \u{2014} it is a hint surface, not the
 /// reference (that is Settings \u{2192} Hotkeys / Help).
@@ -5528,6 +5616,66 @@ mod tests {
             rows.iter()
                 .any(|(_, title)| *title == "Open command palette")
         );
+    }
+
+    #[test]
+    fn whichkey_only_shows_after_a_lone_hold() {
+        let mut wk = WhichKey::default();
+        // Ctrl down alone arms; timer shows.
+        assert_eq!(wk.modifiers(true, true, true, 1), Some(1));
+        assert!(wk.timer_fired(1));
+        assert!(wk.visible());
+        // Release hides and resets.
+        assert_eq!(wk.modifiers(false, false, true, 2), None);
+        assert_eq!(wk, WhichKey::Idle);
+        // Disabled in settings: never arms.
+        assert_eq!(wk.modifiers(true, true, false, 3), None);
+        assert_eq!(wk, WhichKey::Idle);
+        assert!(!wk.timer_fired(3));
+    }
+
+    #[test]
+    fn whichkey_never_sticks_or_retriggers_after_a_chord() {
+        // Ctrl+P: key press while pending suppresses the timer.
+        let mut wk = WhichKey::default();
+        assert_eq!(wk.modifiers(true, true, true, 1), Some(1));
+        wk.dismiss();
+        assert!(!wk.timer_fired(1));
+        // Still holding Ctrl: no re-arm.
+        assert_eq!(wk.modifiers(true, true, true, 2), None);
+        // Full release, fresh hold: arms again.
+        wk.modifiers(false, false, true, 3);
+        assert_eq!(wk.modifiers(true, true, true, 4), Some(4));
+
+        // Visible, then Esc/command: gone for this hold.
+        assert!(wk.timer_fired(4));
+        assert!(wk.dismiss());
+        assert!(!wk.visible());
+        assert_eq!(wk.modifiers(true, true, true, 5), None);
+
+        // Ctrl+Shift+P then releasing Shift+P, Ctrl still down:
+        // the panel must not pop up.
+        let mut wk = WhichKey::default();
+        assert_eq!(wk.modifiers(true, true, true, 1), Some(1));
+        assert_eq!(wk.modifiers(true, false, true, 2), None);
+        assert_eq!(wk, WhichKey::Suppressed);
+        assert_eq!(wk.modifiers(true, true, true, 3), None);
+        assert!(!wk.timer_fired(1));
+    }
+
+    #[test]
+    fn whichkey_focus_loss_forgets_the_hold() {
+        // Wayland: release happens in another window, never seen.
+        let mut wk = WhichKey::default();
+        wk.modifiers(true, true, true, 1);
+        assert!(wk.timer_fired(1));
+        assert!(wk.focus_lost());
+        assert_eq!(wk, WhichKey::Idle);
+        // A stale timer from before the focus loss cannot show it.
+        let mut wk = WhichKey::default();
+        wk.modifiers(true, true, true, 7);
+        wk.focus_lost();
+        assert!(!wk.timer_fired(7));
     }
 
     #[test]

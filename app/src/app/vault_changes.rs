@@ -640,6 +640,7 @@ impl NotesApp {
             diff_show_commits: self.settings.diff_show_commits,
             diff_wrap: self.settings.diff_wrap,
             reduce_motion: self.settings.reduce_motion,
+            whichkey_hints: self.settings.whichkey_hints,
             pdf,
             hotkey_overrides: self.hotkey_overrides.clone(),
             hotkey_profiles: self.hotkey_profiles.clone(),
@@ -1360,6 +1361,7 @@ impl NotesApp {
         self.settings.diff_show_commits = global.diff_show_commits;
         self.settings.diff_wrap = global.diff_wrap;
         self.settings.reduce_motion = global.reduce_motion;
+        self.settings.whichkey_hints = global.whichkey_hints;
         <App as motion::AppExt>::set_reduced_motion(cx, global.reduce_motion);
         self.hotkey_overrides = crate::commands::clean_overrides(&global.hotkey_overrides);
         self.hotkey_profiles = crate::obsidian_import::clean_profiles(&global.hotkey_profiles);
