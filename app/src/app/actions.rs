@@ -121,8 +121,7 @@ impl NotesApp {
                 }
                 self.base_pane = None;
                 self.history_tab_active = false;
-                self.attachment_preview = Some(path);
-                cx.notify();
+                self.open_media_preview(path, cx);
             }
         }
     }

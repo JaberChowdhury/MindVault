@@ -189,11 +189,16 @@ impl NotesApp {
         let base = self.active_note().and_then(|active| self.note_dir(active));
         match crate::embeds::find_attachment(self, note, base.as_deref()) {
             Some(path)
-                if crate::attachments::classify(&path) == crate::attachments::Kind::Image =>
+                if matches!(
+                    crate::attachments::classify(&path),
+                    crate::attachments::Kind::Image
+                        | crate::attachments::Kind::Audio
+                        | crate::attachments::Kind::Video
+                        | crate::attachments::Kind::Pdf
+                ) =>
             {
                 self.history_tab_active = false;
-                self.attachment_preview = Some(path);
-                cx.notify();
+                self.open_media_preview(path, cx);
             }
             Some(path) => self.open_path_in_default_app(&path, cx),
             None => self.show_notice(format!("No file in the vault matches [[{note}]]"), cx),
