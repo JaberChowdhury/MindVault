@@ -2622,6 +2622,36 @@ impl NotesApp {
             this.stacked_reveal.set(true);
             this.right_open = false;
         }
+        // SHOT_STACKED_ONE=1 seeds a single in-memory note with
+        // stacked tabs on and readable line length on: the column
+        // must fill the pane and the capped text column must sit
+        // centred in it (MD's 2026-12-22 narrow-column screenshot).
+        if std::env::var_os("SHOT_STACKED_ONE").is_some() {
+            let mut source = String::from("# Stacked, single tab\n");
+            for i in 1..=10 {
+                source.push_str(&format!(
+                    "\nParagraph {i}. One stacked column in a wide pane: it fills the pane, and readable line length centres this text instead of hugging the left edge.\n"
+                ));
+            }
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source,
+                title: "Stacked, single tab".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.tab_state.stacked = true;
+            this.readable_line_length = true;
+            this.right_open = false;
+            this.ensure_stacked_open(cx);
+            this.pending_focus = this.note_id(note);
+        }
         // SHOT_CALLOUTS=1 seeds one in-memory note exercising callouts,
         // comments, highlight and raw HTML (Wave 7), so the shot example
         // can photograph them. In-memory only, like SHOT_TABS.
