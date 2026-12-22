@@ -9,7 +9,7 @@ use ui::widgets::Controls;
 
 use crate::app::NotesApp;
 use crate::themes;
-use crate::{modal, shell};
+use crate::modal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
