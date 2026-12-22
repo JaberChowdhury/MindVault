@@ -869,9 +869,15 @@ pub(crate) fn swap_binaries(
     let mut done: Vec<(PathBuf, PathBuf)> = Vec::new(); // (target, backup)
     let rollback = |done: &[(PathBuf, PathBuf)]| {
         for (target, backup) in done.iter().rev() {
-            let _ = std::fs::remove_file(target);
+            crate::diagnostics::warn_on_err(
+                "update rollback: removing new binary",
+                std::fs::remove_file(target),
+            );
             if backup.exists() {
-                let _ = std::fs::rename(backup, target);
+                crate::diagnostics::error_on_err(
+                    "update rollback: restoring previous binary",
+                    std::fs::rename(backup, target),
+                );
             }
         }
     };
@@ -889,17 +895,26 @@ pub(crate) fn swap_binaries(
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt as _;
-                let _ = std::fs::set_permissions(&incoming, std::fs::Permissions::from_mode(0o755));
+                crate::diagnostics::warn_on_err(
+                    "making staged update binary executable",
+                    std::fs::set_permissions(&incoming, std::fs::Permissions::from_mode(0o755)),
+                );
             }
             if target.exists() {
-                let _ = std::fs::remove_file(&backup);
+                crate::diagnostics::warn_on_err(
+                    "removing stale update backup",
+                    std::fs::remove_file(&backup),
+                );
                 std::fs::rename(&target, &backup)
                     .map_err(|error| format!("Could not back up {name}: {error}"))?;
             }
             std::fs::rename(&incoming, &target).map_err(|error| {
                 // Put the old binary back before reporting.
                 if backup.exists() && !target.exists() {
-                    let _ = std::fs::rename(&backup, &target);
+                    crate::diagnostics::error_on_err(
+                        "restoring previous binary after failed update install",
+                        std::fs::rename(&backup, &target),
+                    );
                 }
                 format!("Could not install {name}: {error}")
             })?;
@@ -908,7 +923,10 @@ pub(crate) fn swap_binaries(
         match step {
             Ok(()) => done.push((target, backup)),
             Err(error) => {
-                let _ = std::fs::remove_file(&incoming);
+                crate::diagnostics::warn_on_err(
+                    "removing staged update binary",
+                    std::fs::remove_file(&incoming),
+                );
                 rollback(&done);
                 return Err(error);
             }
@@ -974,7 +992,10 @@ pub(crate) fn download_and_install(
         ));
     };
     let staging = staging_dir(&update.version);
-    let _ = std::fs::remove_dir_all(&staging);
+    crate::diagnostics::warn_on_err(
+        "clearing update staging folder",
+        std::fs::remove_dir_all(&staging),
+    );
     std::fs::create_dir_all(&staging)
         .map_err(|error| format!("Could not create {}: {error}", staging.display()))?;
 
@@ -985,7 +1006,10 @@ pub(crate) fn download_and_install(
     let sums_text = std::fs::read_to_string(&sums_path)
         .map_err(|error| format!("Could not read SHA256SUMS: {error}"))?;
     if let Err(error) = verify_checksum(&archive, &update.asset.name, &sums_text) {
-        let _ = std::fs::remove_file(&archive);
+        crate::diagnostics::warn_on_err(
+            "removing unverified update archive",
+            std::fs::remove_file(&archive),
+        );
         return Err(error);
     }
 
@@ -1102,7 +1126,10 @@ impl Updater {
                 self.state = UpdateState::Available(update);
                 None
             }
-            other => {
+            other @ (CheckOutcome::UpToDate { .. }
+            | CheckOutcome::NoReleases { .. }
+            | CheckOutcome::DevBuild { .. }
+            | CheckOutcome::NoAsset { .. }) => {
                 // A re-check that finds nothing newer clears a
                 // stale banner, but never interrupts a download.
                 if !matches!(
@@ -1261,7 +1288,12 @@ mod tests {
                 assert_eq!(update.version.to_string(), "0.2.0");
                 assert!(update.sums.is_some());
             }
-            other => panic!("expected Available, got {other:?}"),
+            other @ (CheckOutcome::UpToDate { .. }
+            | CheckOutcome::NoReleases { .. }
+            | CheckOutcome::DevBuild { .. }
+            | CheckOutcome::NoAsset { .. }) => {
+                panic!("expected Available, got {other:?}")
+            }
         }
         // Newer without our platform's archive: honest NoAsset.
         let outcome =

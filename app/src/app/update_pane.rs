@@ -197,7 +197,12 @@ impl NotesApp {
                             cx.notify();
                             true
                         }
-                        _ => false,
+                        UpdateState::Idle
+                        | UpdateState::Checking
+                        | UpdateState::Available(_)
+                        | UpdateState::Downloading { .. }
+                        | UpdateState::Installing { .. }
+                        | UpdateState::Failed { .. } => false,
                     })
                     .unwrap_or(false);
                 if !keep_going {

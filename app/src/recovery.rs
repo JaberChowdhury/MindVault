@@ -302,9 +302,12 @@ pub fn move_snapshots(vault: &Path, from_relative: &Path, to_relative: &Path) {
         return;
     }
     if let Some(parent) = to.parent() {
-        let _ = fs::create_dir_all(parent);
+        crate::diagnostics::warn_on_err("creating snapshot folder", fs::create_dir_all(parent));
     }
-    let _ = fs::rename(&from, &to);
+    crate::diagnostics::warn_on_err(
+        &format!("moving note snapshots to {}", to.display()),
+        fs::rename(&from, &to),
+    );
 }
 
 /// Keep snapshots out of the vault's git history/status. Best effort: a
@@ -312,7 +315,10 @@ pub fn move_snapshots(vault: &Path, from_relative: &Path, to_relative: &Path) {
 fn ensure_store_gitignore(vault: &Path) {
     let gitignore = vault.join(".mindvault").join(".gitignore");
     if !gitignore.exists() {
-        let _ = atomic_write(&gitignore, "*\n");
+        crate::diagnostics::warn_on_err(
+            "writing snapshot .gitignore",
+            atomic_write(&gitignore, "*\n"),
+        );
     }
 }
 
@@ -324,7 +330,10 @@ fn prune_snapshots(dir: &Path, now_ms: u64) {
         let too_many = index >= MAX_SNAPSHOTS_PER_NOTE;
         let too_old = index > 0 && now_ms.saturating_sub(entry.taken_at_ms) > MAX_SNAPSHOT_AGE_MS;
         if too_many || too_old {
-            let _ = fs::remove_file(&entry.path);
+            crate::diagnostics::warn_on_err(
+                &format!("pruning old snapshot {}", entry.path.display()),
+                fs::remove_file(&entry.path),
+            );
         }
     }
 }

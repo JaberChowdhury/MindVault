@@ -429,6 +429,10 @@ pub struct SettingsState {
     /// Checking never installs: the banner asks first (see
     /// `update.rs`).
     pub auto_update_check: bool,
+    /// Opt-in local crash log (global, write-through; OFF by
+    /// default). While on, a panic appends to the local crash file;
+    /// nothing is ever uploaded (see `diagnostics.rs`).
+    pub crash_reporting: bool,
 }
 
 impl Default for SettingsState {
@@ -507,6 +511,7 @@ impl Default for SettingsState {
             hotkey_filter: crate::commands::HotkeyFilter::default(),
             startup_ms: 0,
             auto_update_check: true,
+            crash_reporting: false,
         }
     }
 }
@@ -2711,6 +2716,17 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_auto_update_check(cx)),
             ),
         ))
+        .child(setting_row(
+            theme,
+            "Crash reporting (local only)",
+            "Off by default. While on, a crash appends the panic message and backtrace to a local crash log next to the app log. Nothing is uploaded or sent anywhere; use About \u{2192} Diagnostics to open the folder or copy a diagnostics summary.",
+            toggle_switch(
+                theme,
+                app.settings().crash_reporting,
+                "crash-reporting-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_crash_reporting(cx)),
+            ),
+        ))
         .child(group_title_scoped(theme, "Developer", Scope::Global))
         .child(setting_row(
             theme,
@@ -3708,6 +3724,44 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
             } else {
                 format!("{startup} ms")
             },
+        ))
+        .child(group_title(theme, "Diagnostics"))
+        .child(info_row(
+            theme,
+            "Log file",
+            "Errors and warnings are logged here (tracing, rotated at 2 MB). Open the folder to read or attach it to a bug report.",
+            &crate::diagnostics::log_file()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "Unavailable (no config directory)".to_string()),
+        ))
+        .child(info_row(
+            theme,
+            "Crash log",
+            "Written only while crash reporting is on (General \u{2192} Advanced, off by default). Local only \u{2014} MindVault never uploads it.",
+            &crate::diagnostics::crash_file()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "Unavailable (no config directory)".to_string()),
+        ))
+        .child(setting_row(
+            theme,
+            "Diagnostics actions",
+            "Open the log folder, or copy a short summary (version, platform, log locations, last error, recent log lines \u{2014} no note names or contents) to paste into a bug report.",
+            stack::row()
+                .items_center()
+                .gap(px(8.0))
+                .child(action_button(
+                    theme,
+                    "about-open-log-folder",
+                    "Open log folder\u{2026}",
+                    cx.listener(|this, _, _, cx| this.open_log_folder(cx)),
+                ))
+                .child(action_button(
+                    theme,
+                    "about-copy-diagnostics",
+                    "Copy diagnostics",
+                    cx.listener(|this, _, _, cx| this.copy_diagnostics(cx)),
+                ))
+                .into_any_element(),
         ))
         .child(group_title(theme, "Config locations"))
         .child(info_row(
@@ -6115,6 +6169,24 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "App",
         "Config locations",
         "config path state.json",
+    ),
+    entry(
+        SettingsTab::About,
+        "Diagnostics",
+        "Log file",
+        "log diagnostics error tracing folder",
+    ),
+    entry(
+        SettingsTab::About,
+        "Diagnostics",
+        "Copy diagnostics",
+        "diagnostics bug report copy support",
+    ),
+    entry(
+        SettingsTab::General,
+        "Advanced",
+        "Crash reporting (local only)",
+        "crash panic report diagnostics log opt-in",
     ),
 ];
 

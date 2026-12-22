@@ -12,6 +12,7 @@ mod chart;
 pub mod cli;
 mod commands;
 mod dataview;
+pub mod diagnostics;
 mod embeds;
 mod excalidraw;
 mod explorer_drag;

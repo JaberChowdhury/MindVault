@@ -619,6 +619,7 @@ impl NotesApp {
             link_path_style: self.settings.link_path_style.id().to_string(),
             notify_slow_startup: self.settings.notify_slow_startup,
             auto_update_check: self.settings.auto_update_check,
+            crash_reporting: self.settings.crash_reporting,
             core_disabled: self.settings.core_disabled.iter().cloned().collect(),
             canvas_snap_objects: self.settings.canvas_snap_objects,
             canvas_card_names: self.settings.canvas_card_names.id().to_string(),
@@ -1254,6 +1255,8 @@ impl NotesApp {
         self.settings.link_path_style = crate::settings::Choice::from_id(&global.link_path_style);
         self.settings.notify_slow_startup = global.notify_slow_startup;
         self.settings.auto_update_check = global.auto_update_check;
+        self.settings.crash_reporting = global.crash_reporting;
+        crate::diagnostics::set_crash_reporting(global.crash_reporting);
         self.settings.core_disabled = global
             .core_disabled
             .iter()
@@ -3076,7 +3079,10 @@ impl NotesApp {
 
     pub(super) fn open_note_in_default_app(&mut self, note: usize, cx: &mut Context<Self>) {
         if let Some(path) = self.note_path(note) {
-            let _ = cx.open_with_system(&path);
+            // open_with_system reports nothing back; log the attempt
+            // so "nothing happened" is at least traceable.
+            crate::diagnostics::info(&format!("opening {} with the system app", path.display()));
+            cx.open_with_system(&path);
         }
     }
 
@@ -3230,7 +3236,16 @@ impl NotesApp {
         if std::fs::rename(&old_path, &new_path).is_err() {
             // Cross-device fallback.
             if std::fs::copy(&old_path, &new_path).is_ok() {
-                let _ = std::fs::remove_file(&old_path);
+                if let Err(error) = std::fs::remove_file(&old_path) {
+                    self.set_status(
+                        format!(
+                            "Moved to {}, but the old copy at {} could not be removed: {error}",
+                            new_path.display(),
+                            old_path.display()
+                        ),
+                        true,
+                    );
+                }
             } else {
                 return;
             }
@@ -3436,7 +3451,16 @@ impl NotesApp {
                 cx.notify();
                 return;
             }
-            let _ = std::fs::remove_file(&old_path);
+            if let Err(error) = std::fs::remove_file(&old_path) {
+                self.set_status(
+                    format!(
+                        "Renamed to {}, but the old copy at {} could not be removed: {error}",
+                        new_path.display(),
+                        old_path.display()
+                    ),
+                    true,
+                );
+            }
         }
         self.disk_hashes.remove(&old_path);
         if let Some(hash) = crate::watcher::disk_hash(&new_path) {
@@ -3465,6 +3489,12 @@ impl NotesApp {
     // ---- delete: confirm first, then the OS trash ------------------------
 
     pub(super) fn set_status(&mut self, message: String, is_error: bool) {
+        // Every error the status bar shows is also in the log file
+        // (Settings -> About -> Diagnostics), so a bug report can
+        // show what the user saw.
+        if is_error {
+            crate::diagnostics::error("status bar", &message);
+        }
         self.status_message = Some((message, is_error));
     }
 

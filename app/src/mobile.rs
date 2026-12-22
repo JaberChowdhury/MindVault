@@ -74,9 +74,14 @@ pub fn serve(listener: TcpListener, config: MobileConfig) -> std::io::Result<()>
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                let _ = spawn_connection(stream, config.clone());
+                // Detached by design; connection errors are logged
+                // inside handle_connection's caller below.
+                drop(spawn_connection(stream, config.clone()));
             }
-            Err(_) => continue,
+            Err(error) => {
+                crate::diagnostics::warn("accepting mobile companion connection", &error);
+                continue;
+            }
         }
     }
     Ok(())
@@ -98,7 +103,9 @@ pub fn serve_n(listener: TcpListener, config: MobileConfig, count: usize) {
 
 fn spawn_connection(stream: TcpStream, config: MobileConfig) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        let _ = handle_connection(stream, &config);
+        if let Err(error) = handle_connection(stream, &config) {
+            crate::diagnostics::warn("mobile companion connection", &error);
+        }
     })
 }
 
@@ -123,8 +130,14 @@ impl Request {
 }
 
 fn handle_connection(mut stream: TcpStream, config: &MobileConfig) -> std::io::Result<()> {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    crate::diagnostics::warn_on_err(
+        "setting mobile read timeout",
+        stream.set_read_timeout(Some(Duration::from_secs(10))),
+    );
+    crate::diagnostics::warn_on_err(
+        "setting mobile write timeout",
+        stream.set_write_timeout(Some(Duration::from_secs(10))),
+    );
     let request = match read_request(&stream) {
         Ok(Some(request)) => request,
         Ok(None) => return Ok(()),
