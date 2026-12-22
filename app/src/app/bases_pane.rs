@@ -1404,6 +1404,9 @@ impl NotesApp {
             self.close_snapshot_browser(cx);
             return;
         }
+        if self.sync_escape(cx) {
+            return;
+        }
         if self.git_escape(cx) {
             return;
         }
