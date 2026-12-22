@@ -239,9 +239,11 @@ impl NotesApp {
         Vec::new()
     }
 
-    /// Hold-the-modifier which-key: primary alone for a beat shows
-    /// the hint panel; any change (release, another modifier) hides
-    /// it and invalidates the pending show.
+    /// Hold-the-modifier which-key: primary alone for
+    /// `WHICHKEY_DELAY_MS` shows the hint panel. The state machine
+    /// (`commands::WhichKey`) owns the anti-sticky rules: any key,
+    /// Esc, command, extra modifier, or focus loss dismisses it
+    /// for the rest of that hold, and only a full release re-arms.
     pub(super) fn on_modifiers_changed(
         &mut self,
         event: &gpui::ModifiersChangedEvent,
@@ -249,30 +251,54 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.modifiers;
-        let primary_alone = if cfg!(target_os = "macos") {
-            modifiers.platform && !modifiers.control
+        let primary_held = if cfg!(target_os = "macos") {
+            modifiers.platform
         } else {
-            modifiers.control && !modifiers.platform
-        } && !modifiers.alt
+            modifiers.control
+        };
+        let primary_alone = primary_held
+            && !modifiers.alt
             && !modifiers.shift
-            && !modifiers.function;
+            && !modifiers.function
+            && if cfg!(target_os = "macos") {
+                !modifiers.control
+            } else {
+                !modifiers.platform
+            };
+        let was_visible = self.whichkey.visible();
         self.whichkey_generation = self.whichkey_generation.wrapping_add(1);
         let generation = self.whichkey_generation;
-        if primary_alone && !self.whichkey_visible {
+        let arm = self.whichkey.modifiers(
+            primary_held,
+            primary_alone,
+            self.settings.whichkey_hints,
+            generation,
+        );
+        if was_visible && !self.whichkey.visible() {
+            cx.notify();
+        }
+        if let Some(generation) = arm {
             cx.spawn(async move |this, cx| {
                 cx.background_executor()
-                    .timer(std::time::Duration::from_millis(450))
+                    .timer(std::time::Duration::from_millis(
+                        crate::commands::WHICHKEY_DELAY_MS,
+                    ))
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.whichkey_generation == generation {
-                        this.whichkey_visible = true;
+                    if this.whichkey.timer_fired(generation) {
                         cx.notify();
                     }
                 });
             })
             .detach();
-        } else if !primary_alone && self.whichkey_visible {
-            self.whichkey_visible = false;
+        }
+    }
+
+    /// Dismiss the which-key panel now (key press, Esc, command,
+    /// setting turned off) and keep it down until the primary
+    /// modifier is fully released.
+    pub(crate) fn dismiss_whichkey(&mut self, cx: &mut Context<Self>) {
+        if self.whichkey.dismiss() {
             cx.notify();
         }
     }
@@ -311,6 +337,7 @@ impl NotesApp {
     /// has an arm here dispatching to the existing app method; an unknown
     /// id says so instead of failing silently.
     pub(crate) fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_whichkey(cx);
         // Plugin commands: `plugin:<plugin-id>:<command-id>` (see
         // `plugins.rs`). The palette and ribbon dispatch through here
         // exactly like built-in commands.

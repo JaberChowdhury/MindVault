@@ -274,6 +274,9 @@ pub struct SettingsState {
     /// Reduce motion (global, write-through; applied live via
     /// `motion::AppExt::set_reduced_motion`).
     pub reduce_motion: bool,
+    /// Hold-Ctrl/Cmd which-key shortcut hints (global, write-through;
+    /// on by default). Off never shows the panel.
+    pub whichkey_hints: bool,
     /// Folder inside the vault where pasted/dropped images are stored,
     /// relative to the vault root (see `attachments.rs`).
     pub attachments_folder: String,
@@ -466,6 +469,7 @@ impl Default for SettingsState {
             diff_show_commits: true,
             diff_wrap: false,
             reduce_motion: false,
+            whichkey_hints: true,
             attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
             git_auto_commit: crate::git::GitAutoCommitSettings::default(),
             sync: crate::sync::SyncSettings::default(),
@@ -979,6 +983,17 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
                 app.settings().reduce_motion,
                 "reduce-motion-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_reduce_motion(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Shortcut hints while holding Ctrl",
+            "Hold Ctrl (Cmd on macOS) alone for a moment to see shortcut hints.              Any key, Esc, or releasing Ctrl dismisses them.",
+            toggle_switch(
+                theme,
+                app.settings().whichkey_hints,
+                "whichkey-hints-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_whichkey_hints(cx)),
             ),
         ))
         .child(setting_row(
