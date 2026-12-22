@@ -2547,6 +2547,32 @@ impl NotesApp {
                 })),
             )
             .child(
+                shell::icon(
+                    theme,
+                    painter,
+                    "tab-mindmap",
+                    glyph::Network,
+                    self.mindmap.is_some(),
+                )
+                .id("tab-mindmap")
+                .tooltip(shell::command_tip(
+                    "Mind map",
+                    "open-mind-map",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.mindmap_toggle(cx))),
+            )
+            .child(
+                shell::icon(theme, painter, "tab-slides", glyph::Presentation, false)
+                    .id("tab-slides")
+                    .tooltip(shell::command_tip(
+                        "Start presentation",
+                        "start-presentation",
+                        &self.hotkey_overrides,
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| this.slides_start(cx))),
+            )
+            .child(
                 shell::icon(theme, painter, "tab-source", glyph::Code, source)
                     .id("tab-source")
                     .tooltip(shell::command_tip(
@@ -2581,6 +2607,9 @@ impl NotesApp {
         }
         if self.graph.is_some() {
             return crate::graph_view::render(self, theme, window, cx);
+        }
+        if self.mindmap.is_some() {
+            return crate::mindmap_view::render(self, theme, window, cx);
         }
         if self.git_panel.diff.is_some() {
             return self.render_git_diff(theme, cx);

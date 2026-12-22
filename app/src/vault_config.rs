@@ -342,6 +342,10 @@ pub(crate) struct VaultState {
     /// this vault; written through on every graph control change.
     #[serde(default)]
     pub(crate) graph: crate::graph::GraphSettings,
+    /// Visual surfaces (slides speaker default, mind-map wikilinks);
+    /// written through on every toggle (see `visual.rs`).
+    #[serde(default)]
+    pub(crate) visual: crate::visual::VisualSettings,
     /// Iconize assignments: vault-relative path -> icon/colour
     /// (see `iconize.rs`).
     #[serde(default)]
@@ -414,6 +418,7 @@ impl Default for VaultState {
             active_workspace: None,
             mcp: McpSettings::default(),
             graph: crate::graph::GraphSettings::default(),
+            visual: crate::visual::VisualSettings::default(),
             file_icons: crate::iconize::IconMap::new(),
             git_auto_commit: crate::git::GitAutoCommitSettings::default(),
             terminal_open: false,
