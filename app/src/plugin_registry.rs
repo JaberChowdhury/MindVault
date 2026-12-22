@@ -212,9 +212,7 @@ pub(crate) fn parse_registry(text: &str) -> Result<RegistryIndex, String> {
             Err(error) => index.skipped.push(format!("registry entry: {error}")),
         }
     }
-    index
-        .entries
-        .sort_by_key(|a| a.name.to_lowercase());
+    index.entries.sort_by_key(|a| a.name.to_lowercase());
     Ok(index)
 }
 

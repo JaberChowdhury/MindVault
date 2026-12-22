@@ -2099,7 +2099,7 @@ EXAMPLES:
 fn command_help(command: &str) -> &'static str {
     match command {
         "search" => {
-            "\
+            "\\
 mindvault search — ranked search over every note (and PDF) in the vault
 
 USAGE:
@@ -2120,7 +2120,7 @@ OPTIONS:
 "
         }
         "create" => {
-            "\
+            "\\
 mindvault create — create a new note
 
 USAGE:
@@ -2139,7 +2139,7 @@ OPTIONS:
 "
         }
         "daily" => {
-            "\
+            "\\
 mindvault daily — today's daily note
 
 USAGE:
@@ -2157,7 +2157,7 @@ OPTIONS:
 "
         }
         "capture" => {
-            "\
+            "\\
 mindvault capture — append text to a note
 
 USAGE:
@@ -2180,7 +2180,7 @@ OPTIONS:
 "
         }
         "export" => {
-            "\
+            "\\
 mindvault export — export one note
 
 USAGE:
@@ -2207,7 +2207,7 @@ OPTIONS:
 "
         }
         "list" => {
-            "\
+            "\\
 mindvault list — list notes in the vault
 
 USAGE:
@@ -2224,7 +2224,7 @@ OPTIONS:
 "
         }
         "tags" => {
-            "\
+            "\\
 mindvault tags — every tag in the vault with its note count
 
 USAGE:
@@ -2239,7 +2239,7 @@ OPTIONS:
 "
         }
         "backlinks" => {
-            "\
+            "\\
 mindvault backlinks — notes linking to a note
 
 USAGE:
@@ -2256,7 +2256,7 @@ OPTIONS:
 "
         }
         "stats" => {
-            "\
+            "\\
 mindvault stats — vault totals
 
 USAGE:
@@ -2270,7 +2270,7 @@ OPTIONS:
 "
         }
         "mobile" => {
-            "\
+            "\\
 mindvault mobile — serve the mobile companion PWA on your LAN
 
 USAGE:
@@ -2292,7 +2292,10 @@ OPTIONS:
                    keep it on this computer only)
     --token <t>    Pairing token (default: random per run)
     --vault <path> Vault directory
+"
+        }
         "publish" => {
+            "\\
 mindvault publish — publish a deployable static site
 
     mindvault publish [note...] [--output <dir>] [--folder <rel>]
@@ -2323,6 +2326,7 @@ result on 127.0.0.1 and blocks until interrupted.
 "
         }
         "uri" => {
+            "\\
 mindvault uri — mindvault:// URI scheme
 
     mindvault uri <mindvault://…> [--json]
