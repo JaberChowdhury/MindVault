@@ -90,6 +90,7 @@ pub fn content_header(theme: &Theme, title: &str, description: &str) -> Div {
 /// Opaque modal card shell: column, caller adds topbar + body.
 pub fn card(theme: &Theme) -> Div {
     stack::column()
+        .gap(px(0.0))
         .rounded(px(RADIUS))
         .border_1()
         .border_color(theme.border)
