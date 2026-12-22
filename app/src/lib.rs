@@ -34,6 +34,7 @@ mod link_intel;
 mod link_rewrite;
 mod links_pane;
 mod linter;
+mod local_ai;
 mod math;
 pub mod mcp;
 mod media;

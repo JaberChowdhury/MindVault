@@ -476,6 +476,7 @@ impl NotesApp {
             "show-outline" => self.show_in_right(RightTab::Outline, cx),
             "show-backlinks" => self.show_in_right(RightTab::Backlinks, cx),
             "toggle-backlinks-in-document" => self.toggle_backlinks_in_document(cx),
+            "show-related-notes" => self.show_in_right(RightTab::Related, cx),
             "show-properties" => self.show_in_right(RightTab::Properties, cx),
             "show-reports" => self.show_in_left(LeftView::Reports, cx),
             "show-vault-statistics" => self.open_stats_tab(cx),

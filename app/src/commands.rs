@@ -108,6 +108,7 @@ actions!(
         CmdShowTags,
         CmdShowOutline,
         CmdShowBacklinks,
+        CmdShowRelatedNotes,
         CmdToggleBacklinksInDocument,
         CmdShowProperties,
         CmdGraphGlobal,
@@ -1253,6 +1254,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Link2,
         CmdToggleBacklinksInDocument
+    ),
+    command!(
+        "show-related-notes",
+        "Show related notes",
+        "View",
+        "Show notes related to the active note (on-device local AI)",
+        "related similar ai embeddings local",
+        None,
+        glyph::Sparkles,
+        CmdShowRelatedNotes
     ),
     command!(
         "show-properties",
@@ -3663,6 +3674,7 @@ where
         CmdToggleBacklinksInDocument,
         "toggle-backlinks-in-document"
     );
+    let root = on!(root, CmdShowRelatedNotes, "show-related-notes");
     let root = on!(root, CmdShowProperties, "show-properties");
     let root = on!(root, CmdShowReports, "show-reports");
     let root = on!(root, CmdShowVaultStats, "show-vault-statistics");

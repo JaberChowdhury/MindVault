@@ -94,6 +94,11 @@ pub(crate) struct GlobalState {
     /// Search panel sort: relevance (BM25) by default, or title.
     #[serde(default)]
     pub(crate) search_sort_title: bool,
+    /// Local-first AI related notes (see `local_ai.rs`). On by
+    /// default; fully on-device, so no account/network consent
+    /// is being assumed.
+    #[serde(default = "default_true")]
+    pub(crate) local_ai_enabled: bool,
     /// Spellcheck underlines (see `spellcheck.rs`). On by default,
     /// like Obsidian; the ignore list is per vault, below.
     #[serde(default = "default_true")]
@@ -291,6 +296,7 @@ impl Default for GlobalState {
             show_stats: false,
             search_show_context: true,
             search_sort_title: false,
+            local_ai_enabled: true,
             spellcheck_enabled: true,
             indent_use_tabs: true,
             indent_tab_width: default_tab_width(),
@@ -1459,6 +1465,7 @@ mod tests {
             show_stats: true,
             search_show_context: false,
             search_sort_title: true,
+            local_ai_enabled: false,
             fold_heading: false,
             fold_indent: true,
             show_indent_guides: false,
@@ -1546,6 +1553,7 @@ mod tests {
         assert_eq!(loaded.recent_vaults, vec!["/vaults/notes".to_string()]);
         assert!(!loaded.search_show_context);
         assert!(loaded.search_sort_title);
+        assert!(!loaded.local_ai_enabled);
         assert!(!loaded.fold_heading);
         assert!(loaded.fold_indent);
         assert!(!loaded.show_indent_guides);
