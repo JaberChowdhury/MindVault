@@ -463,6 +463,18 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// Flip local-first AI and write it through immediately.
+    /// Turning it off also drops the in-memory index so no stale
+    /// rows linger; the on-disk cache stays for a later re-enable.
+    pub(crate) fn toggle_local_ai(&mut self, cx: &mut Context<Self>) {
+        self.settings.local_ai_enabled = !self.settings.local_ai_enabled;
+        if !self.settings.local_ai_enabled {
+            *self.local_ai.borrow_mut() = crate::local_ai::LocalAiCache::default();
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     pub(crate) fn word_goal_field(&self) -> Entity<TextField> {
         self.word_goal_field.clone()
     }

@@ -540,6 +540,7 @@ impl NotesApp {
             RightTab::Outline => "outline",
             RightTab::Backlinks => "backlinks",
             RightTab::Links => "links",
+            RightTab::Related => "related",
             RightTab::Properties => "properties",
         }
     }
@@ -748,6 +749,7 @@ impl NotesApp {
         self.right_tab = match layout.right_tab.as_deref() {
             Some("backlinks") => RightTab::Backlinks,
             Some("links") => RightTab::Links,
+            Some("related") => RightTab::Related,
             Some("properties") => RightTab::Properties,
             _ => RightTab::Outline,
         };
