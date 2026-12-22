@@ -251,6 +251,7 @@ const COMMANDS: &[&str] = &[
     "tags",
     "backlinks",
     "stats",
+    "mobile",
 ];
 
 fn dispatch(
@@ -330,6 +331,7 @@ fn dispatch(
         "capture" => (&["heading", "note"], &["prepend"]),
         "export" => (&["format", "output"], &["force"]),
         "list" => (&["tag"], &[]),
+        "mobile" => (&["port", "bind", "token"], &[]),
         _ => (&[], &[]),
     };
     let mut parsed = parse_args(&command, rest, value_flags, switch_flags)?;
@@ -352,6 +354,7 @@ fn dispatch(
         "tags" => cmd_tags(&vault, &parsed, out),
         "backlinks" => cmd_backlinks(&vault, &parsed, out, err),
         "stats" => cmd_stats(&vault, &parsed, out),
+        "mobile" => cmd_mobile(&vault, &parsed, out, err),
         _ => Err(usage(format!("unknown command '{command}'"))),
     }
 }
@@ -818,6 +821,63 @@ fn cmd_stats(vault: &Path, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i3
         let _ = writeln!(out, "links: {links}");
         let _ = writeln!(out, "words: {words}");
     }
+    Ok(EXIT_OK)
+}
+
+/// `mindvault mobile`: serve the PWA companion (see `mobile.rs` and
+/// `context/mobile.md`). Blocks until Ctrl-C. Plain HTTP + pairing
+/// token: LAN/Tailscale only, never port-forward it.
+fn cmd_mobile(
+    vault: &Path,
+    parsed: &Parsed,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> CliResult<i32> {
+    if !parsed.positional.is_empty() {
+        return Err(usage("mobile takes no arguments".to_string()));
+    }
+    let port: u16 = match parsed.values.get("port") {
+        Some(raw) => raw
+            .parse()
+            .map_err(|_| usage(format!("--port must be 0-65535, got '{raw}'")))?,
+        None => crate::mobile::DEFAULT_PORT,
+    };
+    let bind = parsed
+        .values
+        .get("bind")
+        .map(String::as_str)
+        .unwrap_or("0.0.0.0");
+    let token = parsed
+        .values
+        .get("token")
+        .filter(|t| !t.is_empty())
+        .cloned()
+        .unwrap_or_else(crate::mobile::generate_token);
+    let listener = std::net::TcpListener::bind((bind, port))
+        .map_err(|e| fail(format!("could not bind {bind}:{port}: {e}")))?;
+    let actual = listener
+        .local_addr()
+        .map(|addr| addr.port())
+        .unwrap_or(port);
+    let _ = writeln!(out, "MindVault mobile companion (PWA, not a native app)");
+    let _ = writeln!(out, "  vault: {}", vault.display());
+    let _ = writeln!(
+        out,
+        "  open on your phone (same Wi-Fi / Tailscale): http://<this-computer>:{actual}/?token={token}"
+    );
+    let _ = writeln!(
+        err,
+        "warning: plain HTTP with a pairing token — LAN/Tailscale only, do not port-forward. Ctrl-C to stop."
+    );
+    let _ = out.flush();
+    crate::mobile::serve(
+        listener,
+        crate::mobile::MobileConfig {
+            vault: vault.to_path_buf(),
+            token,
+        },
+    )
+    .map_err(|e| fail(format!("mobile server stopped: {e}")))?;
     Ok(EXIT_OK)
 }
 
@@ -1749,6 +1809,7 @@ COMMANDS:
     tags                 List tags with note counts
     backlinks <note>     List notes linking to a note
     stats                Vault totals (notes, tags, links, words)
+    mobile               Serve the mobile PWA companion on your LAN
 
 GLOBAL OPTIONS:
     --vault <path>       Vault directory (see VAULT RESOLUTION)
@@ -1945,6 +2006,31 @@ Notes, distinct tags, outgoing links and body words across the vault.
 
 OPTIONS:
     --json         {vault, notes, tags, links, words}
+    --vault <path> Vault directory
+"
+        }
+        "mobile" => {
+            "\
+mindvault mobile — serve the mobile companion PWA on your LAN
+
+USAGE:
+    mindvault mobile [--port <n>] [--bind <addr>] [--token <token>]
+
+Serves a responsive, installable web app (not a native iOS/Android
+app — see context/mobile.md for why) for reading, searching and
+capturing notes from your phone. Captures land as new notes in
+Inbox/; the desktop app's watcher picks them up like any external
+edit. Open the printed URL (it carries the pairing token) on your
+phone, then 'Add to Home Screen' to install it.
+
+Plain HTTP: use on your own Wi-Fi or Tailscale only. Never
+port-forward this to the internet.
+
+OPTIONS:
+    --port <n>     Port (default 8787)
+    --bind <addr>  Bind address (default 0.0.0.0; use 127.0.0.1 to
+                   keep it on this computer only)
+    --token <t>    Pairing token (default: random per run)
     --vault <path> Vault directory
 "
         }
