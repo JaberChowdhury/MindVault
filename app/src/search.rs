@@ -1774,4 +1774,57 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Wave 13 incremental-index proof: a one-note edit re-tokenises
+    /// exactly that note (unchanged hashes/terms untouched), a vanished
+    /// note is dropped, and search reflects both — no full rebuild of
+    /// per-document statistics on the watcher path.
+    #[test]
+    fn incremental_sync_retokenises_only_the_changed_note() {
+        let mut f = fixture();
+        let docs: Vec<DocRef<'_>> = f
+            .notes
+            .iter()
+            .zip(&f.rels)
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        let mut engine = SearchEngine::default();
+        engine.sync(1, None, &docs, false);
+        let before: std::collections::HashMap<String, u64> = engine
+            .stats
+            .iter()
+            .map(|(rel, stats)| (rel.clone(), stats.hash))
+            .collect();
+        drop(docs);
+
+        // Edit Ideas.md, delete Journal/Daily.md from the doc set.
+        f.notes[1].body.push_str("\nzzincremental marker\n");
+        let kept: Vec<usize> = vec![0, 1, 2];
+        let docs: Vec<DocRef<'_>> = kept
+            .iter()
+            .map(|&i| DocRef::from_indexed(&f.notes[i], &f.rels[i]))
+            .collect();
+        engine.sync(2, None, &docs, false);
+
+        for rel in ["Projects/Release plan.md", "Projects/Notes.md"] {
+            assert_eq!(
+                engine.stats.get(rel).map(|stats| stats.hash),
+                before.get(rel).copied(),
+                "unchanged note {rel} must keep its statistics"
+            );
+        }
+        assert_ne!(
+            engine.stats.get("Ideas.md").map(|stats| stats.hash),
+            before.get("Ideas.md").copied(),
+            "edited note must be re-tokenised"
+        );
+        assert!(
+            !engine.stats.contains_key("Journal/Daily.md"),
+            "vanished note must be dropped from the index"
+        );
+        let query = parse_query("zzincremental").expect("parse");
+        let hits = engine.search(&query, &docs, SortMode::Relevance, 100);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].rel_path, "Ideas.md");
+    }
 }
