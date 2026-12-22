@@ -120,6 +120,13 @@ pub(crate) fn vault_fingerprint(vault: &Path) -> String {
     format!("{hash:016x}")
 }
 
+/// The keychain username for one sync credential (WebDAV password /
+/// S3 secret key; see `sync.rs`). Namespaced per vault like plugin
+/// secrets, so one vault's sync credential never leaks into another.
+pub(crate) fn sync_username(vault_fingerprint: &str, secret_id: &str) -> String {
+    format!("sync:{vault_fingerprint}:{secret_id}")
+}
+
 /// The keychain username for one plugin secret. Built only by the
 /// host; plugin-supplied keys are slug-validated before this.
 pub(crate) fn plugin_username(vault_fingerprint: &str, plugin_id: &str, key: &str) -> String {

@@ -1890,6 +1890,39 @@ impl NotesApp {
                         ),
                 )
             })
+            .when(
+                self.settings.sync.any_auto()
+                    || self.sync_panel.status != crate::sync::SyncStatus::Off,
+                |bar| {
+                    let status = self.sync_panel.status.clone();
+                    bar.child(
+                        shell::item(theme, "status-sync")
+                            .tooltip(|window, cx| {
+                                Tooltip::text(
+                                    "Sync status — click to open the Sync dialog",
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .gap(px(5.0))
+                            .px(px(3.0))
+                            .text_color(if status.is_error() {
+                                theme.danger
+                            } else {
+                                theme.text_muted
+                            })
+                            .child(theme.icon(glyph::RefreshCw).size(px(12.0)).text_color(
+                                if status.is_error() {
+                                    theme.danger
+                                } else {
+                                    theme.text_faint
+                                },
+                            ))
+                            .child(status.label())
+                            .on_click(cx.listener(|this, _, _, cx| this.open_sync_dialog(cx))),
+                    )
+                },
+            )
             .child(shell::spacer())
             .child(
                 shell::item(theme, "status-backlinks")

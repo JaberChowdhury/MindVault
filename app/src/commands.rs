@@ -146,6 +146,9 @@ actions!(
         CmdGitCommit,
         CmdGitPull,
         CmdGitPush,
+        CmdOpenSync,
+        CmdGitSyncNow,
+        CmdRemoteSyncNow,
         CmdFindInNote,
         CmdReplaceInNote,
         CmdFindNext,
@@ -1889,6 +1892,36 @@ pub(crate) const COMMANDS: &[Command] = &[
         CmdGitPush
     ),
     command!(
+        "open-sync",
+        "Sync: open sync dialog",
+        "Sync",
+        "Git sync strategy, WebDAV/S3 remote target, dry-run preview, conflict resolution",
+        "sync git webdav s3 remote backup conflict",
+        None,
+        glyph::RefreshCw,
+        CmdOpenSync
+    ),
+    command!(
+        "git-sync-now",
+        "Sync: git sync now",
+        "Sync",
+        "Auto-commit, pull and push this vault (never forced)",
+        "git sync commit pull push",
+        None,
+        glyph::GitGraph,
+        CmdGitSyncNow
+    ),
+    command!(
+        "remote-sync-now",
+        "Sync: remote sync now",
+        "Sync",
+        "Sync this vault with its WebDAV/S3 target",
+        "webdav s3 remote sync upload download",
+        None,
+        glyph::RefreshCw,
+        CmdRemoteSyncNow
+    ),
+    command!(
         "toggle-git-integration",
         "Toggle Git integration",
         "App",
@@ -3620,6 +3653,9 @@ where
     let root = on!(root, CmdGitCommit, "git-commit");
     let root = on!(root, CmdGitPull, "git-pull");
     let root = on!(root, CmdGitPush, "git-push");
+    let root = on!(root, CmdOpenSync, "open-sync");
+    let root = on!(root, CmdGitSyncNow, "git-sync-now");
+    let root = on!(root, CmdRemoteSyncNow, "remote-sync-now");
     let root = on!(root, CmdFindInNote, "find-in-note");
     let root = on!(root, CmdReplaceInNote, "replace-in-note");
     let root = on!(root, CmdFindNext, "find-next");
@@ -4570,7 +4606,11 @@ pub(crate) fn render_hotkeys(
     let conflicts = hotkey_conflicts(overrides);
     let active_filter = app.hotkey_filter();
     let query = app.hotkey_filter_query(cx);
-    let mut chips = stack::row().flex_wrap().gap(px(6.0)).pt(px(6.0)).pb(px(2.0));
+    let mut chips = stack::row()
+        .flex_wrap()
+        .gap(px(6.0))
+        .pt(px(6.0))
+        .pb(px(2.0));
     for filter in HotkeyFilter::ALL {
         let count = hotkey_filter_count(filter, overrides);
         let selected = filter == active_filter;
@@ -4654,9 +4694,7 @@ pub(crate) fn render_hotkeys(
                 .text_size(px(13.0))
                 .text_color(theme.text_muted)
                 .child(
-                    if active_filter == HotkeyFilter::Conflicts
-                        && query.trim().is_empty()
-                    {
+                    if active_filter == HotkeyFilter::Conflicts && query.trim().is_empty() {
                         "No conflicts \u{2014} every shortcut is unique."
                     } else {
                         "No commands match this filter."
@@ -4741,8 +4779,7 @@ fn hotkey_row(
     for surface in PinSurface::ALL {
         let on = app.commander().is_pinned(surface, id);
         let hover = theme.element_hover;
-        let handle =
-            app.key_focus_handle(&format!("hotkey-pin-{}-{id}", surface.letter()), cx);
+        let handle = app.key_focus_handle(&format!("hotkey-pin-{}-{id}", surface.letter()), cx);
         controls = controls.child(
             ui::focus::focusable(
                 theme,
