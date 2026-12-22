@@ -378,6 +378,22 @@ pub(crate) fn diagnostics_report(note_count: Option<usize>) -> String {
     )
 }
 
+/// Slow-startup breakdown (Wave 14): phase name + ms, slowest
+/// first, as one line for the notice / About / diagnostics report.
+/// Empty phases (0 ms) are dropped; total is the caller's.
+pub(crate) fn startup_breakdown_line(phases: &[(String, u64)]) -> String {
+    let mut rows: Vec<&(String, u64)> = phases.iter().filter(|(_, ms)| *ms > 0).collect();
+    rows.sort_by_key(|(_, ms)| std::cmp::Reverse(*ms));
+    if rows.is_empty() {
+        return "no phase over 1 ms".to_string();
+    }
+    rows.iter()
+        .map(|(name, ms)| format!("{name} {ms} ms"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -460,6 +476,21 @@ mod tests {
         assert!(report.contains("crash reporting (local only):"));
         assert!(report.contains("log file:"));
         assert!(diagnostics_report(None).contains("vault: none open"));
+    }
+
+    #[test]
+    fn startup_breakdown_sorts_slowest_first() {
+        let phases = vec![
+            ("theme".to_string(), 12),
+            ("vault restore".to_string(), 2400),
+            ("fields".to_string(), 0),
+            ("global state".to_string(), 30),
+        ];
+        assert_eq!(
+            startup_breakdown_line(&phases),
+            "vault restore 2400 ms, global state 30 ms, theme 12 ms"
+        );
+        assert_eq!(startup_breakdown_line(&[]), "no phase over 1 ms");
     }
 
     #[test]

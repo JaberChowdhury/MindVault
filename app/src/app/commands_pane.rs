@@ -478,6 +478,7 @@ impl NotesApp {
             "toggle-backlinks-in-document" => self.toggle_backlinks_in_document(cx),
             "show-related-notes" => self.show_in_right(RightTab::Related, cx),
             "show-properties" => self.show_in_right(RightTab::Properties, cx),
+            "show-tasks" => self.show_in_right(RightTab::Tasks, cx),
             "show-reports" => self.show_in_left(LeftView::Reports, cx),
             "show-ai-panel" => self.show_in_left(LeftView::Ai, cx),
             "semantic-search" => {

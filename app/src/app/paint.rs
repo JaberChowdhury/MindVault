@@ -77,7 +77,17 @@ impl NotesApp {
             def.appearance,
         );
         let opacity = layer.glass_opacity.unwrap_or(self.settings.glass_opacity);
-        let custom = self.custom_theme.clone();
+        let mut custom = self.custom_theme.clone();
+        // System accent (Settings → Appearance): the OS colour wins
+        // over the custom accent while on, unless a user theme /
+        // snippet token sets accent explicitly (layer check below
+        // already guards Brand; token overrides paint after build).
+        if self.settings.use_system_accent
+            && !layer.has_token("accent")
+            && let Some(accent) = crate::platform::system_accent()
+        {
+            custom.accent_color = Some(accent);
+        }
         let fonts = self.fonts.clone();
         let built = build_layered(&def, opacity, &custom, &fonts, &layer);
         let mut brand = crate::themes::brand_for(&built, &def, &custom);
@@ -896,6 +906,70 @@ impl NotesApp {
         self.settings.glass_opacity = opacity.min(100);
         let name = self.theme_name;
         self.apply_theme(name, window, cx);
+    }
+
+    /// Settings → Appearance: follow the OS accent colour.
+    pub(crate) fn toggle_system_accent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.use_system_accent = !self.settings.use_system_accent;
+        if self.settings.use_system_accent && crate::platform::system_accent().is_none() {
+            self.show_notice(
+                "No system accent found on this desktop; keeping the theme accent",
+                cx,
+            );
+        }
+        let name = self.theme_name;
+        self.apply_theme(name, window, cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Settings → Appearance: pick a custom app icon image. Linux
+    /// writes a user desktop entry; other platforms get the honest
+    /// bundle-icon explanation (see `platform::apply_custom_icon`).
+    pub(crate) fn pick_custom_icon(&mut self, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose app icon".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = receiver.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let icon = path.display().to_string();
+                match crate::platform::apply_custom_icon(Some(&icon)) {
+                    Ok(()) => {
+                        this.settings.custom_icon = icon;
+                        this.show_notice(
+                            "Custom icon saved; it applies to the launcher/taskbar (restart may be needed)",
+                            cx,
+                        );
+                    }
+                    Err(message) => this.show_notice(message, cx),
+                }
+                this.persist_state(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn clear_custom_icon(&mut self, cx: &mut Context<Self>) {
+        match crate::platform::apply_custom_icon(None) {
+            Ok(()) => {
+                self.settings.custom_icon.clear();
+                self.show_notice("Custom icon removed; packaged icon restored", cx);
+            }
+            Err(message) => self.show_notice(message, cx),
+        }
+        self.persist_state(cx);
+        cx.notify();
     }
 
     /// The sidebar widths to paint at this window size (see
@@ -5014,17 +5088,17 @@ impl NotesApp {
         // (with tooltips) at narrow widths such as the 250px default,
         // where four labels + close squeezed past the pane edge.
         let icon_only = inspector_icon_only(width);
-        // At the responsive floor (~168px) four 32px tab icons plus
+        // At the responsive floor (~168px) six 32px tab icons plus
         // close overflow the pane; shrink the controls instead of
         // clipping the last tab.
-        let control = if width < 210.0 { 27.0 } else { 32.0 };
+        let control = if width < 210.0 { 22.0 } else { 32.0 };
         let tabs: [(
             RightTab,
             &'static str,
             &'static str,
             &'static [u8],
             Option<&'static str>,
-        ); 5] = [
+        ); 6] = [
             (
                 RightTab::Outline,
                 "Outline",
@@ -5059,6 +5133,13 @@ impl NotesApp {
                 "inspector-properties",
                 glyph::Settings2,
                 Some("show-properties"),
+            ),
+            (
+                RightTab::Tasks,
+                "Tasks",
+                "inspector-tasks",
+                glyph::ListTodo,
+                Some("show-tasks"),
             ),
         ];
         let mut tab_bar = theme
@@ -5135,6 +5216,13 @@ impl NotesApp {
             None if self.right_tab == RightTab::Properties => {
                 self.all_properties_section(theme, cx)
             }
+            // Global tasks needs no active note.
+            _ if self.right_tab == RightTab::Tasks => crate::tasks::render_global_panel(
+                &cx.entity().downgrade(),
+                theme,
+                self.all_tasks(),
+                crate::tasks::today(),
+            ),
             None => shell::hint(
                 theme,
                 match self.right_tab {
@@ -5143,6 +5231,7 @@ impl NotesApp {
                     RightTab::Links => "Open a note to see its links.",
                     RightTab::Related => "Open a note to see related notes.",
                     RightTab::Properties => "Open a note to see its properties.",
+                    RightTab::Tasks => "No tasks in this vault yet.",
                 },
             )
             .into_any_element(),
@@ -5152,6 +5241,13 @@ impl NotesApp {
                 RightTab::Links => self.links_panel(note, theme, cx),
                 RightTab::Related => self.related_panel(note, theme, cx),
                 RightTab::Properties => self.properties_panel(note, theme, cx),
+                // Handled by the guard arm above; unreachable in practice.
+                RightTab::Tasks => crate::tasks::render_global_panel(
+                    &cx.entity().downgrade(),
+                    theme,
+                    self.all_tasks(),
+                    crate::tasks::today(),
+                ),
             },
         };
 
