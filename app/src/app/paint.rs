@@ -3451,9 +3451,7 @@ impl NotesApp {
                         .when(self.settings.show_tab_title_bar, |page| {
                             page.child(self.editor_nav(theme, window, cx))
                         })
-                        .when_some(self.formatting_bar(theme, cx), |page, bar| {
-                            page.child(bar)
-                        })
+                        .when_some(self.formatting_bar(theme, cx), |page, bar| page.child(bar))
                         .when_some(banner, |page, banner| page.child(banner))
                         .when_some(find_bar, |page, bar| page.child(bar))
                         .child(body),
@@ -3571,9 +3569,7 @@ impl NotesApp {
             })
             .when(focused && self.settings.show_tab_title_bar, |body| {
                 body.child(self.editor_nav(theme, window, cx))
-                    .when_some(self.formatting_bar(theme, cx), |body, bar| {
-                        body.child(bar)
-                    })
+                    .when_some(self.formatting_bar(theme, cx), |body, bar| body.child(bar))
             })
             .when_some(banner, |body, banner| body.child(banner))
             .child(if self.tab_state_for(visual_second).stacked {

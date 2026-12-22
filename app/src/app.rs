@@ -727,6 +727,7 @@ pub struct NotesApp {
     lint_suppressed: HashSet<usize>,
     pdf_export: crate::pdf_export::PdfExportState,
     export_dialog: crate::export::ExportDialogState,
+    publish_dialog: crate::publish::PublishDialogState,
     mermaid_viewer: Option<String>,
     mermaid_viewer_zoom: f32,
     mermaid_viewer_pan: gpui::Point<gpui::Pixels>,
@@ -1593,6 +1594,7 @@ impl NotesApp {
             settings: crate::settings::SettingsState::default(),
             pdf_export: crate::pdf_export::PdfExportState::new(cx),
             export_dialog: crate::export::ExportDialogState::default(),
+            publish_dialog: crate::publish::PublishDialogState::default(),
             mermaid_viewer: None,
             mermaid_viewer_zoom: 1.0,
             mermaid_viewer_pan: gpui::Point::default(),
@@ -1864,6 +1866,15 @@ impl NotesApp {
         if std::env::var_os("SHOT_EXPORT").is_some() {
             this.export_dialog.refresh_detection();
             this.export_dialog.open = true;
+        }
+        // SHOT_PUBLISH=1: the Publish dialog (Wave 12), seeded with
+        // the active note selected. SHOT_URI=<mindvault://…> routes
+        // a URI once the first frame has a window.
+        if std::env::var_os("SHOT_PUBLISH").is_some() {
+            this.open_publish_dialog(cx);
+        }
+        if let Ok(raw) = std::env::var("SHOT_URI") {
+            crate::uri::set_pending_uri(raw);
         }
         // SHOT_SWITCHER=<query> opens the quick switcher seeded with
         // the query (empty value: the recent-files list), for the
@@ -3407,6 +3418,7 @@ mod organise;
 mod paint;
 mod panes;
 mod plugin_host;
+mod publish_pane;
 mod reading_pane;
 mod settings_panes;
 mod templates_capture;
@@ -3421,6 +3433,7 @@ impl Render for NotesApp {
         // adjustment directly; adopt + persist it here so zoom
         // survives restart however it was changed.
         self.sync_zoom_from_editor(cx);
+        self.apply_pending_uri(window, cx);
         if !self.window_close_hook_installed {
             self.window_close_hook_installed = true;
             // OS-initiated close (compositor/window-manager close button,
@@ -3720,6 +3733,9 @@ impl Render for NotesApp {
         if self.export_dialog.open {
             frame = frame.child(crate::export::render(self, &theme, window, cx));
         }
+        if self.publish_dialog.open {
+            frame = frame.child(crate::publish::render(self, &theme, window, cx));
+        }
         if self.mermaid_viewer.is_some() {
             frame = frame.child(self.render_mermaid_viewer(&theme, window, cx));
         }
@@ -3817,7 +3833,13 @@ fn shot_backdrop() -> Option<AnyElement> {
         std::sync::LazyLock::new(|| std::env::var("SHOT_BACKDROP").ok());
     let spec = BACKDROP.as_deref()?;
     if spec == "photo" {
-        let mut grid = gpui::div().absolute().top_0().left_0().size_full().flex().flex_col();
+        let mut grid = gpui::div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .flex_col();
         for row in 0..7 {
             let mut strip = gpui::div().flex().flex_1();
             for col in 0..12 {
@@ -3827,11 +3849,10 @@ fn shot_backdrop() -> Option<AnyElement> {
                     (_, 1) => "#e8c832",
                     _ => "#2040c0",
                 };
-                strip = strip.child(
-                    gpui::div()
-                        .flex_1()
-                        .bg(crate::themes::parse_hex(color).unwrap_or(gpui::hsla(0.0, 0.0, 0.5, 1.0))),
-                );
+                strip =
+                    strip.child(gpui::div().flex_1().bg(
+                        crate::themes::parse_hex(color).unwrap_or(gpui::hsla(0.0, 0.0, 0.5, 1.0)),
+                    ));
             }
             grid = grid.child(strip);
         }

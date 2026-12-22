@@ -983,6 +983,73 @@ pub struct SiteReport {
     pub pages: usize,
     pub assets_copied: usize,
     pub unresolved_links: usize,
+    /// Resolved note-to-note edges (graph page + backlinks).
+    pub edges: usize,
+    /// Notes skipped by publish selection (`publish: false` etc.);
+    /// filled by the publish layer, not the site writer.
+    pub skipped: usize,
+}
+
+/// Published-site colour scheme. `Auto` follows the reader's
+/// `prefers-color-scheme`; every page also carries a toggle that
+/// stores the reader's choice in `localStorage`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SiteTheme {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+impl SiteTheme {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+    pub fn from_id(id: &str) -> Self {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::Auto,
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Light,
+            Self::Light => Self::Dark,
+            Self::Dark => Self::Auto,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto (reader preference)",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+}
+
+/// Publish extras on top of the plain site export (Wave 12).
+#[derive(Clone, Copy, Debug)]
+pub struct SiteOptions {
+    pub theme: SiteTheme,
+    pub backlinks: bool,
+    pub graph: bool,
+    pub search: bool,
+}
+
+impl Default for SiteOptions {
+    fn default() -> Self {
+        Self {
+            theme: SiteTheme::Auto,
+            backlinks: true,
+            graph: true,
+            search: true,
+        }
+    }
 }
 
 /// Relative href from the page at `from_rel` (site-relative, `.html`)
@@ -1026,6 +1093,21 @@ pub fn export_site(
     vault_name: &str,
     out_dir: &Path,
     opts: &HtmlOptions,
+) -> Result<SiteReport, String> {
+    export_site_with_options(notes, vault_name, out_dir, opts, &SiteOptions::default())
+}
+
+/// As [`export_site`], with publish options (theme, backlinks,
+/// graph page, client search). Writes, beside the note pages and
+/// `index.html`: `style.css`, `search.js`, `theme.js`,
+/// `search-index.json`, `graph.html` + `graph.json` (when enabled),
+/// `404.html` and `sitemap.xml` — a folder any static host serves.
+pub fn export_site_with_options(
+    notes: &[SiteNote],
+    vault_name: &str,
+    out_dir: &Path,
+    opts: &HtmlOptions,
+    site: &SiteOptions,
 ) -> Result<SiteReport, String> {
     if notes.is_empty() {
         return Err("the vault has no notes to export".to_string());
@@ -1093,6 +1175,61 @@ pub fn export_site(
     let mut sorted: Vec<&SiteNote> = notes.iter().collect();
     sorted.sort_by_key(|a| a.rel_path.to_lowercase());
 
+    // Note-to-note edges from the vault index's own link parser
+    // (wikilinks + markdown links, code spans excluded), resolved
+    // against the published set only: a link to an unpublished note
+    // is not an edge and renders as text, exactly like a missing one.
+    let title_by_page: HashMap<String, String> = sorted
+        .iter()
+        .map(|note| (site_page_rel(&note.rel_path), note.title.clone()))
+        .collect();
+    let mut edge_set = std::collections::BTreeSet::new();
+    for note in &sorted {
+        let from_page = site_page_rel(&note.rel_path);
+        let indexed = crate::vault_index::IndexedNote::parse(
+            PathBuf::from(&note.rel_path),
+            note.title.clone(),
+            &note.source,
+        );
+        for link in &indexed.links {
+            if link.target.contains("://") || is_image_path(&link.target) {
+                continue;
+            }
+            let resolved = if link.wikilink {
+                resolve_page(&link.target)
+            } else {
+                // Markdown link: resolve relative to the note folder.
+                let dir = note
+                    .rel_path
+                    .rsplit_once('/')
+                    .map(|(dir, _)| dir.to_string())
+                    .unwrap_or_default();
+                let joined = if dir.is_empty() {
+                    link.target.clone()
+                } else {
+                    format!("{dir}/{}", link.target)
+                };
+                resolve_page(&normalize_rel(&joined)).or_else(|| resolve_page(&link.target))
+            };
+            if let Some(to_page) = resolved
+                && to_page != from_page
+            {
+                edge_set.insert((from_page.clone(), to_page));
+            }
+        }
+    }
+    let edges: Vec<(String, String)> = edge_set.into_iter().collect();
+    report.edges = edges.len();
+    let mut backlinks: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    for (from, to) in &edges {
+        if let Some(title) = title_by_page.get(from) {
+            backlinks
+                .entry(to.clone())
+                .or_default()
+                .push((title.clone(), from.clone()));
+        }
+    }
+
     for note in &sorted {
         let page_rel = site_page_rel(&note.rel_path);
         let resolver = |target: &str, fragment: Option<&str>| -> Option<String> {
@@ -1150,8 +1287,23 @@ pub fn export_site(
             Some(&resolver),
             Some(&image_rewriter),
         );
-        let nav = site_nav(&sorted, &page_rel, vault_name);
-        let html = site_page(&note.title, vault_name, &nav, &body);
+        let mut body = body;
+        if site.backlinks
+            && let Some(links) = backlinks.get(&page_rel)
+            && !links.is_empty()
+        {
+            body.push_str("<section class=\"backlinks\">\n<h2>Backlinks</h2>\n<ul>\n");
+            for (title, from) in links {
+                body.push_str(&format!(
+                    "<li><a href=\"{}\">{}</a></li>\n",
+                    escape_attr(&relative_href(&page_rel, from)),
+                    escape_html(title)
+                ));
+            }
+            body.push_str("</ul>\n</section>\n");
+        }
+        let nav = site_nav(&sorted, &page_rel, vault_name, site);
+        let html = site_page(&note.title, vault_name, &nav, &body, &page_rel, site);
         let out_path = out_dir.join(&page_rel);
         if let Some(parent) = out_path.parent() {
             std::fs::create_dir_all(parent)
@@ -1187,18 +1339,22 @@ pub fn export_site(
     }
 
     let index_body = format!(
-        "<h1>{}</h1>\n<p>{} notes. <input id=\"site-search\" type=\"search\" \
-         placeholder=\"Search notes…\" aria-label=\"Search notes\"></p>\n\
-         <ul id=\"site-results\"></ul>\n{}",
+        "<h1>{}</h1>\n<p>{} published notes.</p>\n{}",
         escape_html(vault_name),
         sorted.len(),
-        SITE_SEARCH_SCRIPT
+        if site.graph {
+            "<p><a href=\"graph.html\">Graph view</a></p>\n"
+        } else {
+            ""
+        }
     );
     let index = site_page(
         vault_name,
         vault_name,
-        &site_nav(&sorted, "index.html", vault_name),
+        &site_nav(&sorted, "index.html", vault_name, site),
         &index_body,
+        "index.html",
+        site,
     );
     crate::save::atomic_write(&out_dir.join("index.html"), &index)
         .map_err(|error| format!("could not write index.html: {error}"))?;
@@ -1206,47 +1362,249 @@ pub fn export_site(
         .map_err(|error| format!("could not build search index: {error}"))?;
     crate::save::atomic_write(&out_dir.join("search-index.json"), &index_json)
         .map_err(|error| format!("could not write search-index.json: {error}"))?;
+    // Shared assets: stylesheet + the two client scripts. Search
+    // reads search-index.json relative to search.js itself, so it
+    // works from nested pages and under a sub-path deployment.
+    for (name, contents) in [
+        ("style.css", SITE_CSS),
+        ("theme.js", SITE_THEME_SCRIPT),
+        ("search.js", SITE_SEARCH_JS),
+    ] {
+        crate::save::atomic_write(&out_dir.join(name), contents)
+            .map_err(|error| format!("could not write {name}: {error}"))?;
+    }
+    if site.graph {
+        let graph_body = graph_page_body(&sorted, &edges, &title_by_page);
+        let graph = site_page(
+            "Graph",
+            vault_name,
+            &site_nav(&sorted, "graph.html", vault_name, site),
+            &graph_body,
+            "graph.html",
+            site,
+        );
+        crate::save::atomic_write(&out_dir.join("graph.html"), &graph)
+            .map_err(|error| format!("could not write graph.html: {error}"))?;
+        let graph_json = serde_json::json!({
+            "nodes": sorted.iter().map(|note| serde_json::json!({
+                "title": note.title,
+                "path": site_page_rel(&note.rel_path),
+            })).collect::<Vec<_>>(),
+            "edges": edges.iter().map(|(from, to)| serde_json::json!({
+                "from": from, "to": to,
+            })).collect::<Vec<_>>(),
+        });
+        let graph_json = serde_json::to_string_pretty(&graph_json)
+            .map_err(|error| format!("could not build graph data: {error}"))?;
+        crate::save::atomic_write(&out_dir.join("graph.json"), &graph_json)
+            .map_err(|error| format!("could not write graph.json: {error}"))?;
+    }
+    let not_found = site_page(
+        "Not found",
+        vault_name,
+        &site_nav(&sorted, "404.html", vault_name, site),
+        "<h1>Not found</h1>\n<p>That page is not part of this published vault.</p>\n",
+        "404.html",
+        site,
+    );
+    crate::save::atomic_write(&out_dir.join("404.html"), &not_found)
+        .map_err(|error| format!("could not write 404.html: {error}"))?;
+    let mut sitemap = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    for note in &sorted {
+        sitemap.push_str(&format!(
+            "<url><loc>{}</loc></url>\n",
+            escape_html(&site_page_rel(&note.rel_path))
+        ));
+    }
+    sitemap.push_str("</urlset>\n");
+    crate::save::atomic_write(&out_dir.join("sitemap.xml"), &sitemap)
+        .map_err(|error| format!("could not write sitemap.xml: {error}"))?;
     report.unresolved_links = unresolved.get();
     Ok(report)
 }
 
-const SITE_SEARCH_SCRIPT: &str = "<script>\n\
-const box = document.getElementById('site-search');\n\
-const list = document.getElementById('site-results');\n\
-let index = [];\n\
-fetch('search-index.json').then(r => r.json()).then(data => { index = data; });\n\
-box.addEventListener('input', () => {\n\
-  const q = box.value.trim().toLowerCase();\n\
-  list.innerHTML = '';\n\
-  if (!q) return;\n\
-  for (const note of index) {\n\
-    const hay = (note.title + ' ' + note.headings.join(' ') + ' ' + note.text).toLowerCase();\n\
-    if (hay.includes(q)) {\n\
-      const li = document.createElement('li');\n\
-      const a = document.createElement('a');\n\
-      a.href = note.path; a.textContent = note.title;\n\
-      li.appendChild(a); list.appendChild(li);\n\
-    }\n\
-  }\n\
-});\n\
-</script>\n";
+/// Normalise a `/`-relative path (`a/../b` -> `b`), for resolving
+/// markdown links against the linking note's folder.
+fn normalize_rel(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
 
-fn site_page(title: &str, vault_name: &str, nav: &str, body: &str) -> String {
+const SITE_CSS: &str = "\
+:root { color-scheme: light; --bg:#fff; --fg:#1c1c1e; --muted:#52525b; --line:#e4e4e7; \
+--code:#f4f4f5; --accent:#6d4fc2; }\n\
+:root[data-theme=\"dark\"] { color-scheme: dark; --bg:#18181b; --fg:#e4e4e7; --muted:#a1a1aa; \
+--line:#27272a; --code:#27272a; --accent:#b79ced; }\n\
+@media (prefers-color-scheme: dark) { :root[data-theme=\"auto\"] { color-scheme: dark; \
+--bg:#18181b; --fg:#e4e4e7; --muted:#a1a1aa; --line:#27272a; --code:#27272a; --accent:#b79ced; } }\n\
+body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; line-height: 1.65; \
+margin: 2rem auto; max-width: 46rem; padding: 0 1rem; color: var(--fg); background: var(--bg); }\n\
+a { color: var(--accent); }\n\
+pre { background: var(--code); padding: 1rem; overflow-x: auto; border-radius: 8px; }\n\
+code { background: var(--code); padding: 0.1em 0.3em; border-radius: 4px; \
+font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 0.92em; }\n\
+pre code { background: none; padding: 0; }\n\
+blockquote { border-left: 3px solid var(--line); margin-left: 0; padding-left: 1rem; color: var(--muted); }\n\
+table { border-collapse: collapse; }\n\
+th, td { border: 1px solid var(--line); padding: 0.3rem 0.6rem; }\n\
+img, svg { max-width: 100%; height: auto; }\n\
+figure.mermaid { margin: 1rem 0; text-align: center; }\n\
+nav.site-nav { border-bottom: 1px solid var(--line); padding-bottom: 0.75rem; margin-bottom: 1.5rem; }\n\
+nav.site-nav ul { list-style: none; padding-left: 1rem; }\n\
+nav.site-nav > ul { padding-left: 0; }\n\
+.site-tools { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }\n\
+#site-search { flex: 1; min-width: 10rem; padding: 0.35rem 0.6rem; border: 1px solid var(--line); \
+border-radius: 8px; background: var(--bg); color: var(--fg); }\n\
+#theme-toggle { padding: 0.35rem 0.6rem; border: 1px solid var(--line); border-radius: 8px; \
+background: var(--bg); color: var(--fg); cursor: pointer; }\n\
+#site-results { list-style: none; padding-left: 0; }\n\
+section.backlinks { border-top: 1px solid var(--line); margin-top: 2rem; }\n\
+svg.graph text { fill: var(--fg); font-size: 11px; }\n\
+svg.graph line { stroke: var(--muted); stroke-opacity: 0.5; }\n\
+svg.graph circle { fill: var(--accent); }\n";
+
+/// Runs in <head>: applies the reader's stored theme choice before
+/// first paint (the published default is the html data-theme attr).
+const SITE_THEME_SCRIPT: &str = "\
+(function(){try{var t=localStorage.getItem('mindvault-theme');\
+if(t==='light'||t==='dark'||t==='auto')document.documentElement.dataset.theme=t;}catch(e){}})();\n";
+
+/// Client search over search-index.json + the theme toggle. The
+/// index URL is resolved against this script's own URL, so nested
+/// pages and sub-path deployments both work.
+const SITE_SEARCH_JS: &str = "\
+(function(){\n\
+var base=new URL('.',document.currentScript.src);\n\
+var toggle=document.getElementById('theme-toggle');\n\
+if(toggle){toggle.addEventListener('click',function(){\n\
+var root=document.documentElement;\n\
+var dark=root.dataset.theme==='dark'||(root.dataset.theme==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches);\n\
+root.dataset.theme=dark?'light':'dark';\n\
+try{localStorage.setItem('mindvault-theme',root.dataset.theme);}catch(e){}});}\n\
+var box=document.getElementById('site-search');\n\
+var list=document.getElementById('site-results');\n\
+if(!box||!list)return;\n\
+var index=[];\n\
+fetch(new URL('search-index.json',base)).then(function(r){return r.json();})\
+.then(function(data){index=data;}).catch(function(){});\n\
+box.addEventListener('input',function(){\n\
+var q=box.value.trim().toLowerCase();list.innerHTML='';if(!q)return;\n\
+var shown=0;\n\
+for(var i=0;i<index.length&&shown<50;i++){\n\
+var note=index[i];\n\
+var hay=(note.title+' '+note.headings.join(' ')+' '+note.text).toLowerCase();\n\
+if(hay.indexOf(q)!==-1){\n\
+var li=document.createElement('li');var a=document.createElement('a');\n\
+a.href=new URL(note.path,base).href;a.textContent=note.title;\n\
+li.appendChild(a);list.appendChild(li);shown++;}}});\n\
+})();\n";
+
+/// The graph page body: a deterministic circular-layout SVG (no JS
+/// needed to read it) plus the edge list as plain links.
+fn graph_page_body(
+    notes: &[&SiteNote],
+    edges: &[(String, String)],
+    title_by_page: &HashMap<String, String>,
+) -> String {
+    let mut out = String::from("<h1>Graph</h1>\n");
+    let count = notes.len().max(1) as f64;
+    let (cx, cy, radius) = (320.0_f64, 240.0_f64, 190.0_f64);
+    let pos = |index: usize| -> (f64, f64) {
+        if notes.len() == 1 {
+            return (cx, cy);
+        }
+        let angle = std::f64::consts::TAU * index as f64 / count - std::f64::consts::FRAC_PI_2;
+        (cx + radius * angle.cos(), cy + radius * angle.sin())
+    };
+    let index_of: HashMap<String, usize> = notes
+        .iter()
+        .enumerate()
+        .map(|(index, note)| (site_page_rel(&note.rel_path), index))
+        .collect();
+    out.push_str(
+        "<svg class=\"graph\" viewBox=\"0 0 640 480\" role=\"img\" aria-label=\"Note graph\">\n",
+    );
+    for (from, to) in edges {
+        if let (Some(&a), Some(&b)) = (index_of.get(from), index_of.get(to)) {
+            let (x1, y1) = pos(a);
+            let (x2, y2) = pos(b);
+            out.push_str(&format!(
+                "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\"/>\n"
+            ));
+        }
+    }
+    for (index, note) in notes.iter().enumerate() {
+        let (x, y) = pos(index);
+        out.push_str(&format!(
+            "<a href=\"{}\"><circle cx=\"{x:.1}\" cy=\"{y:.1}\" r=\"5\"/>\
+             <text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\">{}</text></a>\n",
+            escape_attr(&site_page_rel(&note.rel_path)),
+            x,
+            y - 10.0,
+            escape_html(&note.title)
+        ));
+    }
+    out.push_str("</svg>\n<h2>Links</h2>\n<ul>\n");
+    for (from, to) in edges {
+        let from_title = title_by_page.get(from).map(String::as_str).unwrap_or(from);
+        let to_title = title_by_page.get(to).map(String::as_str).unwrap_or(to);
+        out.push_str(&format!(
+            "<li><a href=\"{}\">{}</a> → <a href=\"{}\">{}</a></li>\n",
+            escape_attr(from),
+            escape_html(from_title),
+            escape_attr(to),
+            escape_html(to_title)
+        ));
+    }
+    out.push_str("</ul>\n");
+    out
+}
+
+fn site_page(
+    title: &str,
+    vault_name: &str,
+    nav: &str,
+    body: &str,
+    page_rel: &str,
+    site: &SiteOptions,
+) -> String {
     format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+        "<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>{} — {}</title>\n<style>\n{}</style>\n</head>\n<body>\n{}\n<main>\n{}\n</main>\n</body>\n</html>\n",
+         <title>{} — {}</title>\n<link rel=\"stylesheet\" href=\"{}\">\n\
+         <script src=\"{}\"></script>\n</head>\n<body>\n{}\n<main>\n{}\n</main>\n\
+         <script src=\"{}\" defer></script>\n</body>\n</html>\n",
+        site.theme.id(),
         escape_html(title),
         escape_html(vault_name),
-        HTML_STYLE,
+        escape_attr(&relative_href(page_rel, "style.css")),
+        escape_attr(&relative_href(page_rel, "theme.js")),
         nav,
-        body
+        body,
+        escape_attr(&relative_href(page_rel, "search.js")),
     )
 }
 
 /// Navigation tree: folders as nested lists, notes as links relative
 /// to the page being written. The current page is marked.
-fn site_nav(notes: &[&SiteNote], current_page: &str, vault_name: &str) -> String {
+fn site_nav(
+    notes: &[&SiteNote],
+    current_page: &str,
+    vault_name: &str,
+    site: &SiteOptions,
+) -> String {
     #[derive(Default)]
     struct Node {
         folders: Vec<(String, Node)>,
@@ -1302,6 +1660,25 @@ fn site_nav(notes: &[&SiteNote], current_page: &str, vault_name: &str) -> String
         escape_html(vault_name)
     ));
     render(&root, current_page, &mut out);
+    out.push_str("<div class=\"site-tools\">\n");
+    if site.search {
+        out.push_str(
+            "<input id=\"site-search\" type=\"search\" placeholder=\"Search notes…\" \
+             aria-label=\"Search notes\">\n",
+        );
+    }
+    if site.graph {
+        out.push_str(&format!(
+            "<a href=\"{}\">Graph</a>\n",
+            escape_attr(&relative_href(current_page, "graph.html"))
+        ));
+    }
+    out.push_str(
+        "<button id=\"theme-toggle\" type=\"button\" aria-label=\"Toggle colour theme\">Theme</button>\n</div>\n",
+    );
+    if site.search {
+        out.push_str("<ul id=\"site-results\"></ul>\n");
+    }
     out.push_str("</nav>");
     out
 }
@@ -2084,6 +2461,58 @@ mod tests {
                 .unwrap_or_default()
                 .contains("Back Home")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn publish_site_has_backlinks_graph_search_js_and_themes() {
+        let dir = temp_dir("publish");
+        let out = dir.join("site");
+        let notes = vec![
+            SiteNote {
+                rel_path: "Home.md".to_string(),
+                title: "Home".to_string(),
+                source: "# Home\n\nSee [[Plan]].\n".to_string(),
+            },
+            SiteNote {
+                rel_path: "Projects/Plan.md".to_string(),
+                title: "Plan".to_string(),
+                source: "# Plan\n\nBack to [[Home]].\n".to_string(),
+            },
+        ];
+        let site = SiteOptions {
+            theme: SiteTheme::Dark,
+            ..SiteOptions::default()
+        };
+        let report =
+            export_site_with_options(&notes, "Vault", &out, &HtmlOptions::default(), &site)
+                .expect("publish");
+        assert_eq!(report.edges, 2);
+        let plan = std::fs::read_to_string(out.join("Projects/Plan.html")).expect("plan");
+        assert!(plan.contains("data-theme=\"dark\""), "{plan}");
+        assert!(plan.contains("class=\"backlinks\""), "{plan}");
+        assert!(plan.contains("href=\"../Home.html\">Home</a>"), "{plan}");
+        assert!(plan.contains("href=\"../style.css\""), "{plan}");
+        assert!(plan.contains("src=\"../search.js\""), "{plan}");
+        assert!(plan.contains("id=\"theme-toggle\""), "{plan}");
+        for name in [
+            "style.css",
+            "search.js",
+            "theme.js",
+            "graph.html",
+            "graph.json",
+            "404.html",
+            "sitemap.xml",
+        ] {
+            assert!(out.join(name).is_file(), "missing {name}");
+        }
+        let graph = std::fs::read_to_string(out.join("graph.html")).expect("graph");
+        assert!(graph.contains("<svg class=\"graph\""), "{graph}");
+        assert!(graph.contains("Projects/Plan.html"), "{graph}");
+        let css = std::fs::read_to_string(out.join("style.css")).expect("css");
+        assert!(css.contains("[data-theme=\"dark\"]") && css.contains("prefers-color-scheme"));
+        let js = std::fs::read_to_string(out.join("search.js")).expect("js");
+        assert!(js.contains("search-index.json") && js.contains("mindvault-theme"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

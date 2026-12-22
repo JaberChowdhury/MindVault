@@ -251,6 +251,8 @@ const COMMANDS: &[&str] = &[
     "tags",
     "backlinks",
     "stats",
+    "publish",
+    "uri",
 ];
 
 fn dispatch(
@@ -330,6 +332,11 @@ fn dispatch(
         "capture" => (&["heading", "note"], &["prepend"]),
         "export" => (&["format", "output"], &["force"]),
         "list" => (&["tag"], &[]),
+        "publish" => (
+            &["output", "folder", "theme", "title", "port"],
+            &["force", "only-published", "preview"],
+        ),
+        "uri" => (&["exec"], &["register"]),
         _ => (&[], &[]),
     };
     let mut parsed = parse_args(&command, rest, value_flags, switch_flags)?;
@@ -340,6 +347,10 @@ fn dispatch(
     parsed.json = parsed.json || global_json;
     if parsed.vault.is_none() {
         parsed.vault = global_vault;
+    }
+    // `uri` parses/registers without a vault.
+    if command == "uri" {
+        return cmd_uri(context, &parsed, out);
     }
     let vault = resolve_vault(context, parsed.vault.as_deref())?;
     match command.as_str() {
@@ -352,6 +363,7 @@ fn dispatch(
         "tags" => cmd_tags(&vault, &parsed, out),
         "backlinks" => cmd_backlinks(&vault, &parsed, out, err),
         "stats" => cmd_stats(&vault, &parsed, out),
+        "publish" => cmd_publish(&vault, context, &parsed, out, err),
         _ => Err(usage(format!("unknown command '{command}'"))),
     }
 }
@@ -1733,6 +1745,250 @@ fn escape_attr(text: &str) -> String {
 
 // ---- help ----------------------------------------------------------------------
 
+// ---- publish / uri -----------------------------------------------------------
+
+fn cmd_publish(
+    vault: &Path,
+    context: &Context,
+    parsed: &Parsed,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> CliResult<i32> {
+    use std::collections::BTreeSet;
+    if parsed.value("folder").is_some() && !parsed.positional.is_empty() {
+        return Err(usage(
+            "publish takes either notes or --folder, not both".to_string(),
+        ));
+    }
+    let theme = match parsed.value("theme") {
+        None => crate::export::SiteTheme::Auto,
+        Some("auto") => crate::export::SiteTheme::Auto,
+        Some("light") => crate::export::SiteTheme::Light,
+        Some("dark") => crate::export::SiteTheme::Dark,
+        Some(other) => {
+            return Err(usage(format!(
+                "--theme must be auto, light or dark, got '{other}'"
+            )));
+        }
+    };
+    let output = match parsed.value("output") {
+        Some(text) => {
+            let path = PathBuf::from(text);
+            if path.is_absolute() {
+                path
+            } else {
+                context.cwd.join(path)
+            }
+        }
+        None => context.cwd.join("mindvault-site"),
+    };
+    if output.is_dir()
+        && std::fs::read_dir(&output).is_ok_and(|mut entries| entries.next().is_some())
+        && !parsed.has("force")
+    {
+        return Err(fail(format!(
+            "output folder is not empty: {} (use --force to publish into it)",
+            output.display()
+        )));
+    }
+    let index = VaultIndex::build(vault);
+    let mut notes = Vec::new();
+    for entry in index.entries() {
+        let source = match std::fs::read_to_string(&entry.path) {
+            Ok(source) => source,
+            Err(error) => {
+                let _ = writeln!(
+                    err,
+                    "mindvault: warning: skipping {}: {error}",
+                    entry.path.display()
+                );
+                continue;
+            }
+        };
+        notes.push(crate::export::SiteNote {
+            rel_path: relative(vault, &entry.path),
+            title: entry.title.clone(),
+            source,
+        });
+    }
+    let (scope, folder, selected) = if !parsed.positional.is_empty() {
+        let mut selected = BTreeSet::new();
+        for query in &parsed.positional {
+            match resolve_note(&index, vault, query) {
+                Resolution::One { path, .. } => {
+                    selected.insert(relative(vault, &path));
+                }
+                Resolution::Ambiguous(paths) => {
+                    return Err(ambiguous_error(vault, query, &paths));
+                }
+                Resolution::Missing => {
+                    return Err(fail(format!("note not found: {query}")));
+                }
+            }
+        }
+        (
+            crate::publish::PublishScope::Selected,
+            String::new(),
+            selected,
+        )
+    } else if let Some(folder) = parsed.value("folder") {
+        (
+            crate::publish::PublishScope::Folder,
+            folder.to_string(),
+            BTreeSet::new(),
+        )
+    } else {
+        (
+            crate::publish::PublishScope::All,
+            String::new(),
+            BTreeSet::new(),
+        )
+    };
+    let (notes, skipped) = crate::publish::select_notes(
+        notes,
+        scope,
+        &folder,
+        &selected,
+        parsed.has("only-published"),
+    );
+    if notes.is_empty() {
+        return Err(fail(
+            "nothing to publish (empty selection, or every note has publish: false)".to_string(),
+        ));
+    }
+    let title = parsed
+        .value("title")
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            vault
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "MindVault".to_string())
+        });
+    let html = crate::export::HtmlOptions {
+        embed_images: false,
+        include_title: true,
+        base_dir: Some(vault.to_path_buf()),
+        vault_root: Some(vault.to_path_buf()),
+        md_links_to_html: true,
+    };
+    let site = crate::export::SiteOptions {
+        theme,
+        ..crate::export::SiteOptions::default()
+    };
+    let mut report =
+        crate::publish::publish_site(&notes, &title, &output, &html, &site).map_err(fail)?;
+    report.skipped = skipped;
+    if parsed.json {
+        print_json(
+            out,
+            &serde_json::json!({
+                "output": output.display().to_string(),
+                "pages": report.pages,
+                "edges": report.edges,
+                "assets_copied": report.assets_copied,
+                "skipped": report.skipped,
+                "unresolved_links": report.unresolved_links,
+            }),
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "Published {} pages ({} links, {} skipped, {} unresolved) to {}",
+            report.pages,
+            report.edges,
+            report.skipped,
+            report.unresolved_links,
+            output.display()
+        );
+    }
+    if parsed.has("preview") {
+        let port = match parsed.value("port") {
+            Some(text) => text
+                .parse::<u16>()
+                .map_err(|_| usage(format!("--port must be a number, got '{text}'")))?,
+            None => 0,
+        };
+        let server = crate::publish::start_preview(&output, port).map_err(fail)?;
+        let _ = writeln!(out, "Preview at {} (Ctrl-C to stop)", server.url);
+        let _ = out.flush();
+        // Serve until interrupted; the thread owns the listener.
+        loop {
+            std::thread::park();
+        }
+    }
+    Ok(EXIT_OK)
+}
+
+fn cmd_uri(context: &Context, parsed: &Parsed, out: &mut dyn Write) -> CliResult<i32> {
+    if parsed.has("register") {
+        let home = context.home.clone().ok_or_else(|| {
+            fail("HOME is not set; cannot install the .desktop entry".to_string())
+        })?;
+        let exec = parsed
+            .value("exec")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("markdown-editor"));
+        let path = crate::uri::install_linux_desktop_entry(&home, &exec).map_err(fail)?;
+        if parsed.json {
+            print_json(
+                out,
+                &serde_json::json!({ "desktop_entry": path.display().to_string() }),
+            );
+        } else {
+            let _ = writeln!(out, "Wrote {}", path.display());
+            let _ = writeln!(
+                out,
+                "Make it the default handler: xdg-mime default mindvault.desktop x-scheme-handler/mindvault"
+            );
+        }
+        return Ok(EXIT_OK);
+    }
+    let raw = parsed.joined();
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(usage(
+            "uri needs a mindvault:// URI (or --register)".to_string(),
+        ));
+    }
+    let request = crate::uri::parse_uri(raw).map_err(usage)?;
+    if parsed.json {
+        let detail = match &request.action {
+            crate::uri::UriAction::Open { file, heading, .. } => {
+                serde_json::json!({ "file": file, "heading": heading })
+            }
+            crate::uri::UriAction::Search { query, .. } => {
+                serde_json::json!({ "query": query })
+            }
+            crate::uri::UriAction::Daily { date, .. } => {
+                serde_json::json!({ "date": date })
+            }
+            crate::uri::UriAction::New { name, folder, .. } => {
+                serde_json::json!({ "name": name, "folder": folder })
+            }
+        };
+        print_json(
+            out,
+            &serde_json::json!({
+                "action": request.action_name(),
+                "vault": request.vault(),
+                "detail": detail,
+                "x_source": request.x_source,
+                "x_success": request.x_success,
+                "x_error": request.x_error,
+            }),
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "{} (vault: {})",
+            request.action_name(),
+            request.vault().unwrap_or("—")
+        );
+    }
+    Ok(EXIT_OK)
+}
+
 const MAIN_HELP: &str = "\
 mindvault — headless command line for a MindVault vault
 
@@ -1749,6 +2005,8 @@ COMMANDS:
     tags                 List tags with note counts
     backlinks <note>     List notes linking to a note
     stats                Vault totals (notes, tags, links, words)
+    publish [notes...]   Publish a static site (folder/selection/all)
+    uri <mindvault://…>  Parse a URI; --register installs the Linux handler
 
 GLOBAL OPTIONS:
     --vault <path>       Vault directory (see VAULT RESOLUTION)
@@ -1946,6 +2204,60 @@ Notes, distinct tags, outgoing links and body words across the vault.
 OPTIONS:
     --json         {vault, notes, tags, links, words}
     --vault <path> Vault directory
+"
+        }
+        "publish" => {
+            "\
+mindvault publish — publish a deployable static site
+
+USAGE:
+    mindvault publish [note...] [--output <dir>] [--folder <rel>]
+                      [--theme auto|light|dark] [--title <text>]
+                      [--only-published] [--force] [--preview] [--json]
+
+With no notes and no --folder the whole vault is published.
+Positional notes (titles or vault-relative paths) publish just
+those; --folder publishes one folder. Notes with `publish: false`
+frontmatter are always excluded; --only-published requires
+`publish: true`. The output folder holds HTML pages with resolved
+wikilinks, backlinks, graph.html, search-index.json + search.js,
+style.css and theme.js — serve it with any static host.
+
+Refuses a non-empty --output without --force. --preview serves the
+result on 127.0.0.1 and blocks until interrupted.
+
+OPTIONS:
+    --output <dir>    Output folder (default ./mindvault-site)
+    --folder <rel>    Publish only this vault folder
+    --theme <name>    auto (default), light or dark
+    --title <text>    Site title (default: vault folder name)
+    --only-published  Only notes with `publish: true`
+    --force           Write into a non-empty output folder
+    --preview         Serve locally after publishing (blocks)
+    --port <n>        Preview port (default: any free port)
+    --json            {output, pages, edges, skipped, unresolved_links}
+    --vault <path>    Vault directory
+"
+        }
+        "uri" => {
+            "\
+mindvault uri — mindvault:// URI scheme
+
+USAGE:
+    mindvault uri <mindvault://…> [--json]
+    mindvault uri --register [--exec <gui-binary>]
+
+Parses and validates a URI (open/search/daily/new, x-callback-url
+spelling included) and prints the route; the GUI applies it when
+the OS hands it the URI. --register writes the per-user Linux
+.desktop entry (~/.local/share/applications/mindvault.desktop)
+claiming x-scheme-handler/mindvault; run the printed xdg-mime
+command to make it the default handler.
+
+OPTIONS:
+    --register       Install the Linux .desktop handler entry
+    --exec <path>    GUI binary for the entry (default: markdown-editor)
+    --json           Machine-readable parse result
 "
         }
         _ => MAIN_HELP,
@@ -2357,6 +2669,86 @@ mod tests {
             EXIT_USAGE
         );
         assert_eq!(run_cli(&ctx, &["export", "Rich", "--json"]).0, EXIT_USAGE);
+    }
+
+    #[test]
+    fn publish_and_uri_commands() {
+        let vault = seeded();
+        vault.write(
+            "Blog/Post.md",
+            "---\npublish: true\n---\n# Post\n\n[[Ideas]]\n",
+        );
+        vault.write("Blog/Draft.md", "---\npublish: false\n---\n# Draft\n");
+        let ctx = context(&vault.0);
+        // Whole vault: draft excluded, site artefacts present.
+        let (code, out, _) = run_cli(&ctx, &["publish", "--output", "site", "--json"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["pages"], 4);
+        assert_eq!(value["skipped"], 1);
+        for name in [
+            "index.html",
+            "graph.html",
+            "search.js",
+            "search-index.json",
+            "style.css",
+            "Blog/Post.html",
+        ] {
+            assert!(vault.0.join("site").join(name).is_file(), "missing {name}");
+        }
+        assert!(!vault.0.join("site/Blog/Draft.html").exists());
+        // Non-empty output needs --force; folder scope works with it.
+        assert_eq!(
+            run_cli(&ctx, &["publish", "--output", "site"]).0,
+            EXIT_ERROR
+        );
+        let (code, out, _) = run_cli(
+            &ctx,
+            &[
+                "publish", "--folder", "Blog", "--output", "site", "--force", "--theme", "dark",
+                "--json",
+            ],
+        );
+        assert_eq!(code, EXIT_OK, "{out}");
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["pages"], 1);
+        let post = std::fs::read_to_string(vault.0.join("site/Blog/Post.html")).unwrap();
+        assert!(post.contains("data-theme=\"dark\""), "{post}");
+        // Selected notes + bad theme + missing note.
+        let (code, _, _) = run_cli(&ctx, &["publish", "Ideas", "--output", "picked"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(vault.0.join("picked/Ideas.html").is_file());
+        assert_eq!(
+            run_cli(&ctx, &["publish", "--theme", "neon", "--output", "x"]).0,
+            EXIT_USAGE
+        );
+        assert_eq!(
+            run_cli(&ctx, &["publish", "Ghost", "--output", "y"]).0,
+            EXIT_ERROR
+        );
+
+        // URI parse + register (no vault needed).
+        let home = TempDir::new("uri-home");
+        let mut ctx = context(&vault.0);
+        ctx.home = Some(home.0.clone());
+        let (code, out, _) = run_cli(
+            &ctx,
+            &[
+                "uri",
+                "mindvault://open?vault=V&file=Ideas&heading=Top",
+                "--json",
+            ],
+        );
+        assert_eq!(code, EXIT_OK, "{out}");
+        let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(value["action"], "open");
+        assert_eq!(value["detail"]["file"], "Ideas");
+        assert_eq!(run_cli(&ctx, &["uri", "mindvault://bogus"]).0, EXIT_USAGE);
+        let (code, out, _) = run_cli(&ctx, &["uri", "--register", "--exec", "/opt/mindvault"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        let entry = home.read(".local/share/applications/mindvault.desktop");
+        assert!(entry.contains("x-scheme-handler/mindvault"), "{entry}");
+        assert!(entry.contains("Exec=/opt/mindvault %u"), "{entry}");
     }
 
     #[test]

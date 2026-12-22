@@ -572,6 +572,9 @@ impl NotesApp {
             export_embed_images: self.settings.export_embed_images,
             export_include_title: self.settings.export_include_title,
             export_open_site: self.settings.export_open_site,
+            publish_theme: self.settings.publish_theme.id().to_string(),
+            publish_scope: self.settings.publish_scope.id().to_string(),
+            publish_open_preview: self.settings.publish_open_preview,
             spellcheck_enabled: self.settings.spellcheck_enabled,
             spellcheck_dictionary: self.settings.spellcheck_dictionary.id().to_string(),
             word_goal: self.settings.word_goal,
@@ -1188,6 +1191,9 @@ impl NotesApp {
         self.settings.export_embed_images = global.export_embed_images;
         self.settings.export_include_title = global.export_include_title;
         self.settings.export_open_site = global.export_open_site;
+        self.settings.publish_theme = crate::export::SiteTheme::from_id(&global.publish_theme);
+        self.settings.publish_scope = crate::publish::PublishScope::from_id(&global.publish_scope);
+        self.settings.publish_open_preview = global.publish_open_preview;
         <App as markdown::AppExt>::set_parse_options(
             cx,
             markdown::ParseOptions {

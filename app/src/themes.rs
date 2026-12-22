@@ -960,7 +960,11 @@ mod tests {
         let def = find_def("DBDelve Dark Glass").unwrap();
         let t = build(&def, 65);
         assert!(t.vibrancy && t.glass);
-        assert!(t.input_bg.a <= 0.12, "wash raised to plate: {}", t.input_bg.a);
+        assert!(
+            t.input_bg.a <= 0.12,
+            "wash raised to plate: {}",
+            t.input_bg.a
+        );
         assert!(t.surface_dialog.a > t.content_opacity);
         assert!(t.surface_overlay.a > t.content_opacity);
         assert!(t.surface_card.a > t.content_opacity);
