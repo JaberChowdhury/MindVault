@@ -37,6 +37,10 @@ fn main() {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                // Below this the responsive layout (sidebars shrink,
+                // then auto-hide; ribbon scrolls) has nothing left
+                // to give: ribbon + a usable editor column.
+                window_min_size: Some(size(px(720.0), px(480.0))),
                 window_decorations: client_frame.then_some(WindowDecorations::Client),
                 // No strip of its own: the app paints the titlebar and its own
                 // caption buttons, so the platform must not draw a second.

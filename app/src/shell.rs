@@ -121,9 +121,13 @@ pub fn hint(theme: &Theme, copy: impl Into<SharedString>) -> Div {
         .child(text(TextStyle::Callout, theme.text_faint, copy))
 }
 
-/// The stretch that pushes a bar's clusters to its ends.
+/// The stretch that pushes a bar's clusters to its ends. `min_w_0`
+/// matters: a flex child's automatic minimum is its content, and
+/// without it the spacer refuses to shrink, pushing the trailing
+/// cluster off a narrow bar instead of giving way (the status bar
+/// at 760px, the ribbon in a short window).
 pub fn spacer() -> Div {
-    stack::row().flex_1()
+    stack::row().flex_1().min_w_0().min_h_0()
 }
 
 /// A tooltip closure naming a control and, where its command is bound,

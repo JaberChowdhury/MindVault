@@ -153,6 +153,12 @@ const ROW_INSET: f32 = 4.0;
 
 /// How far one level of nesting indents.
 pub const INDENT: f32 = 14.0;
+/// Deepest nesting that still indents. Past this the guides stop
+/// accumulating: twenty levels at 14px is 280px of guide in a
+/// ~340px sidebar, which pushed the label itself off the pane
+/// (Wave 6 scenario audit). Deeper rows align at the cap; their
+/// ancestors are still one collapse away.
+pub const MAX_INDENT_DEPTH: usize = 9;
 /// Width of the chevron column, kept by leaves as well so their labels line up
 /// with their siblings' rather than sliding under them.
 const CHEVRON: f32 = 16.0;
@@ -192,7 +198,7 @@ pub fn tree_row(theme: &Theme, row: &Row, selected: Selection, cursor: bool) -> 
         // One segment per ancestor level, drawn by the row it passes through:
         // the line is continuous down the page without any element having to
         // span rows or know its neighbours.
-        .children((0..row.depth).map(|_| {
+        .children((0..row.depth.min(MAX_INDENT_DEPTH)).map(|_| {
             div()
                 .flex_none()
                 .w(px(INDENT))

@@ -11,9 +11,11 @@ impl NotesApp {
     // Two panes, swap model (see `SplitPane`): `tabs` is the focused
     // pane, `split.other` the unfocused one. Every mutation below
     // persists immediately (write-through), so the layout on disk is
-    // always the layout on screen. Not yet: nested splits, dragging a
-    // tab between panes (ui::docking/ui::drag). Pin/stack/group state
-    // swaps with the strips (see `tab_state.rs`).
+    // always the layout on screen. Dragging a tab between panes
+    // rides Bezel's `ui::docking` (see `drop_tab`); nested splits
+    // beyond two panes are not supported — an edge drop on a split
+    // window re-axes instead. Pin/stack/group state swaps with the
+    // strips (see `tab_state.rs`).
 
     /// Every note with a tab in either pane, focused pane first.
     pub(super) fn all_tab_notes(&self) -> Vec<usize> {
@@ -139,6 +141,157 @@ impl NotesApp {
         self.history_tab_active = false;
         self.pane_close_guard_armed = false;
         self.pending_focus = self.tabs.active().copied();
+        self.ensure_split_editor(cx);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// A tab dropped on a pane (Bezel `ui::docking`): centre/bar
+    /// joins that pane's strip, an edge splits there (unsplit) or
+    /// moves the tab to that side and re-axes (already split —
+    /// two panes is the model, so no nesting). Returns the visual
+    /// side the tab landed on, or `None` to reject the drop and
+    /// send the tab home (same-pane join is reorder's job, a lone
+    /// tab cannot split away from itself, group chips stay put).
+    pub(super) fn drop_tab(
+        &mut self,
+        drop: &ui::docking::Drop<bool, NoteId>,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        let id = drop.item;
+        let note = self.note_index(id)?;
+        // Group chips ride the strip as pseudo-tabs; they are not
+        // notes and do not move between panes.
+        if self.tab_state.chip_group(id).is_some()
+            || self
+                .split
+                .as_ref()
+                .is_some_and(|split| split.other_state.chip_group(id).is_some())
+        {
+            return None;
+        }
+        let edge = edge_layout(drop.zone);
+        match self.split.take() {
+            None => {
+                // Unsplit: only an edge drop does anything, and
+                // only when another tab stays behind.
+                let (axis, dest_second) = edge?;
+                if self.tabs.len() <= 1 || !self.tabs.contains(&id) {
+                    return None;
+                }
+                let mut remaining = self.tabs.clone();
+                remaining.close(&id);
+                let mut remaining_state = self.tab_state.clone();
+                let mut new_state = crate::tab_state::PaneTabState::default();
+                new_state.stacked = remaining_state.stacked;
+                remaining_state.transfer_to(&mut new_state, id);
+                let mut new_pane = Strip::new();
+                new_pane.open(id);
+                self.tabs = new_pane;
+                self.tab_state = new_state;
+                self.split = Some(SplitPane {
+                    axis,
+                    ratio: 0.5,
+                    focused_second: dest_second,
+                    other: remaining,
+                    other_state: remaining_state,
+                });
+                self.finish_tab_drop(id, note, cx);
+                Some(dest_second)
+            }
+            Some(split) => {
+                // Work in visual order, then hand back in swap form
+                // with the destination pane focused.
+                let (mut first, mut second) = if split.focused_second {
+                    (split.other.clone(), self.tabs.clone())
+                } else {
+                    (self.tabs.clone(), split.other.clone())
+                };
+                let (mut first_state, mut second_state) = if split.focused_second {
+                    (split.other_state.clone(), self.tab_state.clone())
+                } else {
+                    (self.tab_state.clone(), split.other_state.clone())
+                };
+                let source_second = if second.contains(&id) && !first.contains(&id) {
+                    true
+                } else if first.contains(&id) {
+                    false
+                } else {
+                    self.split = Some(split);
+                    return None;
+                };
+                let dest_second = drop.pane;
+                if source_second == dest_second {
+                    // Same pane: join is reorder's job; an edge
+                    // drop just re-axes the split.
+                    let Some((axis, _)) = edge else {
+                        self.split = Some(split);
+                        return None;
+                    };
+                    let mut split = split;
+                    if split.axis == axis {
+                        self.split = Some(split);
+                        return None;
+                    }
+                    split.axis = axis;
+                    let focused_second = split.focused_second;
+                    self.split = Some(split);
+                    self.persist_state(cx);
+                    cx.notify();
+                    return Some(focused_second);
+                }
+                move_tab_between(
+                    &mut first,
+                    &mut second,
+                    &mut first_state,
+                    &mut second_state,
+                    id,
+                    dest_second,
+                );
+                let (dest, dest_state, source, source_state) = if dest_second {
+                    (second, second_state, first, first_state)
+                } else {
+                    (first, first_state, second, second_state)
+                };
+                // An edge drop also says which side the destination
+                // pane sits on and which way the split runs; the
+                // panes swap sides to match rather than nesting.
+                let (axis, focused_second) = match edge {
+                    Some((axis, side)) => (axis, side),
+                    None => (split.axis, dest_second),
+                };
+                self.tabs = dest;
+                self.tab_state = dest_state;
+                if source.is_empty() {
+                    // The source pane emptied into the destination:
+                    // back to one pane, nothing closed or lost.
+                    self.split = None;
+                    self.split_editor = None;
+                    self.finish_tab_drop(id, note, cx);
+                    return Some(false);
+                }
+                self.split = Some(SplitPane {
+                    axis,
+                    ratio: split.ratio,
+                    focused_second,
+                    other: source,
+                    other_state: source_state,
+                });
+                self.finish_tab_drop(id, note, cx);
+                Some(focused_second)
+            }
+        }
+    }
+
+    /// Shared tail of a tab drop: focus the landed tab, clear the
+    /// surfaces a split change invalidates, persist write-through.
+    fn finish_tab_drop(&mut self, id: NoteId, note: usize, cx: &mut Context<Self>) {
+        self.ensure_open(note, cx);
+        self.graph = None;
+        self.attachment_preview = None;
+        self.history_tab_active = false;
+        self.pane_close_guard_armed = false;
+        self.pending_focus = Some(id);
         self.ensure_split_editor(cx);
         self.persist_state(cx);
         cx.notify();
@@ -1260,5 +1413,115 @@ impl NotesApp {
         }
         self.persist_state(cx);
         cx.notify();
+    }
+}
+
+/// Which split an edge drop asks for: the axis, and whether the
+/// dropped tab's pane is the second (right/down) side. `Join`
+/// (centre/bar) asks for no split.
+fn edge_layout(zone: ui::docking::Zone) -> Option<(crate::layout::SplitAxis, bool)> {
+    use crate::layout::SplitAxis;
+    use ui::docking::Zone;
+    match zone {
+        Zone::Join => None,
+        Zone::Left => Some((SplitAxis::Right, false)),
+        Zone::Right => Some((SplitAxis::Right, true)),
+        Zone::Top => Some((SplitAxis::Down, false)),
+        Zone::Bottom => Some((SplitAxis::Down, true)),
+    }
+}
+
+/// Move `id` from whichever visual strip holds it into the
+/// destination strip, activating it there and carrying its
+/// pin/group state. A note already open in both panes simply
+/// leaves the source (no duplicate). The caller decides what an
+/// emptied source pane means.
+fn move_tab_between(
+    first: &mut Strip<NoteId>,
+    second: &mut Strip<NoteId>,
+    first_state: &mut crate::tab_state::PaneTabState,
+    second_state: &mut crate::tab_state::PaneTabState,
+    id: NoteId,
+    dest_second: bool,
+) {
+    if dest_second {
+        first.close(&id);
+        first_state.transfer_to(second_state, id);
+        second.open(id);
+    } else {
+        second.close(&id);
+        second_state.transfer_to(first_state, id);
+        first.open(id);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod drop_tests {
+    use super::{edge_layout, move_tab_between};
+    use crate::layout::SplitAxis;
+    use crate::note_id::NoteId;
+    use crate::tab_state::PaneTabState;
+    use ui::docking::Zone;
+    use ui::tabs::Strip;
+
+    #[test]
+    fn edge_zones_map_to_axis_and_side() {
+        assert_eq!(edge_layout(Zone::Join), None);
+        assert_eq!(edge_layout(Zone::Left), Some((SplitAxis::Right, false)));
+        assert_eq!(edge_layout(Zone::Right), Some((SplitAxis::Right, true)));
+        assert_eq!(edge_layout(Zone::Top), Some((SplitAxis::Down, false)));
+        assert_eq!(edge_layout(Zone::Bottom), Some((SplitAxis::Down, true)));
+    }
+
+    #[test]
+    fn move_tab_between_panes_carries_state_and_activates() {
+        let a = NoteId::next();
+        let b = NoteId::next();
+        let c = NoteId::next();
+        let mut first = Strip::from_iter([a, b]);
+        first.activate(&a);
+        let mut second = Strip::from_iter([c]);
+        let mut first_state = PaneTabState::default();
+        first_state.set_pinned(b, true);
+        let mut second_state = PaneTabState::default();
+
+        move_tab_between(
+            &mut first,
+            &mut second,
+            &mut first_state,
+            &mut second_state,
+            b,
+            true,
+        );
+        assert_eq!(first.tabs(), &[a]);
+        assert_eq!(first.active(), Some(&a), "source keeps its front tab");
+        assert_eq!(second.tabs(), &[c, b]);
+        assert_eq!(second.active(), Some(&b), "dropped tab lands in front");
+        assert!(second_state.is_pinned(b), "pin travels");
+        assert!(!first_state.is_pinned(b));
+
+        // Moving the last tab out empties the source; moving a note
+        // that is in both panes dedupes instead of duplicating.
+        move_tab_between(
+            &mut first,
+            &mut second,
+            &mut first_state,
+            &mut second_state,
+            a,
+            true,
+        );
+        assert!(first.is_empty());
+        let mut first = Strip::from_iter([c]);
+        move_tab_between(
+            &mut first,
+            &mut second,
+            &mut first_state,
+            &mut second_state,
+            c,
+            false,
+        );
+        assert_eq!(first.tabs(), &[c]);
+        assert_eq!(second.tabs(), &[b, a], "no duplicate left behind");
     }
 }

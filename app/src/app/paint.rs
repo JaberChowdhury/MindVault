@@ -449,6 +449,27 @@ impl NotesApp {
         self.apply_theme(name, window, cx);
     }
 
+    /// The sidebar widths to paint at this window size (see
+    /// `layout::effective_sidebars`): stored widths shrink, then
+    /// auto-hide right-then-left, before the editor is squeezed
+    /// below its minimum. Paint-only — stored state is untouched,
+    /// so widening restores the user's layout exactly.
+    pub(super) fn effective_sidebars(&self, window: &Window) -> (Option<f32>, Option<f32>) {
+        let editor_min = match &self.split {
+            Some(split) if split.axis == crate::layout::SplitAxis::Right => {
+                2.0 * crate::layout::PANE_MIN_WIDTH + 12.0
+            }
+            _ => crate::layout::EDITOR_MIN_WIDTH,
+        };
+        crate::layout::effective_sidebars(
+            f32::from(window.bounds().size.width),
+            RIBBON_WIDTH,
+            self.left_open.then_some(self.left_width),
+            self.right_open.then_some(self.right_width),
+            editor_min,
+        )
+    }
+
     pub(super) fn title_bar(
         &self,
         theme: &Theme,
@@ -458,7 +479,8 @@ impl NotesApp {
         // The strip over the sidebar carries its switcher, exactly as wide as
         // the ribbon and the panel below it, so the tabs begin where the note
         // pane begins.
-        let left_width = RIBBON_WIDTH + if self.left_open { self.left_width } else { 0.0 };
+        let (effective_left, effective_right) = self.effective_sidebars(window);
+        let left_width = RIBBON_WIDTH + effective_left.unwrap_or(0.0);
         let painter = self.painter;
 
         let view = |id: &'static str, icon: &'static [u8], active: bool| {
@@ -481,7 +503,7 @@ impl NotesApp {
                             painter,
                             "toggle-left",
                             glyph::PanelLeft,
-                            self.left_open,
+                            effective_left.is_some(),
                         )
                         .id("toggle-left")
                         .tooltip(shell::command_tip(
@@ -495,7 +517,10 @@ impl NotesApp {
                             cx.notify();
                         })),
                     )
-                    .when(self.left_open, |row| {
+                    // The view switcher needs ~150px of sidebar
+                    // beyond the toggle; below that the ribbon
+                    // (always visible) does the switching.
+                    .when(effective_left.is_some_and(|width| width >= 240.0), |row| {
                         row.child(
                             view(
                                 "view-files",
@@ -605,7 +630,7 @@ impl NotesApp {
                             painter,
                             "toggle-right-top",
                             glyph::PanelRight,
-                            self.right_open,
+                            effective_right.is_some(),
                         )
                         .id("toggle-right-top")
                         .tooltip(shell::command_tip(
@@ -977,15 +1002,37 @@ impl NotesApp {
             .into_any_element()
     }
 
-    pub(super) fn ribbon(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let files = self.left_open && self.left_view == LeftView::Files;
-        let search = self.left_open && self.left_view == LeftView::Search;
-        let bookmarks = self.left_open && self.left_view == LeftView::Bookmarks;
-        let tags = self.left_open && self.left_view == LeftView::Tags;
-        let calendar = self.left_open && self.left_view == LeftView::Calendar;
-        let outline = self.right_open && self.right_tab == RightTab::Outline;
-        let backlinks = self.right_open && self.right_tab == RightTab::Backlinks;
-        let links = self.right_open && self.right_tab == RightTab::Links;
+    pub(super) fn ribbon(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // Active means *painted*: a sidebar the responsive layout
+        // auto-hid at this width does not light its ribbon button.
+        let (effective_left, effective_right) = self.effective_sidebars(window);
+        let left_visible = effective_left.is_some();
+        let right_visible = effective_right.is_some();
+        // Short windows: ~23 items at 32px need ~820px. Items
+        // compact as height shrinks, and the top cluster scrolls
+        // (below) so nothing is ever clipped off the bottom.
+        let window_height = f32::from(window.bounds().size.height);
+        let item_h = if window_height >= 860.0 {
+            32.0
+        } else if window_height >= 640.0 {
+            29.0
+        } else {
+            26.0
+        };
+        let gap = if window_height >= 860.0 { 3.0 } else { 2.0 };
+        let files = left_visible && self.left_view == LeftView::Files;
+        let search = left_visible && self.left_view == LeftView::Search;
+        let bookmarks = left_visible && self.left_view == LeftView::Bookmarks;
+        let tags = left_visible && self.left_view == LeftView::Tags;
+        let calendar = left_visible && self.left_view == LeftView::Calendar;
+        let outline = right_visible && self.right_tab == RightTab::Outline;
+        let backlinks = right_visible && self.right_tab == RightTab::Backlinks;
+        let links = right_visible && self.right_tab == RightTab::Links;
         let painter = self.painter;
 
         // Every ribbon button names itself and, where its command is
@@ -1003,7 +1050,7 @@ impl NotesApp {
             shell::icon(theme, painter, id, icon, active)
                 .id(id)
                 .w(px(34.0))
-                .h(px(32.0))
+                .h(px(item_h))
                 .tooltip(move |window, cx| match &chord {
                     Some(chord) => Tooltip::with_keystroke(tip, chord.clone(), window, cx),
                     None => Tooltip::text(tip, window, cx),
@@ -1011,11 +1058,10 @@ impl NotesApp {
         };
 
         let mut rail = shell::rail()
-            .w(px(RIBBON_WIDTH))
-            .h_full()
-            .gap(px(3.0))
-            .py(px(8.0))
-            .bg(theme.sidebar_bg())
+            .w_full()
+            .gap(px(gap))
+            .pt(px(8.0))
+            .pb(px(4.0))
             .child(
                 item(
                     "ribbon-files",
@@ -1132,7 +1178,7 @@ impl NotesApp {
                     )
                     .id(SharedString::from(format!("ribbon-pinned-{id}")))
                     .w(px(34.0))
-                    .h(px(32.0))
+                    .h(px(item_h))
                     .tooltip({
                         let chord =
                             crate::commands::effective_chord(command, &self.hotkey_overrides)
@@ -1169,7 +1215,7 @@ impl NotesApp {
                 )
                 .id(element_id)
                 .w(px(34.0))
-                .h(px(32.0))
+                .h(px(item_h))
                 .tooltip(move |window, cx| Tooltip::text(title.clone(), window, cx))
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.run_command(&full_id, window, cx)),
@@ -1206,171 +1252,196 @@ impl NotesApp {
                 .on_click(cx.listener(|this, _, _, cx| this.open_template_picker(cx))),
             );
 
-        rail.child(
-            item(
-                "ribbon-outline",
-                glyph::ListTree,
-                outline,
-                "Outline",
-                Some("show-outline"),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.right_open && this.right_tab == RightTab::Outline {
-                    this.right_open = false;
-                } else {
-                    this.show_in_right(RightTab::Outline, cx);
-                }
-                this.persist_state(cx);
-                cx.notify();
-            })),
-        )
-        .child(
-            item(
-                "ribbon-backlinks",
-                glyph::Link2,
-                backlinks,
-                "Backlinks",
-                Some("show-backlinks"),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.right_open && this.right_tab == RightTab::Backlinks {
-                    this.right_open = false;
-                } else {
-                    this.show_in_right(RightTab::Backlinks, cx);
-                }
-                this.persist_state(cx);
-                cx.notify();
-            })),
-        )
-        .child(
-            item(
-                "ribbon-links",
-                glyph::ArrowRight,
-                links,
-                "Links: outgoing & unlinked mentions",
-                None,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.right_open && this.right_tab == RightTab::Links {
-                    this.right_open = false;
-                } else {
-                    this.show_in_right(RightTab::Links, cx);
-                }
-                this.persist_state(cx);
-                cx.notify();
-            })),
-        )
-        .child(
-            item("ribbon-tags", glyph::Tag, tags, "Tags", Some("show-tags")).on_click(cx.listener(
-                |this, _, _, cx| {
-                    if this.left_open && this.left_view == LeftView::Tags {
-                        this.left_open = false;
+        let rail = rail
+            .child(
+                item(
+                    "ribbon-outline",
+                    glyph::ListTree,
+                    outline,
+                    "Outline",
+                    Some("show-outline"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.right_open && this.right_tab == RightTab::Outline {
+                        this.right_open = false;
                     } else {
-                        this.show_in_left(LeftView::Tags, cx);
+                        this.show_in_right(RightTab::Outline, cx);
                     }
                     this.persist_state(cx);
                     cx.notify();
-                },
-            )),
-        )
-        .child(
-            item(
-                "ribbon-git",
-                glyph::Merge,
-                self.left_open && self.left_view == LeftView::Git,
-                "Git panel",
-                Some("show-git-panel"),
+                })),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_git_panel(cx))),
-        )
-        .child(
-            item(
-                "ribbon-random",
-                glyph::Shuffle,
-                false,
-                "Open random note",
-                Some("random-note"),
+            .child(
+                item(
+                    "ribbon-backlinks",
+                    glyph::Link2,
+                    backlinks,
+                    "Backlinks",
+                    Some("show-backlinks"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.right_open && this.right_tab == RightTab::Backlinks {
+                        this.right_open = false;
+                    } else {
+                        this.show_in_right(RightTab::Backlinks, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.open_random_note(cx))),
-        )
-        .child(
-            item(
-                "ribbon-reports",
-                glyph::ClipboardList,
-                self.left_open && self.left_view == LeftView::Reports,
-                "Vault reports",
-                Some("show-reports"),
+            .child(
+                item(
+                    "ribbon-links",
+                    glyph::ArrowRight,
+                    links,
+                    "Links: outgoing & unlinked mentions",
+                    None,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.right_open && this.right_tab == RightTab::Links {
+                        this.right_open = false;
+                    } else {
+                        this.show_in_right(RightTab::Links, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.left_open && this.left_view == LeftView::Reports {
-                    this.left_open = false;
-                } else {
-                    this.show_in_left(LeftView::Reports, cx);
-                }
-                this.persist_state(cx);
-                cx.notify();
-            })),
-        )
-        .child(
-            item(
-                "ribbon-vault-stats",
-                glyph::ChartColumn,
-                self.left_open && self.left_view == LeftView::Stats,
-                "Vault statistics",
-                Some("show-vault-statistics"),
+            .child(
+                item("ribbon-tags", glyph::Tag, tags, "Tags", Some("show-tags")).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        if this.left_open && this.left_view == LeftView::Tags {
+                            this.left_open = false;
+                        } else {
+                            this.show_in_left(LeftView::Tags, cx);
+                        }
+                        this.persist_state(cx);
+                        cx.notify();
+                    }),
+                ),
             )
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.left_open && this.left_view == LeftView::Stats {
-                    this.left_open = false;
-                } else {
-                    this.show_in_left(LeftView::Stats, cx);
-                }
-                this.persist_state(cx);
-                cx.notify();
-            })),
-        )
-        .child(shell::spacer())
-        .child(
-            item(
-                "ribbon-workspaces",
-                glyph::LayoutGrid,
-                self.workspace_switcher_open,
-                "Workspaces",
-                Some("manage-workspaces"),
+            .child(
+                item(
+                    "ribbon-git",
+                    glyph::Merge,
+                    left_visible && self.left_view == LeftView::Git,
+                    "Git panel",
+                    Some("show-git-panel"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_git_panel(cx))),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
-        )
-        .child(
-            item(
-                "ribbon-vaults",
-                glyph::Vault,
-                false,
-                "Switch vault",
-                Some("switch-vault"),
+            .child(
+                item(
+                    "ribbon-random",
+                    glyph::Shuffle,
+                    false,
+                    "Open random note",
+                    Some("random-note"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_random_note(cx))),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.open_vault_switcher(cx))),
-        )
-        .child(
-            item(
-                "ribbon-settings",
-                glyph::Settings,
-                false,
-                "Settings",
-                Some("open-settings"),
+            .child(
+                item(
+                    "ribbon-reports",
+                    glyph::ClipboardList,
+                    left_visible && self.left_view == LeftView::Reports,
+                    "Vault reports",
+                    Some("show-reports"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.left_open && this.left_view == LeftView::Reports {
+                        this.left_open = false;
+                    } else {
+                        this.show_in_left(LeftView::Reports, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
-        )
-        .child(
-            item(
-                "ribbon-help",
-                glyph::CircleQuestionMark,
-                false,
-                "Help",
-                Some("open-help"),
+            .child(
+                item(
+                    "ribbon-vault-stats",
+                    glyph::ChartColumn,
+                    left_visible && self.left_view == LeftView::Stats,
+                    "Vault statistics",
+                    Some("show-vault-statistics"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.left_open && this.left_view == LeftView::Stats {
+                        this.left_open = false;
+                    } else {
+                        this.show_in_left(LeftView::Stats, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
+            );
+        // The bottom cluster (workspaces / vaults / settings /
+        // help) stays pinned; everything above it scrolls when the
+        // window is too short for the whole ribbon.
+        let bottom = shell::rail()
+            .w_full()
+            .flex_none()
+            .gap(px(gap))
+            .pt(px(4.0))
+            .pb(px(8.0))
+            .border_t_1()
+            .border_color(theme.border_faint)
+            .child(
+                item(
+                    "ribbon-workspaces",
+                    glyph::LayoutGrid,
+                    self.workspace_switcher_open,
+                    "Workspaces",
+                    Some("manage-workspaces"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
             )
-            .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
-        )
-        .into_any_element()
+            .child(
+                item(
+                    "ribbon-vaults",
+                    glyph::Vault,
+                    false,
+                    "Switch vault",
+                    Some("switch-vault"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_vault_switcher(cx))),
+            )
+            .child(
+                item(
+                    "ribbon-settings",
+                    glyph::Settings,
+                    false,
+                    "Settings",
+                    Some("open-settings"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
+            )
+            .child(
+                item(
+                    "ribbon-help",
+                    glyph::CircleQuestionMark,
+                    false,
+                    "Help",
+                    Some("open-help"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
+            );
+        shell::rail()
+            .w(px(RIBBON_WIDTH))
+            .flex_none()
+            .h_full()
+            .bg(theme.sidebar_bg())
+            .child(
+                scroll::pane("ribbon-scroll", Axes::Vertical)
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .track_scroll(&self.ribbon_scroll)
+                    .child(rail),
+            )
+            .child(bottom)
+            .into_any_element()
     }
 
     pub(super) fn workspace(
@@ -1379,6 +1450,41 @@ impl NotesApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (effective_left, effective_right) = self.effective_sidebars(window);
+        // Keep the docking ghost's title map fresh (see `dock`).
+        {
+            let mut titles = self.tab_titles.borrow_mut();
+            titles.clear();
+            for note in self.all_tab_notes() {
+                if let (Some(id), Some(note)) = (self.note_id(note), self.notes.get(note)) {
+                    titles.insert(id, note.title.clone());
+                }
+            }
+        }
+        // Drag-a-tab-between-panes: the editor area is a docking
+        // surface; each pane inside it is a drop target (see
+        // `editor_area` / `pane_area`). A drop the handler rejects
+        // (same pane, single tab to an edge, a non-note pane in
+        // front) returns the tab home.
+        let editor = self
+            .dock
+            .surface(
+                "editor-dock",
+                gpui::div()
+                    .size_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(self.editor_area(theme, window, cx)),
+            )
+            .on_drop({
+                let handle = cx.entity().downgrade();
+                move |drop, _window, cx| {
+                    handle
+                        .update(cx, |this, cx| this.drop_tab(drop, cx))
+                        .ok()
+                        .flatten()
+                }
+            });
         stack::row()
             .flex_1()
             .min_w_0()
@@ -1401,23 +1507,34 @@ impl NotesApp {
                     cx.notify();
                 },
             ))
-            .when(self.left_open, |row| {
-                row.child(self.file_explorer(theme, window, cx)).child(
-                    theme
-                        .split_handle(gpui::Axis::Horizontal, SplitStyle::Line { dragging: false })
-                        .id("left-divider")
-                        .on_drag(LeftDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
-                )
+            .when_some(effective_left, |row, width| {
+                row.child(self.file_explorer(theme, window, cx, width))
+                    .child(
+                        theme
+                            .split_handle(
+                                gpui::Axis::Horizontal,
+                                SplitStyle::Line { dragging: false },
+                            )
+                            .id("left-divider")
+                            .on_drag(LeftDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                    )
             })
-            .child(self.editor_area(theme, window, cx))
-            .when(self.right_open, |row| {
+            .child(
+                gpui::div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .h_full()
+                    .child(editor),
+            )
+            .when_some(effective_right, |row, width| {
                 row.child(
                     theme
                         .split_handle(gpui::Axis::Horizontal, SplitStyle::Line { dragging: false })
                         .id("right-divider")
                         .on_drag(RightDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
                 )
-                .child(self.inspector(theme, cx))
+                .child(self.inspector(theme, cx, width))
             })
             .into_any_element()
     }
@@ -1427,13 +1544,21 @@ impl NotesApp {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
+        width: f32,
     ) -> AnyElement {
         let painter = self.painter;
-        let header = shell::bar()
+        // Header squeeze: seven 32px controls need ~250px. As the
+        // sidebar narrows, the least essential (open vault, new
+        // canvas, then sort — all in the palette/ribbon) step aside
+        // instead of clipping the close button off the pane.
+        let roomy = width >= 262.0;
+        let mut header = shell::bar()
+            .overflow_hidden()
             .h(px(38.0))
             .gap(px(2.0))
-            .px(px(10.0))
-            .child(
+            .px(px(10.0));
+        if roomy {
+            header = header.child(
                 shell::icon(
                     theme,
                     painter,
@@ -1448,18 +1573,20 @@ impl NotesApp {
                     &self.hotkey_overrides,
                 ))
                 .on_click(cx.listener(|this, _, window, cx| this.open_vault_picker(window, cx))),
-            )
-            .child(
-                shell::icon(theme, painter, "sidebar-new-note", glyph::SquarePen, false)
-                    .id("sidebar-new-note")
-                    .tooltip(shell::command_tip(
-                        "New note",
-                        "new-note",
-                        &self.hotkey_overrides,
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| this.add_note(cx))),
-            )
-            .child(
+            );
+        }
+        header = header.child(
+            shell::icon(theme, painter, "sidebar-new-note", glyph::SquarePen, false)
+                .id("sidebar-new-note")
+                .tooltip(shell::command_tip(
+                    "New note",
+                    "new-note",
+                    &self.hotkey_overrides,
+                ))
+                .on_click(cx.listener(|this, _, _, cx| this.add_note(cx))),
+        );
+        if roomy {
+            header = header.child(
                 shell::icon(
                     theme,
                     painter,
@@ -1474,7 +1601,9 @@ impl NotesApp {
                     &self.hotkey_overrides,
                 ))
                 .on_click(cx.listener(|this, _, _, cx| this.create_canvas(cx))),
-            )
+            );
+        }
+        header = header
             .child(
                 shell::icon(
                     theme,
@@ -1522,9 +1651,11 @@ impl NotesApp {
                     cx.notify();
                 })),
             )
+            .child(shell::spacer())
             .child(
                 shell::icon(theme, painter, "sidebar-close", glyph::X, false)
                     .id("sidebar-close")
+                    .flex_none()
                     .tooltip(|window, cx| Tooltip::text("Close sidebar", window, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.left_open = false;
@@ -1545,7 +1676,8 @@ impl NotesApp {
         };
 
         shell::side_pane(theme)
-            .w(px(self.left_width))
+            .w(px(width))
+            .flex_none()
             .child(header)
             .child(body)
             .into_any_element()
@@ -2150,68 +2282,56 @@ impl NotesApp {
                 let count = results.len();
                 let cursor = self.search_cursor.min(count - 1);
                 let show_context = self.settings.search_show_context;
-                let rows = stack::column()
-                    .gap(px(1.0))
-                    .children(results.into_iter().enumerate().map(|(row, (hit, target))| {
-                        let folder = hit
-                            .rel_path
-                            .rsplit_once('/')
-                            .map(|(dir, _)| dir.to_string())
-                            .unwrap_or_else(|| "Vault root".into());
-                        let meta = match hit.match_count {
-                            0 => folder,
-                            1 => format!("{folder} · 1 match"),
-                            count => format!("{folder} · {count} matches"),
+                // Virtualised variable-height list (`ui::list`):
+                // rows carry 0-3 snippet lines, so uniform rows
+                // would clip or pad. Only on-screen rows paint;
+                // the engine's 200-hit cap stays, and is said out
+                // loud under the list instead of implying these
+                // are all the matches there are.
+                let results = std::rc::Rc::new(results);
+                self.search_list.sync(
+                    results
+                        .iter()
+                        .map(|(hit, _)| hit.rel_path.clone())
+                        .collect(),
+                );
+                // Keep the keyboard cursor on screen: re-scroll
+                // only when the query or cursor actually moved, so
+                // a wheel scroll is not yanked back every frame.
+                let scroll_key = (self.filter.clone(), cursor);
+                if self.search_list_scrolled.borrow().as_ref() != Some(&scroll_key) {
+                    self.search_list.scroll_to(cursor);
+                    *self.search_list_scrolled.borrow_mut() = Some(scroll_key);
+                }
+                let view = cx.entity().downgrade();
+                let list = self.search_list.render(
+                    move |row, _window, cx| {
+                        let Some((hit, target)) = results.get(row) else {
+                            return gpui::div().into_any_element();
                         };
-                        let mut item = shell::item(theme, ("result", row))
-                            .flex_col()
-                            .items_start()
-                            .gap(px(2.0))
-                            .px(px(8.0))
-                            .py(px(6.0))
-                            .when(row == cursor, |item| item.bg(theme.element_hover))
-                            .child(
-                                stack::row()
-                                    .gap(px(6.0))
-                                    .items_center()
-                                    .child(
-                                        theme
-                                            .icon(match hit.kind {
-                                                crate::search::DocKind::Pdf => glyph::FileText,
-                                                crate::search::DocKind::Note => glyph::File,
-                                            })
-                                            .size(px(13.0))
-                                            .text_color(theme.text_faint),
-                                    )
-                                    .child(highlighted_text(
-                                        theme,
-                                        &hit.title,
-                                        &hit.title_ranges,
-                                        TextStyle::Callout,
-                                        theme.text,
-                                    )),
+                        let (hit, target) = (hit.clone(), target.clone());
+                        let Some(view) = view.upgrade() else {
+                            return gpui::div().into_any_element();
+                        };
+                        view.update(cx, |this, cx| {
+                            let theme = Theme::of(cx).clone();
+                            this.search_row(
+                                &theme,
+                                row,
+                                &hit,
+                                target,
+                                row == cursor,
+                                show_context,
+                                cx,
                             )
-                            .child(shell::text(TextStyle::Caption2, theme.text_faint, meta));
-                        if show_context {
-                            for snippet in &hit.snippets {
-                                item = item.child(gpui::div().w_full().pl(px(19.0)).child(
-                                    highlighted_text(
-                                        theme,
-                                        &snippet.text,
-                                        &snippet.ranges,
-                                        TextStyle::Caption,
-                                        theme.text_muted,
-                                    ),
-                                ));
-                            }
-                        }
-                        item.on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_search_target(target.clone(), cx)
-                        }))
-                    }))
-                    // The engine caps at 200 hits (the scenario audit's
-                    // painted-row cap); say so instead of implying these
-                    // are all the matches there are.
+                        })
+                    },
+                    |_, _, _| {},
+                );
+                let body = stack::column()
+                    .flex_1()
+                    .min_h_0()
+                    .child(gpui::div().flex_1().min_h_0().child(list))
                     .when(count >= 200, |col| {
                         col.child(shell::hint(
                             theme,
@@ -2220,7 +2340,7 @@ impl NotesApp {
                     });
                 (
                     format!("{count} result{}", if count == 1 { "" } else { "s" }),
-                    rows.into_any_element(),
+                    body.into_any_element(),
                 )
             }
         };
@@ -2283,14 +2403,88 @@ impl NotesApp {
             .child(field)
             .child(header)
             .child(
-                scroll::pane("bezel-search-results", Axes::Vertical)
+                gpui::div()
                     .flex_1()
                     .min_h_0()
+                    .flex()
+                    .flex_col()
                     .px(px(6.0))
                     .pb(px(6.0))
                     .child(body),
             )
             .into_any_element()
+    }
+
+    /// One search result row (variable-list item): title, folder /
+    /// match-count meta, and snippet lines when context is on.
+    #[allow(clippy::too_many_arguments)]
+    fn search_row(
+        &self,
+        theme: &Theme,
+        row: usize,
+        hit: &crate::search::Hit,
+        target: SearchTarget,
+        cursor: bool,
+        show_context: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let folder = hit
+            .rel_path
+            .rsplit_once('/')
+            .map(|(dir, _)| dir.to_string())
+            .unwrap_or_else(|| "Vault root".into());
+        let meta = match hit.match_count {
+            0 => folder,
+            1 => format!("{folder} · 1 match"),
+            count => format!("{folder} · {count} matches"),
+        };
+        let mut item = shell::item(theme, ("result", row))
+            .flex_col()
+            .items_start()
+            .gap(px(2.0))
+            .px(px(8.0))
+            .py(px(6.0))
+            .mb(px(1.0))
+            .when(cursor, |item| item.bg(theme.element_hover))
+            .child(
+                stack::row()
+                    .gap(px(6.0))
+                    .items_center()
+                    .min_w_0()
+                    .child(
+                        theme
+                            .icon(match hit.kind {
+                                crate::search::DocKind::Pdf => glyph::FileText,
+                                crate::search::DocKind::Note => glyph::File,
+                            })
+                            .size(px(13.0))
+                            .flex_none()
+                            .text_color(theme.text_faint),
+                    )
+                    .child(highlighted_text(
+                        theme,
+                        &hit.title,
+                        &hit.title_ranges,
+                        TextStyle::Callout,
+                        theme.text,
+                    )),
+            )
+            .child(shell::text(TextStyle::Caption2, theme.text_faint, meta));
+        if show_context {
+            for snippet in &hit.snippets {
+                item = item.child(gpui::div().w_full().pl(px(19.0)).child(highlighted_text(
+                    theme,
+                    &snippet.text,
+                    &snippet.ranges,
+                    TextStyle::Caption,
+                    theme.text_muted,
+                )));
+            }
+        }
+        item.on_click(
+            cx.listener(move |this, _, _, cx| this.open_search_target(target.clone(), cx)),
+        )
+        .into_any_element()
     }
 
     /// An image attachment previewed in the editor area: the picture at
@@ -2456,6 +2650,27 @@ impl NotesApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // Nav squeeze: nine 32px controls need ~320px, but a split
+        // pane can be 220. Estimate this pane's width; when narrow,
+        // graph/mind-map/slides (ribbon + palette) step aside so
+        // back/forward, view mode and the menu never clip.
+        let (effective_left, effective_right) = self.effective_sidebars(window);
+        let editor_width = f32::from(window.bounds().size.width)
+            - RIBBON_WIDTH
+            - effective_left.unwrap_or(0.0)
+            - effective_right.unwrap_or(0.0);
+        let pane_width = match &self.split {
+            Some(split) if split.axis == crate::layout::SplitAxis::Right => {
+                let share = if split.focused_second {
+                    1.0 - split.ratio
+                } else {
+                    split.ratio
+                };
+                editor_width * share
+            }
+            _ => editor_width,
+        };
+        let roomy = pane_width >= 400.0;
         let back = self.history_at > 0;
         let forward = self.history_at + 1 < self.history.len();
         let view_mode = self.active_view_mode();
@@ -2508,7 +2723,8 @@ impl NotesApp {
                 cx,
             ));
 
-        shell::bar()
+        let mut bar = shell::bar()
+            .overflow_hidden()
             .h(px(36.0))
             .gap(px(2.0))
             .px(px(8.0))
@@ -2542,8 +2758,9 @@ impl NotesApp {
                     button.on_click(cx.listener(|this, _, _, cx| this.forward(cx)))
                 }),
             )
-            .child(shell::spacer())
-            .child(
+            .child(shell::spacer());
+        if roomy {
+            bar = bar.child(
                 shell::icon(
                     theme,
                     painter,
@@ -2563,7 +2780,9 @@ impl NotesApp {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open_graph(crate::graph_view::GraphMode::Local, cx)
                 })),
-            )
+            );
+        }
+        bar = bar
             .child(
                 shell::icon(
                     theme,
@@ -2599,36 +2818,37 @@ impl NotesApp {
                     &self.hotkey_overrides,
                 ))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx))),
-            )
-            .child(
-                shell::icon(
-                    theme,
-                    painter,
-                    "tab-mindmap",
-                    glyph::Network,
-                    self.mindmap.is_some(),
-                )
-                .id("tab-mindmap")
-                .tooltip(shell::command_tip(
-                    "Mind map",
-                    "open-mind-map",
-                    &self.hotkey_overrides,
-                ))
-                .on_click(cx.listener(|this, _, _, cx| this.mindmap_toggle(cx))),
-            )
-            .child(
-                shell::icon(theme, painter, "tab-slides", glyph::Presentation, false)
-                    .id("tab-slides")
+            );
+        if roomy {
+            bar = bar
+                .child(
+                    shell::icon(
+                        theme,
+                        painter,
+                        "tab-mindmap",
+                        glyph::Network,
+                        self.mindmap.is_some(),
+                    )
+                    .id("tab-mindmap")
                     .tooltip(shell::command_tip(
-                        "Start presentation",
-                        "start-presentation",
+                        "Mind map",
+                        "open-mind-map",
                         &self.hotkey_overrides,
                     ))
-                    .on_click(cx.listener(|this, _, _, cx| this.slides_start(cx))),
-            )
-            .children(kanban_toggle)
-            .child(more)
-            .into_any_element()
+                    .on_click(cx.listener(|this, _, _, cx| this.mindmap_toggle(cx))),
+                )
+                .child(
+                    shell::icon(theme, painter, "tab-slides", glyph::Presentation, false)
+                        .id("tab-slides")
+                        .tooltip(shell::command_tip(
+                            "Start presentation",
+                            "start-presentation",
+                            &self.hotkey_overrides,
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| this.slides_start(cx))),
+                );
+        }
+        bar.children(kanban_toggle).child(more).into_any_element()
     }
 
     pub(super) fn editor_area(
@@ -2678,11 +2898,19 @@ impl NotesApp {
             } else {
                 self.document(theme, window, self.active_note(), false, cx)
             };
-            return shell::page(theme)
-                .child(self.editor_nav(theme, window, cx))
-                .when_some(banner, |page, banner| page.child(banner))
-                .when_some(find_bar, |page, bar| page.child(bar))
-                .child(body)
+            // Dock target for drag-a-tab-to-an-edge: dropping on
+            // the left/right/top/bottom quarter splits there.
+            return self
+                .dock
+                .pane(
+                    false,
+                    px(40.0),
+                    shell::page(theme)
+                        .child(self.editor_nav(theme, window, cx))
+                        .when_some(banner, |page, banner| page.child(banner))
+                        .when_some(find_bar, |page, bar| page.child(bar))
+                        .child(body),
+                )
                 .into_any_element();
         };
         // Bezel's Split: draggable divider, host owns + persists the
@@ -2707,7 +2935,7 @@ impl NotesApp {
             ),
         }
         .ratio(ratio)
-        .min(px(220.0))
+        .min(px(crate::layout::PANE_MIN_WIDTH))
         .compact(if focused_second {
             ui::split::Pane::Second
         } else {
@@ -2803,15 +3031,22 @@ impl NotesApp {
             } else {
                 self.document(theme, window, note, !focused, cx)
             });
-        gpui::div()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .bg(theme.content_bg())
-            .child(header)
-            .child(body)
+        // Dock target: centre/bar joins this pane's strip, an edge
+        // re-axes the split with the tab on that side.
+        self.dock
+            .pane(
+                visual_second,
+                px(40.0),
+                gpui::div()
+                    .size_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .bg(theme.content_bg())
+                    .child(header)
+                    .child(body),
+            )
             .into_any_element()
     }
 
@@ -3538,13 +3773,22 @@ impl NotesApp {
             .into_any_element()
     }
 
-    pub(super) fn inspector(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn inspector(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+        width: f32,
+    ) -> AnyElement {
         let note = self.active_note();
         let painter = self.painter;
         // Responsive tab bar: labelled tabs when they fit, icon-only
         // (with tooltips) at narrow widths such as the 250px default,
         // where four labels + close squeezed past the pane edge.
-        let icon_only = inspector_icon_only(self.right_width);
+        let icon_only = inspector_icon_only(width);
+        // At the responsive floor (~168px) four 32px tab icons plus
+        // close overflow the pane; shrink the controls instead of
+        // clipping the last tab.
+        let control = if width < 210.0 { 27.0 } else { 32.0 };
         let tabs: [(RightTab, &'static str, &'static str, &'static [u8]); 4] = [
             (
                 RightTab::Outline,
@@ -3583,6 +3827,8 @@ impl NotesApp {
                 tab_bar.child(
                     shell::icon(theme, painter, id, icon, active)
                         .id(id)
+                        .w(px(control))
+                        .h(px(control))
                         .flex_none()
                         .tooltip(move |window, cx| Tooltip::text(label, window, cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -3601,17 +3847,24 @@ impl NotesApp {
                 )))
             };
         }
-        let tabs_row = shell::bar().h(px(38.0)).px(px(8.0)).child(tab_bar).child(
-            shell::icon(theme, painter, "inspector-close", glyph::X, false)
-                .id("inspector-close")
-                .flex_none()
-                .tooltip(|window, cx| Tooltip::text("Close right sidebar", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.right_open = false;
-                    this.persist_state(cx);
-                    cx.notify();
-                })),
-        );
+        let tabs_row = shell::bar()
+            .h(px(38.0))
+            .px(px(8.0))
+            .overflow_hidden()
+            .child(tab_bar)
+            .child(
+                shell::icon(theme, painter, "inspector-close", glyph::X, false)
+                    .id("inspector-close")
+                    .w(px(control))
+                    .h(px(control))
+                    .flex_none()
+                    .tooltip(|window, cx| Tooltip::text("Close right sidebar", window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.right_open = false;
+                        this.persist_state(cx);
+                        cx.notify();
+                    })),
+            );
 
         let body = match note {
             None if self.right_tab == RightTab::Properties => {
@@ -3627,7 +3880,8 @@ impl NotesApp {
         };
 
         shell::side_pane(theme)
-            .w(px(self.right_width))
+            .w(px(width))
+            .flex_none()
             .border_l_1()
             .border_color(theme.border_faint)
             .child(tabs_row)

@@ -67,3 +67,24 @@ Root causes:
   trailing tab under overflow; glass theme contrast of shrunken tabs.
 - Track-style strips (`on_track`, currently unused by the app) still
   shrink to `TRACK_MIN_WIDTH` and follow the active tab.
+
+## Wave 11 re-audit (2026-12-22, layout worker)
+
+Shots: `~/workspace/your_files/wave11-shots/layout-{before,after}-tabs-{5,15,30,60,narrow,split}.png`
+(1920×1120; narrow 900×700 ×15; split right ×8). Seed vault recreated
+after a VM restart wiped /tmp — same recipe, active note differs.
+
+- 5 / 15 / 30 / 60: PASS. Active tab fully visible with close × at
+  every count, `+`/chevron/window controls pinned, no layout break.
+- Narrow (900×700, 15): PASS. Strip scrolled to active, editor keeps
+  its 360px floor (sidebars shrink instead — see responsive sidebars).
+- Split: PASS, both strips' active tabs visible, close-pane pinned.
+- Known cosmetic FIXED: `MIN_WIDTH` 80→88 and the close reserve is
+  now asymmetric (only on the close edge, `CLOSE_LEADS`-aware) in
+  `crates/ui/src/tabs.rs`. At the floor labels now read "Overfl…" /
+  dirty "Ove… •" instead of "O…" / "… •".
+- Not re-verified headlessly (needs pointer): hover close × at
+  MIN_WIDTH, drag-reorder past the fold, version-history trailing
+  tab under overflow. Dragging a tab *between panes* is new this
+  wave (`ui::docking` surface in `paint.rs`, semantics in
+  `panes.rs::drop_tab`, unit-tested) — same pointer caveat.

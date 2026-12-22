@@ -398,6 +398,23 @@ impl PaneTabState {
         (next != order).then_some(next)
     }
 
+    /// Move one tab's pin/group state into another pane's state
+    /// (drag-a-tab-between-panes): the tab keeps its pin and its
+    /// group — same name/colour/collapsed flag, restored into the
+    /// destination — instead of arriving stripped. The source
+    /// forgets it, dropping the group if it emptied.
+    pub(crate) fn transfer_to(&mut self, other: &mut PaneTabState, id: NoteId) {
+        if self.is_pinned(id) {
+            other.set_pinned(id, true);
+        }
+        if let Some(group) = self.group_of(id).cloned() {
+            let group_id = group.id.clone();
+            other.restore_group(group);
+            other.assign(id, Some(&group_id));
+        }
+        self.forget(id);
+    }
+
     /// Forget one tab (it closed): unpin + ungroup, dropping a
     /// group it was the last member of.
     pub(crate) fn forget(&mut self, id: NoteId) {
@@ -595,5 +612,37 @@ mod tests {
         state.restore_group(group);
         let minted = state.create_group().unwrap();
         assert_ne!(minted, "group-3");
+    }
+
+    #[test]
+    fn transfer_to_moves_pin_and_group_between_panes() {
+        let order = ids(3);
+        let mut source = PaneTabState::default();
+        source.set_pinned(order[1], true);
+        let group_id = source.create_group().unwrap();
+        source.rename_group(&group_id, "Research");
+        source.assign(order[1], Some(&group_id));
+        source.assign(order[2], Some(&group_id));
+
+        let mut dest = PaneTabState::default();
+        source.transfer_to(&mut dest, order[1]);
+        assert!(dest.is_pinned(order[1]), "pin travels with the tab");
+        assert_eq!(
+            dest.group_of(order[1]).map(|group| group.name.as_str()),
+            Some("Research"),
+            "group travels with the tab"
+        );
+        assert!(!source.is_pinned(order[1]));
+        assert!(source.group_of(order[1]).is_none());
+        // The group survives in the source while a member remains,
+        // and drops when its last member transfers out.
+        assert!(source.group(&group_id).is_some());
+        source.transfer_to(&mut dest, order[2]);
+        assert!(source.group(&group_id).is_none());
+        assert_eq!(dest.members(&order, &group_id), vec![order[1], order[2]]);
+        // Transferring an unpinned, ungrouped tab is a no-op state-wise.
+        let mut plain = PaneTabState::default();
+        plain.transfer_to(&mut dest, order[0]);
+        assert!(!dest.is_pinned(order[0]) && dest.group_of(order[0]).is_none());
     }
 }

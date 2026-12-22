@@ -670,6 +670,9 @@ impl NotesApp {
         let (per_note, tree) = self.tags_data();
 
         // A selected tag lists its notes (descendants included).
+        // Both lists are virtualised (`ui::list`): a tag on 10k
+        // notes, or 10k tags, paints only the rows on screen —
+        // the old paint caps (500 + "showing 500 of N") are gone.
         if let Some(selected) = self.selected_tag.clone() {
             let mut notes: Vec<usize> = per_note
                 .iter()
@@ -708,47 +711,64 @@ impl NotesApp {
                     theme.text_faint,
                     format!("{}", notes.len()),
                 ));
-            let total_tag_notes = notes.len();
             let body: AnyElement = if notes.is_empty() {
                 shell::hint(theme, "No notes carry this tag anymore.").into_any_element()
             } else {
-                stack::column()
-                    .gap(px(1.0))
-                    .children(notes.into_iter().take(500).map(|note| {
-                        let active = self.active_note() == Some(note);
-                        shell::item(theme, ("tag-note", note))
-                            .h(px(shell::TREE_ROW))
-                            .gap(px(8.0))
-                            .px(px(8.0))
-                            .child(
-                                theme
-                                    .icon(glyph::FileText)
-                                    .size(px(14.0))
-                                    .text_color(if active { theme.text } else { theme.text_muted }),
-                            )
-                            .child(shell::line(self.notes[note].title.clone()))
-                            .on_click(cx.listener(move |this, _, _, cx| this.show(note, cx)))
-                    }))
-                    .when(total_tag_notes > 500, |col| {
-                        col.child(shell::hint(
-                            theme,
-                            format!("Showing 500 of {total_tag_notes} notes."),
-                        ))
-                    })
+                let notes = std::rc::Rc::new(notes);
+                let view = cx.entity().downgrade();
+                gpui::div()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(6.0))
+                    .pb(px(6.0))
+                    .child(ui::list::virtual_list(
+                        "bezel-tag-notes",
+                        notes.len(),
+                        px(shell::TREE_ROW + 1.0),
+                        &self.tag_notes_scroll,
+                        move |range, _window, cx| {
+                            let Some(view) = view.upgrade() else {
+                                return Vec::new();
+                            };
+                            view.update(cx, |this, cx| {
+                                let theme = Theme::of(cx).clone();
+                                range
+                                    .filter_map(|index| {
+                                        let note = *notes.get(index)?;
+                                        let active = this.active_note() == Some(note);
+                                        Some(
+                                            shell::item(&theme, ("tag-note", note))
+                                                .h(px(shell::TREE_ROW))
+                                                .gap(px(8.0))
+                                                .px(px(8.0))
+                                                .child(
+                                                    theme
+                                                        .icon(glyph::FileText)
+                                                        .size(px(14.0))
+                                                        .text_color(if active {
+                                                            theme.text
+                                                        } else {
+                                                            theme.text_muted
+                                                        }),
+                                                )
+                                                .child(shell::line(this.notes[note].title.clone()))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.show(note, cx)
+                                                }))
+                                                .into_any_element(),
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                        },
+                    ))
                     .into_any_element()
             };
             return stack::column()
                 .flex_1()
                 .min_h_0()
                 .child(header)
-                .child(
-                    scroll::pane("bezel-tag-notes", Axes::Vertical)
-                        .flex_1()
-                        .min_h_0()
-                        .px(px(6.0))
-                        .pb(px(6.0))
-                        .child(body),
-                )
+                .child(body)
                 .into_any_element();
         }
 
@@ -765,103 +785,121 @@ impl NotesApp {
                 ))
                 .into_any_element();
         }
-        let rows = crate::tags::flatten(&tree, &self.collapsed_tags);
-        let total_tag_rows = rows.len();
+        let rows = std::rc::Rc::new(crate::tags::flatten(&tree, &self.collapsed_tags));
+        let view = cx.entity().downgrade();
         stack::column()
             .flex_1()
             .min_h_0()
             .child(
-                scroll::pane("bezel-tags", Axes::Vertical)
+                gpui::div()
                     .flex_1()
                     .min_h_0()
                     .p(px(6.0))
-                    .child(
-                        stack::column()
-                            .gap(px(1.0))
-                            .children(rows.into_iter().take(500).enumerate().map(|(row, tag)| {
-                                let path = tag.path.clone();
-                                let rename_path = tag.path.clone();
-                                let toggle_path = tag.path.to_lowercase();
-                                let chevron: AnyElement = if tag.has_children {
-                                    gpui::div()
-                                        .id(("tag-chevron", row))
-                                        .flex_none()
-                                        .cursor_pointer()
-                                        .child(
-                                            theme
-                                                .icon(if tag.collapsed {
-                                                    glyph::ChevronRight
-                                                } else {
-                                                    glyph::ChevronDown
-                                                })
-                                                .size(px(14.0))
-                                                .text_color(theme.text_faint),
-                                        )
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if !this.collapsed_tags.remove(&toggle_path) {
-                                                this.collapsed_tags.insert(toggle_path.clone());
-                                            }
-                                            cx.notify();
-                                        }))
-                                        .into_any_element()
-                                } else {
-                                    gpui::div().w(px(14.0)).flex_none().into_any_element()
-                                };
-                                stack::row()
-                                    .items_center()
-                                    .gap(px(2.0))
-                                    .pl(px(4.0 + tag.depth as f32 * 14.0))
-                                    .child(chevron)
-                                    .child(
-                                        shell::item(theme, ("tag", row))
-                                            .flex_1()
-                                            .min_w_0()
-                                            .h(px(shell::TREE_ROW))
-                                            .gap(px(6.0))
-                                            .px(px(6.0))
-                                            .child(shell::line(format!("#{}", tag.label)))
-                                            .child(shell::text(
-                                                TextStyle::Caption,
-                                                theme.text_faint,
-                                                format!("{}", tag.count),
-                                            ))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.selected_tag = Some(path.clone());
-                                                cx.notify();
-                                            })),
-                                    )
-                                    .child(
-                                        shell::icon(
-                                            theme,
-                                            self.painter,
-                                            format!("tag-rename-{row}"),
-                                            glyph::Pencil,
-                                            false,
-                                        )
-                                        .id(("tag-rename", row))
-                                        .w(px(24.0))
-                                        .h(px(24.0))
-                                        .tooltip(|window, cx| {
-                                            Tooltip::text(
-                                                "Rename or merge this tag across the vault",
-                                                window,
-                                                cx,
-                                            )
-                                        })
-                                        .on_click(
-                                            cx.listener(move |this, _, _, cx| {
-                                                this.open_tag_rename(rename_path.clone(), cx);
-                                            }),
-                                        ),
-                                    )
-                            }))
-                            .when(total_tag_rows > 500, |col| {
-                                col.child(shell::hint(
-                                    theme,
-                                    format!("Showing 500 of {total_tag_rows} tags."),
-                                ))
-                            }),
-                    ),
+                    .child(ui::list::virtual_list(
+                        "bezel-tags",
+                        rows.len(),
+                        px(shell::TREE_ROW + 1.0),
+                        &self.tags_scroll,
+                        move |range, _window, cx| {
+                            let Some(view) = view.upgrade() else {
+                                return Vec::new();
+                            };
+                            view.update(cx, |this, cx| {
+                                let theme = Theme::of(cx).clone();
+                                range
+                                    .filter_map(|row| {
+                                        let tag = rows.get(row)?.clone();
+                                        Some(this.tag_row(&theme, row, &tag, cx))
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                        },
+                    )),
+            )
+            .into_any_element()
+    }
+
+    /// One flattened tag-tree row (virtual-list item).
+    fn tag_row(
+        &self,
+        theme: &Theme,
+        row: usize,
+        tag: &crate::tags::FlatTag,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let path = tag.path.clone();
+        let rename_path = tag.path.clone();
+        let toggle_path = tag.path.to_lowercase();
+        let chevron: AnyElement = if tag.has_children {
+            gpui::div()
+                .id(("tag-chevron", row))
+                .flex_none()
+                .cursor_pointer()
+                .child(
+                    theme
+                        .icon(if tag.collapsed {
+                            glyph::ChevronRight
+                        } else {
+                            glyph::ChevronDown
+                        })
+                        .size(px(14.0))
+                        .text_color(theme.text_faint),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.collapsed_tags.remove(&toggle_path) {
+                        this.collapsed_tags.insert(toggle_path.clone());
+                    }
+                    cx.notify();
+                }))
+                .into_any_element()
+        } else {
+            gpui::div().w(px(14.0)).flex_none().into_any_element()
+        };
+        stack::row()
+            .items_center()
+            .gap(px(2.0))
+            // Indent caps like the explorer tree's: deep tag paths
+            // must not push the label out of the sidebar.
+            .pl(px(
+                4.0 + tag.depth.min(ui::tree::MAX_INDENT_DEPTH) as f32 * 14.0
+            ))
+            .child(chevron)
+            .child(
+                shell::item(theme, ("tag", row))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(shell::TREE_ROW))
+                    .gap(px(6.0))
+                    .px(px(6.0))
+                    .child(shell::line(format!("#{}", tag.label)))
+                    .child(shell::text(
+                        TextStyle::Caption,
+                        theme.text_faint,
+                        format!("{}", tag.count),
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_tag = Some(path.clone());
+                        cx.notify();
+                    })),
+            )
+            .child(
+                shell::icon(
+                    theme,
+                    self.painter,
+                    format!("tag-rename-{row}"),
+                    glyph::Pencil,
+                    false,
+                )
+                .id(("tag-rename", row))
+                .w(px(24.0))
+                .h(px(24.0))
+                .flex_none()
+                .tooltip(|window, cx| {
+                    Tooltip::text("Rename or merge this tag across the vault", window, cx)
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_tag_rename(rename_path.clone(), cx);
+                })),
             )
             .into_any_element()
     }
@@ -1566,6 +1604,9 @@ impl NotesApp {
         theme
             .status_bar()
             .px(px(10.0))
+            // A long notice must truncate, not push the counts off
+            // the right edge (760px window, recovery notice).
+            .overflow_hidden()
             .child(
                 shell::item(theme, "status-vault")
                     .tooltip(|window, cx| Tooltip::text("Vault", window, cx))
@@ -1577,7 +1618,12 @@ impl NotesApp {
                             .size(px(12.0))
                             .text_color(theme.text_faint),
                     )
-                    .child(self.vault_name.clone())
+                    .child(
+                        gpui::div()
+                            .max_w(px(160.0))
+                            .truncate()
+                            .child(self.vault_name.clone()),
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.left_open = !this.left_open;
                         this.persist_state(cx);
@@ -1596,7 +1642,7 @@ impl NotesApp {
                                 .size(px(12.0))
                                 .text_color(theme.text_faint),
                         )
-                        .child(workspace)
+                        .child(gpui::div().max_w(px(140.0)).truncate().child(workspace))
                         .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
                 )
             })
@@ -1696,7 +1742,7 @@ impl NotesApp {
                         } else {
                             theme.text_muted
                         })
-                        .child(message)
+                        .child(gpui::div().max_w(px(360.0)).truncate().child(message))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.status_message = None;
                             cx.notify();
