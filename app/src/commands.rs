@@ -149,6 +149,9 @@ actions!(
         CmdGitCommit,
         CmdGitPull,
         CmdGitPush,
+        CmdGitTimeMachine,
+        CmdGitBlame,
+        CmdGitStash,
         CmdOpenSync,
         CmdGitSyncNow,
         CmdRemoteSyncNow,
@@ -1896,10 +1899,10 @@ pub(crate) const COMMANDS: &[Command] = &[
     ),
     command!(
         "git-commit",
-        "Git: commit staged changes",
+        "Git: commit changes",
         "Git",
-        "Open the commit dialog for staged changes",
-        "git commit staged",
+        "Open the commit dialog (staged only, or all vault changes)",
+        "git commit staged all",
         None,
         glyph::Check,
         CmdGitCommit
@@ -1923,6 +1926,36 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::ChevronUp,
         CmdGitPush
+    ),
+    command!(
+        "git-time-machine",
+        "Git: time machine for this note",
+        "Git",
+        "Scrub through this note's history with a read-only preview and restore",
+        "git history time machine scrub versions preview restore",
+        None,
+        glyph::Clock,
+        CmdGitTimeMachine
+    ),
+    command!(
+        "git-blame",
+        "Git: blame this note",
+        "Git",
+        "Who last touched each line of this note, and in which commit",
+        "git blame author annotate lines history",
+        None,
+        glyph::GitGraph,
+        CmdGitBlame
+    ),
+    command!(
+        "git-stash",
+        "Git: stash vault changes",
+        "Git",
+        "Park uncommitted vault changes on the stash stack (pop them in the Git panel)",
+        "git stash park changes branch switch",
+        None,
+        glyph::GitGraph,
+        CmdGitStash
     ),
     command!(
         "open-sync",
@@ -3727,6 +3760,9 @@ where
     let root = on!(root, CmdGitCommit, "git-commit");
     let root = on!(root, CmdGitPull, "git-pull");
     let root = on!(root, CmdGitPush, "git-push");
+    let root = on!(root, CmdGitTimeMachine, "git-time-machine");
+    let root = on!(root, CmdGitBlame, "git-blame");
+    let root = on!(root, CmdGitStash, "git-stash");
     let root = on!(root, CmdOpenSync, "open-sync");
     let root = on!(root, CmdGitSyncNow, "git-sync-now");
     let root = on!(root, CmdRemoteSyncNow, "remote-sync-now");
