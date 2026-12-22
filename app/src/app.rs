@@ -777,6 +777,8 @@ pub struct NotesApp {
     git_status_pending: bool,
     /// Source-control panel state (see `git_panel.rs`).
     pub(crate) git_panel: crate::git_panel::GitPanelState,
+    /// Sync dialog state: git sync + WebDAV/S3 remote (see `sync_panel.rs`).
+    pub(crate) sync_panel: crate::sync_panel::SyncPanelState,
     /// External-change watcher for the open vault (see `watcher.rs`).
     watcher: Option<crate::watcher::VaultWatcher>,
     /// Bumped on every vault switch so a stale drain loop exits.
@@ -1682,6 +1684,7 @@ impl NotesApp {
             git_status_loading: false,
             git_status_pending: false,
             git_panel: crate::git_panel::GitPanelState::new(cx),
+            sync_panel: crate::sync_panel::SyncPanelState::new(cx),
             watcher: None,
             watcher_generation: 0,
             own_writes: crate::watcher::OwnWrites::default(),
@@ -2009,6 +2012,12 @@ impl NotesApp {
         // compositor. Seeded in memory after restore; run the shot
         // against a seeded/temp vault (a later write-through would
         // otherwise persist the seeded toggles).
+        // SHOT_SYNC=1: the Sync dialog seeded in memory (git sync on,
+        // WebDAV target, one conflict, dry-run plan) for the Wave 12
+        // screenshot. Nothing persists, no network/keychain.
+        if std::env::var_os("SHOT_SYNC").is_some() {
+            this.seed_sync_shot(cx);
+        }
         if std::env::var_os("SHOT_MCP").is_some() {
             this.settings.open = true;
             this.settings.tab = crate::settings::SettingsTab::General;
@@ -3833,6 +3842,9 @@ impl Render for NotesApp {
             frame = frame.child(self.render_tag_rename(&theme, cx));
         }
         frame = frame.child(self.render_git_overlays(&theme, cx));
+        if self.sync_panel.open {
+            frame = frame.child(self.render_sync_dialog(&theme, cx));
+        }
         if self.snapshot_browser.is_some() {
             frame = frame.child(self.render_snapshot_browser(&theme, cx));
         }

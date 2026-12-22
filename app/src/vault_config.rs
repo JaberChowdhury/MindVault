@@ -470,6 +470,10 @@ pub(crate) struct VaultState {
     /// Per vault like MCP: opting one vault in never commits another.
     #[serde(default)]
     pub(crate) git_auto_commit: crate::git::GitAutoCommitSettings,
+    /// Sync settings for this vault (git sync + WebDAV/S3 target;
+    /// off by default, secret in OS keychain only — see `sync.rs`).
+    #[serde(default)]
+    pub(crate) sync: crate::sync::SyncSettings,
     #[serde(default)]
     pub(crate) terminal_open: bool,
     #[serde(default = "default_terminal_height")]
@@ -554,6 +558,7 @@ impl Default for VaultState {
             visual: crate::visual::VisualSettings::default(),
             file_icons: crate::iconize::IconMap::new(),
             git_auto_commit: crate::git::GitAutoCommitSettings::default(),
+            sync: crate::sync::SyncSettings::default(),
             terminal_open: false,
             terminal_height: default_terminal_height(),
             linter: crate::linter::LinterConfig::default(),
