@@ -3776,6 +3776,15 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 .map(|path| path.display().to_string())
                 .unwrap_or_else(|| "Unavailable (no config directory)".to_string()),
         ))
+        .child(info_row(
+            theme,
+            "Windows",
+            "Open windows sharing this vault model/index (multi-window hub).",
+            &format!(
+                "{} open",
+                crate::multi_window::window_infos().len()
+            ),
+        ))
         .child(setting_row(
             theme,
             "Diagnostics actions",
