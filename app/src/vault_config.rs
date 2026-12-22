@@ -124,6 +124,13 @@ pub(crate) struct GlobalState {
     /// default, as in Obsidian.
     #[serde(default)]
     pub(crate) backlinks_in_document: bool,
+    /// Ctrl/Cmd+click web links into the reader-mode web viewer.
+    /// On by default (see `web.rs`).
+    #[serde(default = "default_true")]
+    pub(crate) web_ctrl_click_viewer: bool,
+    /// Fetch link preview metadata for cards. On by default.
+    #[serde(default = "default_true")]
+    pub(crate) link_previews_enabled: bool,
     /// Bundled dictionary id (`en_US`, `en_GB`).
     #[serde(default = "default_spellcheck_dictionary")]
     pub(crate) spellcheck_dictionary: String,
@@ -207,6 +214,8 @@ impl Default for GlobalState {
             page_preview_require_ctrl: false,
             page_preview_delay_ms: default_page_preview_delay_ms(),
             backlinks_in_document: false,
+            web_ctrl_click_viewer: true,
+            link_previews_enabled: true,
             spellcheck_dictionary: default_spellcheck_dictionary(),
             word_goal: 0,
             date_format: default_date_format(),
@@ -1215,6 +1224,8 @@ mod tests {
             page_preview_require_ctrl: true,
             page_preview_delay_ms: 1500,
             backlinks_in_document: true,
+            web_ctrl_click_viewer: false,
+            link_previews_enabled: false,
             spellcheck_dictionary: "en_GB".to_string(),
             fonts: Some(crate::fonts::FontSettings {
                 editor_family: Some("Geist Mono".to_string()),
@@ -1268,6 +1279,8 @@ mod tests {
         assert!(loaded.page_preview_require_ctrl);
         assert_eq!(loaded.page_preview_delay_ms, 1500);
         assert!(loaded.backlinks_in_document);
+        assert!(!loaded.web_ctrl_click_viewer);
+        assert!(!loaded.link_previews_enabled);
         assert_eq!(loaded.spellcheck_dictionary, "en_GB");
         // Font settings round-trip exactly, zoom included.
         assert_eq!(loaded.fonts, state.fonts);

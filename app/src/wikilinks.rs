@@ -339,7 +339,54 @@ impl markdown::Links for VaultLinks {
             }
             return;
         }
+        // Ctrl/Cmd+click a web link reads it in the reader-mode web
+        // viewer (Settings -> Editor -> Links; plain click keeps the
+        // system browser). See `context/web-viewer-decision.md`.
+        let primary = link.modifiers.control || link.modifiers.platform;
+        if primary && link.is_web() {
+            let host = cx.try_global::<Host>().map(|host| host.0.clone());
+            if let Some(host) = host {
+                let url = link.url.to_string();
+                let opened = host
+                    .update(cx, |app, cx| {
+                        if app.settings().web_ctrl_click_viewer {
+                            app.open_web_viewer(Some(url), window, cx);
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if opened {
+                    return;
+                }
+            }
+        }
         cx.open_url(link.url);
+    }
+
+    /// Bookmark blocks and web-link hovers: Open Graph metadata
+    /// from the vault cache, fetched asynchronously on first paint
+    /// (offline-first; see `web.rs`). `None` paints the host until
+    /// the fetch lands and the app notifies.
+    fn preview(link: markdown::Link<'_>, cx: &App) -> Option<markdown::Preview> {
+        if !link.is_web() {
+            return None;
+        }
+        let host = cx.try_global::<Host>().map(|host| host.0.clone())?;
+        let (preview, queued) = host
+            .read_with(cx, |app, _| app.link_preview(link.url))
+            .ok()?;
+        if queued {
+            // Paint cannot start the fetch (the app is borrowed);
+            // schedule the drain for just after this frame.
+            cx.spawn(async move |cx| {
+                host.update(cx, |app, cx| app.drain_web_preview_queue(cx))
+                    .ok();
+            })
+            .detach();
+        }
+        preview
     }
 
     /// An embed alone in its block transcludes — see [`crate::embeds`].

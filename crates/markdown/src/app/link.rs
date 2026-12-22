@@ -8,7 +8,7 @@
 
 use std::{path::Path, rc::Rc, time::Duration};
 
-use gpui::{AnyElement, App, Global, Window};
+use gpui::{AnyElement, App, Global, Modifiers, Window};
 
 use crate::{Doc, Form, Preview, render::OnJump};
 
@@ -20,11 +20,25 @@ pub struct Link<'a> {
     pub url: &'a str,
     /// The document's [`crate::render::Editing::base`].
     pub base: Option<&'a Path>,
+    /// The modifiers held when the link was pressed, for hosts that
+    /// route Ctrl/Cmd+click differently (MindVault local change: its
+    /// reader-mode web viewer). Default where no press is involved
+    /// (hover, preview).
+    pub modifiers: Modifiers,
 }
 
 impl<'a> Link<'a> {
     pub fn new(url: &'a str, base: Option<&'a Path>) -> Self {
-        Self { url, base }
+        Self {
+            url,
+            base,
+            modifiers: Modifiers::default(),
+        }
+    }
+
+    pub fn with_modifiers(mut self, modifiers: Modifiers) -> Self {
+        self.modifiers = modifiers;
+        self
     }
 
     /// Whether it names a web page: `http://` or `https://`.
@@ -220,10 +234,36 @@ impl Jump {
     }
 }
 
+thread_local! {
+    /// The modifiers of the last press on document text. gpui's
+    /// `InteractiveText` reports which range was clicked but not the
+    /// modifiers held, so the renderer's mouse-down handler records
+    /// them here and [`follow`] picks them up on the release that
+    /// completes the click (MindVault local change).
+    static PRESS_MODIFIERS: std::cell::Cell<Modifiers> =
+        const { std::cell::Cell::new(Modifiers {
+            control: false,
+            alt: false,
+            shift: false,
+            platform: false,
+            function: false,
+        }) };
+}
+
+/// Record a press's modifiers for the click it may complete.
+pub(crate) fn note_press(modifiers: Modifiers) {
+    PRESS_MODIFIERS.with(|cell| cell.set(modifiers));
+}
+
+fn take_press() -> Modifiers {
+    PRESS_MODIFIERS.with(|cell| cell.replace(Modifiers::default()))
+}
+
 /// A clicked link: a `#fragment` jumps to its heading and a footnote
 /// reference to its definition, or does nothing when it names neither or
 /// no [`Jump`] is given; anything else goes to [`open`].
 pub(crate) fn follow(link: Link<'_>, jump: Option<&Jump>, window: &mut Window, cx: &mut App) {
+    let link = link.with_modifiers(take_press());
     if let Some(label) = crate::footnote_label(link.url) {
         if let Some(jump) = jump
             && let Some(&(_, block)) = jump

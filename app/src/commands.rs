@@ -189,6 +189,8 @@ actions!(
         CmdRenameTag,
         CmdExtractSelection,
         CmdSplitNote,
+        CmdOpenWebViewer,
+        CmdSaveWebClip,
     ]
 );
 
@@ -766,6 +768,26 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Split,
         CmdSplitNote
+    ),
+    command!(
+        "open-web-viewer",
+        "Open web viewer",
+        "View",
+        "Read a web page in the reader-mode web viewer (Ctrl+click a web link too)",
+        "web browser reader url link page fetch",
+        Some("primary-shift-o"),
+        glyph::Globe,
+        CmdOpenWebViewer
+    ),
+    command!(
+        "save-web-clip",
+        "Save web page as note",
+        "View",
+        "Clip the web viewer's article into a note with its source",
+        "web clip save article reader",
+        None,
+        glyph::BookmarkPlus,
+        CmdSaveWebClip
     ),
     command!(
         "graph-global",
