@@ -128,6 +128,35 @@ fn base_theme(def: &ThemeDef) -> Theme {
     t
 }
 
+/// The focus ring must stay visible on every surface it can land
+/// on: at least 3:1 (WCAG non-text contrast) against the window
+/// background and the dialog surface. A family accent usually
+/// clears it; a pale custom accent (or a glass surface lightened
+/// toward the accent) may not, so the ring — not the accent — is
+/// pushed toward white/black until it does. Wave 11 keyboard/focus.
+fn ensure_ring_contrast(t: &mut Theme, appearance: Appearance) {
+    let toward = match appearance {
+        Appearance::Dark => gpui::hsla(0.0, 0.0, 1.0, 1.0),
+        Appearance::Light => gpui::hsla(0.0, 0.0, 0.0, 1.0),
+    };
+    let surfaces = [t.bg, theme::flatten(t.surface_dialog, t.bg)];
+    for step in 0..=20 {
+        let ring = if step == 0 {
+            t.ring
+        } else {
+            theme::mix_oklab(t.ring, toward, step as f32 / 20.0)
+        };
+        if surfaces
+            .iter()
+            .all(|surface| theme::contrast_ratio(theme::flatten(ring, *surface), *surface) >= 3.0)
+        {
+            t.ring = ring;
+            return;
+        }
+    }
+    t.ring = toward;
+}
+
 fn finalize(t: &mut Theme, def: &ThemeDef, glass_opacity: u8) {
     if def.glass {
         apply_glass(t, def.appearance, glass_opacity);
@@ -138,6 +167,7 @@ fn finalize(t: &mut Theme, def: &ThemeDef, glass_opacity: u8) {
         t.content_background = t.bg;
         t.content_opacity = 1.0;
     }
+    ensure_ring_contrast(t, def.appearance);
 }
 
 pub fn build(def: &ThemeDef, glass_opacity: u8) -> Theme {
@@ -750,5 +780,40 @@ mod tests {
     fn import_rejects_garbage() {
         assert!(CustomTheme::from_json("not json").is_err());
         assert!(CustomTheme::from_json("[1,2]").is_err());
+    }
+}
+
+#[cfg(test)]
+mod ring_contrast_tests {
+    use super::*;
+
+    #[test]
+    fn every_bundled_theme_ring_clears_3_to_1() {
+        assert!(!all().is_empty());
+        for def in all() {
+            let t = build(def, 50);
+            for surface in [t.bg, theme::flatten(t.surface_dialog, t.bg)] {
+                let ratio = theme::contrast_ratio(theme::flatten(t.ring, surface), surface);
+                assert!(ratio >= 3.0, "{} ring contrast {ratio:.2} < 3", def.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_pale_custom_accent_still_gets_a_visible_ring() {
+        let def = all()
+            .iter()
+            .find(|def| def.appearance == Appearance::Dark && !def.glass)
+            .copied()
+            .expect("a dark theme");
+        let mut custom = CustomTheme::default();
+        // Near the dark background: as an accent it is the user's
+        // choice, as a focus ring it would be invisible.
+        custom.accent_color = Some("#2a2a2e".to_string());
+        let t = build_custom(&def, 50, &custom);
+        let ratio = theme::contrast_ratio(theme::flatten(t.ring, t.bg), t.bg);
+        assert!(ratio >= 3.0, "ring contrast {ratio:.2} < 3");
+        // The accent itself is untouched.
+        assert_eq!(to_hex(t.accent), "#2a2a2e");
     }
 }

@@ -951,18 +951,22 @@ impl NotesApp {
     pub(super) fn close_help(&mut self, cx: &mut Context<Self>) {
         if self.help_open {
             self.help_open = false;
+            self.refocus_editor();
             cx.notify();
         }
     }
 
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.settings.open = true;
+        // Land the keyboard on the nav (next frame has the window).
+        self.focus_settings_next = true;
         cx.notify();
     }
 
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings.open {
             self.settings.open = false;
+            self.refocus_editor();
             cx.notify();
         }
         self.close_help(cx);

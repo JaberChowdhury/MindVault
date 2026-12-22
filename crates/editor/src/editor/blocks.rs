@@ -400,6 +400,52 @@ impl Editor {
         self.reveal = None;
     }
 
+    /// Obsidian's toggle-checkbox (Ctrl/Cmd+L) at the caret: a task
+    /// flips checked, a bullet/ordered/paragraph line becomes an
+    /// unchecked task. Other blocks (headings, code, tables) are left
+    /// alone. One undo step; the caret stays put.
+    pub fn toggle_checkbox_at_caret(&mut self, cx: &mut Context<Self>) {
+        if !self.blocks() {
+            return;
+        }
+        let ix = self.cursor().block;
+        match self.doc.blocks.get(ix).map(|block| &block.kind) {
+            Some(BlockKind::Task { .. }) => self.toggle_task(ix, cx),
+            Some(BlockKind::Paragraph(_) | BlockKind::Bullet(_) | BlockKind::Ordered { .. }) => {
+                self.set_block(
+                    ix,
+                    BlockKind::Task {
+                        checked: false,
+                        text: Text::default(),
+                    },
+                    cx,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// Obsidian's delete-line (Ctrl/Cmd+Shift+K) at the caret: the
+    /// caret's block goes, its children stay (they are their own
+    /// lines). The caret lands on the following line, or the previous
+    /// one at the end of the document. One undo step.
+    pub fn delete_line_at_caret(&mut self, cx: &mut Context<Self>) {
+        if !self.blocks() || self.doc.blocks.is_empty() {
+            return;
+        }
+        let ix = self.cursor().block.min(self.doc.blocks.len() - 1);
+        self.edit(EditKind::Structure, cx, |this| {
+            this.doc.edit().blocks.drain(ix..ix + 1);
+            this.doc.edit().repair();
+            let at = ix.min(this.doc.blocks.len().saturating_sub(1));
+            this.selection = Selection::at(Cursor::new(at, Part::Body, 0).clamp(&this.doc));
+            vec![Delta::Moved {
+                at: ix..ix + 1,
+                to: None,
+            }]
+        });
+    }
+
     /// Put an empty row in table `ix` before `row` ([`Part::Cell`]
     /// numbering) and the caret in its first cell.
     pub fn add_row(&mut self, ix: usize, row: usize, cx: &mut Context<Self>) {

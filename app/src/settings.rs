@@ -268,7 +268,7 @@ pub fn render(
         .child(section_label(theme, "Options"));
 
     for tab in SettingsTab::ALL {
-        nav = nav.child(nav_item(theme, painter, tab, active == tab, cx));
+        nav = nav.child(nav_item(app, theme, painter, tab, active == tab, cx));
     }
 
     let content = stack::column()
@@ -276,7 +276,7 @@ pub fn render(
         .min_w_0()
         .h_full()
         .bg(theme.content_bg())
-        .child(content_header(theme, active, painter, cx))
+        .child(content_header(app, theme, active, painter, cx))
         .child(
             scroll::pane("settings-content", Axes::Vertical)
                 .flex_1()
@@ -323,6 +323,7 @@ pub fn render(
         }))
         .child(
             gpui::div()
+                .key_context(crate::app::SETTINGS_CONTEXT)
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(card),
         )
@@ -341,6 +342,7 @@ fn section_label(theme: &Theme, label: &str) -> AnyElement {
 }
 
 fn nav_item(
+    app: &NotesApp,
     theme: &Theme,
     _painter: motion::Painter,
     tab: SettingsTab,
@@ -355,35 +357,46 @@ fn nav_item(
     };
     let text = if active { theme.text } else { theme.text_muted };
     let icon_color = if active { theme.text } else { theme.text_muted };
-    gpui::div()
-        .id(SharedString::from(format!("settings-tab-{}", tab.name())))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .h(px(32.0))
-        .px(px(8.0))
-        .rounded(px(8.0))
-        .bg(bg)
-        .hover(move |s| s.bg(hover))
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.set_settings_tab(tab, cx);
-        }))
-        .child(
-            ui::icons::icon(tab.icon())
-                .size(px(14.0))
-                .text_color(icon_color),
-        )
-        .child(
-            gpui::div()
-                .text_size(px(13.0))
-                .text_color(text)
-                .child(tab.name()),
-        )
-        .into_any_element()
+    let handle = app.key_focus_handle(&format!("settings-nav-{}", tab.name()), cx);
+    ui::focus::focusable(
+        theme,
+        &handle,
+        gpui::div()
+            .id(SharedString::from(format!("settings-tab-{}", tab.name())))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(32.0))
+            .px(px(8.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .bg(bg)
+            .hover(move |s| s.bg(hover))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_settings_tab(tab, cx);
+            }))
+            .child(
+                ui::icons::icon(tab.icon())
+                    .size(px(14.0))
+                    .text_color(icon_color),
+            )
+            .child(
+                gpui::div()
+                    .text_size(px(13.0))
+                    .text_color(text)
+                    .child(tab.name()),
+            ),
+    )
+    .on_action(cx.listener(move |this, _: &ui::focus::Activate, _, cx| {
+        this.set_settings_tab(tab, cx);
+    }))
+    .into_any_element()
 }
 
 fn content_header(
+    app: &NotesApp,
     theme: &Theme,
     tab: SettingsTab,
     painter: motion::Painter,
@@ -416,10 +429,19 @@ fn content_header(
         )
         .child(gpui::div().flex_1())
         .child(
-            shell::icon(theme, painter, "settings-close", glyph::X, false)
-                .id("settings-close")
-                .tooltip(|window, cx| ui::tooltip::Tooltip::text("Close settings", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+            ui::focus::focusable(
+                theme,
+                &app.key_focus_handle("settings-close", cx),
+                shell::icon(theme, painter, "settings-close", glyph::X, false)
+                    .id("settings-close")
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .tooltip(|window, cx| {
+                        ui::tooltip::Tooltip::text("Close settings (Esc)", window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+            )
+            .on_action(cx.listener(|this, _: &ui::focus::Activate, _, cx| this.close_settings(cx))),
         )
         .into_any_element()
 }
