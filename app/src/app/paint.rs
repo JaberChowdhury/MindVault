@@ -1895,6 +1895,24 @@ impl NotesApp {
             )
             .child(
                 item(
+                    "ribbon-ai",
+                    glyph::Sparkles,
+                    left_visible && self.left_view == LeftView::Ai,
+                    "AI panel: semantic search, chat, tag suggestions",
+                    Some("show-ai-panel"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.left_open && this.left_view == LeftView::Ai {
+                        this.left_open = false;
+                    } else {
+                        this.show_in_left(LeftView::Ai, cx);
+                    }
+                    this.persist_state(cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                item(
                     "ribbon-vault-stats",
                     glyph::ChartColumn,
                     self.stats_tab_active()
@@ -2266,6 +2284,7 @@ impl NotesApp {
             LeftView::Calendar => crate::calendar_view::render(self, theme, cx),
             LeftView::Git => self.render_git_panel(theme, cx),
             LeftView::Reports => self.reports_panel(theme, cx),
+            LeftView::Ai => self.ai_panel(theme, cx),
         };
 
         shell::side_pane(theme)

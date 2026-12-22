@@ -273,6 +273,15 @@ pub(crate) struct GlobalState {
     pub(crate) canvas_card_names: String,
     #[serde(default)]
     pub(crate) canvas_zoom_threshold: u8,
+    /// AI panel (Settings -> AI; see `ai.rs`): master switch, endpoint
+    /// and model. Global, off by default. The API key is NOT here —
+    /// it lives in the OS keychain (`secrets::ai_username`).
+    #[serde(default)]
+    pub(crate) ai_enabled: bool,
+    #[serde(default = "default_ai_endpoint")]
+    pub(crate) ai_endpoint: String,
+    #[serde(default = "default_ai_model")]
+    pub(crate) ai_model: String,
 }
 
 impl Default for GlobalState {
@@ -350,6 +359,9 @@ impl Default for GlobalState {
             canvas_snap_objects: true,
             canvas_card_names: default_canvas_card_names(),
             canvas_zoom_threshold: 0,
+            ai_enabled: false,
+            ai_endpoint: default_ai_endpoint(),
+            ai_model: default_ai_model(),
         }
     }
 }
@@ -723,6 +735,14 @@ fn default_link_path_style() -> String {
 }
 fn default_canvas_card_names() -> String {
     "always".to_string()
+}
+
+fn default_ai_endpoint() -> String {
+    crate::ai::AiSettings::default().endpoint
+}
+
+fn default_ai_model() -> String {
+    crate::ai::AiSettings::default().model
 }
 fn default_delete_attachments() -> String {
     "ask".to_string()
@@ -1509,6 +1529,9 @@ mod tests {
             canvas_snap_objects: false,
             canvas_card_names: "never".to_string(),
             canvas_zoom_threshold: 40,
+            ai_enabled: true,
+            ai_endpoint: "http://localhost:11434/v1".to_string(),
+            ai_model: "llama3.1".to_string(),
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
@@ -1557,6 +1580,9 @@ mod tests {
         assert_eq!(loaded.link_path_style, "relative");
         assert_eq!(loaded.core_disabled, vec!["graph", "canvas"]);
         assert_eq!(loaded.canvas_zoom_threshold, 40);
+        assert!(loaded.ai_enabled);
+        assert_eq!(loaded.ai_endpoint, "http://localhost:11434/v1");
+        assert_eq!(loaded.ai_model, "llama3.1");
         assert!(!loaded.indent_use_tabs);
         assert_eq!(loaded.indent_tab_width, 2);
         assert!(!loaded.auto_pair);

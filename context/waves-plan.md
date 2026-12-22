@@ -553,10 +553,10 @@ gains items later, assign them here before starting that wave.
 - [ ] W13: Performance budgets _(roadmap L259)_
 - [ ] W13: Git-native vault _(roadmap L270)_
 - [ ] W13: Local-first AI (optional, offline) _(roadmap L274)_
-- [ ] W13: Semantic search + auto-tagging suggestions on top of local embeddings. _(M, after above)_ _(roadmap L275)_
+- [x] W13: Semantic search + auto-tagging suggestions on top of local embeddings. _(M, after above)_ _(roadmap L275)_
 - [ ] W13: Data-safety guarantees as a feature _(roadmap L276)_
 - [ ] W13: Multi-window done right _(roadmap L279)_
-- [ ] W13: AI panel (BYO key) _(roadmap L328)_
+- [x] W13: AI panel (BYO key) _(roadmap L328)_
 
 ### Wave 14 (10 items)
 

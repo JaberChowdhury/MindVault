@@ -273,7 +273,7 @@ Obsidian is Electron; MindVault is native Rust/GPUI. Win on speed, safety, and g
 - [x] **PDF export quality** — already strong options; add batch export, book/booklet mode, custom Typst/LaTeX templates. _(M)_ — Wave 10: presets, batch folder/vault, book mode contents+bookmarks.
 - [ ] **Glass/native window chrome** — vibrancy themes Obsidian can't match; per-OS native materials, accent colour from system. _(S)_
 - [ ] **Local-first AI (optional, offline)** — embeddings over vault for semantic search / related notes, fully on-device; no cloud, no account. Obsidian needs plugins + API keys. _(L)_
-- [ ] **Semantic search + auto-tagging suggestions** on top of local embeddings. _(M, after above)_
+- [x] **Semantic search + auto-tagging suggestions** on top of local embeddings. _(M, after above)_ — Wave 13: on-device TF-IDF/cosine (`semantic.rs`, documented swap-in API for the dense-embedding backend), AI panel Semantic/Tags tabs, accept/reject only.
 - [ ] **Data-safety guarantees as a feature** — atomic saves, snapshots, trash, conflict UI, round-trip fuzzing; market "your notes are just files, and we never eat them." _(M, mostly P0)_
 - [ ] **No account, no subscription, open formats** — `.canvas` JSON Canvas, `.base`-compatible, plain markdown; import/export without lock-in. Say it loudly. _(S)_
 - [x] **Keyboard-first power UX** — command palette + rebindable everything + vim mode + which-key style chord hints. _(M)_ Wave 11: hold-Ctrl/Cmd which-key panel (registry truth) + `ui::pending` mounted, Tab traversal mounted on root frame, modal Tab traps, Esc stack complete, focus rings contrast-floored ≥3:1 all themes.
@@ -326,7 +326,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 ### P3 / evaluate
 - [ ] **GPUI Kit migration spike** — official gpui 0.3 + gpui-component/base/shell vs bezel-gpui fork; measure breakage before Bases/dock work. _(M spike)_ Wave 6 decision input in `context/plugin-api.md` §7: stay on Bezel (Bases/dock/canvas/terminal already landed there; gpui-shell is M0); compile-against-Kit spike only if Bezel stalls or AccessKit blocks release.
 - [x] **Extension system** — Wave 6: own QuickJS host on rquickjs (gpui-shell pattern), capability-gated. DataviewJS-class note JS still never runs; plugin fence handlers/post-processors cover the extension use case.
-- [ ] **AI panel (BYO key)** — chat over vault, local-first options. _(L, product decision)_
+- [x] **AI panel (BYO key)** — chat over vault, local-first options. _(L, product decision)_ — Wave 13: Settings → AI (endpoint/model, key in OS keychain only, off by default), chat with retrieved semantic context named in-panel, honest disabled/no-key states.
 - [x] **Remote sync targets** — Wave 12: WebDAV + S3 (SigV4) three-way manifest sync, dry-run preview, keychain secret, deletes→trash. Gaps: remote conflicts reported not in-dialog resolvable, no multipart >100MB. _(L)_
 
 ---
