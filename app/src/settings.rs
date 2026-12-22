@@ -23,12 +23,13 @@ pub enum SettingsTab {
     Templates,
     Canvas,
     Linter,
+    Ai,
     Plugins,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::General,
         Self::Appearance,
         Self::Editor,
@@ -39,6 +40,7 @@ impl SettingsTab {
         Self::Templates,
         Self::Canvas,
         Self::Linter,
+        Self::Ai,
         Self::Plugins,
         Self::About,
     ];
@@ -65,6 +67,7 @@ impl SettingsTab {
                 Self::Templates,
                 Self::Canvas,
                 Self::Linter,
+                Self::Ai,
             ],
         ),
         ("Community plugins", &[Self::Plugins]),
@@ -83,6 +86,7 @@ impl SettingsTab {
             Self::Templates => "templates",
             Self::Canvas => "canvas",
             Self::Linter => "linter",
+            Self::Ai => "ai",
             Self::Plugins => "plugins",
             Self::About => "about",
         }
@@ -104,6 +108,7 @@ impl SettingsTab {
             Self::Templates => "Templates",
             Self::Canvas => "Canvas",
             Self::Linter => "Linter",
+            Self::Ai => "AI",
             Self::Plugins => "Community plugins",
             Self::About => "About",
         }
@@ -121,6 +126,7 @@ impl SettingsTab {
             Self::Templates => glyph::CopyPlus,
             Self::Canvas => glyph::Frame,
             Self::Linter => glyph::Sparkles,
+            Self::Ai => glyph::Sparkles,
             Self::Plugins => glyph::Gem,
             Self::About => glyph::Info,
         }
@@ -146,6 +152,9 @@ impl SettingsTab {
             Self::Templates => "Templates folder and periodic (daily/weekly/…) notes.",
             Self::Canvas => "Canvas behaviour: snapping, card names and where new canvases go.",
             Self::Linter => "Format-on-save and per-rule formatting for this vault.",
+            Self::Ai => {
+                "Semantic search is local and offline. AI chat is optional, bring-your-own-key, and off until you enable it."
+            }
             Self::Plugins => "Sandboxed JavaScript plugins for this vault, capability-gated.",
             Self::About => "Version, config locations and app information.",
         }
@@ -429,6 +438,9 @@ pub struct SettingsState {
     /// Checking never installs: the banner asks first (see
     /// `update.rs`).
     pub auto_update_check: bool,
+    /// AI panel (global, write-through; see `ai.rs`). Endpoint/model
+    /// only — the API key lives in the OS keychain, never here.
+    pub ai: crate::ai::AiSettings,
 }
 
 impl Default for SettingsState {
@@ -507,6 +519,7 @@ impl Default for SettingsState {
             hotkey_filter: crate::commands::HotkeyFilter::default(),
             startup_ms: 0,
             auto_update_check: true,
+            ai: crate::ai::AiSettings::default(),
         }
     }
 }
@@ -925,6 +938,7 @@ fn content_body(
         SettingsTab::Canvas => canvas_tab(app, theme, cx),
         SettingsTab::CorePlugins => core_plugins_tab(app, theme, cx),
         SettingsTab::Linter => crate::linter::settings_section(app, theme, cx),
+        SettingsTab::Ai => crate::app::render_ai_settings(app, theme, cx),
         SettingsTab::Plugins => plugins_tab(app, theme, cx),
         SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
         SettingsTab::Migration => crate::app::render_migration(app, theme, cx),
@@ -5404,6 +5418,32 @@ const fn entry(
 }
 
 pub const SEARCH_ENTRIES: &[SettingEntry] = &[
+    // AI
+    entry(
+        SettingsTab::Ai,
+        "AI chat",
+        "Enable AI chat",
+        "ai chat llm enable byo key",
+    ),
+    entry(
+        SettingsTab::Ai,
+        "AI chat",
+        "Endpoint",
+        "ai endpoint openai ollama url base",
+    ),
+    entry(SettingsTab::Ai, "AI chat", "Model", "ai model gpt llama"),
+    entry(
+        SettingsTab::Ai,
+        "AI chat",
+        "API key",
+        "ai api key keychain secret token",
+    ),
+    entry(
+        SettingsTab::Ai,
+        "Semantic search",
+        "Semantic search",
+        "semantic search embeddings related offline local",
+    ),
     // General
     entry(SettingsTab::General, "Vault", "Vault name", "vault"),
     entry(

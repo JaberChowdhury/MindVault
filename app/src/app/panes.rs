@@ -532,6 +532,7 @@ impl NotesApp {
             LeftView::Calendar => "calendar",
             LeftView::Git => "git",
             LeftView::Reports => "reports",
+            LeftView::Ai => "ai",
         }
     }
 
@@ -743,6 +744,7 @@ impl NotesApp {
             Some("calendar") => LeftView::Calendar,
             Some("git") => LeftView::Git,
             Some("reports") => LeftView::Reports,
+            Some("ai") => LeftView::Ai,
             _ => LeftView::Files,
         };
         self.right_tab = match layout.right_tab.as_deref() {
