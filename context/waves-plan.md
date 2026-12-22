@@ -475,24 +475,24 @@ gains items later, assign them here before starting that wave.
 
 ### Wave 9 (18 items)
 
-- [ ] W9: Page preview / hover popover _(roadmap L100)_
-- [ ] W9: Properties view _(roadmap L110)_
-- [ ] W9: Inline tag parsing + autocomplete _(roadmap L112)_
-- [ ] W9: Note composer _(roadmap L121)_
-- [ ] W9: Random note _(roadmap L122)_
+- [x] W9: Page preview / hover popover _(roadmap L100)_
+- [x] W9: Properties view _(roadmap L110)_
+- [x] W9: Inline tag parsing + autocomplete _(roadmap L112)_
+- [x] W9: Note composer _(roadmap L121)_
+- [x] W9: Random note _(roadmap L122)_
 - [x] W9: Stacked tabs _(roadmap L130)_
 - [x] W9: Pinned tabs _(roadmap L132)_
 - [x] W9: Tab groups / colour _(roadmap L133)_
-- [ ] W9: Quick switcher upgrades _(roadmap L135)_
-- [ ] W9: Search & replace across vault _(roadmap L137)_
+- [x] W9: Quick switcher upgrades _(roadmap L135)_
+- [x] W9: Search & replace across vault _(roadmap L137)_
 - [x] W9: Bookmarks++ _(roadmap L138)_
-- [ ] W9: File explorer upgrades _(roadmap L139)_
-- [ ] W9: Outline upgrades _(roadmap L202)_
-- [ ] W9: Backlinks in document _(roadmap L203)_
-- [ ] W9: Tag rename/merge across vault. _(M)_ _(roadmap L204)_
-- [ ] W9: Orphan / dead-end reports _(roadmap L205)_
-- [ ] W9: Vault statistics _(roadmap L206)_
-- [ ] W9: Wikilink hover preview via ui::hover_card; autocomplete via editor _(roadmap L369)_
+- [x] W9: File explorer upgrades _(roadmap L139)_
+- [x] W9: Outline upgrades _(roadmap L202)_
+- [x] W9: Backlinks in document _(roadmap L203)_
+- [x] W9: Tag rename/merge across vault. _(M)_ _(roadmap L204)_
+- [x] W9: Orphan / dead-end reports _(roadmap L205)_
+- [x] W9: Vault statistics _(roadmap L206)_
+- [x] W9: Wikilink hover preview via ui::hover_card; autocomplete via editor _(roadmap L369)_
 
 ### Wave 10 (14 items)
 

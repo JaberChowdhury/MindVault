@@ -3772,7 +3772,7 @@ impl NotesApp {
                     .tooltip(move |window, cx| Tooltip::text(tooltip.clone(), window, cx))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.jump_to(block, window, cx)),
-                    );
+                    )
                     .child(chevron)
                     .child(
                         gpui::div()
