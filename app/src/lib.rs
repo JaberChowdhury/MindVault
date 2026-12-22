@@ -67,7 +67,7 @@ mod tasks;
 mod templater;
 mod templates;
 mod terminal_panel;
-mod themes;
+pub mod themes;
 mod trash;
 mod vault_config;
 mod vault_index;

@@ -1672,6 +1672,11 @@ impl NotesApp {
 
         theme
             .status_bar()
+            // Bezel's status_bar paints no fill: opaque themes
+            // read on the root bg, glass themes would leave the
+            // muted counts on a single translucent layer over the
+            // desktop. Sidebar tone gives it the chrome's cover.
+            .bg(theme.sidebar_bg())
             .px(px(10.0))
             // A long notice must truncate, not push the counts off
             // the right edge (760px window, recovery notice).

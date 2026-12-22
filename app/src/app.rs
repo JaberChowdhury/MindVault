@@ -1576,25 +1576,10 @@ impl NotesApp {
             pending_focus: None,
             focus_search_next: false,
             window_title: "MindVault".into(),
-            // Respect an appearance mode that has already been set (e.g. by ui::init
-            // in the shot example via SHOT_APPEARANCE). Do not force-install a theme
-            // so the host-controlled mode is preserved.
-            theme_name: {
-                let shot = std::env::var("SHOT_APPEARANCE").ok();
-                shot.as_deref()
-                    .and_then(|v| {
-                        if v == "light" {
-                            Some("DBDelve Light")
-                        } else if v == "glass" {
-                            Some("DBDelve Dark Glass")
-                        } else if v == "dark" {
-                            Some("DBDelve Dark")
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or("DBDelve Dark")
-            },
+            // Placeholder until the persisted theme installs below;
+            // a SHOT_THEME/SHOT_APPEARANCE override replaces it after
+            // restore (see the screenshot hooks).
+            theme_name: "DBDelve Dark",
             custom_theme: initial_custom,
             saved_themes: initial_saved,
             active_custom_theme: initial_global.active_custom_theme.clone(),
@@ -1806,23 +1791,18 @@ impl NotesApp {
             }
         })
         .detach();
-        // Only install a theme if we didn't just set one from SHOT_APPEARANCE.
-        // If SHOT_APPEARANCE was set, the host (shot example) already handled
-        // appearance mode via ui::init, and we should not override it.
-        let shot_app = std::env::var("SHOT_APPEARANCE").ok();
-        if shot_app.is_none() {
-            this.settings.glass_opacity = initial_global.glass_opacity.min(100);
-            let name = initial_global
-                .theme_name
-                .as_deref()
-                .filter(|name| crate::themes::find_def(name).is_some())
-                .unwrap_or("DBDelve Dark")
-                .to_string();
-            // No persist here: restore below re-reads the global
-            // file, and writing defaults over it first would lose
-            // the very settings being restored.
-            this.install_theme_inner(&name, cx, false);
-        }
+        this.settings.glass_opacity = initial_global.glass_opacity.min(100);
+        let name = initial_global
+            .theme_name
+            .as_deref()
+            .filter(|name| crate::themes::find_def(name).is_some())
+            .unwrap_or("DBDelve Dark")
+            .to_string();
+        // No persist here: restore below re-reads the global
+        // file, and writing defaults over it first would lose
+        // the very settings being restored. A screenshot theme
+        // override installs after restore, over this.
+        this.install_theme_inner(&name, cx, false);
         let global = crate::vault_config::load_global();
         this.recent_vaults = crate::vault_config::recent_vault_paths(&global);
         // Testing default: the repository's `tenp_vault` when it is checked
@@ -1849,6 +1829,20 @@ impl NotesApp {
             // No vault: still restore any untitled buffers a previous
             // session left in the crash-recovery file.
             this.apply_recovery(cx);
+        }
+        // SHOT_THEME=<name> / SHOT_APPEARANCE=dark|light /
+        // SHOT_GLASS_OPACITY=<0-100>: photograph that theme, winning
+        // over the persisted one restore just installed (the old
+        // behaviour let restore clobber SHOT_APPEARANCE, so light
+        // shots rendered the saved dark theme). In-memory only:
+        // persist_state stands down while an override is in force.
+        // Seed hooks below (SHOT_THEMES etc.) still win if combined.
+        if let Some(shot) = crate::themes::shot_override() {
+            if let Some(opacity) = shot.glass_opacity {
+                this.settings.glass_opacity = opacity;
+            }
+            this.install_theme_inner(shot.name, cx, false);
+            this.sync_theme_pickers(cx);
         }
         // Screenshot hooks for the headless shot example (cf. SHOT_APPEARANCE):
         // SHOT_PALETTE=1 opens the command palette, SHOT_HOTKEYS=1 opens
@@ -3709,10 +3703,14 @@ impl Render for NotesApp {
         } else {
             self.delete_focus_done = false;
         }
-        let mut frame = gpui::div()
-            .relative()
-            .size_full()
-            .child(ui::window::frame(root, window, cx));
+        let mut frame = gpui::div().relative().size_full();
+        // SHOT_BACKDROP=#rrggbb|photo: paint a desktop behind the
+        // window for the headless shot example (glass audit). Never
+        // set outside screenshot runs.
+        if let Some(backdrop) = shot_backdrop() {
+            frame = frame.child(backdrop);
+        }
+        frame = frame.child(ui::window::frame(root, window, cx));
         if self.settings.open {
             frame = frame.child(crate::settings::render(self, &theme, window, cx));
         }
@@ -3809,6 +3807,48 @@ impl Render for NotesApp {
             }))
     }
 }
+/// The `SHOT_BACKDROP` desktop painted behind the window in
+/// screenshot runs (see the call site in `render`): a solid
+/// `#rrggbb`, or `photo` for a busy saturated checker with a
+/// bright band — the unblurred worst case glass has to survive.
+/// Read once; unset in every real run.
+fn shot_backdrop() -> Option<AnyElement> {
+    static BACKDROP: std::sync::LazyLock<Option<String>> =
+        std::sync::LazyLock::new(|| std::env::var("SHOT_BACKDROP").ok());
+    let spec = BACKDROP.as_deref()?;
+    if spec == "photo" {
+        let mut grid = gpui::div().absolute().top_0().left_0().size_full().flex().flex_col();
+        for row in 0..7 {
+            let mut strip = gpui::div().flex().flex_1();
+            for col in 0..12 {
+                let color = match (row, (row + col) % 3) {
+                    (0, _) => "#87beeb",
+                    (_, 0) => "#28a03c",
+                    (_, 1) => "#e8c832",
+                    _ => "#2040c0",
+                };
+                strip = strip.child(
+                    gpui::div()
+                        .flex_1()
+                        .bg(crate::themes::parse_hex(color).unwrap_or(gpui::hsla(0.0, 0.0, 0.5, 1.0))),
+                );
+            }
+            grid = grid.child(strip);
+        }
+        return Some(grid.into_any_element());
+    }
+    let color = crate::themes::parse_hex(spec)?;
+    Some(
+        gpui::div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(color)
+            .into_any_element(),
+    )
+}
+
 // ---- the vault -----------------------------------------------------------
 
 /// Scan counts + truncation notice, for the scale harness.

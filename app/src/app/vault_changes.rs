@@ -452,6 +452,11 @@ impl NotesApp {
         if !self.persist_ready || self.restoring_state {
             return;
         }
+        // A screenshot theme override (SHOT_THEME/SHOT_APPEARANCE)
+        // is in-memory only: never stamp it over the real settings.
+        if crate::themes::shot_override().is_some() {
+            return;
+        }
         // Vault-scoped paths are stored vault-relative so the config in
         // `<vault>/.mindvault/` travels with the vault folder.
         let relativize = |path: &Path| match self.vault_path.as_deref() {
