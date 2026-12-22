@@ -1408,23 +1408,10 @@ impl NotesApp {
             pending_focus: None,
             focus_search_next: false,
             window_title: "MindVault".into(),
-            // Respect an appearance mode that has already been set (e.g. by ui::init
-            // in the shot example via SHOT_APPEARANCE). Do not force-install a theme
-            // so the host-controlled mode is preserved.
-            theme_name: {
-                let shot = std::env::var("SHOT_APPEARANCE").ok();
-                shot.as_deref()
-                    .and_then(|v| {
-                        if v == "light" {
-                            Some("DBDelve Light")
-                        } else if v == "dark" {
-                            Some("DBDelve Dark")
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or("DBDelve Dark")
-            },
+            // Placeholder until the persisted theme installs below;
+            // a SHOT_THEME/SHOT_APPEARANCE override replaces it after
+            // restore (see the screenshot hooks).
+            theme_name: "DBDelve Dark",
             custom_theme: initial_custom,
             saved_themes: initial_saved,
             active_custom_theme: initial_global.active_custom_theme.clone(),
@@ -1626,23 +1613,18 @@ impl NotesApp {
             }
         })
         .detach();
-        // Only install a theme if we didn't just set one from SHOT_APPEARANCE.
-        // If SHOT_APPEARANCE was set, the host (shot example) already handled
-        // appearance mode via ui::init, and we should not override it.
-        let shot_app = std::env::var("SHOT_APPEARANCE").ok();
-        if shot_app.is_none() {
-            this.settings.glass_opacity = initial_global.glass_opacity.min(100);
-            let name = initial_global
-                .theme_name
-                .as_deref()
-                .filter(|name| crate::themes::find_def(name).is_some())
-                .unwrap_or("DBDelve Dark")
-                .to_string();
-            // No persist here: restore below re-reads the global
-            // file, and writing defaults over it first would lose
-            // the very settings being restored.
-            this.install_theme_inner(&name, cx, false);
-        }
+        this.settings.glass_opacity = initial_global.glass_opacity.min(100);
+        let name = initial_global
+            .theme_name
+            .as_deref()
+            .filter(|name| crate::themes::find_def(name).is_some())
+            .unwrap_or("DBDelve Dark")
+            .to_string();
+        // No persist here: restore below re-reads the global
+        // file, and writing defaults over it first would lose
+        // the very settings being restored. A screenshot theme
+        // override installs after restore, over this.
+        this.install_theme_inner(&name, cx, false);
         let global = crate::vault_config::load_global();
         this.recent_vaults = crate::vault_config::recent_vault_paths(&global);
         // Testing default: the repository's `tenp_vault` when it is checked
@@ -1669,6 +1651,20 @@ impl NotesApp {
             // No vault: still restore any untitled buffers a previous
             // session left in the crash-recovery file.
             this.apply_recovery(cx);
+        }
+        // SHOT_THEME=<name> / SHOT_APPEARANCE=dark|light /
+        // SHOT_GLASS_OPACITY=<0-100>: photograph that theme, winning
+        // over the persisted one restore just installed (the old
+        // behaviour let restore clobber SHOT_APPEARANCE, so light
+        // shots rendered the saved dark theme). In-memory only:
+        // persist_state stands down while an override is in force.
+        // Seed hooks below (SHOT_THEMES etc.) still win if combined.
+        if let Some(shot) = crate::themes::shot_override() {
+            if let Some(opacity) = shot.glass_opacity {
+                this.settings.glass_opacity = opacity;
+            }
+            this.install_theme_inner(shot.name, cx, false);
+            this.sync_theme_pickers(cx);
         }
         // Screenshot hooks for the headless shot example (cf. SHOT_APPEARANCE):
         // SHOT_PALETTE=1 opens the command palette, SHOT_HOTKEYS=1 opens
