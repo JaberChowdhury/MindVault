@@ -166,6 +166,7 @@ impl NotesApp {
     /// Banner dismiss: this version stays dismissed until a newer
     /// one appears (or the user checks manually).
     pub(super) fn dismiss_update(&mut self, cx: &mut Context<Self>) {
+        self.updater.show_notes = false;
         match &self.updater.state {
             UpdateState::Available(update) => {
                 self.updater.dismissed = Some(update.version.clone());
@@ -461,7 +462,7 @@ impl NotesApp {
             );
 
         let button = |id: &'static str,
-                      label: &'static str,
+                      label: String,
                       primary: bool,
                       on_click: Box<
             dyn Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
@@ -494,13 +495,40 @@ impl NotesApp {
 
         match actions {
             BannerActions::Install | BannerActions::Retry => {
+                // "What's new": expand the auto-generated changelog
+                // (release body) in a scrollable panel under the
+                // banner; the external page stays one click away.
+                let notes = match &self.updater.state {
+                    UpdateState::Available(update) => update.notes.clone(),
+                    UpdateState::Failed {
+                        update: Some(update),
+                        ..
+                    } => update.notes.clone(),
+                    _ => String::new(),
+                };
+                if !notes.trim().is_empty() {
+                    let label = if self.updater.show_notes {
+                        "Hide what's new".to_string()
+                    } else {
+                        "What's new".to_string()
+                    };
+                    row = row.child(button(
+                        "update-whats-new",
+                        label,
+                        false,
+                        Box::new(cx.listener(|this, _, _, cx| {
+                            this.updater.show_notes = !this.updater.show_notes;
+                            cx.notify();
+                        })),
+                    ));
+                }
                 if let UpdateState::Available(update) = &self.updater.state
                     && update.html_url.starts_with("https://")
                 {
                     let url = update.html_url.clone();
                     row = row.child(button(
                         "update-release-notes",
-                        "Release notes",
+                        "Release notes".to_string(),
                         false,
                         Box::new(move |_, _, cx| cx.open_url(&url)),
                     ));
@@ -512,13 +540,13 @@ impl NotesApp {
                 };
                 row = row.child(button(
                     "update-install",
-                    label,
+                    label.to_string(),
                     true,
                     Box::new(cx.listener(|this, _, _, cx| this.install_update(cx))),
                 ));
                 row = row.child(button(
                     "update-dismiss",
-                    "Dismiss",
+                    "Dismiss".to_string(),
                     false,
                     Box::new(cx.listener(|this, _, _, cx| this.dismiss_update(cx))),
                 ));
@@ -526,14 +554,61 @@ impl NotesApp {
             BannerActions::DismissOnly => {
                 row = row.child(button(
                     "update-dismiss",
-                    "Dismiss",
+                    "Dismiss".to_string(),
                     false,
                     Box::new(cx.listener(|this, _, _, cx| this.dismiss_update(cx))),
                 ));
             }
             BannerActions::None => {}
         }
-        Some(row.into_any_element())
+
+        let notes = match &self.updater.state {
+            UpdateState::Available(update) => update.notes.clone(),
+            UpdateState::Failed {
+                update: Some(update),
+                ..
+            } => update.notes.clone(),
+            _ => String::new(),
+        };
+        if !self.updater.show_notes || notes.trim().is_empty() {
+            return Some(row.into_any_element());
+        }
+        let mut panel = stack::column()
+            .w_full()
+            .max_h(px(320.0))
+            .overflow_y_scroll()
+            .gap(px(3.0))
+            .px(px(42.0))
+            .py(px(10.0))
+            .bg(theme.accent.opacity(0.08))
+            .border_b_1()
+            .border_color(theme.border_faint);
+        for line in crate::update::notes_lines(&notes) {
+            panel = panel.child(match line {
+                crate::update::NotesLine::Heading(text) => gpui::div()
+                    .mt(px(6.0))
+                    .text_size(px(13.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(text),
+                crate::update::NotesLine::Bullet(text) => gpui::div()
+                    .pl(px(14.0))
+                    .text_size(px(12.5))
+                    .text_color(theme.text)
+                    .child(format!("\u{2022}  {text}")),
+                crate::update::NotesLine::Text(text) => gpui::div()
+                    .text_size(px(12.5))
+                    .text_color(theme.text_muted)
+                    .child(text),
+            });
+        }
+        Some(
+            stack::column()
+                .w_full()
+                .child(row)
+                .child(panel)
+                .into_any_element(),
+        )
     }
 }
 

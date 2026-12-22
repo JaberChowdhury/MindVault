@@ -114,8 +114,8 @@ mod tests {
             releases[0]
                 .sections
                 .iter()
-                .any(|(heading, bullets)| heading == "Added" && !bullets.is_empty()),
-            "Unreleased must carry its Added bullets"
+                .any(|(_, bullets)| !bullets.is_empty()),
+            "Unreleased must carry generated bullets (script/changelog.py)"
         );
         let first = &releases[1];
         assert_eq!(first.version, "0.0.1");
