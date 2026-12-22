@@ -93,6 +93,7 @@ impl NotesApp {
     pub(crate) fn close_template_picker(&mut self, cx: &mut Context<Self>) {
         if self.template_picker_open {
             self.template_picker_open = false;
+            self.refocus_editor();
             cx.notify();
         }
     }
@@ -1256,6 +1257,7 @@ impl NotesApp {
         if self.capture.open {
             self.capture.open = false;
             self.capture.error = None;
+            self.refocus_editor();
             cx.notify();
         }
     }

@@ -738,19 +738,6 @@ impl NotesApp {
     }
 
     /// Jump to a settings tab, clearing any search that led here.
-    pub(crate) fn settings_hotkey_filter(&self) -> crate::settings::HotkeyFilter {
-        self.settings.hotkey_filter
-    }
-
-    pub(crate) fn set_hotkey_filter(
-        &mut self,
-        filter: crate::settings::HotkeyFilter,
-        cx: &mut Context<Self>,
-    ) {
-        self.settings.hotkey_filter = filter;
-        cx.notify();
-    }
-
     pub(crate) fn jump_to_setting(
         &mut self,
         tab: crate::settings::SettingsTab,
@@ -1208,18 +1195,22 @@ impl NotesApp {
     pub(super) fn close_help(&mut self, cx: &mut Context<Self>) {
         if self.help_open {
             self.help_open = false;
+            self.refocus_editor();
             cx.notify();
         }
     }
 
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.settings.open = true;
+        // Land the keyboard on the nav (next frame has the window).
+        self.focus_settings_next = true;
         cx.notify();
     }
 
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
         if self.settings.open {
             self.settings.open = false;
+            self.refocus_editor();
             cx.notify();
         }
         self.close_help(cx);

@@ -58,8 +58,18 @@ actions!(
         SubmitTemplatePrompt,
         CommitBookmarkRename,
         CancelBookmarkRename,
+        ModalFocusNext,
+        ModalFocusPrev,
     ]
 );
+
+/// Modal key contexts (Wave 11 keyboard/focus): Tab/Shift+Tab cycle
+/// the modal's own controls instead of walking focus out from under
+/// the scrim. The settings card and the delete/help dialogs claim
+/// these contexts; the handler on the root frame cycles the matching
+/// control list.
+pub(crate) const SETTINGS_CONTEXT: &str = "MindVaultSettings";
+pub(crate) const DIALOG_CONTEXT: &str = "MindVaultDialog";
 
 /// The text field's key context, so `enter` can mean "open the first match"
 /// only while the field is the one holding the keyboard.
@@ -926,6 +936,26 @@ pub struct NotesApp {
     capturing_command: Option<&'static str>,
     /// Feedback line in Settings → Hotkeys (conflicts, confirmations).
     hotkey_message: Option<String>,
+    /// Settings → Hotkeys filter chip (session state, like Obsidian's).
+    /// Keyboard focus handles for stateless controls (settings nav,
+    /// hotkey rows, dialog buttons), keyed by a stable name so a
+    /// control keeps its identity — and its focus — across frames.
+    /// Interior mutability because painting takes `&self` (Wave 11
+    /// keyboard/focus: `ui::focus::focusable` needs an app-owned
+    /// handle per control).
+    key_focus: std::cell::RefCell<std::collections::HashMap<String, FocusHandle>>,
+    /// Which-key hint panel: shown while the primary modifier is held
+    /// alone past a short delay; `whichkey_generation` invalidates the
+    /// pending show timer when the modifier state changes first.
+    whichkey_visible: bool,
+    whichkey_generation: u64,
+    /// Bezel `ui::pending` which-key overlay for multi-stroke
+    /// sequences, created on first render (it needs the window).
+    pending_keys: Option<Entity<ui::pending::PendingKeys>>,
+    /// Focus the settings nav / delete dialog's Cancel on the next
+    /// frame (opening has no window to focus with).
+    focus_settings_next: bool,
+    delete_focus_done: bool,
     /// Templates folder setting, vault-relative (see `templates.rs`),
     /// and its settings text field. Persisted per vault.
     templates_folder: String,
@@ -1671,6 +1701,12 @@ impl NotesApp {
             macro_draft_steps: Vec::new(),
             capturing_command: None,
             hotkey_message: None,
+            key_focus: std::cell::RefCell::new(std::collections::HashMap::new()),
+            whichkey_visible: false,
+            whichkey_generation: 0,
+            pending_keys: None,
+            focus_settings_next: false,
+            delete_focus_done: false,
             templates_folder: crate::templates::DEFAULT_FOLDER.to_string(),
             templates_field,
             periodic: crate::periodic::PeriodicConfig::default(),
@@ -1866,11 +1902,16 @@ impl NotesApp {
         if let Ok(chip) = std::env::var("SHOT_HOTKEY_FILTER") {
             this.settings.open = true;
             this.settings.tab = crate::settings::SettingsTab::Hotkeys;
-            this.settings.hotkey_filter = crate::settings::Choice::from_id(&chip);
+            this.settings.hotkey_filter = crate::commands::HotkeyFilter::from_id(&chip);
         }
         if std::env::var_os("SHOT_HOTKEYS").is_some() {
             this.settings.open = true;
             this.settings.tab = crate::settings::SettingsTab::Hotkeys;
+            this.focus_settings_next = true;
+        }
+        // SHOT_WHICHKEY=1: the hold-the-modifier which-key hint panel.
+        if std::env::var_os("SHOT_WHICHKEY").is_some() {
+            this.whichkey_visible = true;
         }
         // SHOT_CMD=main|palette|hotkeys: Wave 11 command surfaces
         // seeded in memory (pins on every surface, one macro,
@@ -3194,6 +3235,10 @@ impl NotesApp {
                 Some(crate::kanban::KANBAN_CONTEXT),
             ),
             KeyBinding::new("escape", CloseSettings, None),
+            KeyBinding::new("tab", ModalFocusNext, Some(SETTINGS_CONTEXT)),
+            KeyBinding::new("shift-tab", ModalFocusPrev, Some(SETTINGS_CONTEXT)),
+            KeyBinding::new("tab", ModalFocusNext, Some(DIALOG_CONTEXT)),
+            KeyBinding::new("shift-tab", ModalFocusPrev, Some(DIALOG_CONTEXT)),
             // The find bar's fields: Enter steps, Shift+Enter steps
             // back, Escape closes — only while a find field is focused.
             KeyBinding::new(
@@ -3597,6 +3642,26 @@ impl Render for NotesApp {
                         this.close_switcher(cx)
                     }),
                 )
+                .on_action(
+                    cx.listener(|this, _: &crate::switcher::SwitcherPageNext, _, cx| {
+                        this.switcher_jump(10, cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(|this, _: &crate::switcher::SwitcherPagePrevious, _, cx| {
+                        this.switcher_jump(-10, cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(|this, _: &crate::switcher::SwitcherFirst, _, cx| {
+                        this.switcher_jump(isize::MIN, cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(|this, _: &crate::switcher::SwitcherLast, _, cx| {
+                        this.switcher_jump(isize::MAX, cx)
+                    }),
+                )
                 .on_action(cx.listener(Self::on_find_next))
                 .on_action(cx.listener(Self::on_find_previous))
                 .on_action(cx.listener(Self::on_close_find))
@@ -3619,6 +3684,31 @@ impl Render for NotesApp {
                 .child(self.status_bar(&theme, cx));
         let root = crate::commands::register_handlers(root, cx);
 
+        // Bezel `ui::pending` which-key overlay for multi-stroke
+        // sequences; it needs the window, so first render creates it.
+        if self.pending_keys.is_none() {
+            self.pending_keys = Some(cx.new(|cx| ui::pending::PendingKeys::new(window, cx)));
+        }
+        // Keyboard-first entry points: opening Settings lands focus
+        // on its nav, the delete dialog on Cancel (the safe button),
+        // so Tab/Enter/Esc work without a mouse click first.
+        if self.focus_settings_next {
+            self.focus_settings_next = false;
+            if self.settings.open {
+                let key = format!("settings-nav-{}", self.settings.tab.name());
+                let handle = self.key_focus_handle(&key, cx);
+                window.focus(&handle, cx);
+            }
+        }
+        if self.pending_delete.is_some() {
+            if !self.delete_focus_done {
+                self.delete_focus_done = true;
+                let handle = self.key_focus_handle("delete-cancel", cx);
+                window.focus(&handle, cx);
+            }
+        } else {
+            self.delete_focus_done = false;
+        }
         let mut frame = gpui::div()
             .relative()
             .size_full()
@@ -3690,7 +3780,33 @@ impl Render for NotesApp {
         if self.settings.show_stats {
             frame = frame.child(self.perf.render(window));
         }
-        frame
+        if self.whichkey_visible {
+            frame = frame.child(crate::commands::render_whichkey(self, &theme));
+        }
+        if let Some(pending) = self.pending_keys.clone() {
+            frame = frame.child(
+                gpui::div()
+                    .absolute()
+                    .bottom(px(48.0))
+                    .right(px(16.0))
+                    .child(pending),
+            );
+        }
+        // Keyboard focus traversal (Tab/Shift+Tab between controls,
+        // `ui::focus`), the which-key modifier watcher, and the modal
+        // Tab traps. Without the traversal handler the globally bound
+        // FocusNext/FocusPrev actions dispatched to nobody and
+        // keyboard-only flow outside the editor was dead (Wave 11).
+        ui::focus::traversal(frame)
+            .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
+            .on_action(cx.listener(|this, _: &ModalFocusNext, window, cx| {
+                let keys = this.modal_focus_keys();
+                this.focus_step_in(&keys, 1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ModalFocusPrev, window, cx| {
+                let keys = this.modal_focus_keys();
+                this.focus_step_in(&keys, -1, window, cx);
+            }))
     }
 }
 // ---- the vault -----------------------------------------------------------

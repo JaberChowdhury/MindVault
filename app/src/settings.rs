@@ -237,14 +237,8 @@ choice_enum!(
     (Always, "always", "Always"),
     (Never, "never", "Never"),
 );
-choice_enum!(
-    HotkeyFilter,
-    (All, "all", "All"),
-    (Conflicts, "conflicts", "Conflicts"),
-    (Assigned, "assigned", "Assigned"),
-    (AssignedByMe, "assigned-by-me", "Assigned by me"),
-    (Unassigned, "unassigned", "Unassigned"),
-);
+// HotkeyFilter lives in commands.rs (one canonical enum; the
+// settings and keys workers each built one in Wave 11).
 
 pub struct SettingsState {
     pub open: bool,
@@ -404,7 +398,7 @@ pub struct SettingsState {
     /// Canvas: hide card content below this zoom percent.
     pub canvas_zoom_threshold: u8,
     /// Hotkeys tab filter chip (session only).
-    pub hotkey_filter: HotkeyFilter,
+    pub hotkey_filter: crate::commands::HotkeyFilter,
     /// Last startup duration, for the General/About rows.
     pub startup_ms: u64,
 }
@@ -476,7 +470,7 @@ impl Default for SettingsState {
             canvas_snap_objects: true,
             canvas_card_names: CanvasCardNames::default(),
             canvas_zoom_threshold: 0,
-            hotkey_filter: HotkeyFilter::default(),
+            hotkey_filter: crate::commands::HotkeyFilter::default(),
             startup_ms: 0,
         }
     }
@@ -529,6 +523,7 @@ pub fn render(
             }
             for tab in tabs {
                 col = col.child(nav_item(
+                    app,
                     theme,
                     *tab,
                     active == *tab && !searching,
@@ -568,9 +563,9 @@ pub fn render(
     }
     let content = content
         .child(if searching {
-            search_header(theme, &query, painter, cx)
+            search_header(app, theme, &query, painter, cx)
         } else {
-            content_header(theme, header_tab, painter, cx)
+            content_header(app, theme, header_tab, painter, cx)
         })
         .child(
             scroll::pane("settings-content", Axes::Vertical)
@@ -615,6 +610,7 @@ pub fn render(
         }))
         .child(
             gpui::div()
+                .key_context(crate::app::SETTINGS_CONTEXT)
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(card),
         )
@@ -707,6 +703,7 @@ fn search_results(
 }
 
 fn search_header(
+    app: &NotesApp,
     theme: &Theme,
     query: &str,
     painter: motion::Painter,
@@ -744,10 +741,19 @@ fn search_header(
         )
         .child(gpui::div().flex_1())
         .child(
-            shell::icon(theme, painter, "settings-close", glyph::X, false)
-                .id("settings-close")
-                .tooltip(|window, cx| ui::tooltip::Tooltip::text("Close settings", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+            ui::focus::focusable(
+                theme,
+                &app.key_focus_handle("settings-close", cx),
+                shell::icon(theme, painter, "settings-close", glyph::X, false)
+                    .id("settings-close")
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .tooltip(|window, cx| {
+                        ui::tooltip::Tooltip::text("Close settings (Esc)", window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+            )
+            .on_action(cx.listener(|this, _: &ui::focus::Activate, _, cx| this.close_settings(cx))),
         )
         .into_any_element()
 }
@@ -764,6 +770,7 @@ fn section_label(theme: &Theme, label: &str) -> AnyElement {
 }
 
 fn nav_item(
+    app: &NotesApp,
     theme: &Theme,
     tab: SettingsTab,
     active: bool,
@@ -778,6 +785,7 @@ fn nav_item(
     };
     let text = if active { theme.text } else { theme.text_muted };
     let icon_color = if active { theme.text } else { theme.text_muted };
+    let handle = app.key_focus_handle(&format!("settings-nav-{}", tab.name()), cx);
     let mut item = gpui::div()
         .id(SharedString::from(format!("settings-tab-{}", tab.id())))
         .flex()
@@ -786,6 +794,8 @@ fn nav_item(
         .h(px(32.0))
         .px(px(8.0))
         .rounded(px(8.0))
+        .border_1()
+        .border_color(gpui::transparent_black())
         .bg(bg)
         .hover(move |s| s.bg(hover))
         .cursor_pointer()
@@ -806,10 +816,15 @@ fn nav_item(
                 .child(tab.name()),
         );
     }
-    item.into_any_element()
+    ui::focus::focusable(theme, &handle, item)
+        .on_action(cx.listener(move |this, _: &ui::focus::Activate, _, cx| {
+            this.jump_to_setting(tab, cx);
+        }))
+        .into_any_element()
 }
 
 fn content_header(
+    app: &NotesApp,
     theme: &Theme,
     tab: SettingsTab,
     painter: motion::Painter,
@@ -842,10 +857,19 @@ fn content_header(
         )
         .child(gpui::div().flex_1())
         .child(
-            shell::icon(theme, painter, "settings-close", glyph::X, false)
-                .id("settings-close")
-                .tooltip(|window, cx| ui::tooltip::Tooltip::text("Close settings", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+            ui::focus::focusable(
+                theme,
+                &app.key_focus_handle("settings-close", cx),
+                shell::icon(theme, painter, "settings-close", glyph::X, false)
+                    .id("settings-close")
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .tooltip(|window, cx| {
+                        ui::tooltip::Tooltip::text("Close settings (Esc)", window, cx)
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+            )
+            .on_action(cx.listener(|this, _: &ui::focus::Activate, _, cx| this.close_settings(cx))),
         )
         .into_any_element()
 }

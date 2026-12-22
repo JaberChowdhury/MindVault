@@ -2876,14 +2876,27 @@ impl NotesApp {
         self.show(note, cx);
     }
 
+    /// The "Open new window" command: the active note in a fresh
+    /// window, or an empty window on the same vault.
+    pub(super) fn open_new_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active_note() {
+            Some(note) => self.open_note_in_new_window(note, window, cx),
+            None => self.open_window_with(None, cx),
+        }
+    }
+
     pub(super) fn open_note_in_new_window(
         &mut self,
         note: usize,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let vault = self.vault_path.clone();
         let note_path = self.note_path(note);
+        self.open_window_with(note_path, cx);
+    }
+
+    fn open_window_with(&mut self, note_path: Option<PathBuf>, cx: &mut Context<Self>) {
+        let vault = self.vault_path.clone();
         let bounds = gpui::Bounds::centered(None, gpui::size(px(1200.0), px(800.0)), cx);
         let client_frame = cfg!(any(target_os = "linux", target_os = "freebsd"));
         let window_background = match client_frame {
@@ -3416,6 +3429,7 @@ impl NotesApp {
 
     pub(super) fn cancel_delete(&mut self, cx: &mut Context<Self>) {
         if self.pending_delete.take().is_some() {
+            self.refocus_editor();
             cx.notify();
         }
     }
@@ -4032,6 +4046,7 @@ impl NotesApp {
         let danger_hover = theme.danger_muted;
         let card = gpui::div()
             .id("delete-confirm-card")
+            .key_context(super::DIALOG_CONTEXT)
             .w(px(420.0))
             .rounded(px(12.0))
             .border_1()
@@ -4118,34 +4133,50 @@ impl NotesApp {
                     .justify_end()
                     .gap(px(8.0))
                     .child(
-                        gpui::div()
-                            .id("delete-confirm-cancel")
-                            .px(px(14.0))
-                            .py(px(7.0))
-                            .rounded(px(8.0))
-                            .border_1()
-                            .border_color(theme.border)
-                            .hover(move |style| style.bg(hover))
-                            .cursor_pointer()
-                            .text_size(px(13.0))
-                            .text_color(theme.text)
-                            .child("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel_delete(cx))),
+                        ui::focus::focusable(
+                            theme,
+                            &self.key_focus_handle("delete-cancel", cx),
+                            gpui::div()
+                                .id("delete-confirm-cancel")
+                                .px(px(14.0))
+                                .py(px(7.0))
+                                .rounded(px(8.0))
+                                .border_1()
+                                .border_color(theme.border)
+                                .hover(move |style| style.bg(hover))
+                                .cursor_pointer()
+                                .text_size(px(13.0))
+                                .text_color(theme.text)
+                                .child("Cancel")
+                                .on_click(cx.listener(|this, _, _, cx| this.cancel_delete(cx))),
+                        )
+                        .on_action(cx.listener(
+                            |this, _: &ui::focus::Activate, _, cx| this.cancel_delete(cx),
+                        )),
                     )
                     .child(
-                        gpui::div()
-                            .id("delete-confirm-delete")
-                            .px(px(14.0))
-                            .py(px(7.0))
-                            .rounded(px(8.0))
-                            .bg(danger)
-                            .hover(move |style| style.bg(danger_hover))
-                            .cursor_pointer()
-                            .text_size(px(13.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(theme.on_accent)
-                            .child(confirm_label)
-                            .on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx))),
+                        ui::focus::focusable(
+                            theme,
+                            &self.key_focus_handle("delete-confirm", cx),
+                            gpui::div()
+                                .id("delete-confirm-delete")
+                                .border_1()
+                                .border_color(gpui::transparent_black())
+                                .px(px(14.0))
+                                .py(px(7.0))
+                                .rounded(px(8.0))
+                                .bg(danger)
+                                .hover(move |style| style.bg(danger_hover))
+                                .cursor_pointer()
+                                .text_size(px(13.0))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(theme.on_accent)
+                                .child(confirm_label)
+                                .on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx))),
+                        )
+                        .on_action(cx.listener(
+                            |this, _: &ui::focus::Activate, _, cx| this.confirm_delete(cx),
+                        )),
                     ),
             );
         gpui::div()
