@@ -196,6 +196,9 @@ impl NotesApp {
     }
 
     pub(super) fn window_title_text(&self) -> String {
+        if self.stats_tab_active() {
+            return format!("Vault statistics — {}", self.vault_name);
+        }
         match self.active_note() {
             Some(note) => format!("{} — {}", self.notes[note].title, self.vault_name),
             None => "MindVault".into(),
