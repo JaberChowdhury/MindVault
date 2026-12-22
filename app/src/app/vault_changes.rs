@@ -575,6 +575,7 @@ impl NotesApp {
                     right_tab: Some(self.right_tab_name().into()),
                     sort_alpha: self.explorer_sort != crate::explorer_ops::SortMode::Manual,
                     explorer_sort: Some(self.explorer_sort.id().to_string()),
+                    explorer_mode: Some(self.explorer_mode.id().to_string()),
                     explorer_manual_order: self.explorer_manual_order.clone(),
                     show_unsupported_files: self.show_unsupported_files,
                     auto_reveal_active_file: self.auto_reveal_active_file,
@@ -1190,6 +1191,8 @@ impl NotesApp {
             self.graph_settings = crate::graph::GraphSettings::default();
             self.visual_settings = crate::visual::VisualSettings::default();
             self.explorer_sort = crate::explorer_ops::SortMode::default();
+            self.explorer_mode = crate::explorer_ops::ExplorerMode::default();
+            self.navigator_folder = None;
             self.explorer_manual_order.clear();
             self.show_unsupported_files = true;
             self.auto_reveal_active_file = false;
@@ -1263,6 +1266,9 @@ impl NotesApp {
         self.right_open = state.right_open;
         self.right_width = state.right_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.explorer_sort = crate::explorer_ops::SortMode::from_id(state.explorer_sort.as_deref());
+        self.explorer_mode =
+            crate::explorer_ops::ExplorerMode::from_id(state.explorer_mode.as_deref());
+        self.navigator_folder = None;
         self.explorer_manual_order = state.explorer_manual_order.clone();
         self.show_unsupported_files = state.show_unsupported_files;
         self.auto_reveal_active_file = state.auto_reveal_active_file;
@@ -1443,6 +1449,30 @@ impl NotesApp {
 
     pub(crate) fn cycle_explorer_sort(&mut self, cx: &mut Context<Self>) {
         self.set_explorer_sort(self.explorer_sort.next(), cx);
+    }
+
+    pub(crate) fn explorer_mode(&self) -> crate::explorer_ops::ExplorerMode {
+        self.explorer_mode
+    }
+
+    /// Switch explorer presentation; writes through immediately
+    /// (per vault), like the sort mode.
+    pub(crate) fn set_explorer_mode(
+        &mut self,
+        mode: crate::explorer_ops::ExplorerMode,
+        cx: &mut Context<Self>,
+    ) {
+        if self.explorer_mode != mode {
+            self.explorer_mode = mode;
+            self.left_open = true;
+            self.left_view = LeftView::Files;
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_explorer_mode(&mut self, cx: &mut Context<Self>) {
+        self.set_explorer_mode(self.explorer_mode.toggled(), cx);
     }
 
     pub(crate) fn toggle_show_unsupported_files(&mut self, cx: &mut Context<Self>) {

@@ -64,6 +64,118 @@ impl SortMode {
     }
 }
 
+/// How the explorer presents the vault (Wave 11, Navigator parity).
+/// Persisted per vault as a string (`explorer_mode` in
+/// `.mindvault/state.json`), like [`SortMode`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ExplorerMode {
+    /// The classic nested file tree.
+    #[default]
+    Tree,
+    /// Folder tree above, the selected folder's notes (with previews)
+    /// below — the Notebook Navigator layout.
+    Navigator,
+}
+
+impl ExplorerMode {
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            ExplorerMode::Tree => "tree",
+            ExplorerMode::Navigator => "navigator",
+        }
+    }
+
+    pub(crate) fn from_id(id: Option<&str>) -> Self {
+        match id {
+            Some("navigator") => ExplorerMode::Navigator,
+            _ => ExplorerMode::Tree,
+        }
+    }
+
+    pub(crate) fn toggled(self) -> Self {
+        match self {
+            ExplorerMode::Tree => ExplorerMode::Navigator,
+            ExplorerMode::Navigator => ExplorerMode::Tree,
+        }
+    }
+}
+
+/// A one-line preview of a note body for the navigator list: the first
+/// prose line, markdown furniture stripped, whitespace collapsed,
+/// capped so a huge first line cannot paint unbounded text. Headings,
+/// fences, tables, quotes, list markers and frontmatter fences are
+/// skipped or unwrapped; an all-furniture body previews as empty.
+pub(crate) fn note_preview(body: &str) -> String {
+    const MAX: usize = 160;
+    let mut in_fence = false;
+    for raw in body.lines() {
+        let line = raw.trim();
+        if line.starts_with("```") || line.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence
+            || line.is_empty()
+            || line.starts_with('#')
+            || line.starts_with('|')
+            || line == "---"
+            || line == "***"
+        {
+            continue;
+        }
+        let line = line
+            .trim_start_matches('>')
+            .trim_start()
+            .trim_start_matches(['-', '*', '+'])
+            .trim_start();
+        // Task checkboxes and ordered-list numbers are furniture too.
+        let line = line
+            .strip_prefix("[ ] ")
+            .or_else(|| line.strip_prefix("[x] "))
+            .or_else(|| line.strip_prefix("[X] "))
+            .unwrap_or(line);
+        let line = match line.split_once(". ") {
+            Some((head, rest)) if !head.is_empty() && head.chars().all(|c| c.is_ascii_digit()) => {
+                rest
+            }
+            _ => line,
+        };
+        let collapsed: String = line
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace("**", "")
+            .replace("__", "")
+            .replace('`', "");
+        if collapsed.is_empty() {
+            continue;
+        }
+        if collapsed.chars().count() > MAX {
+            let cut: String = collapsed.chars().take(MAX).collect();
+            return format!("{}…", cut.trim_end());
+        }
+        return collapsed;
+    }
+    String::new()
+}
+
+/// The vault pill's hover text (Obsidian reference #26): the full
+/// vault path, then the file/folder counts. No vault open says so
+/// instead of inventing a path.
+pub(crate) fn vault_pill_tooltip(path: Option<&Path>, files: usize, folders: usize) -> String {
+    match path {
+        Some(path) => format!(
+            "{}\n{} {}, {} {}",
+            path.display(),
+            files,
+            if files == 1 { "file" } else { "files" },
+            folders,
+            if folders == 1 { "folder" } else { "folders" },
+        ),
+        None => "No vault open — click to open one".to_string(),
+    }
+}
+
 /// Vault-relative key for a path, `/`-separated on every platform —
 /// the identity manual order, selection and exclusion all share.
 /// `None` when `path` is not inside `vault`.
@@ -474,6 +586,48 @@ mod tests {
 
     fn keys(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| item.to_string()).collect()
+    }
+
+    #[test]
+    fn explorer_modes_round_trip_and_toggle() {
+        for mode in [ExplorerMode::Tree, ExplorerMode::Navigator] {
+            assert_eq!(ExplorerMode::from_id(Some(mode.id())), mode);
+        }
+        assert_eq!(ExplorerMode::from_id(None), ExplorerMode::Tree);
+        assert_eq!(ExplorerMode::from_id(Some("bogus")), ExplorerMode::Tree);
+        assert_eq!(ExplorerMode::Tree.toggled(), ExplorerMode::Navigator);
+        assert_eq!(ExplorerMode::Navigator.toggled(), ExplorerMode::Tree);
+    }
+
+    #[test]
+    fn note_preview_skips_furniture_and_caps() {
+        assert_eq!(
+            note_preview("# Title\n\nFirst **prose** line.\nSecond."),
+            "First prose line."
+        );
+        assert_eq!(note_preview("- [ ] buy milk"), "buy milk");
+        assert_eq!(note_preview("1. ordered item"), "ordered item");
+        assert_eq!(note_preview("> quoted words"), "quoted words");
+        assert_eq!(note_preview("```\ncode\n```\n\nafter fence"), "after fence");
+        assert_eq!(note_preview("# Only\n\n| a | b |\n"), "");
+        assert_eq!(note_preview(""), "");
+        let long = "word ".repeat(80);
+        let preview = note_preview(&long);
+        assert!(preview.chars().count() <= 161, "{preview}");
+        assert!(preview.ends_with('…'));
+    }
+
+    #[test]
+    fn vault_pill_tooltip_shows_path_and_counts() {
+        assert_eq!(
+            vault_pill_tooltip(Some(Path::new("/home/u/vault")), 251, 98),
+            "/home/u/vault\n251 files, 98 folders"
+        );
+        assert_eq!(
+            vault_pill_tooltip(Some(Path::new("/v")), 1, 1),
+            "/v\n1 file, 1 folder"
+        );
+        assert!(vault_pill_tooltip(None, 0, 0).contains("No vault open"));
     }
 
     #[test]

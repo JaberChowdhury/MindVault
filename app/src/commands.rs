@@ -98,6 +98,7 @@ actions!(
         CmdSwitchVault,
         CmdQuickSwitcher,
         CmdShowFiles,
+        CmdToggleNavigator,
         CmdShowSearch,
         CmdShowBookmarks,
         CmdShowTags,
@@ -761,6 +762,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Files,
         CmdShowFiles
+    ),
+    command!(
+        "toggle-navigator-explorer",
+        "Toggle navigator explorer",
+        "View",
+        "Switch the explorer between the file tree and navigator mode (folder tree + note previews)",
+        "navigator explorer folders previews notebook",
+        None,
+        glyph::ListTree,
+        CmdToggleNavigator
     ),
     command!(
         "show-search",
@@ -2646,6 +2657,7 @@ where
     let root = on!(root, CmdSwitchVault, "switch-vault");
     let root = on!(root, CmdQuickSwitcher, "quick-switcher");
     let root = on!(root, CmdShowFiles, "show-files");
+    let root = on!(root, CmdToggleNavigator, "toggle-navigator-explorer");
     let root = on!(root, CmdShowSearch, "show-search");
     let root = on!(root, CmdShowBookmarks, "show-bookmarks");
     let root = on!(root, CmdShowTags, "show-tags");

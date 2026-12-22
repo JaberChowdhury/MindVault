@@ -999,6 +999,10 @@ impl NotesApp {
         &self.calendar
     }
 
+    pub(crate) fn calendar_jump_picker(&self) -> Entity<ui::date::Calendar> {
+        self.calendar_jump.clone()
+    }
+
     pub(crate) fn calendar_shift_month(&mut self, delta: i64, cx: &mut Context<Self>) {
         self.calendar.shift_months(delta);
         cx.notify();
