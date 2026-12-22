@@ -23,7 +23,6 @@ pub fn close_button(
     tooltip: &'static str,
 ) -> Stateful<Div> {
     shell::icon(theme, painter, id, glyph::X, false)
-        .id(id)
         .flex_none()
         .border_1()
         .border_color(gpui::transparent_black())
