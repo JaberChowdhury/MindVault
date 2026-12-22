@@ -1095,6 +1095,27 @@ pub struct NotesApp {
 
 use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
 
+/// Which face of a note's git history is showing: the per-commit
+/// diff, the time-machine scrub (read-only preview of the note at
+/// each commit), or blame (who last touched each line).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum HistoryPane {
+    #[default]
+    Diff,
+    TimeMachine,
+    Blame,
+}
+
+impl HistoryPane {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Diff => "Diff",
+            Self::TimeMachine => "Time machine",
+            Self::Blame => "Blame",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct VersionHistoryState {
     _note: usize,
@@ -1119,6 +1140,18 @@ struct VersionHistoryState {
     progress_label: String,
     additions: usize,
     deletions: usize,
+    pane: HistoryPane,
+    /// Time-machine read-only preview of the note at the selected
+    /// commit (display-capped; restore re-reads the full version).
+    preview: Option<String>,
+    /// Hash `preview` belongs to, so scrubbing back is instant and
+    /// a stale background load cannot paint over a newer scrub.
+    preview_for: Option<String>,
+    preview_loading: bool,
+    blame: Vec<crate::git::BlameLine>,
+    blame_loading: bool,
+    blame_error: Option<String>,
+    blame_scroll: gpui::UniformListScrollHandle,
 }
 
 impl NotesApp {
@@ -2045,6 +2078,29 @@ impl NotesApp {
         // screenshot. Nothing persists, no network/keychain.
         if std::env::var_os("SHOT_SYNC").is_some() {
             this.seed_sync_shot(cx);
+        }
+        // SHOT_GIT=panel|commit|time-machine|blame: Wave 13 git-native
+        // surfaces against a seeded git vault (real snapshot/history/
+        // blame from the vault on disk; nothing is committed/stashed).
+        if let Ok(mode) = std::env::var("SHOT_GIT") {
+            match mode.as_str() {
+                "panel" => this.show_git_panel(cx),
+                "commit" => this.open_git_commit_dialog(cx),
+                "time-machine" | "blame" => {
+                    if let Some(note) = this
+                        .active_note()
+                        .or_else(|| (0..this.notes.len()).find(|&n| this.note_path(n).is_some()))
+                    {
+                        let pane = if mode == "blame" {
+                            HistoryPane::Blame
+                        } else {
+                            HistoryPane::TimeMachine
+                        };
+                        this.open_history_pane_for_note(note, pane, cx);
+                    }
+                }
+                _ => {}
+            }
         }
         if std::env::var_os("SHOT_MCP").is_some() {
             this.settings.open = true;
@@ -3266,15 +3322,14 @@ impl NotesApp {
         if std::env::var_os("SHOT_UPDATE_BANNER").is_some()
             && let Ok(version) = crate::update::Version::parse("0.2.0")
         {
-            let platform = crate::update::Platform::current()
-                .unwrap_or(crate::update::Platform::LinuxX86_64);
-            this.updater.state = crate::update::UpdateState::Available(Box::new(
-                crate::update::AvailableUpdate {
+            let platform =
+                crate::update::Platform::current().unwrap_or(crate::update::Platform::LinuxX86_64);
+            this.updater.state =
+                crate::update::UpdateState::Available(Box::new(crate::update::AvailableUpdate {
                     version: version.clone(),
                     tag: format!("v{version}"),
                     release_name: format!("MindVault v{version}"),
-                    html_url:
-                        "https://github.com/JaberChowdhury/MindVault/releases".to_string(),
+                    html_url: "https://github.com/JaberChowdhury/MindVault/releases".to_string(),
                     asset: crate::update::Asset {
                         name: platform.asset_name(&version),
                         url: "https://example.invalid/update".to_string(),
@@ -3282,8 +3337,7 @@ impl NotesApp {
                     },
                     sums: None,
                     allow_local_urls: false,
-                },
-            ));
+                }));
         }
         // Auto-update: startup check (when the setting is on) plus
         // the 6-hour re-check loop. Never installs without a click.
