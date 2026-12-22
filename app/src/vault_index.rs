@@ -175,7 +175,10 @@ impl IndexedNote {
 /// The whole vault index, keyed by file path. Paths (not note indices)
 /// are the key because note indices shift as notes are added/removed,
 /// while paths are what the watcher and save paths already speak.
-#[derive(Default)]
+/// `Clone` so a new window can adopt the shared snapshot (see
+/// `multi_window`) instead of re-parsing the vault; the clone is
+/// a memory copy of already-parsed entries, no disk IO.
+#[derive(Clone, Default)]
 pub(crate) struct VaultIndex {
     root: Option<PathBuf>,
     entries: HashMap<PathBuf, IndexedNote>,
