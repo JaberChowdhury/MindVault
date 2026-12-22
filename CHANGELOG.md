@@ -12,15 +12,32 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-23
+
 ### Features
 
 - **wave14:** i18n framework + locales, About updates/changelog (`53bcdbb`)
+- **cli:** mindvault open + bare mindvault launch/focus the GUI (`3bf4619`)
+- **changelog:** auto-generated release notes since last release (`9d6420c`)
+- **wave14-left:** global tasks view, graph label wrap, system accent, custom icon, startup breakdown, a11y shot route (`7294f20`)
+- **wave14:** UI polish 2nd pass — tokens, tab stops, palette Category: Title, accent floor, diff search/expand/copy-hash (`dd1a75e`)
 
 ### Bug fixes
 
 - **release:** publish partial releases, idempotent upsert, .deb packaging (`2baa3ba`)
 - **linux:** present app_id=mindvault so dock icon groups/running-dot works (`369fea6`)
+- **links:** scan mentions past multibyte text without panicking (`07cc3a5`)
 - **modal:** unify modal shell, opaque cards, topbar close X (`7a576c3`)
+- **modal:** close_button double id (`dae1248`)
+- **modal:** drop unused shell imports (`890e4a2`)
+- **modal:** no stack gap seams in card shell (`89f84bc`)
+- **icon:** install PNG icon at all hicolor sizes (`1485de0`)
+- **icon:** Zed-style absolute Icon path + TryExec in desktop entry (`5bb9b2d`)
+- **cli:** await open_window task; serialize single-instance tests (`35579e9`)
+- **icon:** desktop_entry exec quoting type error (`8cf68f5`)
+- **whichkey:** stop Ctrl hint panel sticking/retriggering (`ca9b22c`)
+- **panels:** primary ink for side-panel rows, sidebar tone step, related layout (`8e06abd`)
+- **editor:** stacked column fills pane, readable column centres (`a719302`)
 
 ### Documentation
 
