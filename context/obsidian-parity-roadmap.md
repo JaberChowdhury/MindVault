@@ -233,11 +233,11 @@
 ### Sync, publish, mobile
 
 - [ ] **Sync strategy** — git-based sync first (already git-aware): auto-commit/pull/push, conflict UI. Then optional E2E-encrypted sync service. _(L)_
-- [ ] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. Current "Publish" menu item is clipboard copy. _(L)_
+- [x] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. _(L)_ Wave 12: Publish dialog (vault/folder/selected, `publish: false` gate) + CLI `publish`, backlinks, graph.html/json, search-index.json+search.js, light/dark themes, preview server; docs/publish-uri.md.
 - [ ] **Mobile apps** — iOS/Android (GPUI mobile story _(verify)_); at minimum a read/capture companion. _(L)_
 - [ ] **Web version** — WASM build of editor/markdown crates for browser vault access. Mermaid crate is already wasm-capable. _(L)_
 - [x] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
-- [ ] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_
+- [x] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_ Wave 12: open(+heading/block)/search/daily/new(+content/append), x-callback-url params + callbacks, Linux .desktop registration (`mindvault uri --register`); macOS/Windows + single-instance honestly deferred in docs/publish-uri.md.
 
 ### Packaging & platforms
 

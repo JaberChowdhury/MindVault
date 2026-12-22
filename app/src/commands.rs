@@ -89,6 +89,7 @@ actions!(
         CmdExportDialog,
         CmdExportHtml,
         CmdExportSite,
+        CmdPublishSite,
         CmdExportDocx,
         CmdExportOdt,
         CmdExportText,
@@ -1047,6 +1048,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Globe,
         CmdExportSite
+    ),
+    command!(
+        "publish-site",
+        "Publish static site…",
+        "File",
+        "Publish selected notes / a folder / the vault as a deployable static site with backlinks, graph and search",
+        "publish website deploy static site share",
+        None,
+        glyph::Globe,
+        CmdPublishSite
     ),
     command!(
         "export-docx",
@@ -3535,6 +3546,7 @@ where
     let root = on!(root, CmdExportDialog, "export-dialog");
     let root = on!(root, CmdExportHtml, "export-html");
     let root = on!(root, CmdExportSite, "export-site");
+    let root = on!(root, CmdPublishSite, "publish-site");
     let root = on!(root, CmdExportDocx, "export-docx");
     let root = on!(root, CmdExportOdt, "export-odt");
     let root = on!(root, CmdExportText, "export-text");
@@ -4570,7 +4582,11 @@ pub(crate) fn render_hotkeys(
     let conflicts = hotkey_conflicts(overrides);
     let active_filter = app.hotkey_filter();
     let query = app.hotkey_filter_query(cx);
-    let mut chips = stack::row().flex_wrap().gap(px(6.0)).pt(px(6.0)).pb(px(2.0));
+    let mut chips = stack::row()
+        .flex_wrap()
+        .gap(px(6.0))
+        .pt(px(6.0))
+        .pb(px(2.0));
     for filter in HotkeyFilter::ALL {
         let count = hotkey_filter_count(filter, overrides);
         let selected = filter == active_filter;
@@ -4654,9 +4670,7 @@ pub(crate) fn render_hotkeys(
                 .text_size(px(13.0))
                 .text_color(theme.text_muted)
                 .child(
-                    if active_filter == HotkeyFilter::Conflicts
-                        && query.trim().is_empty()
-                    {
+                    if active_filter == HotkeyFilter::Conflicts && query.trim().is_empty() {
                         "No conflicts \u{2014} every shortcut is unique."
                     } else {
                         "No commands match this filter."
@@ -4741,8 +4755,7 @@ fn hotkey_row(
     for surface in PinSurface::ALL {
         let on = app.commander().is_pinned(surface, id);
         let hover = theme.element_hover;
-        let handle =
-            app.key_focus_handle(&format!("hotkey-pin-{}-{id}", surface.letter()), cx);
+        let handle = app.key_focus_handle(&format!("hotkey-pin-{}-{id}", surface.letter()), cx);
         controls = controls.child(
             ui::focus::focusable(
                 theme,

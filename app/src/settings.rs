@@ -357,6 +357,11 @@ pub struct SettingsState {
     pub export_include_title: bool,
     /// Open the exported site index in the default browser.
     pub export_open_site: bool,
+    /// Publish (global, write-through; see `publish.rs`): site
+    /// colour scheme, selection scope, preview after publishing.
+    pub publish_theme: crate::export::SiteTheme,
+    pub publish_scope: crate::publish::PublishScope,
+    pub publish_open_preview: bool,
     // ---- Wave 11 settings completeness -----------------------------------
     /// Interface chrome (global, write-through): the ribbon rail.
     pub show_ribbon: bool,
@@ -455,6 +460,9 @@ impl Default for SettingsState {
             export_embed_images: true,
             export_include_title: true,
             export_open_site: true,
+            publish_theme: crate::export::SiteTheme::Auto,
+            publish_scope: crate::publish::PublishScope::All,
+            publish_open_preview: true,
             show_ribbon: true,
             show_tab_title_bar: true,
             default_view: DefaultView::default(),
@@ -2281,6 +2289,56 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 app.settings().export_open_site,
                 "export-open-site-toggle",
                 cx.listener(|this, _, _, cx| this.toggle_export_open_site(cx)),
+            ),
+        ))
+        .child(group_title_scoped(theme, "Publish", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Published site theme",
+            "Colour scheme of the published static site. Auto follows each reader's system preference; readers can toggle on the site itself. Click to cycle.",
+            gpui::div()
+                .id("publish-theme-setting")
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(px(999.0))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.surface_raised)
+                .text_size(px(12.0))
+                .text_color(theme.text)
+                .cursor_pointer()
+                .child(app.settings().publish_theme.label())
+                .on_click(cx.listener(|this, _, _, cx| this.cycle_publish_theme(cx)))
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Publish scope",
+            "Which notes Publish includes by default: the whole vault, one folder, or the notes ticked in the Publish dialog. Notes with publish: false frontmatter are always excluded. Click to cycle.",
+            gpui::div()
+                .id("publish-scope-setting")
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(px(999.0))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.surface_raised)
+                .text_size(px(12.0))
+                .text_color(theme.text)
+                .cursor_pointer()
+                .child(app.settings().publish_scope.label())
+                .on_click(cx.listener(|this, _, _, cx| this.cycle_publish_scope(cx)))
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Preview after publish",
+            "Serve the published folder on 127.0.0.1 and open it in the browser right after publishing.",
+            toggle_switch(
+                theme,
+                app.settings().publish_open_preview,
+                "publish-open-preview-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_publish_open_preview(cx)),
             ),
         ))
         .child(group_title_scoped(theme, "Advanced", Scope::Global))
