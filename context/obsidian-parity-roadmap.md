@@ -157,7 +157,7 @@
 - [x] **Heading folding** — fold/unfold sections in editor; fold all/unfold all commands. _(M)_ Wave 7: chevrons on hover/caret/folded, ellipsis pill, Toggle fold / Fold all / Unfold all / Fold more / Fold less commands (unbound by default like Obsidian, rebindable), Settings → Editor Fold heading/Fold indent toggles write-through, folds persisted per note in `.mindvault/state.json`. Source mode does not fold (blocks view only).
 - [x] **List folding + indent guides** — fold nested lists; show indent guides. _(M)_ Wave 7: indent folding for nested lists/continuations, Show indentation guides toggle (Obsidian Editor settings), caret motion skips hidden blocks.
 - [x] **Table editor** — add/remove row/column, move row/column, sort by column, tab navigation, alignment controls. Tables render; editing depth _(verify)_. _(M)_
-- [ ] **Task management** — toggle checkbox hotkey, due dates/priorities syntax, global task query view (Obsidian Tasks parity is community, but core checkbox handling must be solid). _(M)_
+- [x] **Task management** — Wave 14 verified + closed: toggle-checkbox hotkey (primary-L), emoji due/priority syntax + create/edit dialog (W3/W5), and the missing global view: right-sidebar Tasks tab + `show-tasks` command grouping Overdue/Today/Upcoming/No due date/Done (`tasks::global_sections`, tested; screenshot `wave14-shots/tasks-global.png`).
 
 ---
 
@@ -210,7 +210,7 @@
 - [x] **Files & links settings** — Wave 11 settings worker: dedicated tab (default file, focus new tabs, new-note location/folder, attachments/drawings folders, wikilink-vs-Markdown + path style wired into `[[` insertion and explorer drags, auto-update-links toggle, show-all-file-types, excluded files, confirm-delete, delete-attachments ask/always/never with orphan computation, system-trash only). Original: — default location for new notes, attachment folder, link format (wikilink vs markdown, relative vs absolute), auto-update links toggle, excluded files, detect all file extensions. _(M)_
 - [x] **Editor settings** — Wave 11: default view + default editing mode, inline title, properties-in-document (visible/source/hidden), editing-mode status toggle, plus pre-existing readable length/strict breaks/folding/line numbers/spellcheck/auto-pair/vim. Original: — default editing mode, live preview on/off, readable line length, strict line breaks, properties display, fold heading/indent, line numbers, spellcheck, auto-pair, vim. _(M)_
 - [x] **Vim mode (subset)** — Wave 7: normal/insert/visual, hjkl/wbe/0^$/gg/G, counts, dd/yy/p/P, operator+motion, u/ctrl-r, status-bar mode indicator, Settings → Editor toggle (default off, write-through). Gaps in `docs/vim.md` (no ex/search/text-objects/macros).
-- [ ] **Appearance settings** — Wave 11: Obsidian order (color scheme, glass, themes, fonts, custom theme), ribbon + tab-title-bar toggles wired. Still open: native menus, translucent window. Original: — base theme, accent colour picker, font sizes, zoom, ribbon toggle, tab title bar, native menus, translucent window. _(M)_
+- [x] **Appearance settings** — Wave 11 order/toggles; Wave 14 closed the remainder: native menus = macOS menu bar installed (`commands::install_menus`, Linux/Windows in-app chrome by design), translucent window = Glass themes + opacity slider, plus system accent toggle (Settings → Appearance → Platform). Original: — base theme, accent colour picker, font sizes, zoom, ribbon toggle, tab title bar, native menus, translucent window. _(M)_
 - [x] **Core plugins toggles** — Wave 11: 27-module registry with toggles + gear jumps; disabled modules lose palette rows, ribbon buttons, pane opens, and command execution (notice names the module). Page preview/Git drive their dedicated toggles. Original: — enable/disable each core feature module (graph, canvas, daily, templates…) once they exist as modules. _(M)_
 - [ ] **About / updates** — Wave 11: real version, last-startup time, global/per-vault config paths with open-folder, honest no-auto-updater + no HW-accel-toggle rationale. Still open: check-for-updates/changelog. Original: — real version, check-for-updates, changelog. _(S)_
 - [x] **Settings search** — Wave 11: cross-tab search over a tested registry (every tab covered, titles unique per tab, core plugins searchable by name); narrow windows keep the field atop the content. Original: — search box exists in modal; verify it filters all tabs, not just hotkeys. _(S)_
@@ -234,7 +234,7 @@
 
 - [x] **Sync strategy** — Wave 12: opt-in git auto-commit/pull/push intervals, conflict UI keep-mine/theirs/both, status bar; E2E service design in `context/sync-design.md` (not built). _(L)_
 - [x] **Publish** — static site export of vault (graph, search, backlinks) deployable anywhere; hosted publish later. _(L)_ Wave 12: Publish dialog (vault/folder/selected, `publish: false` gate) + CLI `publish`, backlinks, graph.html/json, search-index.json+search.js, light/dark themes, preview server; docs/publish-uri.md.
-- [ ] **Mobile apps** — iOS/Android native still open (GPUI: iOS experimental, no Android; see `context/mobile.md`). Wave 12 shipped the read/capture companion: `mindvault mobile` PWA over LAN with pairing token, capture → `Inbox/`. _(L)_
+- [ ] **Mobile apps** — iOS/Android native still open (GPUI: iOS experimental, no Android; see `context/mobile.md`). Wave 12 shipped the read/capture companion: `mindvault mobile` PWA over LAN with pairing token, capture → `Inbox/`. _(L)_ Wave 14 re-scope (not ticked): see `context/mobile.md` — no native on Bezel fork; Kit spike first if revisited.
 - [x] **Web version (MVP)** — Wave 12: single-file offline web-app export (list/search/edit/preview/localStorage) + standalone WASM markdown spike verified under Node (226KB, not yet embedded). Full GPUI→WASM rejected with evidence in `context/web.md`. _(L)_
 - [x] **CLI** — headless commands: search, create note, daily note, export, graph stats (Obsidian CLI parity; great for scripts/agents). _(M)_
 - [x] **URI scheme** — `mindvault://open?vault=...&file=...`, `mindvault://new`, daily-note URI for automation. _(M)_ Wave 12: open(+heading/block)/search/daily/new(+content/append), x-callback-url params + callbacks, Linux .desktop registration (`mindvault uri --register`); macOS/Windows + single-instance honestly deferred in docs/publish-uri.md.
@@ -271,7 +271,7 @@ Obsidian is Electron; MindVault is native Rust/GPUI. Win on speed, safety, and g
 - [x] **Git-native vault** — already ahead: status badges + history diff. Add: commit from app, branch switcher, stash, blame view, "time machine" scrub through note history, auto-commit snapshots. Obsidian needs community plugins for a fraction of this. _(M)_ — Wave 13 (`muse/wave-13-gitnative`, detail in `context/git-native.md`): commit dialog with staged-only / all-vault-changes scope, branch switcher with dirty guard (stash & switch / switch anyway / cancel), stash push/pop/apply/drop/list (vault-scoped, drop confirms), history pane Diff/Time-machine/Blame faces (scrub slider + read-only preview + restore-with-snapshot; blame gutter, click-to-commit), auto-commit snapshots opt-in per vault (off default, on-save debounced / interval). Commands: `git-time-machine`, `git-blame`, `git-stash`.
 - [x] **Mermaid first-class** — full native renderer already; add live diagram editor, export SVG/PNG, diagram gallery. No plugin needed, works offline. _(M)_ — Wave 10: live editor, gallery 33 types, SVG/PNG export.
 - [x] **PDF export quality** — already strong options; add batch export, book/booklet mode, custom Typst/LaTeX templates. _(M)_ — Wave 10: presets, batch folder/vault, book mode contents+bookmarks.
-- [ ] **Glass/native window chrome** — vibrancy themes Obsidian can't match; per-OS native materials, accent colour from system. _(S)_
+- [x] **Glass/native window chrome** — Glass themes (translucent window, compositor blur where supported) + Wave 14 system accent: KDE kdeglobals / GNOME accent-color / macOS AppleAccentColor / Windows DWM parsers in `platform.rs` (tested), toggle in Settings → Appearance → Platform, user-theme accent token still wins.
 - [x] **Local-first AI (optional, offline)** — embeddings over vault for semantic search / related notes, fully on-device; no cloud, no account. Obsidian needs plugins + API keys. _(L)_ — Wave 13: on-device signed hashing TF-IDF embeddings (384-dim, unigrams+bigrams+trigrams, no bundled neural model and no network — honest lexical relatedness, not synonym semantics), Related tab + ribbon + command with score/shared terms, incremental sync (hash-gated re-embed), persisted index in `.mindvault/local-ai-index.json` (hashes/term counts, never note text), Settings → General toggle write-through. See `docs/local-ai.md`. Gaps: no true semantic model yet (API seam ready), English stemming only.
 - [x] **Semantic search + auto-tagging suggestions** on top of local embeddings. _(M, after above)_ — Wave 13: on-device TF-IDF/cosine (`semantic.rs`, documented swap-in API for the dense-embedding backend), AI panel Semantic/Tags tabs, accept/reject only.
 - [x] **Data-safety guarantees as a feature** — atomic saves, snapshots, trash, conflict UI, round-trip fuzzing; market "your notes are just files, and we never eat them." _(M, mostly P0)_ Wave 13: context/data-safety.md 8 guarantees each test-backed + Settings→About Data safety live snapshot status; snapshot-before-overwrite + trash/atomic export gaps fixed.
@@ -305,7 +305,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [x] **Calendar pane + periodic notes** — month view, daily/weekly/monthly/quarterly/yearly notes with templates (Calendar + Periodic Notes parity). _(M)_
 - [x] **Advanced table editing** — cell nav, auto-format, row/column ops, sort, CSV (Advanced Tables parity). _(M)_
 - [x] **Quick capture** — capture to note/heading/template with prompts + hotkeys (QuickAdd parity). _(M, needs command registry)_
-- [ ] **Tasks** — emoji-format tasks (📅⏳🛫✅🔁), recurrence, ```tasks queries, global tasks view (Tasks parity). _(M-L, needs index)_
+- [x] **Tasks** — emoji format (📅⏳🛫✅🔁 + priorities), recurrence spawning, ```tasks queries (W3/W5, tested in `tasks.rs`), Wave 14 global tasks view (right-sidebar tab, due buckets).
 - [x] **Dynamic templates** — Templater-compatible `<% tp.* %>` subset, prompts, cursor placement; clean-room, no AGPL code. _(M)_
 - [x] **Dataview DQL** — ```dataview LIST/TABLE/TASK/CALENDAR, inline fields, inline expressions over vault index. _(L, with Bases)_ (Wave 5)
 - [x] **Kanban boards** — Kanban-plugin markdown format, drag cards/columns. _(M-L)_ (Wave 5)
@@ -324,7 +324,7 @@ with existing vaults. See notes/mindvault-extensions-gpui.md.
 - [x] **Navigator explorer mode** — folder tree + note list with previews. _(M)_ — Wave 11 nav: Tree/Navigator segmented switch in explorer header + Settings → General + palette command, per-vault write-through (`explorer_mode`), folder counts, note previews from live buffer/index, empty-folder state.
 
 ### P3 / evaluate
-- [ ] **GPUI Kit migration spike** — official gpui 0.3 + gpui-component/base/shell vs bezel-gpui fork; measure breakage before Bases/dock work. _(M spike)_ Wave 6 decision input in `context/plugin-api.md` §7: stay on Bezel (Bases/dock/canvas/terminal already landed there; gpui-shell is M0); compile-against-Kit spike only if Bezel stalls or AccessKit blocks release.
+- [ ] **GPUI Kit migration spike** — official gpui 0.3 + gpui-component/base/shell vs bezel-gpui fork; measure breakage before Bases/dock work. _(M spike)_ Wave 6 decision input in `context/plugin-api.md` §7: stay on Bezel (Bases/dock/canvas/terminal already landed there; gpui-shell is M0); compile-against-Kit spike only if Bezel stalls or AccessKit blocks release. Wave 14 re-scope in `context/mobile.md` (not ticked).
 - [x] **Extension system** — Wave 6: own QuickJS host on rquickjs (gpui-shell pattern), capability-gated. DataviewJS-class note JS still never runs; plugin fence handlers/post-processors cover the extension use case.
 - [x] **AI panel (BYO key)** — chat over vault, local-first options. _(L, product decision)_ — Wave 13: Settings → AI (endpoint/model, key in OS keychain only, off by default), chat with retrieved semantic context named in-panel, honest disabled/no-key states.
 - [x] **Remote sync targets** — Wave 12: WebDAV + S3 (SigV4) three-way manifest sync, dry-run preview, keychain secret, deletes→trash. Gaps: remote conflicts reported not in-dialog resolvable, no multipart >100MB. _(L)_
@@ -378,7 +378,7 @@ see context/bezel-sync-notes.md).
 - [x] Integrated terminal via upstream bezel-terminal (host PTY) (Wave 5: portable-pty host, tabs, Ctrl+backtick toggle, cwd=vault, open/height persisted per vault)
 - [x] Perf phase instrumentation: ui::stats meter (fps/GPU/memory) +
       floating overlay; adopt upstream editor/markdown perf changes
-- [ ] MCP/CLI visual testing via ui::automation accessibility tree
+- [x] MCP/CLI visual testing via ui::automation accessibility tree — Wave 14: `SHOT_A11Y=1` shot route writes `<stem>.a11y.json` (controls + problems), `SHOT_A11Y_STRICT=1` gates; MCP server has no window so no fake MCP tool (see `context/a11y-visual-testing.md`). Found+fixed 2 unnamed text inputs (graph filter, outline search); 1 zero-size EmptyTabList remains (strict gate opt-in).
 - [x] Web viewer: bezel-browser is macOS/Windows/web only, Linux disabled —
       needs separate decision
 
@@ -401,11 +401,18 @@ Appearance settings; pinned tabs ≠ pinned palette commands).
       local fallback + unlock UX, global key-name index, rotation/expiry
       prompts, per-secret access confirmation, app/MCP/AI keys on the
       same store (see `context/plugin-api.md` §8).
-- [ ] **Slow-startup diagnostic + hardware-acceleration toggle** —
-      Wave 11: measured startup, notify-when-slow toggle (General → Advanced), last-startup row (About). No HW-accel toggle by design: GPUI picks GPU with software fallback and exposes no switch; About says so and points at the performance overlay. Still open: breakdown. _(S-M, W6.5/W13)_
+- [x] **Slow-startup diagnostic + hardware-acceleration toggle** —
+      Wave 14 breakdown: fields & entities / theme install / vault
+      restore / hooks & update check, in the slow notice + About
+      row (`diagnostics::startup_breakdown_line`, tested). No
+      HW-accel toggle by design (GPUI GPU + software fallback, no
+      switch); About + overlay say so.
 - [ ] **Custom app icon / native menus / window frame style / settings
-      in own window** — platform chrome settings. _(S-M, W11/W12; native
-      menus already listed under Appearance settings)_
+      in own window** — Wave 14 partial: custom icon setting
+      (Settings → Appearance → Platform; Linux user desktop-entry
+      override, macOS/Windows bundle icon honest limit — GPUI has
+      no runtime icon API), native menus done (macOS). Still open:
+      window frame style, settings in own window.
 - [x] **Inline title + properties-in-document modes** — Wave 11 (Settings → Editor → Display; click title renames, properties card/source/hidden, status-bar mode toggle). Original: — editable inline
       title toggle; properties visible/source/hidden; editing mode in
       status bar. _(S-M, W8/W11)_
@@ -451,6 +458,10 @@ Appearance settings; pinned tabs ≠ pinned palette commands).
       on empty query, vault-relative paths, mixed file types, footer
       hints ctrl+Enter new tab / ctrl+alt+Enter right / shift+Enter
       create. _(S, W9)_ Done with the Wave 9 switcher upgrades above.
-- [ ] **Graph hover-dim + label fade parity** (reference #23/#24) —
-      hover brightens neighbours/dims rest, label wrap/fade at scale,
-      attachment/orphan toggles. _(S, W11; perf W6.5)_
+- [x] **Graph hover-dim + label fade parity** (reference #23/#24) —
+      verified + Wave 14: hover emphasis extracted/tested
+      (`graph::hover_emphasis`), label fade slider + hub bonus,
+      labels now wrap (~110px, ≤3 lines) instead of one long line,
+      orphan/attachment/tag/existing toggles in Controls.
+      Screenshots `wave14-shots/graph-{before,after}.png`
+      (`SHOT_GRAPH_HOVER=1` seeds hub hover).

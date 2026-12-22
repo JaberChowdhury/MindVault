@@ -2026,7 +2026,7 @@ impl NotesApp {
             RightTab::Outline => Some("outline"),
             RightTab::Backlinks => Some("backlinks"),
             RightTab::Properties => Some("properties"),
-            RightTab::Links | RightTab::Related => None,
+            RightTab::Links | RightTab::Related | RightTab::Tasks => None,
         };
         if let Some(core) = core
             && !self.core_plugin_enabled(core)
