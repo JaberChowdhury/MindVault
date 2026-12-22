@@ -747,14 +747,36 @@ fn default_terminal_height() -> f32 {
 
 // ---- paths ----------------------------------------------------------------
 
-/// `~/.config/mindvault/state.json` for a given home directory.
+/// `~/.config/mindvault/state.json` for a given home directory
+/// (the Unix location; see `platform::config_dir`).
 pub(crate) fn global_state_file_in(home: &Path) -> PathBuf {
     home.join(".config").join("mindvault").join("state.json")
 }
 
-/// The global state file for the current user, if `$HOME` is set.
+/// The global state file for the current user: `%APPDATA%\MindVault`
+/// on Windows, `~/.config/mindvault` elsewhere. `None` only when no
+/// home/config location can be determined at all.
 pub(crate) fn global_state_file() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|home| global_state_file_in(Path::new(&home)))
+    crate::platform::config_dir().map(|dir| dir.join("state.json"))
+}
+
+/// Where the global state file may live for a given home: the
+/// platform config dir (when `home` is the real home) and the Unix
+/// `~/.config` spelling. The CLI reads through this so a state file
+/// written by the app on Windows (`%APPDATA%`) is found, while
+/// injected-home tests still read only under their fixture home.
+pub(crate) fn global_state_candidates(home: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if crate::platform::home_dir().as_deref() == Some(home)
+        && let Some(file) = global_state_file()
+    {
+        candidates.push(file);
+    }
+    let unix = global_state_file_in(home);
+    if !candidates.contains(&unix) {
+        candidates.push(unix);
+    }
+    candidates
 }
 
 /// `<vault>/.mindvault`.

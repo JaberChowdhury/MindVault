@@ -347,7 +347,7 @@ impl NotesApp {
         let dir = self
             .vault_path
             .clone()
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .or_else(crate::platform::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         let suggested = if png { "diagram.png" } else { "diagram.svg" };
         let receiver = cx.prompt_for_new_path(&dir, Some(suggested));
