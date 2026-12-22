@@ -1713,7 +1713,9 @@ impl NotesApp {
         self.on_note_edited(note, cx);
     }
 
-    /// The help dialog: the app's actual keyboard shortcuts, nothing else.
+    /// The help dialog: the app's actual keyboard shortcuts (registry
+    /// truth, overrides included) plus links to the user docs in
+    /// `docs/` — the ribbon Help button and F1 both land here.
     pub(super) fn render_help(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let painter = self.painter;
         let mut rows = stack::column().gap(px(2.0));
@@ -1798,6 +1800,55 @@ impl NotesApp {
                 scroll::pane("help-shortcuts", Axes::Vertical)
                     .max_h(px(560.0))
                     .child(rows),
+            )
+            .child(
+                stack::row()
+                    .items_center()
+                    .gap(px(16.0))
+                    .pt(px(8.0))
+                    .border_t_1()
+                    .border_color(theme.border_faint)
+                    .child(
+                        gpui::div()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child("Documentation:"),
+                    )
+                    .children(
+                        [
+                            (
+                                "help-docs-guide",
+                                "User guide",
+                                "https://github.com/JaberChowdhury/MindVault/blob/main/docs/user-guide.md",
+                            ),
+                            (
+                                "help-docs-shortcuts",
+                                "Shortcut reference",
+                                "https://github.com/JaberChowdhury/MindVault/blob/main/docs/keyboard-shortcuts.md",
+                            ),
+                            (
+                                "help-docs-migration",
+                                "Migrating from Obsidian",
+                                "https://github.com/JaberChowdhury/MindVault/blob/main/docs/migration-from-obsidian.md",
+                            ),
+                            (
+                                "help-docs-index",
+                                "All docs",
+                                "https://github.com/JaberChowdhury/MindVault/blob/main/docs/README.md",
+                            ),
+                        ]
+                        .into_iter()
+                        .map(|(id, label, url)| {
+                            gpui::div()
+                                .id(id)
+                                .text_size(px(12.0))
+                                .text_color(theme.accent)
+                                .cursor_pointer()
+                                .hover(|style| style.underline())
+                                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url)))
+                                .child(label)
+                        }),
+                    ),
             );
         gpui::div()
             .id("help-overlay")
