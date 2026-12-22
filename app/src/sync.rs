@@ -214,9 +214,7 @@ impl RemoteSyncSettings {
         if self.username.is_empty() {
             return Err(match self.kind {
                 RemoteKind::S3 => "Enter the S3 access key id.".to_string(),
-                RemoteKind::Off | RemoteKind::WebDav => {
-                    "Enter the WebDAV username.".to_string()
-                }
+                RemoteKind::Off | RemoteKind::WebDav => "Enter the WebDAV username.".to_string(),
             });
         }
         if self.kind == RemoteKind::S3 && self.bucket.is_empty() {
