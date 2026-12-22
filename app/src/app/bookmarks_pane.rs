@@ -857,7 +857,12 @@ impl NotesApp {
             BookmarkTarget::Url { url } if bookmark.title.is_none() => self
                 .web_bookmark_title(url)
                 .unwrap_or_else(|| bookmark.display_title()),
-            _ => bookmark.display_title(),
+            BookmarkTarget::File { .. }
+            | BookmarkTarget::Heading { .. }
+            | BookmarkTarget::Block { .. }
+            | BookmarkTarget::Search { .. }
+            | BookmarkTarget::Folder { .. }
+            | BookmarkTarget::Url { .. } => bookmark.display_title(),
         };
         let subtitle = match broken {
             Some(reason) => format!("{reason} · {}", bookmark.target.subtitle()),

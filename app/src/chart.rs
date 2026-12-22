@@ -314,7 +314,7 @@ impl Value {
     fn as_map(&self) -> Option<&[(String, Value)]> {
         match self {
             Value::Map(entries) => Some(entries),
-            _ => None,
+            Value::Scalar(_) | Value::List(_) => None,
         }
     }
 
@@ -331,14 +331,14 @@ impl Value {
     fn as_scalar(&self) -> Option<&str> {
         match self {
             Value::Scalar(text) => Some(text),
-            _ => None,
+            Value::List(_) | Value::Map(_) => None,
         }
     }
 
     fn as_list(&self) -> Option<&[Value]> {
         match self {
             Value::List(items) => Some(items),
-            _ => None,
+            Value::Scalar(_) | Value::Map(_) => None,
         }
     }
 
@@ -669,7 +669,7 @@ fn scalar_list(value: &Value) -> Vec<String> {
         Value::Scalar(text) if !text.trim().is_empty() => {
             split_flow(text.trim().trim_start_matches('[').trim_end_matches(']'))
         }
-        _ => Vec::new(),
+        Value::Scalar(_) | Value::Map(_) => Vec::new(),
     }
 }
 
@@ -1231,7 +1231,7 @@ fn category_prims(spec: &ChartSpec, width: f32, top: f32, bottom: f32, prims: &m
                 }
             }
         }
-        _ => {
+        ChartKind::Line | ChartKind::Pie | ChartKind::Doughnut | ChartKind::Scatter => {
             for (series_index, series) in spec.series.iter().enumerate() {
                 let color = series.color(series_index, 0);
                 let points: Vec<(f32, f32)> = series

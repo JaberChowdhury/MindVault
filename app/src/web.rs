@@ -749,7 +749,7 @@ fn collapse_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn meta_content<'a>(metas: &[&'a Node], keys: &[&str]) -> Option<String> {
+fn meta_content(metas: &[&Node], keys: &[&str]) -> Option<String> {
     for key in keys {
         for meta in metas {
             let named = meta.attr("property").or_else(|| meta.attr("name"));
@@ -1146,7 +1146,13 @@ pub(crate) fn extract_article(page_url: &str, html: &str) -> Article {
         .or_else(|| {
             blocks.iter().find_map(|block| match block {
                 Block::Heading { level: 1, spans } => Some(spans_text(spans)),
-                _ => None,
+                Block::Heading { .. }
+                | Block::Paragraph { .. }
+                | Block::Quote { .. }
+                | Block::ListItem { .. }
+                | Block::Code { .. }
+                | Block::Image { .. }
+                | Block::Rule => None,
             })
         })
         .unwrap_or_else(|| host_of(page_url).to_string());
@@ -1191,7 +1197,12 @@ pub(crate) fn extract_article(page_url: &str, html: &str) -> Article {
                 let text = spans_text(spans);
                 text != *byline && text != format!("By {byline}")
             }
-            _ => true,
+            Block::Heading { .. }
+            | Block::Quote { .. }
+            | Block::ListItem { .. }
+            | Block::Code { .. }
+            | Block::Image { .. }
+            | Block::Rule => true,
         });
     }
     Article {

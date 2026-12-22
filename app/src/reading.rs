@@ -93,7 +93,7 @@ impl ViewMode {
     pub(crate) fn toggled_reading(self, edit_mode: Self) -> Self {
         match self {
             Self::Reading => edit_mode.editing_or_default(),
-            _ => Self::Reading,
+            Self::LivePreview | Self::Source => Self::Reading,
         }
     }
 

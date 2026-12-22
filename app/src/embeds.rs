@@ -694,7 +694,12 @@ fn attachment_element(
             crate::attachments::Kind::Audio | crate::attachments::Kind::Video => {
                 "Click to open the player"
             }
-            _ => "Click to open it in its app",
+            crate::attachments::Kind::Canvas
+            | crate::attachments::Kind::Base
+            | crate::attachments::Kind::Image
+            | crate::attachments::Kind::Pdf
+            | crate::attachments::Kind::Archive
+            | crate::attachments::Kind::Other => "Click to open it in its app",
         };
         return placeholder(
             host,

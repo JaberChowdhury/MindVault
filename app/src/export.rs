@@ -834,7 +834,22 @@ pub fn markdown_to_plain_text(title: &str, source: &str, include_title: bool) ->
                     first_cell = true;
                 }
                 Tag::BlockQuote(_) => out.push_str("> "),
-                _ => {}
+                Tag::Paragraph
+                | Tag::Heading { .. }
+                | Tag::CodeBlock(_)
+                | Tag::HtmlBlock
+                | Tag::FootnoteDefinition(_)
+                | Tag::DefinitionList
+                | Tag::DefinitionListTitle
+                | Tag::DefinitionListDefinition
+                | Tag::Table(_)
+                | Tag::Emphasis
+                | Tag::Strong
+                | Tag::Strikethrough
+                | Tag::Superscript
+                | Tag::Subscript
+                | Tag::Image { .. }
+                | Tag::MetadataBlock(_) => {}
             },
             Event::End(end) => match end {
                 TagEnd::Paragraph | TagEnd::Heading(_) => out.push_str("\n\n"),
@@ -861,7 +876,18 @@ pub fn markdown_to_plain_text(title: &str, source: &str, include_title: bool) ->
                 TagEnd::Table => out.push('\n'),
                 TagEnd::CodeBlock => out.push('\n'),
                 TagEnd::BlockQuote(_) => out.push('\n'),
-                _ => {}
+                TagEnd::HtmlBlock
+                | TagEnd::FootnoteDefinition
+                | TagEnd::DefinitionList
+                | TagEnd::DefinitionListTitle
+                | TagEnd::DefinitionListDefinition
+                | TagEnd::Emphasis
+                | TagEnd::Strong
+                | TagEnd::Strikethrough
+                | TagEnd::Superscript
+                | TagEnd::Subscript
+                | TagEnd::Image
+                | TagEnd::MetadataBlock(_) => {}
             },
             Event::Text(text) | Event::Code(text) => push(&mut out, &mut link, &text),
             Event::InlineMath(text) => push(&mut out, &mut link, &text),
@@ -926,7 +952,17 @@ pub(crate) fn note_headings(source: &str) -> Vec<(u8, String)> {
                     headings.push((level, text.trim().to_string()));
                 }
             }
-            _ => {}
+            Event::Start(_)
+            | Event::End(_)
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_)
+            | Event::FootnoteReference(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule
+            | Event::TaskListMarker(_) => {}
         }
     }
     headings
@@ -1055,7 +1091,7 @@ pub fn export_site(
 
     // Sorted for a stable nav and index.
     let mut sorted: Vec<&SiteNote> = notes.iter().collect();
-    sorted.sort_by(|a, b| a.rel_path.to_lowercase().cmp(&b.rel_path.to_lowercase()));
+    sorted.sort_by_key(|a| a.rel_path.to_lowercase());
 
     for note in &sorted {
         let page_rel = site_page_rel(&note.rel_path);
@@ -1604,7 +1640,12 @@ pub(crate) fn render(
                 Some(version) => version.clone(),
                 None => "pandoc not found — click for install hint".to_string(),
             }),
-            _ => None,
+            ExportFormat::Pdf
+            | ExportFormat::Html
+            | ExportFormat::Site
+            | ExportFormat::Text
+            | ExportFormat::CopyHtml
+            | ExportFormat::CopyPlain => None,
         };
         let mut text_col = stack::column()
             .flex_1()
@@ -2102,7 +2143,9 @@ mod tests {
                 assert!(message.contains("no `lp`"), "{message}");
                 assert!(message.contains("mindvault-print-My Note.pdf"), "{message}");
             }
-            other => panic!("expected honest failure, got {other:?}"),
+            other @ (PrintOutcome::Queued { .. } | PrintOutcome::OpenedInViewer { .. }) => {
+                panic!("expected honest failure, got {other:?}")
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2122,7 +2165,9 @@ mod tests {
             PrintOutcome::Queued { detail, .. } => {
                 assert!(detail.contains("request id is fake-1"), "{detail}");
             }
-            other => panic!("expected queued, got {other:?}"),
+            other @ (PrintOutcome::OpenedInViewer { .. } | PrintOutcome::Failed(_)) => {
+                panic!("expected queued, got {other:?}")
+            }
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
