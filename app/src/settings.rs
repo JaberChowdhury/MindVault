@@ -406,6 +406,11 @@ pub struct SettingsState {
     pub hotkey_filter: crate::commands::HotkeyFilter,
     /// Last startup duration, for the General/About rows.
     pub startup_ms: u64,
+    /// Check GitHub Releases for a newer MindVault on startup and
+    /// every few hours (global, write-through; on by default).
+    /// Checking never installs: the banner asks first (see
+    /// `update.rs`).
+    pub auto_update_check: bool,
 }
 
 impl Default for SettingsState {
@@ -479,6 +484,7 @@ impl Default for SettingsState {
             canvas_zoom_threshold: 0,
             hotkey_filter: crate::commands::HotkeyFilter::default(),
             startup_ms: 0,
+            auto_update_check: true,
         }
     }
 }
@@ -2295,6 +2301,17 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_notify_slow_startup(cx)),
             ),
         ))
+        .child(setting_row(
+            theme,
+            "Check for updates automatically",
+            "Check GitHub Releases for a newer MindVault on startup and every 6 hours. Nothing downloads or installs without your click on the update banner; the Check for updates command checks on demand either way.",
+            toggle_switch(
+                theme,
+                app.settings().auto_update_check,
+                "auto-update-check-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_auto_update_check(cx)),
+            ),
+        ))
         .child(group_title_scoped(theme, "Developer", Scope::Global))
         .child(setting_row(
             theme,
@@ -3197,7 +3214,7 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
         .child(info_row(
             theme,
             "Version",
-            "Application version. MindVault has no account and no auto-updater; new versions are installed like any other app update.",
+            "Application version. MindVault checks GitHub Releases for updates (General \u{2192} Advanced) and installs only after your click, verified against the release SHA256SUMS.",
             env!("CARGO_PKG_VERSION"),
         ))
         .child(info_row(theme, "Engine", "UI framework.", "GPUI + Bezel"))
@@ -4607,6 +4624,12 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Advanced",
         "Notify when startup is slow",
         "startup slow performance launch",
+    ),
+    entry(
+        SettingsTab::General,
+        "Advanced",
+        "Check for updates automatically",
+        "update upgrade version release download",
     ),
     entry(
         SettingsTab::General,
