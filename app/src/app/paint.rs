@@ -45,6 +45,20 @@ fn build_layered(
     theme
 }
 
+/// Minimum stacked-tab column width. Columns grow past it to fill
+/// the pane (one open tab = one full-width column, not a 440px
+/// strip hugging the left edge with dead space beside it — MD's
+/// 2026-12-22 screenshot); they only scroll sideways once
+/// `count * min` exceeds the viewport. `viewport <= 0` is the
+/// first frame, before the scroll handle has bounds.
+fn stacked_column_width(viewport: f32, count: usize) -> f32 {
+    const MIN: f32 = 440.0;
+    if viewport <= 0.0 || count == 0 {
+        return MIN;
+    }
+    (viewport / count as f32).max(MIN)
+}
+
 impl NotesApp {
     // ---- paint -----------------------------------------------------------
 
@@ -4379,13 +4393,21 @@ impl NotesApp {
             .children(header)
             .child(body)
             .children(backlinks_section);
-        let content = if self.readable_line_length {
-            content
-                .max_w(px(self.effective_line_width()))
-                .mx_auto()
-                .px(px(34.0))
+        // Readable line length caps the column; centre it with a
+        // justify-center wrapper (the stats tab's pattern) —
+        // `mx_auto` on the capped column does not centre it in
+        // this GPUI, it hugged the left edge (MD 2026-12-22).
+        // The inline header rides inside `content`, so it aligns
+        // with the column. Off: full pane width, plain padding.
+        let content: AnyElement = if self.readable_line_length {
+            gpui::div()
+                .flex()
+                .justify_center()
+                .w_full()
+                .child(content.max_w(px(self.effective_line_width())).px(px(34.0)))
+                .into_any_element()
         } else {
-            content.px(px(24.0))
+            content.px(px(24.0)).into_any_element()
         };
         let pane = scroll::pane(scroll_id, Axes::Vertical)
             .flex_1()
@@ -4427,25 +4449,28 @@ impl NotesApp {
         focused_pane: bool,
         visual_second: bool,
     ) -> AnyElement {
-        const COLUMN_WIDTH: f32 = 440.0;
         let pane = usize::from(visual_second);
         let pane_state = self.tab_state_for(visual_second).clone();
         let visible = pane_state.visible_tabs(strip.tabs(), strip.active().copied());
+        // Columns share the pane width (440px minimum each): a
+        // single stacked tab fills the pane instead of leaving
+        // the rest empty; many tabs keep the sliding-panes scroll.
+        let viewport = f32::from(self.stacked_scroll[pane].bounds().size.width);
+        let column_width = stacked_column_width(viewport, visible.len());
         // Reveal the active column when asked (activation, cycle,
         // turning stacked on): scroll just enough that it is
         // fully in view, using last frame's viewport width.
         if self.stacked_reveal.get() {
             let handle = &self.stacked_scroll[pane];
-            let viewport = f32::from(handle.bounds().size.width);
             if viewport > 0.0 {
                 if let Some(at) = strip
                     .active()
                     .and_then(|active| visible.iter().position(|id| id == active))
                 {
-                    let left = at as f32 * COLUMN_WIDTH;
+                    let left = at as f32 * column_width;
                     let view_left = -f32::from(handle.offset().x);
-                    if left < view_left || left + COLUMN_WIDTH > view_left + viewport {
-                        let content = COLUMN_WIDTH * visible.len() as f32;
+                    if left < view_left || left + column_width > view_left + viewport {
+                        let content = column_width * visible.len() as f32;
                         let target = left.min((content - viewport).max(0.0));
                         handle.set_offset(gpui::point(px(-target), px(0.0)));
                     }
@@ -4456,7 +4481,7 @@ impl NotesApp {
         let mut columns = stack::row()
             .gap(px(0.0))
             .flex_none()
-            .w(px(COLUMN_WIDTH * visible.len().max(1) as f32))
+            .w(px(column_width * visible.len().max(1) as f32))
             .h_full()
             .items_stretch();
         for id in &visible {
@@ -4612,7 +4637,7 @@ impl NotesApp {
             }
             let column = stack::row()
                 .flex_none()
-                .w(px(COLUMN_WIDTH))
+                .w(px(column_width))
                 .h_full()
                 .min_h_0()
                 .border_r_1()
@@ -5885,5 +5910,30 @@ impl NotesApp {
         let linked = self.linked_mentions(note);
         let data = self.links_data(note);
         self.backlink_rows(note, "pane", false, &linked, &data, theme, cx)
+    }
+}
+
+#[cfg(test)]
+mod editor_layout_tests {
+    use super::stacked_column_width;
+
+    #[test]
+    fn single_stacked_column_fills_the_pane() {
+        // MD 2026-12-22: one stacked tab in a wide pane was a
+        // 440px strip with dead space to its right.
+        assert_eq!(stacked_column_width(1910.0, 1), 1910.0);
+        assert_eq!(stacked_column_width(1910.0, 2), 955.0);
+    }
+
+    #[test]
+    fn many_stacked_columns_keep_the_minimum_and_scroll() {
+        assert_eq!(stacked_column_width(1910.0, 32), 440.0);
+        assert_eq!(stacked_column_width(800.0, 2), 440.0);
+    }
+
+    #[test]
+    fn first_frame_without_bounds_uses_the_minimum() {
+        assert_eq!(stacked_column_width(0.0, 1), 440.0);
+        assert_eq!(stacked_column_width(1910.0, 0), 440.0);
     }
 }
