@@ -5728,6 +5728,9 @@ mod tests {
         wk.modifiers(true, true, true, 7);
         wk.focus_lost();
         assert!(!wk.timer_fired(7));
+    }
+
+    #[test]
     fn palette_rows_read_category_colon_title() {
         assert_eq!(
             category_title("Editor", "Toggle bold"),
