@@ -193,6 +193,11 @@ actions!(
         CmdInsertWikilink,
         CmdInsertEmbed,
         CmdInsertMermaid,
+        CmdImportNotes,
+        CmdOpenDiagramEditor,
+        CmdDiagramGallery,
+        CmdExportDiagramSvg,
+        CmdExportDiagramPng,
         CmdInsertDataviewQuery,
         CmdInsertTasksQuery,
         CmdShowWordCount,
@@ -1639,6 +1644,56 @@ pub(crate) const COMMANDS: &[Command] = &[
         CmdInsertMermaid
     ),
     command!(
+        "import-notes",
+        "Import notes…",
+        "File",
+        "Import from Notion, Evernote, Bear, Roam, Google Keep, Zotero or a markdown folder",
+        "import notion evernote bear roam keep zotero migrate",
+        None,
+        glyph::FolderPlus,
+        CmdImportNotes
+    ),
+    command!(
+        "open-diagram-editor",
+        "Open Mermaid diagram editor",
+        "Editor",
+        "Edit a Mermaid diagram with live preview",
+        "mermaid diagram flowchart editor preview",
+        None,
+        glyph::GitGraph,
+        CmdOpenDiagramEditor
+    ),
+    command!(
+        "diagram-gallery",
+        "Insert diagram from gallery",
+        "Editor",
+        "Pick a Mermaid diagram template (every diagram type)",
+        "mermaid diagram template gallery insert",
+        None,
+        glyph::Sparkles,
+        CmdDiagramGallery
+    ),
+    command!(
+        "export-diagram-svg",
+        "Export diagram as SVG",
+        "Editor",
+        "Export the diagram in the Mermaid editor as SVG",
+        "mermaid diagram export svg vector",
+        None,
+        glyph::GitGraph,
+        CmdExportDiagramSvg
+    ),
+    command!(
+        "export-diagram-png",
+        "Export diagram as PNG",
+        "Editor",
+        "Export the diagram in the Mermaid editor as PNG",
+        "mermaid diagram export png image",
+        None,
+        glyph::Image,
+        CmdExportDiagramPng
+    ),
+    command!(
         "insert-dataview-query",
         "Insert Dataview query",
         "Editor",
@@ -2578,6 +2633,11 @@ where
     let root = on!(root, CmdInsertWikilink, "insert-wikilink");
     let root = on!(root, CmdInsertEmbed, "insert-embed");
     let root = on!(root, CmdInsertMermaid, "insert-mermaid");
+    let root = on!(root, CmdImportNotes, "import-notes");
+    let root = on!(root, CmdOpenDiagramEditor, "open-diagram-editor");
+    let root = on!(root, CmdDiagramGallery, "diagram-gallery");
+    let root = on!(root, CmdExportDiagramSvg, "export-diagram-svg");
+    let root = on!(root, CmdExportDiagramPng, "export-diagram-png");
     let root = on!(root, CmdInsertDataviewQuery, "insert-dataview-query");
     let root = on!(root, CmdInsertTasksQuery, "insert-tasks-query");
     let root = on!(root, CmdShowWordCount, "show-word-count");

@@ -4574,6 +4574,7 @@ dependencies = [
  "bezel-gpui-platform",
  "bezel-icons",
  "bezel-markdown",
+ "bezel-mermaid",
  "bezel-motion",
  "bezel-syntax",
  "bezel-terminal",
