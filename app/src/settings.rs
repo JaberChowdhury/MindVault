@@ -2080,6 +2080,17 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
         ))
         .child(setting_row(
             theme,
+            "Formatting toolbar",
+            "Bold, headings, lists and more above the editor. Also in the note menu and command palette.",
+            toggle_switch(
+                theme,
+                app.formatting_toolbar(),
+                "formatting-toolbar-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_formatting_toolbar(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
             "Typewriter / focus mode",
             "Keep the caret line centred while you write and dim the paragraphs around it.",
             toggle_switch(

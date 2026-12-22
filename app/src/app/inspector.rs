@@ -1568,7 +1568,9 @@ impl NotesApp {
             .px(px(10.0))
             .child(
                 shell::item(theme, "status-vault")
-                    .tooltip(|window, cx| Tooltip::text("Vault", window, cx))
+                    .tooltip(|window, cx| {
+                        Tooltip::text("Vault — click to toggle the sidebar", window, cx)
+                    })
                     .gap(px(5.0))
                     .px(px(3.0))
                     .child(
@@ -1614,6 +1616,31 @@ impl NotesApp {
                 .w(px(22.0))
                 .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
             )
+            .children(self.commander.statusbar.iter().filter_map(|pinned| {
+                let command = crate::commands::command(pinned)?;
+                let id = command.id;
+                Some(
+                    shell::icon(
+                        theme,
+                        painter,
+                        SharedString::from(format!("status-pinned-{id}")),
+                        command.icon,
+                        false,
+                    )
+                    .id(SharedString::from(format!("status-pinned-{id}")))
+                    .tooltip(shell::command_tip(
+                        command.title,
+                        id,
+                        &self.hotkey_overrides,
+                    ))
+                    .h(px(22.0))
+                    .w(px(22.0))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.run_command(id, window, cx)),
+                    )
+                    .into_any_element(),
+                )
+            }))
             .when_some(
                 self.recorder
                     .as_ref()

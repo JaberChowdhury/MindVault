@@ -1025,6 +1025,7 @@ impl NotesApp {
                 Some(group) if group.collapsed => "Expand group",
                 _ => "Collapse group",
             })
+            .with_icon(glyph::ChevronDown)
             .disabled(group.is_none()),
         );
         items.push(menu::Item::Separator);
@@ -1038,9 +1039,45 @@ impl NotesApp {
                     "Close this tab"
                 }),
         );
-        items.push(menu::Item::action("Close other tabs"));
-        items.push(menu::Item::action("Close tabs to the right"));
-        items.push(menu::Item::action("Close all tabs"));
+        // Honest disabled states: a close that would close
+        // nothing (or only pinned tabs) says so instead of
+        // painting as a live row.
+        let (first, second) = self.visual_strips();
+        let strip = if key.visual_second {
+            second.as_ref().unwrap_or(&first)
+        } else {
+            &first
+        };
+        let tabs = strip.tabs();
+        let at = tabs.iter().position(|id| *id == key.id).unwrap_or(0);
+        let closable = |ids: &[NoteId]| ids.iter().any(|id| !state.is_pinned(*id));
+        let others: Vec<NoteId> = tabs.iter().copied().filter(|id| *id != key.id).collect();
+        items.push(
+            menu::Item::action("Close other tabs")
+                .with_icon(glyph::X)
+                .disabled(!closable(&others))
+                .with_tooltip(if others.is_empty() {
+                    "No other tabs in this pane"
+                } else {
+                    "The other tabs are pinned"
+                }),
+        );
+        items.push(
+            menu::Item::action("Close tabs to the right")
+                .with_icon(glyph::ArrowRight)
+                .disabled(!closable(&tabs[at + 1..]))
+                .with_tooltip(if at + 1 >= tabs.len() {
+                    "No tabs to the right"
+                } else {
+                    "The tabs to the right are pinned"
+                }),
+        );
+        items.push(
+            menu::Item::action("Close all tabs")
+                .with_icon(glyph::X)
+                .disabled(!closable(tabs))
+                .with_tooltip("Every tab is pinned — unpin to close"),
+        );
         items.push(menu::Item::Separator);
         items.push(menu::Item::action("Split right").with_icon(glyph::PanelRight));
         items.push(menu::Item::action("Split down").with_icon(glyph::PanelBottom));
@@ -1243,20 +1280,40 @@ impl NotesApp {
         cx.notify();
     }
 
-    pub(crate) fn toggle_pinned(&mut self, id: &'static str, cx: &mut Context<Self>) {
-        if let Some(at) = self.pinned_commands.iter().position(|pinned| pinned == id) {
-            self.pinned_commands.remove(at);
-            self.hotkey_message = None;
-        } else if self.pinned_commands.len() >= crate::commands::MAX_PINNED {
-            self.hotkey_message = Some(format!(
-                "The ribbon holds at most {} pinned commands. Unpin one first.",
-                crate::commands::MAX_PINNED
-            ));
-            cx.notify();
+    /// Close every tab in the active tab's group (reference #22's
+    /// "Close this tab group"). Pinned members stay, and the group
+    /// stays with them; with none pinned the group goes too.
+    pub(super) fn close_tab_group(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.active_note_id() else {
+            self.show_notice("Open a note first", cx);
             return;
+        };
+        let Some(group) = self.tab_state.group_of(active).cloned() else {
+            self.show_notice("The active tab is not in a group", cx);
+            return;
+        };
+        let members = self.tab_state.members(self.tabs.tabs(), &group.id);
+        let mut kept = 0usize;
+        for id in members {
+            if self.tab_state.is_pinned(id) {
+                kept += 1;
+            } else if let Some(note) = self.note_index(id) {
+                self.close(note, cx);
+            }
+        }
+        if kept == 0 {
+            self.tab_state.delete_group(&group.id);
+            self.show_notice(format!("Closed tab group “{}”", group.name), cx);
         } else {
-            self.pinned_commands.push(id.to_string());
-            self.hotkey_message = None;
+            self.show_notice(
+                format!(
+                    "Kept {kept} pinned tab{} in “{}” — unpin to close {}",
+                    if kept == 1 { "" } else { "s" },
+                    group.name,
+                    if kept == 1 { "it" } else { "them" }
+                ),
+                cx,
+            );
         }
         self.persist_state(cx);
         cx.notify();
