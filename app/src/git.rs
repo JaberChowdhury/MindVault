@@ -1064,14 +1064,7 @@ pub struct StashEntry {
 pub fn stash_list(root: &Path) -> Result<Vec<StashEntry>, String> {
     // No --date=short: it rewrites %gd to a date selector
     // (stash@{2026-12-22}); %cs is already the short date.
-    let text = run_git(
-        root,
-        &[
-            "stash",
-            "list",
-            "--format=%gd%x1f%gs%x1f%cs",
-        ],
-    )?;
+    let text = run_git(root, &["stash", "list", "--format=%gd%x1f%gs%x1f%cs"])?;
     Ok(parse_stash_list(&text))
 }
 
