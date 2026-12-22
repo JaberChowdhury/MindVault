@@ -1764,7 +1764,7 @@ impl NotesApp {
                     Some(expanded) => gpui::div()
                         .id(SharedString::from(format!(
                             "navigator-chevron-{}",
-                            folder.map_or(usize::MAX, |f| f)
+                            folder.unwrap_or(usize::MAX)
                         )))
                         .flex_none()
                         .w(px(16.0))
@@ -1880,7 +1880,9 @@ impl NotesApp {
                 .cmp(&self.notes[*b].title.to_lowercase());
             match self.explorer_sort {
                 crate::explorer_ops::SortMode::NameDesc => order.reverse(),
-                _ => order,
+                crate::explorer_ops::SortMode::NameAsc | crate::explorer_ops::SortMode::Manual => {
+                    order
+                }
             }
         });
         let total_notes = note_ids.len();
