@@ -1,0 +1,114 @@
+name: Visual regression
+
+# Golden PNGs from the headless `shot` example (script/visual-regression.py):
+# fixed fixture vault rendered per theme/mode (dark/light/glass, palette,
+# search) under lavapipe software Vulkan, diffed against the committed
+# goldens in script/visual-regression-goldens/ with a perceptual tolerance
+# (changed-pixel %, mean abs delta, average-hash distance).
+#
+# Tolerance, not byte equality: lavapipe (Mesa) and font rasterisation
+# differ between the machine that generated the goldens and GitHub
+# runners, so anti-aliased edges shift by a few intensity levels even
+# when the UI is identical. The budget absorbs renderer variance; a
+# layout/colour/text regression exceeds it. If a run fails uniformly
+# across every variant with small-but-over-budget metrics after a Mesa/
+# runner image bump, that is renderer drift: dispatch this workflow
+# with mode=generate, review the uploaded PNGs, and commit them as the
+# new goldens. Never widen tolerance to hide a one-variant failure —
+# that is the regression this workflow exists to catch.
+
+on:
+  pull_request:
+    paths:
+      - "app/**"
+      - "crates/**"
+      - "script/visual-regression.py"
+      - "script/visual-regression-goldens/**"
+      - ".github/workflows/visual-regression.yml"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check = diff vs goldens; generate = render candidate goldens as artifact (review + commit manually)"
+        type: choice
+        options: [check, generate]
+        default: check
+      max_changed_pct:
+        description: "Tolerance: max % pixels changed beyond 16/255"
+        default: "2.5"
+      max_mean_abs:
+        description: "Tolerance: max mean absolute channel delta (0-255)"
+        default: "3.0"
+      max_ahash:
+        description: "Tolerance: max 16x16 average-hash Hamming distance (0-256)"
+        default: "24"
+
+concurrency:
+  group: visual-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  visual:
+    name: golden PNGs (lavapipe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: test-ubuntu-latest
+      # GPUI system deps (same set as ci.yml) + lavapipe: mesa-vulkan-drivers
+      # provides /usr/share/vulkan/icd.d/lvp_icd.json, the software Vulkan
+      # ICD the shot example renders through headlessly.
+      - name: Install GPUI + lavapipe dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config clang cmake \
+            libfontconfig-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev \
+            libvulkan-dev libvulkan1 mesa-vulkan-drivers libdbus-1-dev
+      - name: Harness selftest (PNG codec + diff metrics)
+        run: python3 script/visual-regression.py selftest
+      - name: Build shot example
+        run: cargo build -p markdown-editor --example shot --locked
+      - name: Check against goldens
+        if: github.event_name == 'pull_request' || inputs.mode == 'check'
+        run: |
+          python3 script/visual-regression.py check \
+            --shot-bin target/debug/examples/shot \
+            --out /tmp/mv-visual/out \
+            --max-changed-pct "${{ inputs.max_changed_pct || '2.5' }}" \
+            --max-mean-abs "${{ inputs.max_mean_abs || '3.0' }}" \
+            --max-ahash "${{ inputs.max_ahash || '24' }}"
+      - name: Generate candidate goldens
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'generate'
+        run: |
+          python3 script/visual-regression.py generate \
+            --shot-bin target/debug/examples/shot \
+            --out /tmp/mv-visual/candidate-goldens
+      # Actual renders + red-overlay diffs + report, pass or fail: the
+      # diff image is how a failure gets reviewed without re-running.
+      - name: Upload visual artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-regression
+          path: /tmp/mv-visual/out
+          if-no-files-found: ignore
+      - name: Upload candidate goldens
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'generate'
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-goldens
+          path: /tmp/mv-visual/candidate-goldens
+          if-no-files-found: error
