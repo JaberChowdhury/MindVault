@@ -39,6 +39,7 @@ pub mod mcp;
 mod media;
 mod mermaid_editor;
 mod mindmap_view;
+pub mod mobile;
 mod note_id;
 mod organise;
 pub mod pdf_batch;
