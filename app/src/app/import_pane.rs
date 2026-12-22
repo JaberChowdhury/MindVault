@@ -470,7 +470,7 @@ fn overlay_card(
         .rounded(px(14.0))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.surface_overlay)
+        .bg(theme.modal_bg())
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -513,7 +513,7 @@ fn header_row(
 ) -> AnyElement {
     let hover = theme.element_hover;
     stack::row()
-        .items_center()
+        .items_start()
         .gap(px(8.0))
         .px(px(16.0))
         .py(px(12.0))

@@ -23,6 +23,8 @@ use std::path::{Component, Path, PathBuf};
 use chrono::{Datelike, NaiveDateTime, Timelike};
 use gpui::{AnyElement, Context, SharedString, prelude::*, px};
 use theme::Theme;
+
+use crate::modal;
 use ui::icons::glyph;
 use ui::scroll::{self, Axes};
 use ui::stack;
@@ -485,42 +487,18 @@ pub(crate) fn render_picker(
         );
     }
 
-    let card = stack::column()
-        .w(px(560.0))
-        .max_w(px(560.0))
-        .max_h(px(640.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.surface_overlay)
+    let close = modal::close_button(theme, painter, "templates-close", "Close templates (Esc)")
+        .on_click(cx.listener(|this, _, _, cx| this.close_template_picker(cx)));
+    let body = stack::column()
+        .flex_1()
+        .min_h_0()
         .p(px(24.0))
         .gap(px(12.0))
         .child(
-            stack::row()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    gpui::div()
-                        .flex_1()
-                        .text_size(px(20.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child("Templates"),
-                )
-                .child(
-                    gpui::div()
-                        .text_size(px(12.0))
-                        .text_color(theme.text_faint)
-                        .child(folder),
-                )
-                .child(
-                    shell::icon(theme, painter, "templates-close", glyph::X, false)
-                        .id("templates-close")
-                        .tooltip(|window, cx| {
-                            ui::tooltip::Tooltip::text("Close templates", window, cx)
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.close_template_picker(cx))),
-                ),
+            gpui::div()
+                .text_size(px(12.0))
+                .text_color(theme.text_faint)
+                .child(folder),
         )
         .child(
             gpui::div()
@@ -544,15 +522,14 @@ pub(crate) fn render_picker(
             "Template settings…",
             cx.listener(|this, _, _, cx| this.open_templates_settings(cx)),
         )));
+    let card = modal::card(theme)
+        .w(px(560.0))
+        .max_w(px(560.0))
+        .max_h(px(640.0))
+        .child(modal::topbar(theme, "Templates", close))
+        .child(body);
 
-    gpui::div()
-        .id("templates-overlay")
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme.scrim())
+    modal::backdrop(theme, "templates-overlay")
         .on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| this.close_template_picker(cx)),
