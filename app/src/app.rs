@@ -702,6 +702,14 @@ pub struct NotesApp {
     theme_name_field: Entity<TextField>,
     theme_open_slot: Option<crate::themes::ColorSlot>,
     theme_message: Option<String>,
+    /// User theme files + CSS snippets found on disk (vault +
+    /// global), the enabled file theme / snippets, and the folder
+    /// watcher that live-reloads them (see `user_themes.rs`).
+    style_catalog: crate::user_themes::Catalog,
+    active_user_theme: Option<String>,
+    enabled_snippets: Vec<String>,
+    style_watcher: Option<crate::user_themes::StyleWatcher>,
+    style_watcher_generation: u64,
     /// Editor/reading/monospace fonts + zoom (global state; see
     /// `fonts.rs`). Every change applies live and persists
     /// write-through, like the theme editor above.
@@ -1630,6 +1638,11 @@ impl NotesApp {
             theme_name_field,
             theme_open_slot: None,
             theme_message: None,
+            style_catalog: crate::user_themes::Catalog::default(),
+            active_user_theme: initial_global.active_user_theme.clone(),
+            enabled_snippets: initial_global.enabled_snippets.clone(),
+            style_watcher: None,
+            style_watcher_generation: 0,
             fonts: Self::fonts_from_global(&initial_global),
             font_picker: None,
             font_filter,
@@ -2028,6 +2041,11 @@ impl NotesApp {
         // only: nothing here persists.
         if std::env::var_os("SHOT_THEMES").is_some() {
             this.seed_theme_editor_shot(cx);
+        }
+        // SHOT_USER_THEMES=1: Settings -> Appearance with a seeded
+        // user-theme browser + snippet list (in-memory catalog).
+        if std::env::var_os("SHOT_USER_THEMES").is_some() {
+            this.seed_user_themes_shot(cx);
         }
         // SHOT_FONTS=1: Settings → Appearance → Fonts seeded with
         // large sizes + zoom, for the font-settings screenshot.

@@ -488,6 +488,11 @@ impl NotesApp {
         if crate::themes::shot_override().is_some() {
             return;
         }
+        // The SHOT_USER_THEMES seed enables an in-memory theme;
+        // never stamp it (or its snippets) over real settings.
+        if std::env::var_os("SHOT_USER_THEMES").is_some() {
+            return;
+        }
         // Vault-scoped paths are stored vault-relative so the config in
         // `<vault>/.mindvault/` travels with the vault folder.
         let relativize = |path: &Path| match self.vault_path.as_deref() {
@@ -595,6 +600,8 @@ impl NotesApp {
             custom_theme: self.custom_theme.clone(),
             saved_themes: self.saved_themes.clone(),
             active_custom_theme: self.active_custom_theme.clone(),
+            active_user_theme: self.active_user_theme.clone(),
+            enabled_snippets: self.enabled_snippets.clone(),
             fonts: Some(self.fonts.clone()),
             show_ribbon: self.settings.show_ribbon,
             show_tab_title_bar: self.settings.show_tab_title_bar,
@@ -1273,6 +1280,16 @@ impl NotesApp {
             saved.sanitize();
         }
         self.active_custom_theme = global.active_custom_theme.clone();
+        self.active_user_theme = global.active_user_theme.clone();
+        self.enabled_snippets = global.enabled_snippets.clone();
+        // User themes + snippets for this vault (and global): scan
+        // before the install below so the active file theme and
+        // enabled snippets layer onto the restored palette, and
+        // start watching the folders for live reload. An active
+        // file theme re-applies from disk here, so edits made while
+        // the app was closed take effect on launch.
+        self.reload_style_catalog(cx, false);
+        self.start_style_watcher(cx);
         // Fonts before the theme install below, so the palette is
         // stamped with the restored reading/mono faces and the
         // zoom adjustment lands with it. Legacy files migrate
