@@ -842,39 +842,48 @@ impl NotesApp {
         let note = |item: menu::Item| gated(item, has_note, "Open a note first");
         let saved = |item: menu::Item| gated(item, has_path, "Save the note first");
         vec![
-            key(
-                menu::Item::action("Backlinks in document")
-                    .with_icon(glyph::Link2)
-                    .checked(self.settings.backlinks_in_document),
-                "toggle-backlinks-in-document",
-            ),
-            key(
-                note(
-                    menu::Item::action("Reading view")
-                        .with_icon(glyph::BookOpen)
-                        .checked(view_mode == crate::reading::ViewMode::Reading),
-                ),
-                "toggle-reading-view",
-            ),
-            note(
-                menu::Item::action("Live preview")
-                    .with_icon(glyph::SquarePen)
-                    .checked(view_mode == crate::reading::ViewMode::LivePreview),
-            ),
-            key(
-                note(
-                    menu::Item::action("Source mode")
-                        .with_icon(glyph::Code)
-                        .checked(view_mode == crate::reading::ViewMode::Source),
-                ),
-                "toggle-source-mode",
-            ),
-            key(
-                menu::Item::action("Formatting toolbar")
-                    .with_icon(glyph::Pilcrow)
-                    .checked(self.formatting_toolbar),
-                "toggle-formatting-toolbar",
-            ),
+            // View + Create are submenus so the whole menu fits the
+            // window at its natural height, no scroll area (MD
+            // 2026-12-22).
+            menu::Item::submenu(
+                "View",
+                vec![
+                    key(
+                        menu::Item::action("Backlinks in document")
+                            .with_icon(glyph::Link2)
+                            .checked(self.settings.backlinks_in_document),
+                        "toggle-backlinks-in-document",
+                    ),
+                    key(
+                        note(
+                            menu::Item::action("Reading view")
+                                .with_icon(glyph::BookOpen)
+                                .checked(view_mode == crate::reading::ViewMode::Reading),
+                        ),
+                        "toggle-reading-view",
+                    ),
+                    note(
+                        menu::Item::action("Live preview")
+                            .with_icon(glyph::SquarePen)
+                            .checked(view_mode == crate::reading::ViewMode::LivePreview),
+                    ),
+                    key(
+                        note(
+                            menu::Item::action("Source mode")
+                                .with_icon(glyph::Code)
+                                .checked(view_mode == crate::reading::ViewMode::Source),
+                        ),
+                        "toggle-source-mode",
+                    ),
+                    key(
+                        menu::Item::action("Formatting toolbar")
+                            .with_icon(glyph::Pilcrow)
+                            .checked(self.formatting_toolbar),
+                        "toggle-formatting-toolbar",
+                    ),
+                ],
+            )
+            .with_icon(glyph::Eye),
             menu::Item::Separator,
             key(
                 menu::Item::action("Split right").with_icon(glyph::PanelRight),
@@ -957,18 +966,24 @@ impl NotesApp {
                 "delete-note",
             ),
             menu::Item::Separator,
-            key(
-                menu::Item::action("New drawing").with_icon(glyph::Pencil),
-                "new-drawing",
-            ),
-            note(menu::Item::action("Insert template...").with_icon(glyph::CopyPlus)),
-            menu::Item::action("New note from template...").with_icon(glyph::FilePlus),
-            key(
-                menu::Item::action("Open daily note").with_icon(glyph::CalendarDays),
-                "daily-note",
-            ),
-            menu::Item::action("Previous period note").with_icon(glyph::ChevronLeft),
-            menu::Item::action("Next period note").with_icon(glyph::ChevronRight),
+            menu::Item::submenu(
+                "Create",
+                vec![
+                    key(
+                        menu::Item::action("New drawing").with_icon(glyph::Pencil),
+                        "new-drawing",
+                    ),
+                    note(menu::Item::action("Insert template...").with_icon(glyph::CopyPlus)),
+                    menu::Item::action("New note from template...").with_icon(glyph::FilePlus),
+                    key(
+                        menu::Item::action("Open daily note").with_icon(glyph::CalendarDays),
+                        "daily-note",
+                    ),
+                    menu::Item::action("Previous period note").with_icon(glyph::ChevronLeft),
+                    menu::Item::action("Next period note").with_icon(glyph::ChevronRight),
+                ],
+            )
+            .with_icon(glyph::Plus),
             menu::Item::Separator,
             note(
                 menu::Item::action(
@@ -1024,12 +1039,27 @@ impl NotesApp {
     ) {
         // Index map mirrors editor_menu_items (see its grouping).
         match path {
-            [22, sub] => {
+            [0, sub] => match sub {
+                0 => self.toggle_backlinks_in_document(cx),
+                1 => self.set_view_mode(crate::reading::ViewMode::Reading, cx),
+                2 => self.set_view_mode(crate::reading::ViewMode::LivePreview, cx),
+                3 => self.set_view_mode(crate::reading::ViewMode::Source, cx),
+                _ => self.toggle_formatting_toolbar(cx),
+            },
+            [31, sub] => match sub {
+                0 => self.create_drawing(cx),
+                // The picker offers both Insert and New note per template.
+                1 | 2 => self.open_template_picker(cx),
+                3 => self.open_daily_note(cx),
+                4 => self.period_nav(-1, cx),
+                _ => self.period_nav(1, cx),
+            },
+            [18, sub] => {
                 if let (Some(note), Some(kind)) = (self.active_note(), copy_path_kind(*sub)) {
                     self.copy_path_variant(note, kind, cx);
                 }
             }
-            [27, sub] => {
+            [23, sub] => {
                 let tab = match sub {
                     0 => RightTab::Backlinks,
                     1 => RightTab::Links,
@@ -1038,7 +1068,7 @@ impl NotesApp {
                 };
                 self.show_in_right(tab, cx);
             }
-            [50, sub] => match sub {
+            [41, sub] => match sub {
                 0 => self.run_export(crate::export::ExportFormat::Print, cx),
                 1 => self.open_export_dialog(cx),
                 2 => self.run_export(crate::export::ExportFormat::Html, cx),
@@ -1050,70 +1080,65 @@ impl NotesApp {
                 _ => self.run_export(crate::export::ExportFormat::CopyPlain, cx),
             },
             [index] => match index {
-                0 => self.toggle_backlinks_in_document(cx),
-                1 => self.set_view_mode(crate::reading::ViewMode::Reading, cx),
-                2 => self.set_view_mode(crate::reading::ViewMode::LivePreview, cx),
-                3 => self.set_view_mode(crate::reading::ViewMode::Source, cx),
-                4 => self.toggle_formatting_toolbar(cx),
-                6 => self.split_pane(crate::layout::SplitAxis::Right, cx),
-                7 => self.split_pane(crate::layout::SplitAxis::Down, cx),
-                8 => {
+                2 => self.split_pane(crate::layout::SplitAxis::Right, cx),
+                3 => self.split_pane(crate::layout::SplitAxis::Down, cx),
+                4 => {
                     if let Some(note) = self.active_note() {
                         self.open_note_in_new_window(note, window, cx);
                     }
                 }
-                9 => self.focus_other_pane(cx),
-                10 => self.close_pane(cx),
-                12 => {
+                5 => self.focus_other_pane(cx),
+                6 => self.close_pane(cx),
+                8 => {
                     if let Some(note) = self.active_note() {
                         self.prompt_rename_note(note, window, cx);
                     }
                 }
-                13 => {
+                9 => {
                     if let Some(note) = self.active_note() {
                         self.move_note_to_folder_picker(note, window, cx);
                     }
                 }
-                14 => {
+                10 => {
                     if let Some(note) = self.active_note() {
                         self.toggle_bookmark(note, cx);
                     }
                 }
-                15 => {
+                11 => {
                     if let Some(note) = self.active_note() {
                         self.merge_note_with_picker(note, window, cx);
                     }
                 }
-                16 => self.start_add_property(cx),
-                17 => self.open_pdf_export(cx),
-                19 => self.open_find(false, cx),
-                20 => self.open_find(true, cx),
-                23 => {
+                12 => self.start_add_property(cx),
+                13 => self.open_pdf_export(cx),
+                15 => self.open_find(false, cx),
+                16 => self.open_find(true, cx),
+                19 => {
                     if let Some(note) = self.active_note() {
                         self.copy_markdown_to_clipboard(note, cx);
                     }
                 }
-                25 => {
+                21 => {
                     if let Some(note) = self.active_note() {
                         self.open_version_history_for_note(note, cx);
                     }
                 }
-                26 => {
+                22 => {
                     if let Some(note) = self.active_note() {
                         self.open_snapshot_browser(note, cx);
                     }
                 }
-                29 => {
+                25 => {
                     if let Some(note) = self.active_note() {
                         self.open_note_in_default_app(note, cx);
                     }
                 }
-                30 => {
+                26 => {
                     if let Some(note) = self.active_note() {
                         self.reveal_note_in_system_explorer(note, cx);
                     }
                 }
-                31 => {
+                27 => {
                     self.left_open = true;
                     self.left_view = LeftView::Files;
                     if let Some(note) = self.active_note() {
@@ -1122,29 +1147,23 @@ impl NotesApp {
                     self.persist_state(cx);
                     cx.notify();
                 }
-                33 => {
+                29 => {
                     if let Some(note) = self.active_note() {
                         self.request_delete_note(note, cx);
                     }
                 }
-                35 => self.create_drawing(cx),
-                // The picker offers both Insert and New note per template.
-                36 | 37 => self.open_template_picker(cx),
-                38 => self.open_daily_note(cx),
-                39 => self.period_nav(-1, cx),
-                40 => self.period_nav(1, cx),
-                42 => self.toggle_pin_active_tab(cx),
-                43 => self.toggle_stacked_tabs(cx),
-                44 => {
+                33 => self.toggle_pin_active_tab(cx),
+                34 => self.toggle_stacked_tabs(cx),
+                35 => {
                     if let Some(note) = self.active_note() {
                         if let Some(id) = self.note_id(note) {
                             self.new_group_for_tab_id(id, cx);
                         }
                     }
                 }
-                46 => self.toggle_readable_line_length(cx),
-                47 => self.toggle_focus_mode(cx),
-                48 => self.toggle_line_numbers(cx),
+                37 => self.toggle_readable_line_length(cx),
+                38 => self.toggle_focus_mode(cx),
+                39 => self.toggle_line_numbers(cx),
                 _ => {}
             },
             _ => {}
@@ -2500,15 +2519,27 @@ impl NotesApp {
                             ),
                         ),
                     menu::Item::Separator,
-                    menu::Item::action("Print note...").with_icon(glyph::Printer),
-                    menu::Item::action("Print & export...").with_icon(glyph::Share),
-                    menu::Item::action("Export to HTML...").with_icon(glyph::FileCode),
-                    menu::Item::action("Export to PDF...").with_icon(glyph::FileDown),
-                    menu::Item::action("Export to DOCX (pandoc)...").with_icon(glyph::FileText),
-                    menu::Item::action("Export to ODT (pandoc)...").with_icon(glyph::FileText),
-                    menu::Item::action("Export as plain text...").with_icon(glyph::FileText),
-                    menu::Item::action("Copy as HTML").with_icon(glyph::Copy),
-                    menu::Item::action("Copy as plain text").with_icon(glyph::Copy),
+                    // Exports grouped under one submenu row (MD
+                    // 2026-12-22) so the file menu itself stays
+                    // short enough to take its natural height.
+                    menu::Item::submenu(
+                        "Export",
+                        vec![
+                            menu::Item::action("Print note...").with_icon(glyph::Printer),
+                            menu::Item::action("Print & export...").with_icon(glyph::Share),
+                            menu::Item::action("Export to HTML...").with_icon(glyph::FileCode),
+                            menu::Item::action("Export to PDF...").with_icon(glyph::FileDown),
+                            menu::Item::action("Export to DOCX (pandoc)...")
+                                .with_icon(glyph::FileText),
+                            menu::Item::action("Export to ODT (pandoc)...")
+                                .with_icon(glyph::FileText),
+                            menu::Item::action("Export as plain text...")
+                                .with_icon(glyph::FileText),
+                            menu::Item::action("Copy as HTML").with_icon(glyph::Copy),
+                            menu::Item::action("Copy as plain text").with_icon(glyph::Copy),
+                        ],
+                    )
+                    .with_icon(glyph::Share),
                 ]
             }
             ExplorerMenu::Attachment(index) => {
@@ -2682,6 +2713,28 @@ impl NotesApp {
         let Some(&index) = path.first() else {
             return;
         };
+        // Export submenu (note row 25): the second path element
+        // picks the format; exports act on this note, not the
+        // active tab.
+        if let (ExplorerMenu::Note(note), Some(&sub)) = (key, path.get(1))
+            && index == 25
+        {
+            match sub {
+                0 => self.run_export_for(Some(note), crate::export::ExportFormat::Print, cx),
+                1 => self.open_export_dialog(cx),
+                2 => self.run_export_for(Some(note), crate::export::ExportFormat::Html, cx),
+                3 => {
+                    self.show(note, cx);
+                    self.open_pdf_export(cx);
+                }
+                4 => self.run_export_for(Some(note), crate::export::ExportFormat::Docx, cx),
+                5 => self.run_export_for(Some(note), crate::export::ExportFormat::Odt, cx),
+                6 => self.run_export_for(Some(note), crate::export::ExportFormat::Text, cx),
+                7 => self.run_export_for(Some(note), crate::export::ExportFormat::CopyHtml, cx),
+                _ => self.run_export_for(Some(note), crate::export::ExportFormat::CopyPlain, cx),
+            }
+            return;
+        }
         // Copy path submenu (reference #18): the second path
         // element picks the spelling, for every entry kind.
         if let Some(&sub) = path.get(1) {
@@ -2820,24 +2873,8 @@ impl NotesApp {
                         let path = self.note_path(note);
                         self.remove_icon_for_path(path.as_deref(), cx);
                     }
-                    // Print & export section (24 is the separator);
-                    // exports act on this note, not the active tab.
-                    25 => self.run_export_for(Some(note), crate::export::ExportFormat::Print, cx),
-                    26 => self.open_export_dialog(cx),
-                    27 => self.run_export_for(Some(note), crate::export::ExportFormat::Html, cx),
-                    28 => {
-                        self.show(note, cx);
-                        self.open_pdf_export(cx);
-                    }
-                    29 => self.run_export_for(Some(note), crate::export::ExportFormat::Docx, cx),
-                    30 => self.run_export_for(Some(note), crate::export::ExportFormat::Odt, cx),
-                    31 => self.run_export_for(Some(note), crate::export::ExportFormat::Text, cx),
-                    32 => {
-                        self.run_export_for(Some(note), crate::export::ExportFormat::CopyHtml, cx)
-                    }
-                    33 => {
-                        self.run_export_for(Some(note), crate::export::ExportFormat::CopyPlain, cx)
-                    }
+                    // 24 is the separator, 25 the Export submenu
+                    // (handled above, via its second path element).
                     _ => {}
                 }
             }

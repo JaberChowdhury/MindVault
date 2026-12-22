@@ -162,13 +162,38 @@ fn loadable_accessors() {
 }
 
 #[test]
-fn menu_height_stays_compact_and_shrinks_to_available_space() {
+fn menu_height_fits_content_and_only_caps_at_the_window() {
+    // Default: fit content — the limit is the window itself, so a
+    // menu takes exactly the height its rows need and never scrolls
+    // unless it is taller than the window.
     let policy = MenuHeight::default();
-    assert_eq!(policy.rows, 12);
-    assert_eq!(policy.limit(px(800.)), policy.limit(px(2000.)));
+    assert_eq!(policy.rows, 0);
+    assert_eq!(policy.limit(px(800.)), px(800.));
+    assert_eq!(policy.limit(px(2000.)), px(2000.));
     assert_eq!(policy.limit(px(120.)), px(120.));
     assert_eq!(policy.limit(px(-10.)), px(0.));
+    // An explicit row cap still compacts.
     assert!(MenuHeight { rows: 6 }.limit(px(800.)) < policy.limit(px(800.)));
+    assert_eq!(MenuHeight { rows: 6 }.limit(px(120.)), px(120.));
+}
+
+#[test]
+fn menu_near_bottom_edge_keeps_full_height() {
+    // 500px menu opened at y=400 in a 600px window: neither side
+    // holds it, but the window does, so it keeps its full height
+    // (no scroll) and clamps on-screen.
+    let placement = Placement::new(
+        Anchor::TopLeft,
+        point(px(100.), px(400.)),
+        px(500.),
+        size(px(800.), px(600.)),
+        px(8.),
+        px(0.),
+    );
+    assert_eq!(placement.available_height, px(584.));
+    let origin = placement.origin(size(px(200.), px(500.)));
+    assert_eq!(origin, point(px(100.), px(92.)));
+    assert!(origin.y + px(500.) <= px(600.) - px(8.));
 }
 
 #[test]
