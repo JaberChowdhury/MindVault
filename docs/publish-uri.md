@@ -38,6 +38,7 @@ them in the dialog persists immediately.
 | URI | Effect |
 | --- | --- |
 | `mindvault://open?vault=<name\|path>&file=<rel path\|title>[&heading=<text>][&block=<id>][&new-tab=true]` | Open a note, optionally jumping to a heading/block. `#Heading` fragment also works. |
+| `mindvault://vault?vault=<name\|path>` | Open/switch to a vault without naming a note. |
 | `mindvault://search?vault=…&query=<text>` | Open search with the query. |
 | `mindvault://daily?vault=…[&date=YYYY-MM-DD]` | Open (creating if needed) the daily note. |
 | `mindvault://new?vault=…&name=<title>[&folder=<rel>][&content=<md>][&append=true]` | Create a note with content. Refuses to overwrite unless `append=true`. |
@@ -75,6 +76,12 @@ Parse without the GUI: `mindvault uri 'mindvault://open?file=Plan' [--json]`.
   written by an installer; the `%1` argument route in the GUI
   binary already parses the same way as Linux `%u`.
 
-Known limit: there is no single-instance forwarding yet — a URI
-opens a new MindVault window (routing into that window's vault /
-recents) rather than focusing an already-running one.
+Single instance: the first GUI process publishes a loopback
+handoff (`instance.json` in the config directory, token-gated);
+later launches — OS URI handler, app icon, or `mindvault open`
+(bare `mindvault` means the same) — forward their request to the
+running app, which activates its window and routes the URI,
+instead of starting a second copy. `mindvault open [vault-dir |
+note]` resolves a directory as the vault and a note
+title/path/alias (or existing `.md` file) as the note to open,
+respecting `--vault`.

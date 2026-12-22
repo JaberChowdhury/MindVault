@@ -236,6 +236,25 @@ impl NotesApp {
         if let Some(raw) = uri::take_pending_uri() {
             self.route_uri(&raw, window, cx);
         }
+        for request in crate::single_instance::take_requests() {
+            self.handle_open_request(request, window, cx);
+        }
+    }
+
+    /// A request forwarded by a second launch / `mindvault open`
+    /// (see `single_instance`): bring this window forward, then
+    /// route the URI when one was handed over.
+    pub fn handle_open_request(
+        &mut self,
+        request: crate::single_instance::OpenRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.activate_window();
+        if let crate::single_instance::OpenRequest::Uri { uri } = request {
+            self.route_uri(&uri, window, cx);
+        }
+        cx.notify();
     }
 
     /// Route one `mindvault://` URI. Every outcome is a notice;
@@ -313,6 +332,7 @@ impl NotesApp {
                 }
                 Ok(self.note_rel_path(note))
             }
+            UriAction::Vault { .. } => Ok(None),
             UriAction::Search { query, .. } => {
                 self.filter = query.clone();
                 self.search_cursor = 0;
