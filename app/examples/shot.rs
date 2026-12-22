@@ -149,4 +149,36 @@ fn main() {
     let image = cx.capture_screenshot(handle).expect("capturing the frame");
     image.save(&path).expect("writing the PNG");
     println!("wrote {}", path.display());
+
+    // SHOT_SECOND_WINDOW=1 (Wave 13 multi-window): mount a second
+    // NotesApp window on the same vault and capture it beside the
+    // first (`<stem>-window2.png`), proving two live windows share
+    // one vault model instead of each reloading it.
+    if std::env::var_os("SHOT_SECOND_WINDOW").is_some() {
+        let second = cx
+            .open_window(size(px(1200.0), px(800.0)), |_, cx| cx.new(NotesApp::new))
+            .expect("opening the second headless window");
+        cx.run_until_parked();
+        let second_handle = second.into();
+        cx.update_window(second_handle, |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .expect("drawing the second window");
+        cx.run_until_parked();
+        cx.update_window(second_handle, |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .expect("drawing the settled second window");
+        let second_path = path.with_file_name(format!(
+            "{}-window2.png",
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "shot".into())
+        ));
+        let image = cx
+            .capture_screenshot(second_handle)
+            .expect("capturing the second window");
+        image.save(&second_path).expect("writing the second PNG");
+        println!("wrote {}", second_path.display());
+    }
 }

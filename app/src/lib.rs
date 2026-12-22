@@ -40,6 +40,7 @@ mod media;
 mod mermaid_editor;
 mod mindmap_view;
 pub mod mobile;
+mod multi_window;
 mod note_id;
 mod obsidian_import;
 mod organise;
