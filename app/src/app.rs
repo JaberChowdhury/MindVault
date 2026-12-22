@@ -3152,6 +3152,10 @@ impl NotesApp {
                 }
             }
         }
+        // SHOT_PDF_EXPORT=1 opens Export PDF on the Style tab.
+        if std::env::var_os("SHOT_PDF_EXPORT").is_some() {
+            this.open_pdf_export(cx);
+        }
         // SHOT_PDF_BATCH=1 opens Export PDF on the Batch / Book tab
         // with the Book preset applied, for the shot example.
         if std::env::var_os("SHOT_PDF_BATCH").is_some() {

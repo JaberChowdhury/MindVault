@@ -8,8 +8,8 @@ use ui::stack;
 use ui::widgets::Controls;
 
 use crate::app::NotesApp;
-use crate::shell;
 use crate::themes;
+use crate::{modal, shell};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -555,7 +555,7 @@ pub fn render(
 
     let mut nav = stack::column()
         .flex_none()
-        .w(px(if narrow { 60.0 } else { 248.0 }))
+        .w(px(if narrow { 60.0 } else { modal::NAV_W }))
         .h_full()
         .bg(theme.sidebar_bg())
         .border_r_1()
@@ -563,17 +563,7 @@ pub fn render(
         .p(px(if narrow { 8.0 } else { 12.0 }))
         .gap(px(4.0));
     if !narrow {
-        nav = nav
-            .child(
-                gpui::div()
-                    .px(px(8.0))
-                    .py(px(10.0))
-                    .text_color(theme.text)
-                    .text_size(px(18.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Settings"),
-            )
-            .child(app.settings_search_field());
+        nav = nav.child(app.settings_search_field());
     }
     let nav_scroll = {
         let mut col = stack::column().gap(px(4.0));
@@ -623,9 +613,9 @@ pub fn render(
     }
     let content = content
         .child(if searching {
-            search_header(app, theme, &query, painter, cx)
+            search_header(theme, &query)
         } else {
-            content_header(app, theme, header_tab, painter, cx)
+            content_header(theme, header_tab)
         })
         .child(
             scroll::pane("settings-content", Axes::Vertical)
@@ -636,29 +626,31 @@ pub fn render(
 
     // Cap the card to the window: a fixed 980x700 card clipped its
     // close affordances and content in small windows (scenario audit).
-    let card = stack::row()
+    let close = ui::focus::focusable(
+        theme,
+        &app.key_focus_handle("settings-close", cx),
+        modal::close_button(theme, painter, "settings-close", "Close settings (Esc)")
+            .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+    )
+    .on_action(cx.listener(|this, _: &ui::focus::Activate, _, cx| this.close_settings(cx)));
+    let card = modal::card(theme)
         .w(px(card_w))
         .max_w(px(980.0))
         .h(px(
             700.0_f32.min((f32::from(viewport.height) - 32.0).max(320.0))
         ))
         .max_h(px(700.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(theme.border)
-        .overflow_hidden()
-        .bg(theme.surface_overlay)
-        .child(nav)
-        .child(content);
+        .child(modal::topbar(theme, "Settings", close))
+        .child(
+            stack::row()
+                .flex_1()
+                .min_h_0()
+                .items_stretch()
+                .child(nav)
+                .child(content),
+        );
 
-    gpui::div()
-        .id("settings-overlay")
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(theme.scrim())
+    modal::backdrop(theme, "settings-overlay")
         .on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| {
@@ -762,60 +754,22 @@ fn search_results(
     col.into_any_element()
 }
 
-fn search_header(
-    app: &NotesApp,
-    theme: &Theme,
-    query: &str,
-    painter: motion::Painter,
-    cx: &mut Context<NotesApp>,
-) -> AnyElement {
-    stack::row()
-        .flex_none()
-        .w_full()
-        .px(px(28.0))
-        .pt(px(22.0))
-        .pb(px(16.0))
-        .border_b_1()
-        .border_color(theme.border_faint)
-        .child(
-            stack::column()
-                .gap(px(4.0))
-                .child(
-                    gpui::div()
-                        .text_size(px(24.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child("Search settings"),
-                )
-                .child(
-                    gpui::div()
-                        .text_size(px(13.0))
-                        .text_color(theme.text_muted)
-                        .child(format!(
-                            "{} matching setting{} for \u{201c}{}\u{201d} \u{2014} pick one to jump to its tab.",
-                            search_entries(query).len(),
-                            if search_entries(query).len() == 1 { "" } else { "s" },
-                            query.trim()
-                        )),
-                ),
-        )
-        .child(gpui::div().flex_1())
-        .child(
-            ui::focus::focusable(
-                theme,
-                &app.key_focus_handle("settings-close", cx),
-                shell::icon(theme, painter, "settings-close", glyph::X, false)
-                    .id("settings-close")
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .tooltip(|window, cx| {
-                        ui::tooltip::Tooltip::text("Close settings (Esc)", window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-            )
-            .on_action(cx.listener(|this, _: &ui::focus::Activate, _, cx| this.close_settings(cx))),
-        )
-        .into_any_element()
+fn search_header(theme: &Theme, query: &str) -> AnyElement {
+    modal::content_header(
+        theme,
+        "Search settings",
+        &format!(
+            "{} matching setting{} for \u{201c}{}\u{201d} \u{2014} pick one to jump to its tab.",
+            search_entries(query).len(),
+            if search_entries(query).len() == 1 {
+                ""
+            } else {
+                "s"
+            },
+            query.trim()
+        ),
+    )
+    .into_any_element()
 }
 
 fn section_label(theme: &Theme, label: &str) -> AnyElement {
@@ -883,55 +837,8 @@ fn nav_item(
         .into_any_element()
 }
 
-fn content_header(
-    app: &NotesApp,
-    theme: &Theme,
-    tab: SettingsTab,
-    painter: motion::Painter,
-    cx: &mut Context<NotesApp>,
-) -> AnyElement {
-    stack::row()
-        .flex_none()
-        .w_full()
-        .px(px(28.0))
-        .pt(px(22.0))
-        .pb(px(16.0))
-        .border_b_1()
-        .border_color(theme.border_faint)
-        .child(
-            stack::column()
-                .gap(px(4.0))
-                .child(
-                    gpui::div()
-                        .text_size(px(24.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(tab.name()),
-                )
-                .child(
-                    gpui::div()
-                        .text_size(px(13.0))
-                        .text_color(theme.text_muted)
-                        .child(tab.description()),
-                ),
-        )
-        .child(gpui::div().flex_1())
-        .child(
-            ui::focus::focusable(
-                theme,
-                &app.key_focus_handle("settings-close", cx),
-                shell::icon(theme, painter, "settings-close", glyph::X, false)
-                    .id("settings-close")
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .tooltip(|window, cx| {
-                        ui::tooltip::Tooltip::text("Close settings (Esc)", window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-            )
-            .on_action(cx.listener(|this, _: &ui::focus::Activate, _, cx| this.close_settings(cx))),
-        )
-        .into_any_element()
+fn content_header(theme: &Theme, tab: SettingsTab) -> AnyElement {
+    modal::content_header(theme, tab.name(), tab.description()).into_any_element()
 }
 
 fn content_body(

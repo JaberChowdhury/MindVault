@@ -23,6 +23,7 @@ use ui::stack;
 
 use crate::app::NotesApp;
 use crate::export::{self, HtmlOptions, SiteNote, SiteOptions, SiteReport};
+use crate::modal;
 
 /// Which notes a publish run includes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -398,34 +399,6 @@ pub(crate) fn render(
         .gap(px(12.0))
         .child(
             stack::row()
-                .w_full()
-                .items_center()
-                .child(
-                    gpui::div()
-                        .flex_1()
-                        .text_size(px(18.0))
-                        .text_color(theme.text)
-                        .child("Publish static site"),
-                )
-                .child(chip(
-                    "Close".to_string(),
-                    "publish-close".into(),
-                    NotesApp::close_publish_dialog,
-                )),
-        )
-        .child(
-            gpui::div()
-                .text_size(px(12.0))
-                .text_color(theme.text_muted)
-                .child(
-                    "Writes a deployable folder: HTML pages with resolved wikilinks, \
-                     backlinks, a graph page and client search. Notes with \
-                     `publish: false` frontmatter are always excluded. Host the \
-                     folder anywhere static — there is no MindVault hosting.",
-                ),
-        )
-        .child(
-            stack::row()
                 .gap(px(8.0))
                 .items_center()
                 .child(chip(
@@ -508,15 +481,13 @@ pub(crate) fn render(
         );
     }
 
-    let card = stack::column()
+    let close = modal::close_button(theme, app.painter(), "publish-close", "Close (Esc)")
+        .on_click(cx.listener(|this, _, _, cx| this.close_publish_dialog(cx)));
+    let card = modal::card(theme)
         .w(px(680.0))
         .max_w(px(680.0))
         .max_h(px(780.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(theme.border)
-        .overflow_hidden()
-        .bg(theme.surface_overlay)
+        .child(modal::topbar(theme, "Publish static site", close))
         .child(
             scroll::pane("publish-dialog-content", scroll::Axes::Vertical)
                 .flex_1()
@@ -524,15 +495,7 @@ pub(crate) fn render(
                 .child(body),
         );
 
-    gpui::div()
-        .id("publish-backdrop")
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(px(24.0))
-        .bg(theme.scrim())
+    modal::backdrop(theme, "publish-backdrop")
         .on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| this.close_publish_dialog(cx)),

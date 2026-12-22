@@ -13,6 +13,7 @@ use ui::stack;
 use ui::widgets::{Controls as _, SliderDrag};
 
 use crate::app::NotesApp;
+use crate::modal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageSize {
@@ -2468,7 +2469,7 @@ fn chip(theme: &Theme, label: &str, active: bool) -> gpui::Div {
     let (bg, border, text) = if active {
         (theme.accent, theme.accent, gpui::white())
     } else {
-        (theme.surface, theme.border, theme.text_muted)
+        (gpui::transparent_black(), theme.border, theme.text_muted)
     };
     gpui::div()
         .px(px(9.0))
@@ -2512,11 +2513,11 @@ fn card_block(theme: &Theme, title: &str) -> gpui::Div {
         .flex()
         .flex_col()
         .gap(px(8.0))
-        .p(px(12.0))
+        .p(px(16.0))
         .rounded(px(10.0))
-        .bg(theme.surface)
+        .bg(theme.card_glass_bg())
         .border_1()
-        .border_color(theme.border)
+        .border_color(theme.border_faint)
         .child(
             gpui::div()
                 .text_size(px(12.0))
@@ -3223,30 +3224,13 @@ pub fn render(
 
     let nav = stack::column()
         .flex_none()
-        .w(px(260.0))
+        .w(px(modal::NAV_W))
         .h_full()
         .bg(theme.sidebar_bg())
         .border_r_1()
         .border_color(theme.border_faint)
         .p(px(12.0))
         .gap(px(4.0))
-        .child(
-            gpui::div()
-                .px(px(8.0))
-                .py(px(10.0))
-                .text_color(theme.text)
-                .text_size(px(18.0))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("Export PDF"),
-        )
-        .child(
-            gpui::div()
-                .px(px(8.0))
-                .pb(px(10.0))
-                .text_size(px(12.0))
-                .text_color(theme.text_muted)
-                .child("Export the active note."),
-        )
         .child(
             gpui::div()
                 .px(px(8.0))
@@ -3318,47 +3302,12 @@ pub fn render(
             },
         );
 
-    let mut content = stack::column().flex_1().min_w_0().h_full();
-    content = content.child(
-        stack::row()
-            .flex_none()
-            .w_full()
-            .px(px(28.0))
-            .pt(px(22.0))
-            .pb(px(16.0))
-            .border_b_1()
-            .border_color(theme.border_faint)
-            .child(
-                stack::column()
-                    .gap(px(4.0))
-                    .child(
-                        gpui::div()
-                            .text_size(px(24.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .child(tab_title),
-                    )
-                    .child(
-                        gpui::div()
-                            .text_size(px(13.0))
-                            .text_color(theme.text_muted)
-                            .child(tab_desc),
-                    ),
-            )
-            .child(gpui::div().flex_1())
-            .child(
-                gpui::div()
-                    .id("pdf-export-close")
-                    .px(px(10.0))
-                    .py(px(5.0))
-                    .rounded(px(8.0))
-                    .hover(|s| s.bg(theme.element_hover))
-                    .cursor_pointer()
-                    .text_color(theme.text_muted)
-                    .child("Close")
-                    .on_click(cx.listener(|this, _, _, cx| this.close_pdf_export(cx))),
-            ),
-    );
+    let mut content = stack::column()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .bg(theme.content_bg());
+    content = content.child(modal::content_header(theme, tab_title, tab_desc));
 
     let body_col = stack::column().p(px(28.0)).gap(px(8.0)).child(tab_content);
     content = content.child(
@@ -3368,28 +3317,24 @@ pub fn render(
             .child(body_col),
     );
 
-    let card = stack::row()
+    let close = modal::close_button(theme, app.painter(), "pdf-export-close", "Close (Esc)")
+        .on_click(cx.listener(|this, _, _, cx| this.close_pdf_export(cx)));
+    let card = modal::card(theme)
         .w(px(980.0))
         .max_w(px(980.0))
         .h(px(700.0))
         .max_h(px(700.0))
-        .rounded(px(12.0))
-        .border_1()
-        .border_color(theme.border)
-        .overflow_hidden()
-        .bg(theme.surface_overlay)
-        .child(nav)
-        .child(content);
+        .child(modal::topbar(theme, "Export PDF", close))
+        .child(
+            stack::row()
+                .flex_1()
+                .min_h_0()
+                .items_stretch()
+                .child(nav)
+                .child(content),
+        );
 
-    gpui::div()
-        .id("pdf-export-backdrop")
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(px(24.0))
-        .bg(theme.scrim())
+    modal::backdrop(theme, "pdf-export-backdrop")
         .on_mouse_down(
             gpui::MouseButton::Left,
             cx.listener(|this, _, _, cx| this.close_pdf_export(cx)),

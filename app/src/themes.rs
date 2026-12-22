@@ -1024,6 +1024,9 @@ mod tests {
         );
         assert!(t.surface_dialog.a > t.content_opacity);
         assert!(t.surface_overlay.a > t.content_opacity);
+        // Modal cards are opaque plates: no editor text ghosts
+        // through a dialog in glass themes (MD, 2026-12-22).
+        assert_eq!(t.modal_bg().a, 1.0);
         assert!(t.surface_card.a > t.content_opacity);
         // Hairlines doubled against the opaque def's.
         let opaque = build(&find_def("DBDelve Dark").unwrap(), 65);
