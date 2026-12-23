@@ -1,0 +1,15 @@
+#!/bin/sh
+# AppImage entry point. Default: GUI. `MindVault.AppImage mindvault ...`
+# (or mindvault-mcp) dispatches to the bundled CLI / MCP server instead.
+set -eu
+APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+case "${1:-}" in
+    markdown-editor | mindvault | mindvault-mcp)
+        bin="$1"
+        shift
+        exec "$APPDIR/usr/bin/$bin" "$@"
+        ;;
+    *)
+        exec "$APPDIR/usr/bin/markdown-editor" "$@"
+        ;;
+esac
