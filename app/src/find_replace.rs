@@ -607,7 +607,7 @@ impl NotesApp {
                 );
                 Some((source, start..end))
             }
-            editor::Mode::Blocks => {
+            editor::Mode::Blocks | editor::Mode::LivePreview => {
                 let marks = <gpui::App as markdown::AppExt>::marks(cx);
                 let (source, offsets) = markdown::serialize_at_many(
                     open.document.read(cx).doc(),

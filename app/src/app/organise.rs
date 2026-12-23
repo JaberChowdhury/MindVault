@@ -1190,7 +1190,7 @@ impl NotesApp {
                 selection.anchor.offset,
                 selection.head.offset,
             ),
-            Mode::Blocks => {
+            Mode::Blocks | Mode::LivePreview => {
                 let marks = <App as markdown::AppExt>::marks(cx);
                 let (source, offsets) = markdown::serialize_at_many(
                     document.read(cx).doc(),

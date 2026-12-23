@@ -131,7 +131,7 @@ impl NotesApp {
         let selection = open.editor.read(cx).selection();
         let offset = match open.editor.read(cx).mode() {
             Mode::Source => selection.head.offset,
-            Mode::Blocks => {
+            Mode::Blocks | Mode::LivePreview => {
                 let marks = <App as markdown::AppExt>::marks(cx);
                 let (_source, offsets) = markdown::serialize_at_many(
                     open.document.read(cx).doc(),

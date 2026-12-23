@@ -1,24 +1,41 @@
-//! Reading view: the third way a tab can show a note (Wave 10).
+//! Per-tab view modes: the four ways a tab can show a note.
 //!
-//! Obsidian has three faces for a markdown tab — Reading view
-//! (rendered, read-only), Live Preview (rendered, editable) and
-//! Source mode (the markdown itself, editable) — and remembers the
-//! choice per tab. Bezel's editor owns the two editing faces
-//! (`editor::Mode::Blocks` / `Mode::Source`); reading is not an
-//! editing face at all, so it lives here at the app layer on top of
-//! Bezel's read-only renderer (`markdown::render::selectable`):
-//! the editor entity stays mounted in the tab (caret, undo history
-//! and folds intact) but is not painted, focused or fed input
-//! while the tab reads. Links, embeds, tables, callouts, math and
-//! mermaid all render through the same `markdown::render_with`
-//! path live preview uses, minus the caret, the gutter handle,
-//! table controls and every other editing affordance.
+//! MindVault has four faces for a markdown tab — Block editor
+//! (rendered blocks, editable; the original WYSIWYG face), Live
+//! preview (rendered in place, editable, markdown syntax revealed
+//! around the caret, Obsidian-style), Source mode (the markdown
+//! itself, editable) and Reading view (rendered, read-only) — and
+//! remembers the choice per tab. Bezel's editor owns the three
+//! editing faces (`editor::Mode::Blocks` / `Mode::LivePreview` /
+//! `Mode::Source`); reading is not an editing face at all, so it
+//! lives here at the app layer on top of Bezel's read-only
+//! renderer (`markdown::render::selectable`): the editor entity
+//! stays mounted in the tab (caret, undo history and folds
+//! intact) but is not painted, focused or fed input while the tab
+//! reads. Links, embeds, tables, callouts, math and mermaid all
+//! render through the same `markdown::render_with` path the
+//! rendered editing faces use, minus the caret, the gutter
+//! handle, table controls and every other editing affordance.
 //!
 //! [`ViewMode`] is the per-tab truth; the editor's own mode is
 //! derived from it (reading keeps the document in blocks form).
 //! The choice persists in the per-vault layout (`layout.rs`,
 //! `PaneLayout::modes`), written through on every switch like the
 //! rest of the workspace state.
+//!
+//! Persisted spellings and the legacy migration: before the
+//! block/live split there were three faces and the blocks face
+//! was called "live preview", persisted as `live-preview` in
+//! layout files and as the default-editing-mode id. Reusing that
+//! spelling for the new true Live preview would silently move
+//! every existing tab and default to a face the user never chose,
+//! so the new face persists as `live` and a stored
+//! `live-preview` is read back as [`ViewMode::Blocks`] — the face
+//! it always meant in a MindVault file. (An Obsidian import is
+//! the opposite case: there `livePreview` really means Obsidian
+//! Live Preview, so the importer writes the new `live` id; see
+//! `obsidian_import.rs`.) New writes only ever produce `blocks` /
+//! `live` / `source` / `reading`.
 
 use std::collections::HashMap;
 
@@ -28,8 +45,14 @@ use markdown::{BlockLayouts, Cursor, Selection};
 /// How one tab shows its note.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ViewMode {
-    /// Rendered and editable (the editor's blocks form).
+    /// Rendered blocks, editable (the editor's blocks form).
+    /// The default a new tab opens in, and what a legacy
+    /// `live-preview` spelling in an old state file means.
     #[default]
+    Blocks,
+    /// Rendered in place, editable, with the markdown syntax
+    /// revealed around the caret (Obsidian's Live Preview; the
+    /// editor's live-preview form).
     LivePreview,
     /// The markdown text itself, editable.
     Source,
@@ -38,34 +61,48 @@ pub(crate) enum ViewMode {
 }
 
 impl ViewMode {
-    #[cfg(test)]
-    pub(crate) const ALL: [Self; 3] = [Self::Reading, Self::LivePreview, Self::Source];
+    /// Every face, in status-chip cycle order.
+    pub(crate) const ALL: [Self; 4] =
+        [Self::Blocks, Self::LivePreview, Self::Source, Self::Reading];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Reading => "Reading view",
+            Self::Blocks => "Block editor",
             Self::LivePreview => "Live preview",
             Self::Source => "Source mode",
+            Self::Reading => "Reading view",
         }
     }
 
-    /// The persisted spelling (layout state files).
+    /// The persisted spelling (layout state files). True Live
+    /// preview is `live`, not `live-preview`: that spelling is
+    /// the legacy name of the block editor (see the module docs),
+    /// so writing it would resurrect the ambiguity on the next
+    /// read.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
-            Self::Reading => "reading",
-            Self::LivePreview => "live-preview",
+            Self::Blocks => "blocks",
+            Self::LivePreview => "live",
             Self::Source => "source",
+            Self::Reading => "reading",
         }
     }
 
-    /// Read a persisted spelling back. Anything unrecognized (a
-    /// hand-edited or future state file) is live preview, the
-    /// default a new tab opens in — never a guess at reading.
+    /// Read a persisted spelling back. The legacy `live-preview`
+    /// (written before the block/live split, when it named the
+    /// blocks face) reads as [`ViewMode::Blocks`] so existing
+    /// tabs keep the face they were left in. Anything
+    /// unrecognized (a hand-edited or future state file) is the
+    /// block editor, the default a new tab opens in — never a
+    /// guess at reading.
     pub(crate) fn parse(stored: &str) -> Self {
         match stored {
-            "reading" => Self::Reading,
+            "live" => Self::LivePreview,
             "source" => Self::Source,
-            _ => Self::LivePreview,
+            "reading" => Self::Reading,
+            // "blocks", the legacy "live-preview", and anything
+            // unknown.
+            _ => Self::Blocks,
         }
     }
 
@@ -78,42 +115,54 @@ impl ViewMode {
     }
 
     /// The form the tab's editor holds while the tab shows this
-    /// mode. Reading keeps the blocks form so the read-only render
-    /// and a return to live preview both see the document as it
-    /// reads, and the caret survives the round trip.
+    /// mode. Reading keeps the blocks form so the read-only
+    /// render sees the document as it reads and the caret
+    /// survives the round trip; returning to the last editing
+    /// face re-applies that face's own form.
     pub(crate) fn editor_mode(self) -> editor::Mode {
         match self {
+            Self::Blocks | Self::Reading => editor::Mode::Blocks,
+            Self::LivePreview => editor::Mode::LivePreview,
             Self::Source => editor::Mode::Source,
-            Self::LivePreview | Self::Reading => editor::Mode::Blocks,
         }
     }
 
     /// Obsidian's Ctrl/Cmd+E: reading <-> editing, returning to
-    /// whichever editing face the tab last used (`edit_mode`).
+    /// whichever editing face the tab last used (`edit_mode` —
+    /// block editor, live preview or source).
     pub(crate) fn toggled_reading(self, edit_mode: Self) -> Self {
         match self {
             Self::Reading => edit_mode.editing_or_default(),
-            Self::LivePreview | Self::Source => Self::Reading,
+            Self::Blocks | Self::LivePreview | Self::Source => Self::Reading,
         }
     }
 
-    /// The live-preview/source toggle. From reading it goes to
-    /// source (the face the toggle names), so the chord always
-    /// lands somewhere editable and predictable.
-    pub(crate) fn toggled_source(self) -> Self {
+    /// The source toggle (Ctrl/Cmd+Shift+E). From source it
+    /// returns to the rendered editing face the tab came from
+    /// (`return_to`: block editor or live preview), so the chord
+    /// never strands a live-preview tab in the block editor or
+    /// vice versa. From reading it goes to source (the face the
+    /// toggle names), so the chord always lands somewhere
+    /// editable and predictable.
+    pub(crate) fn toggled_source(self, return_to: Self) -> Self {
         match self {
-            Self::Source => Self::LivePreview,
-            Self::LivePreview | Self::Reading => Self::Source,
+            Self::Source => match return_to {
+                Self::Blocks | Self::LivePreview => return_to,
+                Self::Source | Self::Reading => Self::Blocks,
+            },
+            Self::Blocks | Self::LivePreview | Self::Reading => Self::Source,
         }
     }
 
-    /// The next face in reading -> live preview -> source order
-    /// (the status-bar mode chip cycles).
+    /// The next face in block editor -> live preview -> source ->
+    /// reading order (the status-bar mode chip cycles through
+    /// all four).
     pub(crate) fn cycled(self) -> Self {
         match self {
-            Self::Reading => Self::LivePreview,
+            Self::Blocks => Self::LivePreview,
             Self::LivePreview => Self::Source,
             Self::Source => Self::Reading,
+            Self::Reading => Self::Blocks,
         }
     }
 
@@ -121,7 +170,7 @@ impl ViewMode {
         if self.is_editing() {
             self
         } else {
-            Self::LivePreview
+            Self::Blocks
         }
     }
 }
@@ -133,9 +182,14 @@ impl ViewMode {
 #[derive(Clone)]
 pub(crate) struct TabView {
     pub(crate) mode: ViewMode,
-    /// Last editing face (live preview or source); what leaving
-    /// reading returns to. Never `Reading`.
+    /// Last editing face (block editor, live preview or
+    /// source); what leaving reading returns to. Never
+    /// `Reading`.
     pub(crate) edit_mode: ViewMode,
+    /// Last rendered editing face (block editor or live
+    /// preview); what leaving source via the source toggle
+    /// returns to. Never `Source` or `Reading`.
+    pub(crate) pre_source_mode: ViewMode,
     /// Text selection in reading view (pointer only; no caret).
     pub(crate) selection: Option<Selection>,
     pub(crate) dragging: bool,
@@ -154,7 +208,8 @@ impl TabView {
     pub(crate) fn new(cx: &mut gpui::App) -> Self {
         Self {
             mode: ViewMode::default(),
-            edit_mode: ViewMode::LivePreview,
+            edit_mode: ViewMode::Blocks,
+            pre_source_mode: ViewMode::Blocks,
             selection: None,
             dragging: false,
             drag_anchor: None,
@@ -170,15 +225,20 @@ impl TabView {
         Self {
             mode: other.mode,
             edit_mode: other.edit_mode,
+            pre_source_mode: other.pre_source_mode,
             ..Self::new(cx)
         }
     }
 
     /// Switch faces, remembering the editing face for the return
-    /// from reading. Returns whether anything changed.
+    /// from reading and the rendered face for the return from
+    /// source. Returns whether anything changed.
     pub(crate) fn set(&mut self, mode: ViewMode) -> bool {
         if mode.is_editing() {
             self.edit_mode = mode;
+        }
+        if matches!(mode, ViewMode::Blocks | ViewMode::LivePreview) {
+            self.pre_source_mode = mode;
         }
         if self.mode == mode {
             return false;
@@ -203,55 +263,95 @@ mod tests {
     #[test]
     fn persisted_spellings_round_trip_and_default_safely() {
         for mode in ViewMode::ALL {
-            assert_eq!(ViewMode::parse(mode.as_str()), mode);
+            assert_eq!(ViewMode::parse(mode.as_str()), mode, "{mode:?}");
         }
-        assert_eq!(ViewMode::parse(""), ViewMode::LivePreview);
-        assert_eq!(ViewMode::parse("preview"), ViewMode::LivePreview);
-        assert_eq!(ViewMode::parse("READING"), ViewMode::LivePreview);
-        assert_eq!(ViewMode::default(), ViewMode::LivePreview);
+        assert_eq!(ViewMode::Blocks.as_str(), "blocks");
+        // True live preview persists as `live`: `live-preview` is
+        // the legacy spelling of the block editor, so writing it
+        // for the new face would move old tabs on the next read.
+        assert_eq!(ViewMode::LivePreview.as_str(), "live");
+        assert_eq!(ViewMode::Source.as_str(), "source");
+        assert_eq!(ViewMode::Reading.as_str(), "reading");
+        assert_eq!(ViewMode::parse("live"), ViewMode::LivePreview);
+        // Legacy files: `live-preview` meant the blocks face and
+        // still opens there, preserving the tab as it was left.
+        assert_eq!(ViewMode::parse("live-preview"), ViewMode::Blocks);
+        assert_eq!(ViewMode::parse("blocks"), ViewMode::Blocks);
+        assert_eq!(ViewMode::parse(""), ViewMode::Blocks);
+        assert_eq!(ViewMode::parse("preview"), ViewMode::Blocks);
+        assert_eq!(ViewMode::parse("READING"), ViewMode::Blocks);
+        assert_eq!(ViewMode::default(), ViewMode::Blocks);
     }
 
     #[test]
-    fn reading_keeps_the_blocks_form_in_the_editor() {
-        assert_eq!(ViewMode::Reading.editor_mode(), editor::Mode::Blocks);
-        assert_eq!(ViewMode::LivePreview.editor_mode(), editor::Mode::Blocks);
+    fn labels_name_all_four_faces() {
+        assert_eq!(ViewMode::Blocks.label(), "Block editor");
+        assert_eq!(ViewMode::LivePreview.label(), "Live preview");
+        assert_eq!(ViewMode::Source.label(), "Source mode");
+        assert_eq!(ViewMode::Reading.label(), "Reading view");
+    }
+
+    #[test]
+    fn each_face_puts_the_editor_in_its_own_form() {
+        assert_eq!(ViewMode::Blocks.editor_mode(), editor::Mode::Blocks);
+        assert_eq!(
+            ViewMode::LivePreview.editor_mode(),
+            editor::Mode::LivePreview
+        );
         assert_eq!(ViewMode::Source.editor_mode(), editor::Mode::Source);
+        // Reading keeps the blocks form under the read-only render.
+        assert_eq!(ViewMode::Reading.editor_mode(), editor::Mode::Blocks);
     }
 
     #[test]
     fn ctrl_e_returns_to_the_last_editing_face() {
-        // Live preview -> reading -> live preview.
-        assert_eq!(
-            ViewMode::LivePreview.toggled_reading(ViewMode::LivePreview),
-            ViewMode::Reading
-        );
-        assert_eq!(
-            ViewMode::Reading.toggled_reading(ViewMode::LivePreview),
-            ViewMode::LivePreview
-        );
-        // Source -> reading -> source (not live preview).
-        assert_eq!(
-            ViewMode::Source.toggled_reading(ViewMode::Source),
-            ViewMode::Reading
-        );
-        assert_eq!(
-            ViewMode::Reading.toggled_reading(ViewMode::Source),
-            ViewMode::Source
-        );
+        for edit in [ViewMode::Blocks, ViewMode::LivePreview, ViewMode::Source] {
+            assert_eq!(edit.toggled_reading(edit), ViewMode::Reading, "{edit:?}");
+            assert_eq!(ViewMode::Reading.toggled_reading(edit), edit, "{edit:?}");
+        }
         // A corrupt edit_mode can never strand the tab in reading.
         assert_eq!(
             ViewMode::Reading.toggled_reading(ViewMode::Reading),
-            ViewMode::LivePreview
+            ViewMode::Blocks
         );
     }
 
     #[test]
-    fn source_toggle_and_cycle_cover_all_three_faces() {
-        assert_eq!(ViewMode::LivePreview.toggled_source(), ViewMode::Source);
-        assert_eq!(ViewMode::Source.toggled_source(), ViewMode::LivePreview);
-        assert_eq!(ViewMode::Reading.toggled_source(), ViewMode::Source);
-        assert_eq!(ViewMode::Reading.cycled(), ViewMode::LivePreview);
+    fn source_toggle_returns_to_the_rendered_face_it_came_from() {
+        for rendered in [ViewMode::Blocks, ViewMode::LivePreview] {
+            assert_eq!(rendered.toggled_source(rendered), ViewMode::Source);
+            assert_eq!(ViewMode::Source.toggled_source(rendered), rendered);
+        }
+        assert_eq!(
+            ViewMode::Reading.toggled_source(ViewMode::LivePreview),
+            ViewMode::Source
+        );
+        // A corrupt return face falls back to the block editor.
+        assert_eq!(
+            ViewMode::Source.toggled_source(ViewMode::Source),
+            ViewMode::Blocks
+        );
+        assert_eq!(
+            ViewMode::Source.toggled_source(ViewMode::Reading),
+            ViewMode::Blocks
+        );
+    }
+
+    #[test]
+    fn cycle_covers_all_four_faces_and_comes_back() {
+        assert_eq!(ViewMode::Blocks.cycled(), ViewMode::LivePreview);
         assert_eq!(ViewMode::LivePreview.cycled(), ViewMode::Source);
         assert_eq!(ViewMode::Source.cycled(), ViewMode::Reading);
+        assert_eq!(ViewMode::Reading.cycled(), ViewMode::Blocks);
+        let mut mode = ViewMode::Blocks;
+        let mut seen = Vec::new();
+        for _ in 0..ViewMode::ALL.len() {
+            seen.push(mode);
+            mode = mode.cycled();
+        }
+        assert_eq!(mode, ViewMode::Blocks);
+        for face in ViewMode::ALL {
+            assert!(seen.contains(&face), "{face:?} in cycle");
+        }
     }
 }

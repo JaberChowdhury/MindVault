@@ -214,8 +214,9 @@ pub(crate) struct OpenNote {
     pub(crate) document: Entity<Document>,
     pub(crate) editor: Entity<Editor>,
     scroll: ScrollHandle,
-    /// The tab's face: reading / live preview / source, with the
-    /// reading surface's selection and fold state (Wave 10).
+    /// The tab's face: block editor / live preview / source /
+    /// reading, with the reading surface's selection and fold
+    /// state (Wave 10).
     pub(crate) view: crate::reading::TabView,
 }
 
@@ -3036,6 +3037,7 @@ impl NotesApp {
                     "| Face | Editable | Caret |\n",
                     "| --- | --- | --- |\n",
                     "| Reading | no | no |\n",
+                    "| Block editor | yes | yes |\n",
                     "| Live preview | yes | yes |\n",
                     "| Source | yes | yes |\n\n",
                     "- [x] Tables, tasks and callouts paint\n",
@@ -3064,6 +3066,63 @@ impl NotesApp {
             this.ensure_open(note, cx);
             this.set_view_mode_for(note, crate::reading::ViewMode::Reading, cx);
             this.pending_focus = this.note_id(note);
+        }
+        // SHOT_MODE=blocks|live|source|reading seeds one
+        // in-memory note exercising the rendered faces (heading,
+        // marks, wikilink, table, tasks, callout, math, fence)
+        // and opens it in that face, for the four mode
+        // screenshots. `live-preview` is accepted as a spelling
+        // of live here (a shot request, not a stored file, so no
+        // legacy ambiguity). In-memory only: nothing persists.
+        if let Ok(spec) = std::env::var("SHOT_MODE") {
+            let mode = match spec.as_str() {
+                "blocks" => Some(crate::reading::ViewMode::Blocks),
+                "live" | "live-preview" => Some(crate::reading::ViewMode::LivePreview),
+                "source" => Some(crate::reading::ViewMode::Source),
+                "reading" => Some(crate::reading::ViewMode::Reading),
+                _ => None,
+            };
+            if let Some(mode) = mode {
+                let note = this.notes.len();
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    source: concat!(
+                        "# View modes\n\n",
+                        "One note, four faces: **block editor**, *live preview*, ",
+                        "`source mode` and reading view. A [[wikilink]] and ",
+                        "[a web link](https://example.com) sit in the prose.\n\n",
+                        "## Checklist\n\n",
+                        "- [x] Blocks render as blocks\n",
+                        "- [ ] Live preview reveals syntax at the caret\n",
+                        "- [ ] Source shows the markdown itself\n\n",
+                        "> [!note] Callouts paint in the rendered faces\n",
+                        "> And fold from their chevron.\n\n",
+                        "| Face | Editable |\n",
+                        "| --- | --- |\n",
+                        "| Block editor | yes |\n",
+                        "| Live preview | yes |\n",
+                        "| Source | yes |\n",
+                        "| Reading | no |\n\n",
+                        "Inline math $e^{i\\pi} + 1 = 0$ in prose.\n\n",
+                        "```rust\n",
+                        "fn face(mode: ViewMode) -> &'static str { mode.label() }\n",
+                        "```\n",
+                    )
+                    .to_string(),
+                    title: "View modes".to_string(),
+                    frontmatter: None,
+                    folder: None,
+                    path: None,
+                });
+                this.tabs = Strip::from_iter(this.note_id(note));
+                if let Some(id) = this.note_id(note) {
+                    this.tabs.activate(&id);
+                }
+                this.readable_line_length = true;
+                this.ensure_open(note, cx);
+                this.set_view_mode_for(note, mode, cx);
+                this.pending_focus = this.note_id(note);
+            }
         }
         // SHOT_RTL=1 seeds one in-memory note exercising RTL and
         // complex scripts (Wave 8): Arabic and Hebrew paragraphs
