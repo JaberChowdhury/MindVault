@@ -91,7 +91,7 @@ pub trait Controls: ThemeExt {
         if checked {
             box_.child(
                 crate::icons::icon(crate::icons::glyph::Check)
-                    .size(px(11.0))
+                    .size(px(theme::icon_scale::size(11.0)))
                     .text_color(theme.on_solid),
             )
         } else {
@@ -300,7 +300,7 @@ pub trait Controls: ThemeExt {
             )
             .child(
                 crate::icons::icon(crate::icons::glyph::ChevronDown)
-                    .size(px(14.0))
+                    .size(px(theme::icon_scale::size(14.0)))
                     .text_color(theme.text_muted),
             )
     }
@@ -377,7 +377,7 @@ pub trait Controls: ThemeExt {
             .justify_center()
             .child(
                 crate::icons::icon(icon)
-                    .size(px(14.0))
+                    .size(px(theme::icon_scale::size(14.0)))
                     .text_color(match selected {
                         true => theme.text,
                         false => theme.text_muted,

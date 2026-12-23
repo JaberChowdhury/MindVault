@@ -17,7 +17,7 @@
 //!
 //! Icon tokens keep the pixel value in the name: glyph sizes are
 //! chosen against their hit box (32px shell buttons, 24px caption
-//! chips, tree rows), and `ICON_14` says more at the call site
+//! chips, tree rows), and `icon_14()` says more at the call site
 //! than a size adjective would.
 
 use gpui::{Pixels, px};
@@ -57,17 +57,51 @@ pub const TEXT_TITLE_LG: Pixels = px(24.0);
 pub const TEXT_DISPLAY: Pixels = px(28.0);
 
 // ---- icons ------------------------------------------------------
+//
+// Functions, not constants: chrome glyphs scale with the user's
+// icon-size setting composed with document zoom
+// (`theme::icon_scale`), so the nominal size in the name is what
+// paints at 100% / no zoom. Call sites read `icon_14()`.
 
-pub const ICON_6: Pixels = px(6.0);
-pub const ICON_7: Pixels = px(7.0);
-pub const ICON_11: Pixels = px(11.0);
-pub const ICON_12: Pixels = px(12.0);
-pub const ICON_13: Pixels = px(13.0);
+/// A nominal chrome glyph size at the current icon scale.
+pub fn icon(nominal: f32) -> Pixels {
+    px(theme::icon_scale::size(nominal))
+}
+
+/// An icon button's hit box at the current scale, clamped so it
+/// never shrinks below a usable target nor balloons the chrome.
+pub fn icon_box(nominal: f32) -> Pixels {
+    px(nominal * theme::icon_scale::scale().clamp(0.875, 1.5))
+}
+
+pub fn icon_6() -> Pixels {
+    icon(6.0)
+}
+pub fn icon_7() -> Pixels {
+    icon(7.0)
+}
+pub fn icon_11() -> Pixels {
+    icon(11.0)
+}
+pub fn icon_12() -> Pixels {
+    icon(12.0)
+}
+pub fn icon_13() -> Pixels {
+    icon(13.0)
+}
 /// The default chrome glyph (shell buttons, menus, tree rows).
-pub const ICON_14: Pixels = px(14.0);
-pub const ICON_15: Pixels = px(15.0);
-pub const ICON_16: Pixels = px(16.0);
-pub const ICON_19: Pixels = px(19.0);
+pub fn icon_14() -> Pixels {
+    icon(14.0)
+}
+pub fn icon_15() -> Pixels {
+    icon(15.0)
+}
+pub fn icon_16() -> Pixels {
+    icon(16.0)
+}
+pub fn icon_19() -> Pixels {
+    icon(19.0)
+}
 
 #[cfg(test)]
 mod tests {

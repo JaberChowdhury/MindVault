@@ -481,7 +481,7 @@ impl NotesApp {
                         .child(
                             theme
                                 .icon(glyph::File)
-                                .size(crate::ui_tokens::ICON_13)
+                                .size(crate::ui_tokens::icon_13())
                                 .flex_none()
                                 .text_color(theme.text_faint),
                         )

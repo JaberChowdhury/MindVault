@@ -421,7 +421,7 @@ impl NotesApp {
             .border_color(theme.border_faint)
             .child(
                 ui::icons::icon(glyph::RefreshCw)
-                    .size(crate::ui_tokens::ICON_16)
+                    .size(crate::ui_tokens::icon_16())
                     .text_color(theme.accent),
             )
             .child(

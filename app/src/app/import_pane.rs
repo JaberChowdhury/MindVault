@@ -550,7 +550,7 @@ fn header_row(
                 .on_click(cx.listener(move |this, _, _, cx| on_close(this, cx)))
                 .child(
                     ui::icons::icon(glyph::X)
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(theme.text_muted),
                 ),
         )

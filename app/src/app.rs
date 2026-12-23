@@ -2179,6 +2179,26 @@ impl NotesApp {
                 .query
                 .update(cx, |field, cx| field.set_content(query, cx));
         }
+        // SHOT_ICON_SCALE=<percent> / SHOT_ZOOM=<points>: icon-size
+        // setting / document zoom seeded in memory (never
+        // persisted), for icon-scaling shots. Applies through the
+        // same funnel as Ctrl +/- and the Settings stepper.
+        if let Ok(raw) = std::env::var("SHOT_ICON_SCALE") {
+            if let Ok(percent) = raw.parse::<f32>() {
+                this.fonts.icon_scale = percent / 100.0;
+                this.fonts.sanitize();
+            }
+        }
+        if let Ok(raw) = std::env::var("SHOT_ZOOM") {
+            if let Ok(points) = raw.parse::<f32>() {
+                this.fonts.zoom = points;
+                this.fonts.sanitize();
+            }
+        }
+        if std::env::var_os("SHOT_ICON_SCALE").is_some() || std::env::var_os("SHOT_ZOOM").is_some()
+        {
+            this.apply_fonts(cx);
+        }
         // SHOT_SETTINGS=<tab>: Settings open on the named tab
         // (general/editor/appearance/templates/linter/plugins/
         // hotkeys/about, plus any tab added later by name), for

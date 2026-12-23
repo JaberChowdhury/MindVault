@@ -61,7 +61,7 @@ pub trait Status: ThemeExt {
                 // Tinted here rather than on the row: gpui reads an svg's colour
                 // off its own style, so a colour set on the parent never arrives.
                 crate::icons::icon(icon)
-                    .size(px(14.0))
+                    .size(px(theme::icon_scale::size(14.0)))
                     .text_color(if failed {
                         theme.danger
                     } else {
@@ -169,7 +169,7 @@ pub trait Status: ThemeExt {
             .child(
                 div().flex_none().mt(px(2.0)).child(
                     crate::icons::icon(crate::icons::glyph::TriangleAlert)
-                        .size(px(16.0))
+                        .size(px(theme::icon_scale::size(16.0)))
                         .text_color(red_text.opacity(0.9)),
                 ),
             )
@@ -200,7 +200,7 @@ pub trait Status: ThemeExt {
             .child(
                 div().flex_none().mt(px(2.0)).child(
                     crate::icons::icon(crate::icons::glyph::TriangleAlert)
-                        .size(px(14.0))
+                        .size(px(theme::icon_scale::size(14.0)))
                         .text_color(amber_text.opacity(0.9)),
                 ),
             )

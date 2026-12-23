@@ -700,7 +700,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
             .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
             .child(
                 ui::icons::icon(icon)
-                    .size(crate::ui_tokens::ICON_14)
+                    .size(crate::ui_tokens::icon_14())
                     .text_color(theme.text_muted),
             )
     };
@@ -720,7 +720,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
                 .gap(px(8.0))
                 .child(
                     ui::icons::icon(glyph::Search)
-                        .size(crate::ui_tokens::ICON_15)
+                        .size(crate::ui_tokens::icon_15())
                         .text_color(theme.text_muted),
                 )
                 .child(gpui::div().flex_1().min_w_0().child(state.query.clone()))

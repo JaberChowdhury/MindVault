@@ -420,12 +420,12 @@ pub fn tab(theme: &Theme, key: impl Into<SharedString>, label: Label, state: Sta
         .children(label.lead.map(|lead| {
             match lead {
                 Lead::Icon(icon) => crate::icons::icon(icon)
-                    .size(px(ICON_SIZE))
+                    .size(px(theme::icon_scale::size(ICON_SIZE)))
                     .flex_none()
                     .text_color(theme.text_muted)
                     .into_any_element(),
                 Lead::Drawn(drawn) => div()
-                    .size(px(ICON_SIZE))
+                    .size(px(theme::icon_scale::size(ICON_SIZE)))
                     .flex_none()
                     .flex()
                     .items_center()
@@ -437,7 +437,7 @@ pub fn tab(theme: &Theme, key: impl Into<SharedString>, label: Label, state: Sta
         .child(div().min_w_0().truncate().child(label.text))
         .children(label.mark.map(|mark| {
             crate::icons::icon(mark)
-                .size(px(MARK_SIZE))
+                .size(px(theme::icon_scale::size(MARK_SIZE)))
                 .flex_none()
                 .text_color(tint)
         }))
@@ -517,7 +517,7 @@ pub fn close(theme: &Theme, key: impl Into<SharedString>, when: Close) -> Statef
         .p(px(2.0))
         .child(
             crate::icons::icon(crate::icons::glyph::X)
-                .size(px(11.0))
+                .size(px(theme::icon_scale::size(11.0)))
                 .text_color(theme.text_muted),
         );
     match when {

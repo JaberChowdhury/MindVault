@@ -44,7 +44,7 @@ pub trait Layout: ThemeExt {
             0.0
         };
         crate::icons::icon(crate::icons::glyph::ChevronRight)
-            .size(px(14.0))
+            .size(px(theme::icon_scale::size(14.0)))
             .text_color(theme.text_muted)
             .with_transformation(Transformation::rotate(radians(turn)))
     }
@@ -129,7 +129,7 @@ pub trait Layout: ThemeExt {
             // that element's own style and paints nothing when it is unset.
             row.child(
                 crate::icons::icon(icon)
-                    .size(px(16.0))
+                    .size(px(theme::icon_scale::size(16.0)))
                     .flex_none()
                     .text_color(tint),
             )
