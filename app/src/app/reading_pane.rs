@@ -173,7 +173,7 @@ impl NotesApp {
         // Find highlights paint in reading too: the same anchors
         // the editor washes, in blocks coordinates (reading keeps
         // the blocks form, so they line up).
-        let annotations: Vec<(Selection, markdown::Annotation)> = open
+        let mut annotations: Vec<(Selection, markdown::Annotation)> = open
             .document
             .read(cx)
             .anchors()
@@ -181,6 +181,10 @@ impl NotesApp {
             .filter(|anchor| !anchor.detached())
             .map(|anchor| (anchor.range.clamp(&doc), anchor.state))
             .collect();
+        // An outline jump's highlight flash paints in reading too.
+        if let Some(flash) = editor.flash() {
+            annotations.push((flash.clamp(&doc), markdown::Annotation::Current));
+        }
         let scroll = open.scroll.clone();
         let layouts = view.layouts.clone();
         let jump_layouts = layouts.clone();
@@ -249,6 +253,76 @@ impl NotesApp {
             .w_full()
             .child(body)
             .into_any_element()
+    }
+
+    /// [`Self::scroll_reading_to`] as a smooth glide (outline
+    /// click), unless reduced motion asks for one step. The
+    /// target is recomputed each tick as off-screen heights
+    /// settle; a hand scroll mid-glide cancels it.
+    pub(crate) fn scroll_reading_to_animated(
+        &self,
+        note: usize,
+        block: usize,
+        animate: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.get(&note) else {
+            return;
+        };
+        if !animate || !open.view.mode.is_reading() {
+            self.scroll_reading_to(note, block);
+            return;
+        }
+        let scroll = open.scroll.clone();
+        let layouts = open.view.layouts.clone();
+        let from = scroll.offset().y;
+        let Some(top) = layouts.top(Cursor::new(block, Part::Body, 0)) else {
+            return;
+        };
+        let target = from - (top - scroll.bounds().top() - px(16.0));
+        if (target - from).abs() <= px(8.0) {
+            self.scroll_reading_to(note, block);
+            return;
+        }
+        let duration = std::time::Duration::from_millis(
+            (220.0 + f32::from(target - from).abs() * 0.12).clamp(220.0, 600.0) as u64,
+        );
+        cx.spawn(async move |this, cx| {
+            let start = std::time::Instant::now();
+            let mut last = from;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(16))
+                    .await;
+                let done = this
+                    .update(cx, |_, cx| {
+                        let offset = scroll.offset();
+                        if (offset.y - last).abs() > px(1.0) {
+                            return true; // reader took over
+                        }
+                        let Some(top) = layouts.top(Cursor::new(block, Part::Body, 0)) else {
+                            return true;
+                        };
+                        let target = offset.y - (top - scroll.bounds().top() - px(16.0));
+                        let t = start.elapsed().as_secs_f32() / duration.as_secs_f32();
+                        if t >= 1.0 {
+                            scroll.set_offset(gpui::point(offset.x, target));
+                            cx.notify();
+                            return true;
+                        }
+                        let eased = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3);
+                        last = from + (target - from) * eased;
+                        scroll.set_offset(gpui::point(offset.x, last));
+                        cx.notify();
+                        false
+                    })
+                    .unwrap_or(true);
+                if done {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Scroll a reading tab so `block` sits at the top of its

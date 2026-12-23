@@ -91,6 +91,9 @@ impl Editor {
         // The composition under way, underlined where it sits in
         // the caret's text. It was recorded as marked and never
         // painted: preedit text read as committed text.
+        if let Some(flash) = self.flash {
+            annotations.push((flash.clamp(&self.doc), Annotation::Current));
+        }
         if let Some(marked) = &self.marked {
             let at = self.cursor();
             annotations.push((

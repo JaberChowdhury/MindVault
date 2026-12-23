@@ -27,7 +27,12 @@ use markdown::{
     Affinity, Annotation, AppExt as _, Block, BlockKind, BlockLayouts, Cursor, Doc, Form, Mark,
     Part, Selection, Splice, Synced, Text, Typography, edit, edit::shortcut,
 };
-use std::{cell::RefCell, ops::Range, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    ops::Range,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use theme::Theme;
 
 mod anchors;
@@ -381,6 +386,27 @@ pub(crate) enum Reveal {
     Center,
 }
 
+/// A smooth-scroll glide toward a reveal target.
+#[derive(Clone, Copy)]
+pub(crate) struct ScrollAnim {
+    from: gpui::Pixels,
+    last: gpui::Pixels,
+    start: Instant,
+    duration: Duration,
+}
+
+/// Ease-out cubic: fast start, gentle landing.
+pub(crate) fn ease_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// How long a glide over `distance` px takes: short hops are
+/// snappy, a jump across a long note still finishes quickly.
+pub(crate) fn glide_duration(distance: f32) -> Duration {
+    Duration::from_millis((220.0 + distance.abs() * 0.12).clamp(220.0, 600.0) as u64)
+}
+
 /// One view of a [`Document`].
 ///
 /// Every edit notifies the entity and emits [`EditorEvent::Changed`].
@@ -531,6 +557,17 @@ pub struct Editor {
     /// owes it.
     scroll: Option<gpui::ScrollHandle>,
     reveal: Option<Reveal>,
+    /// The next Top reveal should glide (outline jump) rather
+    /// than land in one step; consumed by `reveal_caret`.
+    animate_reveal: bool,
+    /// A glide in flight: where it started, when, how long, and
+    /// the offset it last set (a different current offset means
+    /// the reader scrolled by hand and the glide yields).
+    scroll_anim: Option<ScrollAnim>,
+    /// The block a jump landed on, washed briefly so the eye
+    /// finds it; cleared by `flash_task`.
+    flash: Option<Selection>,
+    flash_task: Option<Task<()>>,
     /// Where a held drag last was, in window coordinates.
     drag_at: Option<gpui::Point<gpui::Pixels>>,
     /// Scrolls [`Self::scroll`] while a drag is held past its top or bottom.
@@ -677,6 +714,10 @@ impl Editor {
             over_anchor: None,
             scroll: None,
             reveal: None,
+            animate_reveal: false,
+            scroll_anim: None,
+            flash: None,
+            flash_task: None,
             drag_at: None,
             edge_scroll: None,
             goal: None,
@@ -921,7 +962,56 @@ impl Editor {
     /// [`Self::select`], scrolling the caret's row to the top of the scroll
     /// box — what a jump to a heading wants, from either side of it.
     pub fn select_to_top(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        self.animate_reveal = false;
+        self.scroll_anim = None;
         self.select_revealing(selection, Reveal::Top, cx);
+    }
+
+    /// [`Self::select_to_top`] as a smooth glide (an outline
+    /// click), landing with a brief highlight wash on the
+    /// target block. `animate: false` (reduced motion) lands
+    /// at once, wash included only when animating.
+    pub fn select_to_top_animated(
+        &mut self,
+        selection: Selection,
+        animate: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.animate_reveal = animate;
+        self.scroll_anim = None;
+        if animate {
+            let block = selection.head.block;
+            let len = self
+                .doc
+                .blocks
+                .get(block)
+                .and_then(|b| b.text_at(Part::Body))
+                .map_or(0, |text| text.text.len());
+            self.flash = Some(Selection::new(
+                Cursor::new(block, Part::Body, 0),
+                Cursor::new(block, Part::Body, len),
+            ));
+            self.flash_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1100))
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.flash = None;
+                    cx.notify();
+                })
+                .ok();
+            }));
+        } else {
+            self.flash = None;
+            self.flash_task = None;
+        }
+        self.select_revealing(selection, Reveal::Top, cx);
+    }
+
+    /// The jump highlight wash, for a reading surface painting
+    /// the same document.
+    pub fn flash(&self) -> Option<Selection> {
+        self.flash
     }
 
     fn select_revealing(&mut self, selection: Selection, reveal: Reveal, cx: &mut Context<Self>) {
