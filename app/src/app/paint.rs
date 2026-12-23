@@ -59,6 +59,50 @@ fn stacked_column_width(viewport: f32, count: usize) -> f32 {
     (viewport / count as f32).max(MIN)
 }
 
+/// How a document column sits in its pane. Reading faces
+/// (block/live-preview/reading) honour readable line length: a
+/// capped column centred in the pane. Source mode never does —
+/// it behaves like a code editor (MD 2026-12-23): gutter pinned
+/// to the pane's left edge with normal editor padding, text the
+/// full pane width, whatever the readable-length setting says.
+/// The payload is the column's horizontal padding.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DocumentColumn {
+    CenteredReadable,
+    FullWidth(f32),
+}
+
+/// Vertical padding around a document: `(top, bottom)`.
+/// The top is always the normal 16px — typewriter/focus mode
+/// must not pad it, or line 1 sits mid-pane under a huge empty
+/// gap (MD 2026-12-23). Centring needs no top pad: the reveal
+/// clamps at offset 0 near the start and centres the caret
+/// once enough lines sit above it. The bottom pad is the one
+/// focus mode needs, so the last line can reach the centre.
+fn document_pads(focus_mode: bool, reading: bool) -> (f32, f32) {
+    if focus_mode && !reading {
+        (16.0, 420.0)
+    } else {
+        (16.0, 120.0)
+    }
+}
+
+fn document_column(readable_line_length: bool, mode: crate::reading::ViewMode) -> DocumentColumn {
+    match mode {
+        // Outer 12px + the source renderer's own 12px row padding
+        // puts the gutter 24px from the pane edge, like Zed/VS Code.
+        crate::reading::ViewMode::Source => DocumentColumn::FullWidth(12.0),
+        crate::reading::ViewMode::LivePreview | crate::reading::ViewMode::Reading
+            if readable_line_length =>
+        {
+            DocumentColumn::CenteredReadable
+        }
+        crate::reading::ViewMode::LivePreview | crate::reading::ViewMode::Reading => {
+            DocumentColumn::FullWidth(24.0)
+        }
+    }
+}
+
 impl NotesApp {
     // ---- paint -----------------------------------------------------------
 
@@ -4552,15 +4596,8 @@ impl NotesApp {
         let Some(open) = open else {
             return self.empty_state(theme, cx);
         };
-        // Typewriter/focus mode pads both ends so even the first and
-        // last lines can sit at the centre of the pane; without it
-        // the scroll range runs out before they get there.
         let reading = open.view.mode.is_reading();
-        let (pad_top, pad_bottom) = if self.settings.focus_mode && !reading {
-            (420.0, 420.0)
-        } else {
-            (16.0, 120.0)
-        };
+        let (pad_top, pad_bottom) = document_pads(self.settings.focus_mode, reading);
         // Backlinks in document (Wave 9): the embedded section at
         // the note's end, inside the same scroll pane so it reads
         // as part of the page. Source mode keeps the page pure
@@ -4593,9 +4630,16 @@ impl NotesApp {
         // `mx_auto` on the capped column does not centre it in
         // this GPUI, it hugged the left edge (MD 2026-12-22).
         // The inline header rides inside `content`, so it aligns
-        // with the column. Off: full pane width, plain padding.
-        let content: AnyElement = if self.readable_line_length {
-            gpui::div()
+        // with the column (source mode paints no header at all).
+        // Source mode ignores the cap entirely and starts at the
+        // pane's left edge like a code editor (MD 2026-12-23);
+        // this one hook serves single, split and stacked panes,
+        // so source fills its column in all of them. Long source
+        // lines wrap at the pane width (the pane scrolls
+        // vertically only), now the full width instead of the
+        // readable cap.
+        let content: AnyElement = match document_column(self.readable_line_length, open.view.mode) {
+            DocumentColumn::CenteredReadable => gpui::div()
                 .flex()
                 .justify_center()
                 .w_full()
@@ -4606,9 +4650,8 @@ impl NotesApp {
                         .max_w(px(self.effective_line_width() + 68.0))
                         .px(px(34.0)),
                 )
-                .into_any_element()
-        } else {
-            content.px(px(24.0)).into_any_element()
+                .into_any_element(),
+            DocumentColumn::FullWidth(padding) => content.px(px(padding)).into_any_element(),
         };
         let pane = scroll::pane(scroll_id, Axes::Vertical)
             .flex_1()
@@ -6140,7 +6183,48 @@ impl NotesApp {
 
 #[cfg(test)]
 mod editor_layout_tests {
-    use super::stacked_column_width;
+    use super::{DocumentColumn, document_column, document_pads, stacked_column_width};
+    use crate::reading::ViewMode;
+
+    #[test]
+    fn source_mode_starts_at_the_left_edge_like_a_code_editor() {
+        // MD 2026-12-23: source lines + gutter sat in the centred
+        // readable column; they belong at the pane's left edge,
+        // full width, readable length on or off.
+        assert_eq!(
+            document_column(true, ViewMode::Source),
+            DocumentColumn::FullWidth(12.0)
+        );
+        assert_eq!(
+            document_column(false, ViewMode::Source),
+            DocumentColumn::FullWidth(12.0)
+        );
+    }
+
+    #[test]
+    fn reading_faces_keep_the_centred_readable_column() {
+        for mode in [ViewMode::LivePreview, ViewMode::Reading] {
+            assert_eq!(
+                document_column(true, mode),
+                DocumentColumn::CenteredReadable
+            );
+            assert_eq!(
+                document_column(false, mode),
+                DocumentColumn::FullWidth(24.0)
+            );
+        }
+    }
+
+    #[test]
+    fn focus_mode_never_pads_the_top() {
+        // MD 2026-12-23: the 420px focus top pad left line 1
+        // mid-pane under a huge gap. Top stays 16px in every
+        // mode; only the bottom grows so the last line can
+        // centre. Reading never gets focus pads.
+        assert_eq!(document_pads(true, false), (16.0, 420.0));
+        assert_eq!(document_pads(false, false), (16.0, 120.0));
+        assert_eq!(document_pads(true, true), (16.0, 120.0));
+    }
 
     #[test]
     fn single_stacked_column_fills_the_pane() {

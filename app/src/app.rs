@@ -3036,10 +3036,31 @@ impl NotesApp {
         // with typewriter/focus mode on (caret mid-document, centred,
         // the rest dimmed) and readable line length on, for its
         // screenshot. SHOT_FOCUS=source shows the same note in source
-        // mode, where the caret paragraph stays lit and line numbers
-        // paint. In-memory only: nothing here persists.
-        if let Ok(mode) = std::env::var("SHOT_FOCUS") {
-            let mut source = String::from("# Writing in focus mode\n");
+        // mode with focus still on. SHOT_SOURCE=1 is the clean
+        // source-mode shot: same seed, focus OFF, caret at line 1,
+        // so the document starts at the top like a code editor
+        // (MD 2026-12-23 — the focus seed's top gap confused).
+        // In-memory only: nothing here persists.
+        let shot_focus = std::env::var("SHOT_FOCUS").ok();
+        let shot_source = std::env::var_os("SHOT_SOURCE").is_some();
+        if shot_focus.is_some() || shot_source {
+            let focus = shot_focus.is_some();
+            let mut source = String::from(if focus {
+                "# Writing in focus mode\n"
+            } else {
+                "# Source mode\n"
+            });
+            if std::env::var_os("SHOT_SOURCE_GUTTER").is_some() {
+                // 740 lines so the gutter shows three-digit numbers
+                // (716-740) at uniform mono size, caret mid-document.
+                for i in 1..=740 {
+                    if i % 100 == 0 {
+                        source.push_str(&format!("## Section {i}\n"));
+                    } else {
+                        source.push_str(&format!("Line {i} of the source gutter seed.\n"));
+                    }
+                }
+            }
             for i in 1..=14 {
                 source.push_str(&format!(
                     "\nParagraph {i} of the seeded note. It sits above or below the caret, so focus mode dims it while the paragraph being written stays at full strength in the middle of the pane.\n"
@@ -3049,7 +3070,11 @@ impl NotesApp {
             this.notes.push(Note {
                 id: NoteId::next(),
                 source,
-                title: "Writing in focus mode".to_string(),
+                title: if focus {
+                    "Writing in focus mode".to_string()
+                } else {
+                    "Source mode".to_string()
+                },
                 frontmatter: None,
                 folder: None,
                 path: None,
@@ -3060,24 +3085,26 @@ impl NotesApp {
             }
             this.left_open = false;
             this.right_open = false;
-            this.readable_line_length = true;
-            this.settings.focus_mode = true;
+            this.readable_line_length = focus;
+            this.settings.focus_mode = focus;
             this.settings.line_numbers = true;
             this.ensure_open(note, cx);
             this.apply_editor_view_settings(cx);
             this.pending_focus = this.note_id(note);
-            if let Some(open) = this.open.get(&note) {
+            if shot_source || shot_focus.as_deref() == Some("source") {
+                // Through the view mode, not just the editor, so
+                // the tab is really in source mode (no inline
+                // header, left-edge code-editor layout) in the shot.
+                this.set_view_mode_for(note, crate::reading::ViewMode::Source, cx);
+            }
+            if focus && let Some(open) = this.open.get(&note) {
                 let editor = open.editor.clone();
-                let source_mode = mode == "source";
                 editor.update(cx, |editor, cx| {
                     // Caret in a middle paragraph (heading is block 0).
                     editor.select(
                         markdown::Selection::at(markdown::Cursor::new(8, markdown::Part::Body, 12)),
                         cx,
                     );
-                    if source_mode {
-                        editor.set_mode(editor::Mode::Source, cx);
-                    }
                 });
             }
         }
