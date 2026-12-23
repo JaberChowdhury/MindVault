@@ -2091,6 +2091,24 @@ impl NotesApp {
         // Settings on the Hotkeys tab.
         // SHOT_SEARCH=<query> opens the search panel seeded with the
         // query, for the shot example (ranked results + snippets).
+        // SHOT_OUTLINE_JUMP=<block>: outline open + animated jump
+        // to that block (pair with SHOT_SETTLE_MS to catch the
+        // glide / highlight flash mid-flight).
+        if let Ok(block) = std::env::var("SHOT_OUTLINE_JUMP") {
+            if let Ok(block) = block.parse::<usize>() {
+                this.right_open = true;
+                this.right_tab = RightTab::Outline;
+                if let Some(open) = this.active_open().cloned() {
+                    open.editor.update(cx, |editor, cx| {
+                        editor.select_to_top_animated(
+                            Selection::at(Cursor::new(block, Part::Body, 0)),
+                            true,
+                            cx,
+                        );
+                    });
+                }
+            }
+        }
         if let Ok(query) = std::env::var("SHOT_SEARCH") {
             this.left_open = true;
             this.left_view = LeftView::Search;
