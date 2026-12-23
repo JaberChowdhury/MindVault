@@ -58,15 +58,55 @@ impl Editor {
             offset.y,
             scroll.max_offset().y,
         );
-        // Land in one step, not animated towards it: a reveal is owed to a
-        // caret that is off screen now — typing at the bottom edge, a host
-        // jumping to a heading pages away — and easing over a fraction of
-        // the distance each frame leaves it off screen for many frames
-        // (a far jump needs a dozen-plus), during which a press aimed at
-        // where the caret was sent still misses it. Left set after a
-        // scroll: a caret far off was placed at a guess, and the frame
-        // that builds what lies between can move it again, so the next
-        // frame re-checks and only then clears the reveal.
+        // An outline jump glides: ease from where the reader is
+        // to the (recomputed each frame, as off-screen heights
+        // settle) target. Every other reveal lands in one step:
+        // typing at the bottom edge owes the caret now, and
+        // easing would leave it off screen for many frames.
+        // Left set after a scroll either way: a far caret was
+        // placed at a guess, and the frame that builds what
+        // lies between can move it again, so the next frame
+        // re-checks and only then clears the reveal.
+        if self.animate_reveal && reveal == Reveal::Top {
+            if self.scroll_anim.is_none() && (y - offset.y).abs() > gpui::px(8.0) {
+                self.scroll_anim = Some(ScrollAnim {
+                    from: offset.y,
+                    last: offset.y,
+                    start: Instant::now(),
+                    duration: glide_duration(f32::from(y - offset.y)),
+                });
+            }
+            if let Some(anim) = self.scroll_anim {
+                if (offset.y - anim.last).abs() > gpui::px(1.0) {
+                    // The reader scrolled by hand mid-glide: yield.
+                    self.scroll_anim = None;
+                    self.animate_reveal = false;
+                    self.reveal = None;
+                    return;
+                }
+                let t = anim.start.elapsed().as_secs_f32() / anim.duration.as_secs_f32();
+                if t >= 1.0 {
+                    self.scroll_anim = None;
+                    self.animate_reveal = false;
+                    if y != offset.y {
+                        scroll.set_offset(gpui::point(offset.x, y));
+                        window.request_animation_frame();
+                    } else {
+                        self.reveal = None;
+                    }
+                } else {
+                    let eased = ease_out_cubic(t);
+                    let at = anim.from + (y - anim.from) * eased;
+                    scroll.set_offset(gpui::point(offset.x, at));
+                    if let Some(anim) = &mut self.scroll_anim {
+                        anim.last = at;
+                    }
+                    window.request_animation_frame();
+                }
+                return;
+            }
+            self.animate_reveal = false;
+        }
         if y != offset.y {
             scroll.set_offset(gpui::point(offset.x, y));
             window.request_animation_frame();
@@ -512,8 +552,11 @@ pub(super) fn reveal_offset_y(
     match reveal {
         // Within half a pixel is there: painted rows snap to device
         // pixels, and an exact target can be missed every frame.
-        Reveal::Top if (at_y - view_top).abs() >= gpui::px(0.5) => {
-            y += view_top - at_y;
+        // 16px of air above the row: a heading glued to the
+        // box top reads as clipped, and estimate-settling can
+        // push it just past the edge.
+        Reveal::Top if (at_y - view_top - gpui::px(16.0)).abs() >= gpui::px(0.5) => {
+            y += view_top + gpui::px(16.0) - at_y;
         }
         Reveal::Top => {}
         Reveal::Center => {
@@ -537,7 +580,7 @@ pub(super) fn reveal_offset_y(
 
 #[cfg(test)]
 mod tests {
-    use super::{Reveal, reveal_offset_y};
+    use super::{Reveal, ease_out_cubic, glide_duration, reveal_offset_y};
     use gpui::px;
 
     // A 600px box at y=100..700, a 20px caret row, room to scroll.
@@ -580,8 +623,17 @@ mod tests {
     }
 
     #[test]
+    fn glide_eases_out_and_scales_with_distance() {
+        assert_eq!(ease_out_cubic(0.0), 0.0);
+        assert_eq!(ease_out_cubic(1.0), 1.0);
+        assert!(ease_out_cubic(0.5) > 0.8, "fast start, gentle landing");
+        assert!(glide_duration(100.0) < glide_duration(3000.0));
+        assert!(glide_duration(100_000.0).as_millis() <= 600);
+    }
+
+    #[test]
     fn top_puts_the_row_at_the_box_top() {
-        assert_eq!(reveal(Reveal::Top, 300.0, -500.0), -700.0);
-        assert_eq!(reveal(Reveal::Top, 100.0, -500.0), -500.0);
+        assert_eq!(reveal(Reveal::Top, 300.0, -500.0), -684.0);
+        assert_eq!(reveal(Reveal::Top, 116.0, -500.0), -500.0);
     }
 }
