@@ -219,6 +219,11 @@ pub(crate) const TEMPLATES: &[Template] = &[
         title: "Event modeling",
         source: "eventmodeling\n    timeframe 01 event NoteImported\n    timeframe 02 event IndexUpdated\n",
     },
+    Template {
+        kind: mermaid::Kind::ZenUml,
+        title: "ZenUML sequence",
+        source: "zenuml\n    title Order Service\n    @Actor Customer\n    @Boundary OrderController\n    @Database OrderDB\n    Customer->OrderController.createOrder() {\n        OrderController->OrderDB.save()\n        return \"Order Created\"\n    }\n",
+    },
 ];
 
 /// The source wrapped as a fenced block, ready to insert into a note.

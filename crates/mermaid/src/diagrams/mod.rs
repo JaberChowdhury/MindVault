@@ -38,6 +38,7 @@ pub mod usecase;
 pub mod venn;
 pub mod wardley;
 pub mod xychart;
+pub mod zenuml;
 
 /// What a diagram type provides. `source` has been through preprocessing and
 /// entity encoding and ends with a newline, as Mermaid's parsers expect.
@@ -97,6 +98,7 @@ pub enum Model {
     Agentflow(Box<agentflow::AgentflowDb>),
     Usecase(Box<usecase::UsecaseModel>),
     Swimlane(Box<swimlane::SwimlaneDb>),
+    ZenUml(Box<zenuml::ZenUmlModel>),
 }
 
 /// The type `kind`.
@@ -135,6 +137,7 @@ pub fn diagram(kind: Kind) -> &'static dyn Diagram {
         Kind::Swimlane => &swimlane::Swimlane,
         Kind::Agentflow => &agentflow::Agentflow,
         Kind::Usecase => &usecase::Usecase,
+        Kind::ZenUml => &zenuml::ZenUml,
     }
 }
 
@@ -180,6 +183,7 @@ impl Model {
             Self::Agentflow(model) => model.render(config, ctx),
             Self::Usecase(model) => model.render(config, ctx),
             Self::Swimlane(model) => model.render(config, ctx),
+            Self::ZenUml(model) => model.render(config, ctx),
         }
     }
 }

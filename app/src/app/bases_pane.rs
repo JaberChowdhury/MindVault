@@ -1471,7 +1471,7 @@ impl NotesApp {
     pub(super) fn render_mermaid_viewer(
         &mut self,
         theme: &Theme,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(code) = self.mermaid_viewer.clone() else {
@@ -1484,9 +1484,15 @@ impl NotesApp {
             if let Ok(decoded) = image::load_from_memory(&bytes) {
                 let rgba = decoded.to_rgba8();
                 let (w, h) = rgba.dimensions();
-                // png() rendered at 2.5x SVG pixels; display at a readable base size.
-                let base_w = w as f32 / 2.5;
-                let base_h = h as f32 / 2.5;
+                // png() rendered at 2.5x SVG pixels. Open fitted to the
+                // card — small diagrams scale up readable, tall ones fit
+                // whole — with the zoom buttons multiplying that.
+                let viewport = window.viewport_size();
+                let fit = ((f32::from(viewport.width) - 120.0) / (w as f32 / 2.5))
+                    .min((f32::from(viewport.height) - 180.0) / (h as f32 / 2.5))
+                    .clamp(0.1, 2.5);
+                let base_w = w as f32 / 2.5 * fit;
+                let base_h = h as f32 / 2.5 * fit;
                 let frame = image::Frame::new(rgba);
                 let render = std::sync::Arc::new(gpui::RenderImage::new(vec![frame]));
                 gpui::img(gpui::ImageSource::Render(render))

@@ -40,11 +40,12 @@ pub enum Kind {
     Swimlane,
     Ishikawa,
     Eventmodeling,
+    ZenUml,
 }
 
 impl Kind {
     /// Every variant, in declaration order.
-    pub const ALL: [Kind; 33] = [
+    pub const ALL: [Kind; 34] = [
         Self::Flowchart,
         Self::Sequence,
         Self::Class,
@@ -78,6 +79,7 @@ impl Kind {
         Self::Swimlane,
         Self::Ishikawa,
         Self::Eventmodeling,
+        Self::ZenUml,
     ];
 
     /// The name Pele and the SVG's `aria-roledescription` use.
@@ -116,6 +118,7 @@ impl Kind {
             Self::Swimlane => "swimlane",
             Self::Ishikawa => "ishikawa",
             Self::Eventmodeling => "eventmodeling",
+            Self::ZenUml => "zenuml",
         }
     }
 }
@@ -128,7 +131,7 @@ impl Serialize for Kind {
 
 /// Mermaid's detectors, in the order Mermaid registers them. The first match
 /// wins.
-static DETECTORS: [(Kind, Lazy); 34] = [
+static DETECTORS: [(Kind, Lazy); 35] = [
     (Kind::Flowchart, Lazy::new(r"^\s*flowchart-elk", "")),
     (Kind::Mindmap, Lazy::new(r"^\s*mindmap", "")),
     (Kind::Architecture, Lazy::new(r"^\s*architecture", "")),
@@ -175,6 +178,7 @@ static DETECTORS: [(Kind, Lazy); 34] = [
     (Kind::Wardley, Lazy::new(r"^\s*wardley-beta", "i")),
     (Kind::Cynefin, Lazy::new(r"^\s*cynefin-beta(?:[\s:]|$)", "")),
     (Kind::Usecase, Lazy::new(r"^\s*usecase-beta(?:\s|$)", "")),
+    (Kind::ZenUml, Lazy::new(r"^\s*zenuml\b", "i")),
 ];
 
 /// The diagram `cleaned` names: source after preprocessing.

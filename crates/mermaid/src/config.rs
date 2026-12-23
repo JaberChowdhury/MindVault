@@ -142,6 +142,8 @@ pub struct Config {
     pub ishikawa: BaseConfig,
     #[serde_as(as = "DefaultOnError")]
     pub eventmodeling: BaseConfig,
+    #[serde_as(as = "DefaultOnError")]
+    pub zenuml: BaseConfig,
 }
 
 impl Config {
@@ -189,6 +191,7 @@ impl Config {
             Kind::Wardley => Some(&self.wardley.base),
             Kind::Ishikawa => Some(&self.ishikawa),
             Kind::Eventmodeling => Some(&self.eventmodeling),
+            Kind::ZenUml => Some(&self.zenuml),
         }
     }
 }
