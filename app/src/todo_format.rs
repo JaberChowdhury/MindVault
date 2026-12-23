@@ -1446,6 +1446,7 @@ mod tests {
         assert_eq!(reparsed.cards.len(), 1000);
         assert_eq!(reparsed, board);
 
+        #[allow(clippy::print_stderr)]
         eprintln!(
             "todo-format 1000-card sizes: pretty={} minified={} gzip={} gzip+b64-envelope~={} zlib(pretty)~git-loose={} parse={parse_elapsed:?}",
             pretty.len(),

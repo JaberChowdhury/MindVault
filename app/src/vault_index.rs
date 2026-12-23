@@ -352,6 +352,7 @@ impl VaultIndex {
 
     /// Approximate bytes retained by the index (bodies, parsed
     /// metadata, map capacity): the Wave 16 memory audit yardstick.
+    #[allow(dead_code)] // memory accounting for dev overlay/tests
     pub(crate) fn retained_bytes(&self) -> usize {
         let entries: usize = self
             .entries

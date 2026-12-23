@@ -66,8 +66,9 @@ impl<K: Eq + Hash + Clone, V: Clone> ByteCache<K, V> {
             else {
                 break;
             };
-            let removed = self.entries.remove(&oldest).expect("oldest entry exists");
-            self.bytes -= removed.bytes;
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.bytes -= removed.bytes;
+            }
         }
         self.tick += 1;
         self.bytes += bytes;

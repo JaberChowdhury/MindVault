@@ -1435,7 +1435,7 @@ pub(crate) fn render(
                     ),
             );
         }
-        _ => {}
+        Menu::None | Menu::Column(_) | Menu::Card(_) | Menu::DeleteColumn(_) => {}
     }
 
     if let Some(conflict) = &pane.conflict {
@@ -1659,7 +1659,7 @@ fn render_column(
     let mut sorted = visible.clone();
     match pane.sort {
         Sort::Manual => {}
-        Sort::Priority => sorted.sort_by(|a, b| b.priority.cmp(&a.priority)),
+        Sort::Priority => sorted.sort_by_key(|card| std::cmp::Reverse(card.priority)),
         Sort::Due => sorted.sort_by(|a, b| match (&a.due, &b.due) {
             (Some(x), Some(y)) => x.cmp(y),
             (Some(_), None) => std::cmp::Ordering::Less,
@@ -1961,7 +1961,6 @@ fn column_menu(
                 false,
             )
             .on_click(cx.listener({
-                let id = id.clone();
                 move |this, _, _, cx| {
                     this.todo_begin_inline(Inline::RenameColumn(id.clone()), &title, cx)
                 }
@@ -1975,7 +1974,6 @@ fn column_menu(
                 false,
             )
             .on_click(cx.listener({
-                let id = id.clone();
                 move |this, _, _, cx| {
                     if index > 0
                         && let Some(pane) = &mut this.todo_pane
@@ -1996,7 +1994,6 @@ fn column_menu(
                 false,
             )
             .on_click(cx.listener({
-                let id = id.clone();
                 move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(board) = &mut pane.board
@@ -2016,7 +2013,6 @@ fn column_menu(
                 false,
             )
             .on_click(cx.listener({
-                let id = id.clone();
                 move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(board) = &mut pane.board
@@ -2041,7 +2037,6 @@ fn column_menu(
                 false,
             )
             .on_click(cx.listener({
-                let id = id.clone();
                 move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(board) = &mut pane.board
@@ -2155,7 +2150,6 @@ fn column_menu(
                 name,
             )
             .on_click(cx.listener({
-                let id = id.clone();
                 move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(board) = &mut pane.board
@@ -2221,7 +2215,6 @@ fn delete_column_prompt(
                 false,
             )
             .on_click(cx.listener({
-                let id = id.clone();
                 move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(board) = &mut pane.board
@@ -2243,7 +2236,6 @@ fn delete_column_prompt(
                 true,
             )
             .on_click(cx.listener({
-                let id = id.clone();
                 move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(board) = &mut pane.board
@@ -2575,7 +2567,6 @@ fn render_card(
         .on_mouse_up(
             MouseButton::Left,
             cx.listener({
-                let id = id.clone();
                 let column_id = column.id.clone();
                 move |this, event: &gpui::MouseUpEvent, _, cx| {
                     let press = this

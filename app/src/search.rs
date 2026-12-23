@@ -1284,6 +1284,7 @@ impl SearchEngine {
     /// Approximate bytes this engine retains (capacities, not just
     /// lengths): the Wave 16 memory audit's yardstick, and a guard
     /// against the per-document string duplication creeping back.
+    #[cfg(test)]
     pub(crate) fn retained_bytes(&self) -> usize {
         let slots: usize = self.slots.capacity() * size_of::<Box<str>>()
             + self.slots.iter().map(|rel| rel.len()).sum::<usize>();
@@ -1549,7 +1550,7 @@ fn tokenize_doc(
                    len: &mut f32,
                    vocab: &mut Vec<Arc<str>>,
                    term_ids: &mut HashMap<Arc<str>, u32>| {
-        let mut flush = |token: &mut String,
+        let flush = |token: &mut String,
                          terms: &mut HashMap<u32, f32>,
                          vocab: &mut Vec<Arc<str>>,
                          term_ids: &mut HashMap<Arc<str>, u32>| {

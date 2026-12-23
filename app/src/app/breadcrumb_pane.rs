@@ -111,7 +111,7 @@ impl NotesApp {
             key,
             Place::Below,
             items,
-            move |this, path, window, cx| {
+            move |this, path, _window, cx| {
                 let Some(action) = actions.get(path[0]).cloned() else {
                     return;
                 };

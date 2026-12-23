@@ -312,6 +312,7 @@ impl SemanticIndex {
     /// Approximate bytes retained (shared bodies counted once per
     /// document reference at pointer size, not per copy — there is
     /// no copy): the Wave 16 memory audit yardstick.
+    #[allow(dead_code)] // memory accounting for dev overlay/tests
     pub(crate) fn retained_bytes(&self) -> usize {
         let docs: usize = self
             .docs
