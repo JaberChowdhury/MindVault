@@ -1,14 +1,36 @@
 //! `NotesApp` methods: auto-update (see `crate::update`).
 //!
-//! Zed-shaped flow: a quiet check on startup and every
-//! [`crate::update::CHECK_INTERVAL`] while the setting is on, a
-//! banner when a newer release exists, and nothing downloads or
-//! installs until the user clicks "Download & install". A manual
-//! check (command palette / Settings) always answers with a notice,
-//! including the honest "no releases yet".
+//! Zed-shaped flow, one element: a quiet check on startup and
+//! every [`crate::update::CHECK_INTERVAL`] while the setting is
+//! on, and a single status-bar pill that morphs through every
+//! state — "MindVault vX" -> "Update available vY" ->
+//! "Updating… 16%" -> "Restart to update" — with a dropdown
+//! anchored to the pill carrying What's new / Download /
+//! Restart now. No banners, no floating cards elsewhere.
+//! Nothing downloads until the user clicks "Download", and the
+//! app never restarts itself: "Restart now" waits in the pill
+//! however long "Later" collapses the dropdown.
 
 use super::*;
-use crate::update::{InstallOutcome, UpdateState};
+use crate::update::{InstallOutcome, PillTone, UpdateState};
+
+/// Render release-notes/changelog markdown with our own markdown
+/// renderer (headings, bullets, code, tables, https links),
+/// sanitised first: no HTML, images, embeds or non-https links
+/// from feed text ever reach the renderer.
+pub(crate) fn render_notes_markdown(notes: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+    let doc = markdown::parse(&crate::update::sanitize_notes_markdown(notes));
+    markdown::render_with(
+        &doc,
+        markdown::Editing {
+            caption: markdown::Caption::Hidden,
+            copy: markdown::CopyButton::Hidden,
+            ..markdown::Editing::default()
+        },
+        window,
+        cx,
+    )
+}
 
 impl NotesApp {
     /// Settings → General toggle, write-through like every other
@@ -29,9 +51,6 @@ impl NotesApp {
         if std::env::vars_os().any(|(key, _)| key.to_string_lossy().starts_with("SHOT_")) {
             return;
         }
-        if crate::update::feed().is_none() {
-            return;
-        }
         cx.spawn(async move |this, cx| {
             loop {
                 let alive = this
@@ -44,9 +63,13 @@ impl NotesApp {
                 if !alive {
                     break;
                 }
-                cx.background_executor()
-                    .timer(crate::update::CHECK_INTERVAL)
-                    .await;
+                let interval = this
+                    .update(cx, |this, _| {
+                        this.updater
+                            .next_check_delay(this.settings.update_frequency.interval())
+                    })
+                    .unwrap_or(crate::update::CHECK_INTERVAL);
+                cx.background_executor().timer(interval).await;
             }
         })
         .detach();
@@ -54,6 +77,16 @@ impl NotesApp {
 
     /// The "Check for updates" command: always runs, always answers.
     pub(crate) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
+        // A ready update collapsed with "Later" reopens its
+        // pill dropdown on a manual check instead of running a
+        // pointless re-check.
+        if !self.updater.pill_open
+            && matches!(self.updater.state, UpdateState::ReadyToRestart { .. })
+        {
+            self.updater.pill_open = true;
+            cx.notify();
+            return;
+        }
         if self.updater.busy() {
             self.show_notice("An update check is already running.", cx);
             return;
@@ -63,7 +96,7 @@ impl NotesApp {
     }
 
     /// One-line updater status for Settings → About, in the
-    /// interface language. The banner remains the install surface;
+    /// interface language. The pill remains the install surface;
     /// this only reports where the updater stands.
     pub(crate) fn update_status_text(&self) -> String {
         let locale = self.settings.locale;
@@ -98,6 +131,11 @@ impl NotesApp {
                 "about.update_installing",
                 &[("version", &update.version.to_string())],
             ),
+            UpdateState::ReadyToRestart { update, .. } => crate::i18n::tf(
+                locale,
+                "about.update_ready",
+                &[("version", &update.version.to_string())],
+            ),
             UpdateState::Failed { message, .. } => {
                 crate::i18n::tf(locale, "about.update_failed", &[("message", message)])
             }
@@ -109,23 +147,213 @@ impl NotesApp {
         self.updater.busy()
     }
 
+    /// Persist last-checked time + one-line result (Settings ->
+    /// Updates). Every completed check records, manual or auto.
+    fn record_update_check(&mut self, result: &str, cx: &mut Context<Self>) {
+        self.settings.update_last_checked = chrono::Local::now().timestamp();
+        self.settings.update_last_result = result.to_string();
+        self.persist_state(cx);
+    }
+
+    pub(crate) fn set_update_source(
+        &mut self,
+        source: crate::settings::UpdateSource,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.update_source = source;
+        self.updater.feed_test_result = None;
+        // A different feed invalidates the ETag cache.
+        self.settings.update_etag.clear();
+        self.settings.update_cached_feed.clear();
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_update_frequency(
+        &mut self,
+        frequency: crate::settings::UpdateFrequency,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.update_frequency = frequency;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Reset to the GitHub default and clear the custom URL.
+    pub(crate) fn reset_update_source(&mut self, cx: &mut Context<Self>) {
+        self.settings.update_source = crate::settings::UpdateSource::GitHub;
+        self.settings.update_custom_url.clear();
+        self.updater.feed_test_result = None;
+        self.update_custom_url_field
+            .update(cx, |field, cx| field.set_content(String::new(), cx));
+        self.persist_state(cx);
+        self.show_notice("Update source reset to GitHub Releases.", cx);
+        cx.notify();
+    }
+
+    pub(crate) fn update_custom_url_field(&self) -> Entity<TextField> {
+        self.update_custom_url_field.clone()
+    }
+
+    pub(crate) fn update_feed_test(&self) -> (bool, Option<String>) {
+        (
+            self.updater.testing_feed,
+            self.updater.feed_test_result.clone(),
+        )
+    }
+
+    /// Settings -> Updates "Test connection": validate + fetch +
+    /// parse the custom feed; installs nothing.
+    pub(crate) fn test_update_feed(&mut self, cx: &mut Context<Self>) {
+        if self.updater.testing_feed {
+            return;
+        }
+        let url = self.settings.update_custom_url.clone();
+        if let Err(error) = crate::update::validate_custom_feed_url(&url) {
+            self.updater.feed_test_result = Some(error);
+            cx.notify();
+            return;
+        }
+        self.updater.testing_feed = true;
+        self.updater.feed_test_result = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { crate::update::test_custom_feed(&url) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.updater.testing_feed = false;
+                this.updater.feed_test_result = Some(match result {
+                    Ok(summary) => summary,
+                    Err(error) => format!("Connection failed: {error}"),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Pending update's release notes, when one is held.
+    pub(crate) fn update_pending_notes(&self) -> String {
+        match &self.updater.state {
+            UpdateState::Available(update)
+            | UpdateState::Downloading { update, .. }
+            | UpdateState::Installing { update }
+            | UpdateState::ReadyToRestart { update, .. } => update.notes.clone(),
+            UpdateState::Failed {
+                update: Some(update),
+                ..
+            } => update.notes.clone(),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Failed { update: None, .. } => String::new(),
+        }
+    }
+
+    /// Contextual Settings -> Updates action for the held state.
+    pub(crate) fn update_primary_action_label(&self) -> Option<&'static str> {
+        match &self.updater.state {
+            UpdateState::Available(_) => Some("Download"),
+            UpdateState::Failed {
+                update: Some(_), ..
+            } => Some("Retry"),
+            UpdateState::ReadyToRestart { .. } => Some("Restart now"),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Downloading { .. }
+            | UpdateState::Installing { .. }
+            | UpdateState::Failed { update: None, .. } => None,
+        }
+    }
+
+    pub(crate) fn update_primary_action(&mut self, cx: &mut Context<Self>) {
+        // A collapsed pill dropdown must not block Settings.
+        self.updater.pill_open = false;
+        match &self.updater.state {
+            UpdateState::ReadyToRestart { .. } => self.restart_for_update(cx),
+            UpdateState::Available(_)
+            | UpdateState::Failed {
+                update: Some(_), ..
+            } => self.install_update(cx),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Downloading { .. }
+            | UpdateState::Installing { .. }
+            | UpdateState::Failed { update: None, .. } => {}
+        }
+    }
+
+    /// Open the pending release's notes page, else the GitHub
+    /// releases page for the default source.
+    pub(crate) fn open_update_release_notes(&mut self, cx: &mut Context<Self>) {
+        let url = match &self.updater.state {
+            UpdateState::Available(update)
+            | UpdateState::Downloading { update, .. }
+            | UpdateState::Installing { update }
+            | UpdateState::ReadyToRestart { update, .. }
+                if update.html_url.starts_with("https://") =>
+            {
+                update.html_url.clone()
+            }
+            UpdateState::Failed {
+                update: Some(update),
+                ..
+            } if update.html_url.starts_with("https://") => update.html_url.clone(),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Available(_)
+            | UpdateState::Downloading { .. }
+            | UpdateState::Installing { .. }
+            | UpdateState::ReadyToRestart { .. }
+            | UpdateState::Failed { .. } => crate::update::RELEASES_URL.to_string(),
+        };
+        cx.open_url(&url);
+    }
+
     fn spawn_update_check(&mut self, manual: bool, cx: &mut Context<Self>) {
+        // Automatic checks never hammer the feed: at most one per
+        // 15 minutes across restarts (ETag revalidation makes even
+        // that cheap). Manual checks always run.
+        if !manual && self.settings.update_last_checked > 0 {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            if now - self.settings.update_last_checked < 15 * 60 {
+                return;
+            }
+        }
         if matches!(
             self.updater.state,
-            UpdateState::Downloading { .. } | UpdateState::Installing { .. }
+            UpdateState::Downloading { .. }
+                | UpdateState::Installing { .. }
+                | UpdateState::ReadyToRestart { .. }
         ) {
             return;
         }
-        let Some(feed) = crate::update::feed() else {
-            if manual {
-                self.show_notice(
-                    "Update checking is disabled (MINDVAULT_UPDATE_FEED=off).",
-                    cx,
-                );
+        let custom = (self.settings.update_source == crate::settings::UpdateSource::Custom)
+            .then(|| self.settings.update_custom_url.clone());
+        let feed = match crate::update::feed_for(custom.as_deref()) {
+            Ok(Some(feed)) => feed,
+            Ok(None) => {
+                if manual {
+                    self.show_notice(
+                        "Update checking is disabled (MINDVAULT_UPDATE_FEED=off).",
+                        cx,
+                    );
+                }
+                return;
             }
-            return;
+            Err(error) => {
+                self.record_update_check(&error, cx);
+                if manual {
+                    self.show_notice(error, cx);
+                }
+                return;
+            }
         };
-        // Keep an existing banner up while a re-check runs; only a
+        // Keep an existing pill state up while a re-check runs; only a
         // bare state shows as Checking.
         if matches!(
             self.updater.state,
@@ -134,18 +362,35 @@ impl NotesApp {
             self.updater.state = UpdateState::Checking;
         }
         cx.notify();
+        let cache = crate::update::FeedCache {
+            etag: self.settings.update_etag.clone(),
+            body: self.settings.update_cached_feed.clone(),
+        };
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { crate::update::check(&feed) })
+                .background_spawn(async move { crate::update::check_feed(&feed, &cache) })
                 .await;
             this.update(cx, |this, cx| {
                 match result {
-                    Ok(outcome) => {
-                        if let Some(notice) = this.updater.apply_outcome(outcome, manual) {
+                    Ok(result) => {
+                        this.updater.consecutive_failures = 0;
+                        this.updater.retry_after_secs = None;
+                        if let Some(cache) = result.cache {
+                            this.settings.update_etag = cache.etag;
+                            this.settings.update_cached_feed = cache.body;
+                        }
+                        let summary = result.outcome.notice();
+                        this.record_update_check(&summary, cx);
+                        if let Some(notice) = this.updater.apply_outcome(result.outcome, manual) {
                             this.show_notice(notice, cx);
                         }
                     }
                     Err(error) => {
+                        this.updater.consecutive_failures =
+                            this.updater.consecutive_failures.saturating_add(1);
+                        this.updater.retry_after_secs = error.retry_after_secs;
+                        let error = error.message;
+                        this.record_update_check(&error, cx);
                         if matches!(this.updater.state, UpdateState::Checking) {
                             this.updater.state = UpdateState::Idle;
                         }
@@ -163,10 +408,18 @@ impl NotesApp {
         .detach();
     }
 
-    /// Banner dismiss: this version stays dismissed until a newer
-    /// one appears (or the user checks manually).
+    /// Dropdown dismiss: this version stays dismissed until a
+    /// newer one appears (or the user checks manually). The
+    /// pill falls back to the quiet version label.
     pub(super) fn dismiss_update(&mut self, cx: &mut Context<Self>) {
         self.updater.show_notes = false;
+        self.updater.pill_open = false;
+        if matches!(self.updater.state, UpdateState::ReadyToRestart { .. }) {
+            // "Later": keep the installed update and the restart
+            // offer in the pill; only collapse the dropdown.
+            cx.notify();
+            return;
+        }
         match &self.updater.state {
             UpdateState::Available(update) => {
                 self.updater.dismissed = Some(update.version.clone());
@@ -181,13 +434,16 @@ impl NotesApp {
             UpdateState::Idle
             | UpdateState::Checking
             | UpdateState::Downloading { .. }
-            | UpdateState::Installing { .. } => {}
+            | UpdateState::Installing { .. }
+            | UpdateState::ReadyToRestart { .. } => {}
         }
         cx.notify();
     }
 
     /// The one click that installs: save first, then download,
-    /// verify and swap on a background executor, then restart.
+    /// verify and swap on a background executor. It does NOT
+    /// restart afterwards — the prompt asks (see
+    /// [`Self::restart_for_update`]).
     pub(super) fn install_update(&mut self, cx: &mut Context<Self>) {
         let update = match &self.updater.state {
             UpdateState::Available(update) => (**update).clone(),
@@ -199,9 +455,11 @@ impl NotesApp {
             | UpdateState::Checking
             | UpdateState::Downloading { .. }
             | UpdateState::Installing { .. }
+            | UpdateState::ReadyToRestart { .. }
             | UpdateState::Failed { update: None, .. } => return,
         };
-        // Restarting with unsaved work would lose it: save, and if
+        // Installing under a running app is safe, but the
+        // eventual restart must not lose work: save now, and if
         // anything cannot be saved, stop and say so.
         let failures = self.save_all_dirty(cx);
         if !failures.is_empty() {
@@ -215,6 +473,7 @@ impl NotesApp {
             return;
         }
         self.sync_recovery_now(cx);
+        self.updater.pill_open = false;
         self.updater.state = UpdateState::Downloading {
             update: Box::new(update.clone()),
             downloaded: 0,
@@ -250,6 +509,7 @@ impl NotesApp {
                         | UpdateState::Available(_)
                         | UpdateState::Downloading { .. }
                         | UpdateState::Installing { .. }
+                        | UpdateState::ReadyToRestart { .. }
                         | UpdateState::Failed { .. } => false,
                     })
                     .unwrap_or(false);
@@ -272,40 +532,32 @@ impl NotesApp {
             this.update(cx, |this, cx| {
                 match result {
                     Ok(InstallOutcome::Restart { exe }) => {
-                        this.restart_into(&exe, cx);
+                        // Installed. Ask, don't restart (Zed-style):
+                        // pill becomes "Restart to update".
+                        this.updater.pill_open = false;
+                        this.updater.state = UpdateState::ReadyToRestart {
+                            update: Box::new(update.clone()),
+                            exe,
+                            windows_helper: None,
+                        };
                     }
-                    Ok(InstallOutcome::StagedWindows { helper, exe: _ }) => {
-                        // The helper waits for this process to exit,
-                        // swaps the binaries, and relaunches.
-                        let spawned = std::process::Command::new("powershell")
-                            .args([
-                                "-NoProfile",
-                                "-ExecutionPolicy",
-                                "Bypass",
-                                "-WindowStyle",
-                                "Hidden",
-                                "-File",
-                            ])
-                            .arg(&helper)
-                            .spawn();
-                        match spawned {
-                            Ok(_) => {
-                                this.sync_recovery_now(cx);
-                                cx.quit();
-                            }
-                            Err(error) => {
-                                this.updater.state = UpdateState::Failed {
-                                    message: format!("Could not start the update helper: {error}"),
-                                    update: Some(Box::new(update.clone())),
-                                };
-                            }
-                        }
+                    Ok(InstallOutcome::StagedWindows { helper, exe }) => {
+                        // Staged. The helper runs only when the user
+                        // clicks "Restart now"; it then waits for
+                        // this process to exit, swaps, relaunches.
+                        this.updater.pill_open = false;
+                        this.updater.state = UpdateState::ReadyToRestart {
+                            update: Box::new(update.clone()),
+                            exe,
+                            windows_helper: Some(helper),
+                        };
                     }
                     Ok(InstallOutcome::Notice(message)) => {
                         this.updater.state = UpdateState::Idle;
                         this.show_notice(message, cx);
                     }
                     Err(message) => {
+                        this.updater.pill_open = false;
                         this.updater.state = UpdateState::Failed {
                             message,
                             update: Some(Box::new(update.clone())),
@@ -317,6 +569,64 @@ impl NotesApp {
             .ok();
         })
         .detach();
+    }
+
+    /// "Restart now": the only path that restarts for an update,
+    /// and only on the user's click. Saves first; on Windows the
+    /// staged helper performs the swap after this process exits.
+    pub(super) fn restart_for_update(&mut self, cx: &mut Context<Self>) {
+        let (exe, windows_helper) = match &self.updater.state {
+            UpdateState::ReadyToRestart {
+                exe,
+                windows_helper,
+                ..
+            } => (exe.clone(), windows_helper.clone()),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Available(_)
+            | UpdateState::Downloading { .. }
+            | UpdateState::Installing { .. }
+            | UpdateState::Failed { .. } => return,
+        };
+        let failures = self.save_all_dirty(cx);
+        if !failures.is_empty() {
+            self.show_notice(
+                format!(
+                    "Save before restarting: {}. MindVault was not restarted.",
+                    failures.join("; ")
+                ),
+                cx,
+            );
+            return;
+        }
+        if let Some(helper) = windows_helper {
+            let spawned = std::process::Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-File",
+                ])
+                .arg(&helper)
+                .spawn();
+            match spawned {
+                Ok(_) => {
+                    self.sync_recovery_now(cx);
+                    cx.quit();
+                }
+                Err(error) => {
+                    self.updater.state = UpdateState::Failed {
+                        message: format!("Could not start the update helper: {error}"),
+                        update: None,
+                    };
+                    cx.notify();
+                }
+            }
+            return;
+        }
+        self.restart_into(&exe, cx);
     }
 
     /// Spawn the freshly swapped binary and quit this one. The
@@ -341,19 +651,145 @@ impl NotesApp {
                     ),
                     update: None,
                 };
+                cx.notify();
             }
         }
     }
 
-    /// The update banner under the titlebar, when there is
-    /// something to say. `None` paints nothing.
-    pub(super) fn update_banner(
+    /// The one update element: a status-bar pill that morphs
+    /// through every state (MD's Zed screenshot: "Updating… 16% ⌄").
+    /// Idle is quiet version text opening Settings → Updates;
+    /// every other state toggles the anchored dropdown.
+    pub(super) fn update_pill(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let label = self.updater.pill_label();
+        let (fg, bg, border) = match label.tone {
+            PillTone::Subtle => (
+                theme.text_muted,
+                theme.surface_raised.opacity(0.0),
+                theme.border_faint.opacity(0.0),
+            ),
+            PillTone::Accent | PillTone::Progress(_) => (
+                theme.warning,
+                theme.warning.opacity(0.12),
+                theme.warning.opacity(0.35),
+            ),
+            PillTone::Ready => (
+                theme.accent,
+                theme.accent.opacity(0.14),
+                theme.accent.opacity(0.4),
+            ),
+            PillTone::Danger => (
+                theme.danger,
+                theme.danger.opacity(0.12),
+                theme.danger.opacity(0.35),
+            ),
+        };
+        let fill = match label.tone {
+            PillTone::Progress(fraction) => Some(fraction.clamp(0.0, 1.0)),
+            PillTone::Subtle | PillTone::Accent | PillTone::Ready | PillTone::Danger => None,
+        };
+        let expandable = label.expandable;
+        let tooltip = if expandable {
+            "Update — click for details"
+        } else {
+            "MindVault is up to date — click for update settings"
+        };
+        let mut pill = gpui::div()
+            .id("status-update-pill")
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .h(px(22.0))
+            .px(px(9.0))
+            .rounded(px(Theme::control_radius()))
+            .bg(bg)
+            .border_1()
+            .border_color(border)
+            .overflow_hidden()
+            .cursor_pointer()
+            .text_size(crate::ui_tokens::TEXT_SMALL)
+            .font_weight(if expandable {
+                gpui::FontWeight::SEMIBOLD
+            } else {
+                gpui::FontWeight::NORMAL
+            })
+            .text_color(fg)
+            .tooltip(move |window, cx| Tooltip::text(tooltip, window, cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if expandable {
+                    this.updater.pill_open = !this.updater.pill_open;
+                    if !this.updater.pill_open {
+                        this.updater.show_notes = false;
+                    }
+                    cx.notify();
+                } else {
+                    this.settings.open = true;
+                    this.settings.tab = crate::settings::SettingsTab::Updates;
+                    cx.notify();
+                }
+            }));
+        if let Some(fraction) = fill {
+            pill = pill.child(
+                gpui::div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0))
+                    .h_full()
+                    .w(gpui::relative(fraction))
+                    .bg(theme.warning.opacity(0.22)),
+            );
+        }
+        pill = pill.child(
+            theme
+                .icon(if expandable {
+                    glyph::RefreshCw
+                } else {
+                    glyph::Check
+                })
+                .size(crate::ui_tokens::ICON_12)
+                .text_color(fg),
+        );
+        pill = pill.child(gpui::div().flex_none().child(label.text));
+        if expandable {
+            pill = pill.child(
+                theme
+                    .icon(glyph::ChevronDown)
+                    .size(crate::ui_tokens::ICON_11)
+                    .text_color(fg),
+            );
+        }
+        pill.into_any_element()
+    }
+
+    /// The pill's dropdown, anchored above the status bar's
+    /// right end where the pill sits. Same card content the old
+    /// floating prompt carried — version/size, What's new
+    /// (rendered markdown), progress, Download / Restart now /
+    /// Retry — now hanging off the single pill. A transparent
+    /// full-window scrim closes it on click-outside; Esc is in
+    /// the overlay stack (`on_close_settings`).
+    pub(super) fn update_dropdown(
         &self,
         theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if !self.updater.pill_open {
+            return None;
+        }
         let (title, detail, progress, actions) = match &self.updater.state {
-            UpdateState::Idle | UpdateState::Checking => return None,
+            UpdateState::Idle => return None,
+            UpdateState::Checking => (
+                "Checking for updates\u{2026}".to_string(),
+                format!(
+                    "You're on v{}. Nothing downloads or installs without your click.",
+                    crate::update::current_version()
+                ),
+                None,
+                PromptActions::DismissOnly,
+            ),
             UpdateState::Available(update) => {
                 let size = if update.asset.size > 0 {
                     format!(" \u{00b7} {:.1} MB", update.asset.size as f64 / 1_000_000.0)
@@ -361,13 +797,13 @@ impl NotesApp {
                     String::new()
                 };
                 (
-                    format!("Update available v{}", update.version),
+                    format!("Update available \u{2014} v{}", update.version),
                     format!(
-                        "You're on v{}{size}. The download is verified against SHA256SUMS before anything is installed.",
+                        "You're on v{}{size}. Verified against SHA256SUMS before installing.",
                         crate::update::current_version()
                     ),
                     None,
-                    BannerActions::Install,
+                    PromptActions::Install,
                 )
             }
             UpdateState::Downloading { update, downloaded } => {
@@ -377,9 +813,9 @@ impl NotesApp {
                     0.0
                 };
                 (
-                    format!("Downloading MindVault v{}\u{2026}", update.version),
+                    format!("Updating to v{}\u{2026} {:.0}%", update.version, percent),
                     format!(
-                        "{:.1} MB downloaded{}. MindVault restarts when the verified update is in place.",
+                        "{:.1} MB{} \u{00b7} you can keep working; MindVault will ask before restarting.",
                         *downloaded as f64 / 1_000_000.0,
                         if update.asset.size > 0 {
                             format!(" of {:.1} MB", update.asset.size as f64 / 1_000_000.0)
@@ -388,78 +824,47 @@ impl NotesApp {
                         }
                     ),
                     Some((percent / 100.0) as f32),
-                    BannerActions::None,
+                    PromptActions::None,
                 )
             }
             UpdateState::Installing { update } => (
-                format!("Installing MindVault v{}\u{2026}", update.version),
+                format!("Installing v{}\u{2026}", update.version),
                 "Verifying the checksum and swapping the binaries; the previous version is kept as .old."
                     .to_string(),
                 Some(1.0),
-                BannerActions::None,
+                PromptActions::None,
+            ),
+            UpdateState::ReadyToRestart { update, .. } => (
+                format!("v{} ready", update.version),
+                "The update is installed. Restart when you're ready \u{2014} MindVault won't restart on its own."
+                    .to_string(),
+                None,
+                PromptActions::Restart,
             ),
             UpdateState::Failed { message, update } => (
                 "Update failed".to_string(),
                 message.clone(),
                 None,
                 if update.is_some() {
-                    BannerActions::Retry
+                    PromptActions::Retry
                 } else {
-                    BannerActions::DismissOnly
+                    PromptActions::DismissOnly
                 },
             ),
         };
-
-        let mut row = stack::row()
-            .w_full()
-            .items_center()
-            .gap(px(12.0))
-            .px(px(14.0))
-            .py(px(8.0))
-            .bg(theme.accent.opacity(0.14))
-            .border_b_1()
-            .border_color(theme.border_faint)
-            .child(
-                ui::icons::icon(glyph::RefreshCw)
-                    .size(crate::ui_tokens::icon_16())
-                    .text_color(theme.accent),
-            )
-            .child(
-                stack::column()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(1.0))
-                    .child(
-                        gpui::div()
-                            .text_size(crate::ui_tokens::TEXT_BODY)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.text)
-                            .child(title),
-                    )
-                    .child(
-                        gpui::div()
-                            .text_size(crate::ui_tokens::TEXT_SMALL)
-                            .text_color(theme.text_muted)
-                            .child(detail),
-                    )
-                    .when_some(progress, |column, fraction| {
-                        column.child(
-                            gpui::div()
-                                .mt(px(4.0))
-                                .h(px(4.0))
-                                .w_full()
-                                .rounded(px(theme::corner::radius(2.0)))
-                                .bg(theme.surface_raised)
-                                .child(
-                                    gpui::div()
-                                        .h_full()
-                                        .w(gpui::relative(fraction.clamp(0.0, 1.0)))
-                                        .rounded(px(theme::corner::radius(2.0)))
-                                        .bg(theme.accent),
-                                ),
-                        )
-                    }),
-            );
+        let notes = match &self.updater.state {
+            UpdateState::Available(update) => update.notes.clone(),
+            UpdateState::ReadyToRestart { update, .. } => update.notes.clone(),
+            UpdateState::Failed {
+                update: Some(update),
+                ..
+            } => update.notes.clone(),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Downloading { .. }
+            | UpdateState::Installing { .. }
+            | UpdateState::Failed { update: None, .. } => String::new(),
+        };
 
         let button = |id: &'static str,
                       label: String,
@@ -470,9 +875,9 @@ impl NotesApp {
             gpui::div()
                 .id(id)
                 .flex_none()
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(theme::corner::radius(8.0)))
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(theme::corner::radius(7.0)))
                 .bg(if primary {
                     theme.accent_strong
                 } else {
@@ -493,30 +898,16 @@ impl NotesApp {
                 .into_any_element()
         };
 
+        let mut actions_row = stack::row().items_center().gap(px(8.0));
         match actions {
-            BannerActions::Install | BannerActions::Retry => {
-                // "What's new": expand the auto-generated changelog
-                // (release body) in a scrollable panel under the
-                // banner; the external page stays one click away.
-                let notes = match &self.updater.state {
-                    UpdateState::Available(update) => update.notes.clone(),
-                    UpdateState::Failed {
-                        update: Some(update),
-                        ..
-                    } => update.notes.clone(),
-                    UpdateState::Idle
-                    | UpdateState::Checking
-                    | UpdateState::Downloading { .. }
-                    | UpdateState::Installing { .. }
-                    | UpdateState::Failed { update: None, .. } => String::new(),
-                };
+            PromptActions::Install | PromptActions::Retry | PromptActions::Restart => {
                 if !notes.trim().is_empty() {
                     let label = if self.updater.show_notes {
                         "Hide what's new".to_string()
                     } else {
                         "What's new".to_string()
                     };
-                    row = row.child(button(
+                    actions_row = actions_row.child(button(
                         "update-whats-new",
                         label,
                         false,
@@ -526,105 +917,179 @@ impl NotesApp {
                         })),
                     ));
                 }
-                if let UpdateState::Available(update) = &self.updater.state
-                    && update.html_url.starts_with("https://")
-                {
-                    let url = update.html_url.clone();
-                    row = row.child(button(
-                        "update-release-notes",
-                        "Release notes".to_string(),
-                        false,
-                        Box::new(move |_, _, cx| cx.open_url(&url)),
-                    ));
+                actions_row = actions_row.child(gpui::div().flex_1());
+                match actions {
+                    PromptActions::Restart => {
+                        actions_row = actions_row.child(button(
+                            "update-later",
+                            "Later".to_string(),
+                            false,
+                            Box::new(cx.listener(|this, _, _, cx| this.dismiss_update(cx))),
+                        ));
+                        actions_row = actions_row.child(button(
+                            "update-restart",
+                            "Restart now".to_string(),
+                            true,
+                            Box::new(cx.listener(|this, _, _, cx| this.restart_for_update(cx))),
+                        ));
+                    }
+                    PromptActions::Install | PromptActions::Retry => {
+                        actions_row = actions_row.child(button(
+                            "update-dismiss",
+                            "Dismiss".to_string(),
+                            false,
+                            Box::new(cx.listener(|this, _, _, cx| this.dismiss_update(cx))),
+                        ));
+                        let label = if matches!(actions, PromptActions::Retry) {
+                            "Retry"
+                        } else {
+                            "Download"
+                        };
+                        actions_row = actions_row.child(button(
+                            "update-install",
+                            label.to_string(),
+                            true,
+                            Box::new(cx.listener(|this, _, _, cx| this.install_update(cx))),
+                        ));
+                    }
+                    // Outer match already narrowed to Install/Retry/Restart.
+                    PromptActions::DismissOnly | PromptActions::None => {}
                 }
-                let label = if matches!(actions, BannerActions::Retry) {
-                    "Retry download & install"
+            }
+            PromptActions::DismissOnly => {
+                let label = if matches!(self.updater.state, UpdateState::Checking) {
+                    "Close"
                 } else {
-                    "Download & install"
+                    "Dismiss"
                 };
-                row = row.child(button(
-                    "update-install",
+                actions_row = actions_row.child(gpui::div().flex_1()).child(button(
+                    "update-dismiss",
                     label.to_string(),
-                    true,
-                    Box::new(cx.listener(|this, _, _, cx| this.install_update(cx))),
-                ));
-                row = row.child(button(
-                    "update-dismiss",
-                    "Dismiss".to_string(),
                     false,
                     Box::new(cx.listener(|this, _, _, cx| this.dismiss_update(cx))),
                 ));
             }
-            BannerActions::DismissOnly => {
-                row = row.child(button(
-                    "update-dismiss",
-                    "Dismiss".to_string(),
-                    false,
-                    Box::new(cx.listener(|this, _, _, cx| this.dismiss_update(cx))),
-                ));
-            }
-            BannerActions::None => {}
+            PromptActions::None => {}
         }
 
-        let notes = match &self.updater.state {
-            UpdateState::Available(update) => update.notes.clone(),
-            UpdateState::Failed {
-                update: Some(update),
-                ..
-            } => update.notes.clone(),
-            UpdateState::Idle
-            | UpdateState::Checking
-            | UpdateState::Downloading { .. }
-            | UpdateState::Installing { .. }
-            | UpdateState::Failed { update: None, .. } => String::new(),
-        };
-        if !self.updater.show_notes || notes.trim().is_empty() {
-            return Some(row.into_any_element());
-        }
-        let mut panel = stack::column()
-            .id("update-notes-panel")
-            .w_full()
-            .max_h(px(320.0))
-            .overflow_y_scroll()
-            .gap(px(3.0))
-            .px(px(42.0))
-            .py(px(10.0))
-            .bg(theme.accent.opacity(0.08))
-            .border_b_1()
-            .border_color(theme.border_faint);
-        for line in crate::update::notes_lines(&notes) {
-            panel = panel.child(match line {
-                crate::update::NotesLine::Heading(text) => gpui::div()
-                    .mt(px(6.0))
-                    .text_size(px(13.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .child(text),
-                crate::update::NotesLine::Bullet(text) => gpui::div()
-                    .pl(px(14.0))
-                    .text_size(px(12.5))
-                    .text_color(theme.text)
-                    .child(format!("\u{2022}  {text}")),
-                crate::update::NotesLine::Text(text) => gpui::div()
-                    .text_size(px(12.5))
+        let mut card = stack::column()
+            .w(px(360.0))
+            .gap(px(8.0))
+            .p(px(14.0))
+            .rounded(px(12.0))
+            .bg(theme.modal_bg())
+            .border_1()
+            .border_color(theme.border_faint)
+            .shadow_lg()
+            .child(
+                stack::row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        ui::icons::icon(glyph::RefreshCw)
+                            .size(crate::ui_tokens::ICON_16)
+                            .text_color(theme.accent),
+                    )
+                    .child(
+                        gpui::div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(crate::ui_tokens::TEXT_BODY)
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(title),
+                    ),
+            )
+            .child(
+                gpui::div()
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_muted)
-                    .child(text),
+                    .child(detail),
+            )
+            .when_some(progress, |column, fraction| {
+                column.child(
+                    gpui::div()
+                        .h(px(4.0))
+                        .w_full()
+                        .rounded(px(2.0))
+                        .bg(theme.surface_raised)
+                        .child(
+                            gpui::div()
+                                .h_full()
+                                .w(gpui::relative(fraction.clamp(0.0, 1.0)))
+                                .rounded(px(2.0))
+                                .bg(theme.accent),
+                        ),
+                )
             });
+
+        if self.updater.show_notes && !notes.trim().is_empty() {
+            let panel = stack::column()
+                .id("update-notes-panel")
+                .max_h(px(240.0))
+                .overflow_y_scroll()
+                .p(px(10.0))
+                .rounded(px(8.0))
+                .bg(theme.surface_raised.opacity(0.55))
+                .border_1()
+                .border_color(theme.border_faint)
+                .child(render_notes_markdown(&notes, window, cx));
+            card = card.child(panel);
+            if let UpdateState::Available(update) = &self.updater.state
+                && update.html_url.starts_with("https://")
+            {
+                let url = update.html_url.clone();
+                card = card.child(
+                    gpui::div()
+                        .id("update-release-notes")
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
+                        .text_color(theme.accent)
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                        .child("Full release notes \u{2197}"),
+                );
+            }
         }
+        if !matches!(actions, PromptActions::None) {
+            card = card.child(actions_row);
+        }
+
         Some(
-            stack::column()
-                .w_full()
-                .child(row)
-                .child(panel)
+            gpui::div()
+                .absolute()
+                .inset_0()
+                .child(
+                    // Click-outside scrim: transparent, occludes so
+                    // the click that closes never reaches the editor.
+                    gpui::div()
+                        .id("update-pill-scrim")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.updater.pill_open = false;
+                            this.updater.show_notes = false;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    gpui::div()
+                        .absolute()
+                        .bottom(px(34.0))
+                        .right(px(10.0))
+                        .occlude()
+                        .child(card),
+                )
                 .into_any_element(),
         )
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum BannerActions {
+enum PromptActions {
     Install,
     Retry,
+    Restart,
     DismissOnly,
     None,
 }

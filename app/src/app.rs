@@ -1173,6 +1173,8 @@ pub struct NotesApp {
     /// Auto-update state (see `update.rs` / `app/update_pane.rs`):
     /// the banner, download progress and the dismissed version.
     updater: crate::update::Updater,
+    /// Settings -> Updates custom feed URL field (write-through).
+    update_custom_url_field: Entity<TextField>,
     /// This window's id in the multi-window registry (Wave 13;
     /// see `crate::multi_window`).
     pub(crate) window_id: crate::multi_window::AppWindowId,
@@ -1665,6 +1667,25 @@ impl NotesApp {
         let plugin_install_url_field = cx.new(|cx| {
             TextField::new(cx).with_placeholder("Plugin .zip URL (https://\u{2026}/plugin.zip)")
         });
+        let update_custom_url_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("https://example.com/mindvault/releases/latest.json")
+                .with_label("Custom update URL")
+        });
+        cx.subscribe(&update_custom_url_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.update_custom_url {
+                    this.settings.update_custom_url = value;
+                    this.settings.update_etag.clear();
+                    this.settings.update_cached_feed.clear();
+                    this.updater.feed_test_result = None;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
         let hotkey_filter_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Filter hotkeys\u{2026}"));
         cx.subscribe(&hotkey_filter_field, |_, _, event, cx| {
@@ -2046,6 +2067,7 @@ impl NotesApp {
             plugin_pending_uninstall: None,
             closed_tabs: Vec::new(),
             updater: crate::update::Updater::default(),
+            update_custom_url_field,
             // Placeholder, replaced by registration below before
             // `new` returns; the registry is the only minter.
             window_id: crate::multi_window::AppWindowId(0),
@@ -3963,30 +3985,52 @@ impl NotesApp {
         // slow enough to wonder about. Shot seeds skip it: their
         // clock is the harness's, not the app's.
         // SHOT_UPDATE_BANNER=1 seeds an available update so the
-        // banner photographs without a release or the network.
+        // pill photographs without a release or the network.
         // In-memory only; the check loop below stands down in shot
         // runs, so nothing overwrites the seed.
-        if std::env::var_os("SHOT_UPDATE_BANNER").is_some()
+        if let Some(shot_update) = std::env::var_os("SHOT_UPDATE_BANNER")
             && let Ok(version) = crate::update::Version::parse("0.2.0")
         {
             let platform =
                 crate::update::Platform::current().unwrap_or(crate::update::Platform::LinuxX86_64);
-            this.updater.state =
-                crate::update::UpdateState::Available(Box::new(crate::update::AvailableUpdate {
-                    version: version.clone(),
-                    tag: format!("v{version}"),
-                    release_name: format!("MindVault v{version}"),
-                    html_url: "https://github.com/JaberChowdhury/MindVault/releases".to_string(),
-                    notes: "## What's new in v0.2.0\n\nAll changes since v0.0.1.\n\n### \u{2728} Features\n\n- **cli:** `mindvault open` launches the GUI\n- **wave14:** i18n framework + locales\n\n### \u{1f41b} Bug fixes\n\n- **icon:** dock icon groups with running dot\n- **modal:** unified modal shell, topbar close X\n- **panel:** left/right panel text contrast\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.1...v0.2.0".to_string(),
-                    asset: crate::update::Asset {
-                        name: platform.asset_name(&version),
-                        url: "https://example.invalid/update".to_string(),
-                        size: 48_200_000,
-                    },
-                    sums: None,
-                    allow_local_urls: false,
-                }));
-            this.updater.show_notes = true;
+            let seeded = crate::update::AvailableUpdate {
+                version: version.clone(),
+                tag: format!("v{version}"),
+                release_name: format!("MindVault v{version}"),
+                html_url: "https://github.com/JaberChowdhury/MindVault/releases".to_string(),
+                notes: "## What's new in v0.2.0\n\nAll changes since v0.0.1.\n\n### \u{2728} Features\n\n- **cli:** `mindvault open` launches the GUI\n- **wave14:** i18n framework + locales\n\n### \u{1f41b} Bug fixes\n\n- **icon:** dock icon groups with running dot\n- **modal:** unified modal shell, topbar close X\n- **panel:** left/right panel text contrast\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.1...v0.2.0".to_string(),
+                asset: crate::update::Asset {
+                    name: platform.asset_name(&version),
+                    url: "https://example.invalid/update".to_string(),
+                    size: 48_200_000,
+                },
+                sums: None,
+                allow_local_urls: false,
+            };
+            // SHOT_UPDATE_BANNER=downloading|restart|failed|checking
+            // seeds those pill states; anything else seeds
+            // "available". SHOT_UPDATE_PILL=closed photographs the
+            // pill alone; otherwise its dropdown is open.
+            this.updater.state = match shot_update.to_string_lossy().as_ref() {
+                "downloading" => crate::update::UpdateState::Downloading {
+                    // 16%, like MD's Zed screenshot.
+                    downloaded: 7_712_000,
+                    update: Box::new(seeded),
+                },
+                "restart" => crate::update::UpdateState::ReadyToRestart {
+                    exe: std::path::PathBuf::from("/tmp/mindvault"),
+                    windows_helper: None,
+                    update: Box::new(seeded),
+                },
+                "failed" => crate::update::UpdateState::Failed {
+                    message: "Download failed: connection reset while fetching the release archive. Your current version is untouched.".to_string(),
+                    update: Some(Box::new(seeded)),
+                },
+                "checking" => crate::update::UpdateState::Checking,
+                _ => crate::update::UpdateState::Available(Box::new(seeded)),
+            };
+            this.updater.pill_open = std::env::var("SHOT_UPDATE_PILL").as_deref() != Ok("closed");
+            this.updater.show_notes = std::env::var_os("SHOT_UPDATE_NOTES").is_some();
         }
         // Auto-update: startup check (when the setting is on) plus
         // the 6-hour re-check loop. Never installs without a click.
@@ -4314,6 +4358,7 @@ mod reading_pane;
 mod settings_panes;
 mod templates_capture;
 mod update_pane;
+pub(crate) use update_pane::render_notes_markdown;
 mod vault;
 mod vault_changes;
 mod vault_replace_pane;
@@ -4690,9 +4735,6 @@ impl Render for NotesApp {
                 .on_action(cx.listener(Self::on_vault_replace_confirm))
                 .on_action(cx.listener(Self::on_vault_replace_dismiss))
                 .child(self.title_bar(&theme, window, cx))
-                .when_some(self.update_banner(&theme, cx), |column, banner| {
-                    column.child(banner)
-                })
                 .child(
                     stack::row()
                         .flex_1()
@@ -4754,6 +4796,11 @@ impl Render for NotesApp {
             frame = frame.child(backdrop);
         }
         frame = frame.child(ui::window::frame(root, window, cx));
+        // The update pill lives in the status bar; only its
+        // anchored dropdown paints here, over the workspace.
+        if let Some(dropdown) = self.update_dropdown(&theme, window, cx) {
+            frame = frame.child(dropdown);
+        }
         if self.settings.open && self.settings.in_own_window {
             // Settings is up in its own window (settings_window.rs
             // renders this same entity there); never also paint
