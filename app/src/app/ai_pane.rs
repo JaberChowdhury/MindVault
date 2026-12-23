@@ -351,7 +351,7 @@ impl NotesApp {
                     .id(id)
                     .flex_1()
                     .py(px(4.0))
-                    .rounded(px(6.0))
+                    .rounded(px(theme::corner::radius(6.0)))
                     .text_center()
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(if active { theme.text } else { theme.text_muted })
@@ -371,7 +371,7 @@ impl NotesApp {
             .mt(px(8.0))
             .mb(px(6.0))
             .p(px(2.0))
-            .rounded(px(8.0))
+            .rounded(px(theme::corner::radius(8.0)))
             .bg(theme.surface_raised)
             .child(segment("ai-tab-semantic", "Semantic", AiTab::Semantic, cx))
             .child(segment("ai-tab-chat", "Chat", AiTab::Chat, cx))
@@ -902,7 +902,7 @@ fn toggle(
         .id(id)
         .w(px(40.0))
         .h(px(22.0))
-        .rounded(px(11.0))
+        .rounded(px(theme::corner::radius(11.0)))
         .bg(if enabled {
             theme.accent
         } else {
@@ -919,7 +919,7 @@ fn toggle(
                 .h(px(16.0))
                 .mt(px(2.0))
                 .ml(if enabled { px(20.0) } else { px(2.0) })
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.text),
         )
         .into_any_element()

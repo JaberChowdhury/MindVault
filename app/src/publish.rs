@@ -332,7 +332,7 @@ pub(crate) fn render(
                 .gap(px(8.0))
                 .px(px(10.0))
                 .py(px(4.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .cursor_pointer()
                 .hover(|style| style.bg(theme.element_hover))
                 .child(
@@ -382,7 +382,7 @@ pub(crate) fn render(
                 .id(id)
                 .px(px(10.0))
                 .py(px(4.0))
-                .rounded(px(999.0))
+                .rounded(px(theme::corner::radius(999.0)))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.surface_raised)

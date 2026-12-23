@@ -193,7 +193,7 @@ impl Theme {
     /// element builders that round a corner are free functions with no `cx` in
     /// scope, and a radius is one number for the whole app.
     fn radius(ratio: f32) -> f32 {
-        f32::from_bits(BASE.load(Ordering::Relaxed)) * ratio
+        crate::corner::radius(f32::from_bits(BASE.load(Ordering::Relaxed)) * ratio)
     }
 
     /// The concentric child of a surface: a row inset by `inset` inside a

@@ -288,7 +288,7 @@ fn knob_face() -> gpui::Div {
     div()
         .absolute()
         .size(px(KNOB))
-        .rounded_full()
+        .rounded(px(theme::corner::radius(999.0)))
         .border_2()
         .border_color(gpui::white())
         .shadow_sm()
@@ -315,7 +315,11 @@ fn strip_knob(at: f32) -> gpui::Div {
 }
 
 fn strip() -> gpui::Div {
-    div().w_full().h(px(STRIP_HEIGHT)).rounded_full().flex()
+    div()
+        .w_full()
+        .h(px(STRIP_HEIGHT))
+        .rounded(px(theme::corner::radius(999.0)))
+        .flex()
 }
 
 impl Render for ColorPicker {
@@ -385,7 +389,7 @@ impl Render for ColorPicker {
                     div()
                         .absolute()
                         .size_full()
-                        .rounded_full()
+                        .rounded(px(theme::corner::radius(999.0)))
                         .bg(linear_gradient(
                             90.0,
                             linear_color_stop(opaque.opacity(0.0), 0.0),
@@ -410,7 +414,7 @@ impl Render for ColorPicker {
                         div()
                             .flex_none()
                             .size(px(20.0))
-                            .rounded_full()
+                            .rounded(px(theme::corner::radius(999.0)))
                             .border_1()
                             .border_color(theme.ink(0.25))
                             .bg(self.color()),

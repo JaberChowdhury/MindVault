@@ -103,7 +103,7 @@ pub fn page_button(theme: &Theme, page: usize, current: bool) -> gpui::Div {
         .min_w(px(BUTTON))
         .h(px(BUTTON))
         .px(px(6.0))
-        .rounded(px(7.0))
+        .rounded(px(theme::corner::radius(7.0)))
         .flex()
         .items_center()
         .justify_center()
@@ -149,7 +149,7 @@ pub fn ellipsis(theme: &Theme) -> gpui::Div {
 pub fn step(theme: &Theme, icon: impl Into<Icon>, enabled: bool) -> gpui::Div {
     let step = div()
         .size(px(BUTTON))
-        .rounded(px(7.0))
+        .rounded(px(theme::corner::radius(7.0)))
         .flex()
         .items_center()
         .justify_center()

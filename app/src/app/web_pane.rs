@@ -787,7 +787,7 @@ impl NotesApp {
                 )
                 .into_any_element(),
             Block::Code { text } => gpui::div()
-                .rounded(px(6.0))
+                .rounded(px(theme::corner::radius(6.0)))
                 .bg(theme.surface_card)
                 .border_1()
                 .border_color(theme.border)

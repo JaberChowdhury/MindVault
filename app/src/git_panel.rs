@@ -1051,7 +1051,7 @@ impl NotesApp {
                     .mb(px(8.0))
                     .p(px(10.0))
                     .gap(px(6.0))
-                    .rounded(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
                     .bg(theme.danger_muted)
                     .child(shell::text(
                         TextStyle::Callout,
@@ -1089,7 +1089,7 @@ impl NotesApp {
                     .mx(px(10.0))
                     .mb(px(8.0))
                     .p(px(10.0))
-                    .rounded(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
                     .bg(theme.danger_muted)
                     .child(shell::text(
                         TextStyle::Callout,
@@ -1111,7 +1111,7 @@ impl NotesApp {
                     .mb(px(8.0))
                     .p(px(10.0))
                     .gap(px(8.0))
-                    .rounded(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
                     .bg(if *is_error {
                         theme.danger_muted
                     } else {
@@ -1295,7 +1295,7 @@ impl NotesApp {
                         .aria_label(format!("{label} {}", entry.selector))
                         .px(px(7.0))
                         .py(px(3.0))
-                        .rounded(px(6.0))
+                        .rounded(px(theme::corner::radius(6.0)))
                         .cursor_pointer()
                         .text_size(crate::ui_tokens::TEXT_LABEL)
                         .text_color(theme.accent)
@@ -1585,7 +1585,7 @@ impl NotesApp {
                             .id(bulk_id)
                             .px(px(8.0))
                             .py(px(3.0))
-                            .rounded(px(6.0))
+                            .rounded(px(theme::corner::radius(6.0)))
                             .cursor_pointer()
                             .hover(|style| style.bg(theme.element_hover))
                             .text_size(crate::ui_tokens::TEXT_LABEL)
@@ -1915,7 +1915,7 @@ impl NotesApp {
                     .aria_selected(active)
                     .px(px(10.0))
                     .py(px(5.0))
-                    .rounded(px(6.0))
+                    .rounded(px(theme::corner::radius(6.0)))
                     .text_size(crate::ui_tokens::TEXT_LABEL)
                     .cursor_pointer()
                     .bg(if active {
@@ -2269,7 +2269,7 @@ fn dialog_overlay(
     let card = gpui::div()
         .id(SharedString::from(format!("{id}-card")))
         .w(px(460.0))
-        .rounded(px(12.0))
+        .rounded(px(theme::corner::radius(12.0)))
         .border_1()
         .border_color(theme.border)
         .bg(theme.modal_bg())

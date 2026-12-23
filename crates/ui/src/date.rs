@@ -508,7 +508,7 @@ fn day_cell(
     };
     div()
         .size(px(CELL))
-        .rounded(px(7.0))
+        .rounded(px(theme::corner::radius(7.0)))
         .flex()
         .items_center()
         .justify_center()

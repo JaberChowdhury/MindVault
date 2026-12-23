@@ -110,7 +110,7 @@ impl<P: Clone + PartialEq + 'static, I: Clone + PartialEq + 'static> Element
                 .top(offset.y)
                 .w(rect.size.width)
                 .h(rect.size.height)
-                .rounded(px(6.));
+                .rounded(px(theme::corner::radius(6.)));
             // The surface's flat fallback is opaque and would hide the pane.
             overlay = overlay.child(if crate::surface::lensed(theme) {
                 surface::of("dock-preview", theme.drop_preview, move |_, _, _| target)

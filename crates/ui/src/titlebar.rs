@@ -308,7 +308,7 @@ fn caption_button(button: WindowButton, window: &Window, cx: &App) -> Stateful<D
                 control.child(
                     div()
                         .size(px(12.0))
-                        .rounded_full()
+                        .rounded(px(theme::corner::radius(999.0)))
                         .bg(rgb(if window.is_window_active() {
                             color
                         } else {

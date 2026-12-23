@@ -2103,7 +2103,7 @@ pub(crate) fn render(
                 .gap(px(12.0))
                 .px(px(14.0))
                 .py(px(10.0))
-                .rounded(px(10.0))
+                .rounded(px(theme::corner::radius(10.0)))
                 .border_1()
                 .border_color(theme.border_faint)
                 .bg(theme.surface_raised)
@@ -2150,7 +2150,7 @@ pub(crate) fn render(
                     .id(id)
                     .px(px(10.0))
                     .py(px(4.0))
-                    .rounded(px(999.0))
+                    .rounded(px(theme::corner::radius(999.0)))
                     .border_1()
                     .border_color(theme.border)
                     .bg(if on {

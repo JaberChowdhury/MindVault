@@ -667,7 +667,7 @@ fn attachment_element(
                                 .w(px(width))
                                 .h(px(height))
                                 .max_w_full()
-                                .rounded(px(6.0))
+                                .rounded(px(theme::corner::radius(6.0)))
                                 .border_1()
                                 .border_color(theme.border),
                         ),
@@ -722,7 +722,7 @@ fn attachment_element(
     let target = target.clone();
     let picture = img(path.to_path_buf())
         .max_w_full()
-        .rounded(px(6.0))
+        .rounded(px(theme::corner::radius(6.0)))
         .border_1()
         .border_color(theme.border)
         .when_some(width, |el, width| el.w(px(width as f32)));
@@ -807,7 +807,7 @@ fn drawing_element(
                 .w(px(width))
                 .h(px(height))
                 .max_w_full()
-                .rounded(px(6.0))
+                .rounded(px(theme::corner::radius(6.0)))
                 .border_1()
                 .border_color(theme.border),
         )
@@ -835,7 +835,7 @@ fn placeholder(
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_dashed()
         .border_color(theme.border_strong)
