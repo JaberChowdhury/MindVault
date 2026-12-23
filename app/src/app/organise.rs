@@ -103,7 +103,7 @@ impl NotesApp {
     /// dirty-frontmatter fingerprint). Saved notes come from the
     /// index; dirty/file-less notes override with their live
     /// frontmatter so an unsaved property still shows.
-    fn property_summaries(&self) -> std::rc::Rc<Vec<crate::organise::PropertySummary>> {
+    pub(super) fn property_summaries(&self) -> std::rc::Rc<Vec<crate::organise::PropertySummary>> {
         let mut fingerprint = 0xcbf2_9ce4_8422_2325u64;
         for (index, note) in self.notes.iter().enumerate() {
             if self.dirty.contains(&index) || note.path.is_none() {
@@ -164,12 +164,18 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let summaries = self.property_summaries();
-        let mut column = stack::column().gap(px(2.0)).pt(px(10.0));
-        column = column.child(shell::text(
-            TextStyle::Caption,
-            theme.text_faint,
-            "ALL PROPERTIES IN VAULT",
-        ));
+        let mut column = stack::column().gap(px(4.0)).pt(px(14.0));
+        column = column
+            .child(shell::text(
+                TextStyle::Caption,
+                theme.text_faint,
+                "VAULT LIBRARY",
+            ))
+            .child(shell::hint(
+                theme,
+                "Properties your other notes already use. + adds one to this note; click a name to see the notes that have it.",
+            ))
+            .child(self.prop_filter.clone());
         if let Some(scope) = self.organise_scope_note() {
             column = column.child(shell::text(TextStyle::Caption, theme.text_faint, scope));
         }
@@ -184,7 +190,7 @@ impl NotesApp {
                 .child(
                     shell::icon(theme, self.painter, "props-back", glyph::ChevronLeft, false)
                         .id("props-back")
-                        .tooltip(|window, cx| Tooltip::text("All properties", window, cx))
+                        .tooltip(|window, cx| Tooltip::text("Back to vault library", window, cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.selected_property = None;
                             cx.notify();
@@ -198,7 +204,7 @@ impl NotesApp {
                 .child(shell::text(
                     TextStyle::Caption,
                     theme.text_faint,
-                    summary.map_or_else(String::new, |s| format!("{} notes", s.count)),
+                    summary.map_or_else(String::new, |s| format!("used in {} notes", s.count)),
                 ));
             column = column.child(header);
             match summary {
@@ -245,41 +251,106 @@ impl NotesApp {
         if summaries.is_empty() {
             column = column.child(shell::hint(
                 theme,
-                "No properties anywhere in the vault yet.",
+                "No properties in your vault yet \u{2014} add one above and it will appear here for reuse.",
             ));
             return column.into_any_element();
         }
-        for (row, summary) in summaries.iter().take(500).enumerate() {
+        let query = self.prop_filter.read(cx).content().to_lowercase();
+        let current_keys: Vec<String> = self
+            .active_note()
+            .and_then(|note| self.notes.get(note))
+            .map(|note| {
+                crate::properties::parse(note.frontmatter.as_deref())
+                    .into_iter()
+                    .map(|prop| prop.key.to_lowercase())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut shown = 0;
+        for summary in summaries.iter() {
+            if !query.is_empty()
+                && !summary.key.to_lowercase().contains(&query)
+                && !summary
+                    .kinds
+                    .iter()
+                    .any(|k| k.to_lowercase().contains(&query))
+            {
+                continue;
+            }
+            shown += 1;
+            if shown > 500 {
+                break;
+            }
             let key = summary.key.clone();
+            let add_key = summary.key.clone();
+            let kind = summary
+                .kinds
+                .first()
+                .and_then(|label| crate::properties::PropKind::from_label(label))
+                .unwrap_or(crate::properties::PropKind::Text);
+            let already = current_keys.contains(&summary.key.to_lowercase());
+            let count = summary.count;
             column = column.child(
-                shell::item(theme, ("prop-summary", row))
-                    .h(px(shell::TREE_ROW))
-                    .gap(px(8.0))
-                    .px(px(8.0))
-                    .child(row_label(theme, summary.key.clone()))
-                    .child(shell::text(
-                        TextStyle::Caption,
-                        theme.text_faint,
-                        summary.kinds.join(", "),
-                    ))
-                    .child(shell::text(
-                        TextStyle::Caption,
-                        theme.text_muted,
-                        format!("{}", summary.count),
-                    ))
-                    .tooltip(|window, cx| {
-                        Tooltip::text("Show notes with this property", window, cx)
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_property = Some(key.clone());
-                        cx.notify();
-                    })),
+                stack::row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(
+                        shell::item(theme, SharedString::from(format!("prop-summary-{key}")))
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(6.0))
+                            .px(px(6.0))
+                            .py(px(4.0))
+                            .child(
+                                theme
+                                    .icon(Self::prop_kind_glyph(kind))
+                                    .size(crate::ui_tokens::ICON_14)
+                                    .text_color(theme.text_muted),
+                            )
+                            .child(row_label(theme, summary.key.clone()))
+                            .child(Self::prop_type_chip(theme, Some(kind)))
+                            .child(shell::text(
+                                TextStyle::Caption,
+                                theme.text_faint,
+                                if count == 1 {
+                                    "1 note".to_string()
+                                } else {
+                                    format!("{count} notes")
+                                },
+                            ))
+                            .tooltip(|window, cx| {
+                                Tooltip::text("See notes with this property", window, cx)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected_property = Some(key.clone());
+                                cx.notify();
+                            })),
+                    )
+                    .child(if already {
+                        shell::text(TextStyle::Caption, theme.text_faint, "\\u{2713} here")
+                            .into_any_element()
+                    } else {
+                        theme
+                            .button("+ Add", ButtonStyle::Secondary, None)
+                            .id(SharedString::from(format!("prop-library-add-{add_key}")))
+                            .tooltip(|window, cx| Tooltip::text("Add to this note", window, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.add_library_property(&add_key, kind, cx);
+                            }))
+                            .into_any_element()
+                    }),
             );
+        }
+        if shown == 0 {
+            column = column.child(shell::hint(theme, "No properties match your search."));
         }
         if summaries.len() > 500 {
             column = column.child(shell::hint(
                 theme,
-                format!("Showing 500 of {} properties.", summaries.len()),
+                format!(
+                    "Showing 500 of {} properties \u{2014} search to narrow down.",
+                    summaries.len()
+                ),
             ));
         }
         column.into_any_element()

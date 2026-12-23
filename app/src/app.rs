@@ -469,6 +469,14 @@ struct PropEdit {
     date_picker: Option<Entity<ui::date::Calendar>>,
 }
 
+/// A property being renamed in the properties pane.
+struct PropRename {
+    note: usize,
+    index: usize,
+    key: String,
+    field: Entity<TextField>,
+}
+
 /// The add-property form in the properties pane.
 struct PropAdd {
     note: usize,
@@ -885,6 +893,9 @@ pub struct NotesApp {
     /// Property value being edited / add-property form, if open.
     prop_edit: Option<PropEdit>,
     prop_add: Option<PropAdd>,
+    prop_rename: Option<PropRename>,
+    /// Search box filtering the vault property library.
+    prop_filter: Entity<TextField>,
     /// Focus the property field once the frame that shows it is laid out.
     focus_prop_next: bool,
     /// The graph pane, when open (see `graph_view.rs`). It replaces
@@ -1269,6 +1280,17 @@ impl NotesApp {
         let workspace_name_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Workspace name…"));
         let tab_group_name_field = cx.new(|cx| TextField::new(cx).with_placeholder("Group name…"));
+        let prop_filter = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("Search properties\u{2026}")
+                .with_label("Search properties")
+        });
+        cx.subscribe(&prop_filter, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
         let outline_filter = cx.new(|cx| {
             TextField::new(cx)
                 .with_placeholder("Search outline…")
@@ -1866,6 +1888,8 @@ impl NotesApp {
             prop_cache: std::cell::RefCell::new(None),
             prop_edit: None,
             prop_add: None,
+            prop_rename: None,
+            prop_filter,
             focus_prop_next: false,
             graph: None,
             graph_settings: crate::graph::GraphSettings::default(),
@@ -2361,9 +2385,40 @@ impl NotesApp {
         // SHOT_PROPERTIES=1 / SHOT_REPORTS=1 / SHOT_VAULT_STATS=1:
         // the Wave 9 organisation panes (properties view, reports,
         // vault statistics) for their screenshots.
-        if std::env::var_os("SHOT_PROPERTIES").is_some() {
+        if let Ok(mode) = std::env::var("SHOT_PROPERTIES") {
             this.right_open = true;
             this.right_tab = RightTab::Properties;
+            this.settings.properties_in_document = crate::settings::PropertiesDisplay::Visible;
+            // empty|filled|picker: seed in memory only, for the
+            // properties redesign screenshots.
+            if matches!(mode.as_str(), "empty" | "filled" | "picker")
+                && let Some(note) = this.active_note()
+            {
+                let library = "---\ncourse: CSE 301\nsemester: 5th\nexam_date: 2026-12-25\ntotal_marks: 100\ntags: [exam]\n---\n";
+                for (index, other) in this.notes.iter_mut().enumerate() {
+                    if index != note && index < 4 {
+                        other.frontmatter = Some(library.to_string());
+                    }
+                }
+                for index in 0..this.notes.len().min(4) {
+                    if index != note {
+                        this.dirty.insert(index);
+                    }
+                }
+                if let Some(current) = this.notes.get_mut(note) {
+                    current.frontmatter = match mode.as_str() {
+                        "filled" => Some(
+                            "---\ncourse: CSE 301\nexam_date: 2026-12-25\ndone: true\ntags: [exam, chapter-3]\naliases: [OS notes]\n---\n"
+                                .to_string(),
+                        ),
+                        _ => None,
+                    };
+                }
+                this.dirty.insert(note);
+                if mode == "picker" {
+                    this.start_add_property(cx);
+                }
+            }
         }
         // SHOT_NAV=navigator|calendar|prop-date: Wave 11 navigation
         // surfaces (navigator explorer, calendar pane with the

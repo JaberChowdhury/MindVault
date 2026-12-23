@@ -1197,6 +1197,89 @@ impl NotesApp {
 
     // ---- properties pane --------------------------------------------------
 
+    pub(super) fn prop_kind_glyph(kind: crate::properties::PropKind) -> &'static [u8] {
+        use crate::properties::PropKind;
+        match kind {
+            PropKind::Text => glyph::Pilcrow,
+            PropKind::Number => glyph::ChartColumn,
+            PropKind::Checkbox => glyph::ListChecks,
+            PropKind::Date => glyph::CalendarDays,
+            PropKind::List => glyph::List,
+            PropKind::Tags => glyph::Tag,
+        }
+    }
+
+    pub(super) fn prop_type_chip(
+        theme: &Theme,
+        kind: Option<crate::properties::PropKind>,
+    ) -> AnyElement {
+        let (icon, label) = match kind {
+            Some(kind) => (Self::prop_kind_glyph(kind), kind.label()),
+            None => (glyph::Code, "Advanced"),
+        };
+        stack::row()
+            .flex_none()
+            .items_center()
+            .gap(px(3.0))
+            .px(px(6.0))
+            .py(px(2.0))
+            .rounded(px(999.0))
+            .bg(theme.surface_card)
+            .border_1()
+            .border_color(theme.border_faint)
+            .child(
+                theme
+                    .icon(icon)
+                    .size(crate::ui_tokens::ICON_14)
+                    .text_color(theme.text_muted),
+            )
+            .child(shell::text(TextStyle::Caption2, theme.text_muted, label))
+            .into_any_element()
+    }
+
+    fn prop_kind_picker(
+        &self,
+        theme: &Theme,
+        current: crate::properties::PropKind,
+        for_add: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut row = stack::row().flex_wrap().gap(px(4.0));
+        for kind in crate::properties::PropKind::ALL {
+            let style = if kind == current {
+                ButtonStyle::Prominent
+            } else {
+                ButtonStyle::Secondary
+            };
+            row = row.child(
+                theme
+                    .button(kind.label(), style, None)
+                    .id(SharedString::from(format!(
+                        "prop-kind-{}-{}",
+                        if for_add { "add" } else { "edit" },
+                        kind.label()
+                    )))
+                    .tooltip(move |window, cx| Tooltip::text(kind.hint(), window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if for_add {
+                            if let Some(add) = &mut this.prop_add {
+                                add.kind = kind;
+                            }
+                        } else if let Some(edit) = &mut this.prop_edit {
+                            edit.kind = kind;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        stack::column()
+            .gap(px(3.0))
+            .child(shell::text(TextStyle::Caption2, theme.text_faint, "TYPE"))
+            .child(row)
+            .child(shell::hint(theme, current.hint()))
+            .into_any_element()
+    }
+
     pub(super) fn properties_panel(
         &self,
         note: usize,
@@ -1208,17 +1291,38 @@ impl NotesApp {
         };
         let props = crate::properties::parse(current.frontmatter.as_deref());
         let painter = self.painter;
-        let mut column = stack::column().gap(px(2.0)).child(shell::text(
-            TextStyle::Caption,
-            theme.text_faint,
-            "CURRENT FILE",
-        ));
+        let mut column = stack::column()
+            .gap(px(4.0))
+            .child(shell::text(TextStyle::Caption, theme.text_faint, "THIS NOTE"))
+            .child(shell::hint(
+                theme,
+                "Details about this note \u{2014} course, date, tags\u{2026} They are saved at the top of the file (YAML frontmatter), so other apps can read them too.",
+            ));
 
         if props.is_empty() && self.prop_add.as_ref().is_none_or(|add| add.note != note) {
-            column = column.child(shell::hint(
-                theme,
-                "No properties. Add one to store metadata in this note's frontmatter.",
-            ));
+            let mut examples = stack::row().flex_wrap().gap(px(6.0)).px(px(4.0));
+            for (label, kind) in [
+                ("course", crate::properties::PropKind::Text),
+                ("exam_date", crate::properties::PropKind::Date),
+                ("tags", crate::properties::PropKind::Tags),
+                ("status", crate::properties::PropKind::Text),
+            ] {
+                examples = examples.child(
+                    theme
+                        .button(format!("+ {label}"), ButtonStyle::Secondary, None)
+                        .id(SharedString::from(format!("prop-example-{label}")))
+                        .tooltip(|window, cx| Tooltip::text("Start with this property", window, cx))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.start_add_property_with(label, kind, cx);
+                        })),
+                );
+            }
+            column = column
+                .child(shell::hint(
+                    theme,
+                    "Nothing here yet. For example, an exam note might carry course: CSE 301 and exam_date: 2026-12-25. Pick a starter, or reuse one from the vault library below:",
+                ))
+                .child(examples);
         }
 
         for (index, prop) in props.into_iter().enumerate() {
@@ -1237,6 +1341,12 @@ impl NotesApp {
                     .prop_edit
                     .as_ref()
                     .and_then(|edit| edit.date_picker.clone());
+                let edit_kind = self
+                    .prop_edit
+                    .as_ref()
+                    .map(|edit| edit.kind)
+                    .unwrap_or(crate::properties::PropKind::Text);
+                let kind_picker = self.prop_kind_picker(theme, edit_kind, false, cx);
                 stack::row()
                     .flex_1()
                     .min_w_0()
@@ -1248,7 +1358,8 @@ impl NotesApp {
                             .min_w_0()
                             .gap(px(4.0))
                             .children(date_picker)
-                            .child(field),
+                            .child(field)
+                            .child(kind_picker),
                     )
                     .child(
                         shell::icon(
@@ -1292,7 +1403,17 @@ impl NotesApp {
                             .id(("prop-toggle", index))
                             .flex_1()
                             .cursor_pointer()
-                            .child(theme.toggle(checked))
+                            .child(
+                                stack::row()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(theme.toggle(checked))
+                                    .child(shell::text(
+                                        TextStyle::Callout,
+                                        theme.text,
+                                        if checked { "Yes" } else { "No" },
+                                    )),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.set_property(
                                     note,
@@ -1313,7 +1434,7 @@ impl NotesApp {
                             .child(shell::text(
                                 TextStyle::Caption2,
                                 theme.text_faint,
-                                "Complex YAML — read-only here",
+                                "Advanced value \u{2014} edit it in Source mode",
                             ))
                             .into_any_element()
                     }
@@ -1334,7 +1455,11 @@ impl NotesApp {
                                 shell::text(
                                     TextStyle::Callout,
                                     if empty { theme.text_faint } else { theme.text },
-                                    if empty { "Empty".to_string() } else { display },
+                                    if empty {
+                                        "Click to add a value".to_string()
+                                    } else {
+                                        display
+                                    },
                                 )
                                 .flex_1()
                                 .min_w_0()
@@ -1349,18 +1474,78 @@ impl NotesApp {
                 }
             };
             let remove_key = prop.key.clone();
+            let rename_key = prop.key.clone();
+            let kind = prop.value.kind();
+            let renaming = self
+                .prop_rename
+                .as_ref()
+                .is_some_and(|rename| rename.note == note && rename.index == index);
+            let key_cell: AnyElement = if renaming {
+                let field = self
+                    .prop_rename
+                    .as_ref()
+                    .map(|rename| rename.field.clone())
+                    .unwrap_or_else(|| self.search.clone());
+                stack::row()
+                    .w(px(150.0))
+                    .flex_none()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(stack::column().flex_1().min_w_0().child(field))
+                    .child(
+                        shell::icon(
+                            theme,
+                            painter,
+                            format!("prop-rename-commit-{index}"),
+                            glyph::Check,
+                            false,
+                        )
+                        .id(("prop-rename-commit", index))
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .tooltip(|window, cx| Tooltip::text("Save name", window, cx))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.commit_rename_property(cx);
+                        })),
+                    )
+                    .into_any_element()
+            } else {
+                stack::column()
+                    .w(px(118.0))
+                    .flex_none()
+                    .gap(px(3.0))
+                    .child(
+                        shell::item(theme, ("prop-key", index))
+                            .gap(px(5.0))
+                            .px(px(4.0))
+                            .py(px(2.0))
+                            .child(
+                                theme
+                                    .icon(kind.map_or(glyph::Code, Self::prop_kind_glyph))
+                                    .size(crate::ui_tokens::ICON_14)
+                                    .text_color(theme.text_muted),
+                            )
+                            .child(
+                                shell::text(TextStyle::Callout, theme.text, prop.key)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate(),
+                            )
+                            .tooltip(|window, cx| Tooltip::text("Rename property", window, cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.start_rename_property(note, index, &rename_key, cx);
+                            })),
+                    )
+                    .child(Self::prop_type_chip(theme, kind))
+                    .into_any_element()
+            };
             column = column.child(
                 stack::row()
                     .items_center()
                     .gap(px(6.0))
                     .px(px(4.0))
-                    .child(
-                        gpui::div()
-                            .w(px(104.0))
-                            .flex_none()
-                            .truncate()
-                            .child(shell::text(TextStyle::Callout, theme.text_muted, prop.key)),
-                    )
+                    .py(px(3.0))
+                    .child(key_cell)
                     .child(value)
                     .child(
                         shell::icon(
@@ -1373,7 +1558,7 @@ impl NotesApp {
                         .id(("prop-remove", index))
                         .w(px(24.0))
                         .h(px(24.0))
-                        .tooltip(|window, cx| Tooltip::text("Remove property", window, cx))
+                        .tooltip(|window, cx| Tooltip::text("Delete from this note", window, cx))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.remove_property(note, index, &remove_key, cx);
                         })),
@@ -1381,15 +1566,87 @@ impl NotesApp {
             );
         }
 
-        // Add-property form, or the button that opens it.
+        // Add-property picker: reuse a vault property (with its type
+        // and how many notes use it) or type a new name.
         if let Some(add) = self.prop_add.as_ref().filter(|add| add.note == note) {
             let kind = add.kind;
             let checked = add.checked;
+            let query = add.key_field.read(cx).content().to_lowercase();
+            let existing: Vec<String> = crate::properties::parse(
+                self.notes.get(note).and_then(|n| n.frontmatter.as_deref()),
+            )
+            .into_iter()
+            .map(|prop| prop.key.to_lowercase())
+            .collect();
+            let mut suggestions = stack::column().gap(px(2.0));
+            let mut shown = 0;
+            for summary in self.property_summaries().iter() {
+                if existing.contains(&summary.key.to_lowercase())
+                    || (!query.is_empty() && !summary.key.to_lowercase().contains(&query))
+                {
+                    continue;
+                }
+                shown += 1;
+                if shown > 6 {
+                    break;
+                }
+                let key = summary.key.clone();
+                let sugg_kind = summary
+                    .kinds
+                    .first()
+                    .and_then(|label| crate::properties::PropKind::from_label(label))
+                    .unwrap_or(crate::properties::PropKind::Text);
+                let count = summary.count;
+                suggestions = suggestions.child(
+                    shell::item(theme, SharedString::from(format!("prop-suggest-{key}")))
+                        .gap(px(6.0))
+                        .px(px(6.0))
+                        .py(px(4.0))
+                        .child(
+                            theme
+                                .icon(Self::prop_kind_glyph(sugg_kind))
+                                .size(crate::ui_tokens::ICON_14)
+                                .text_color(theme.text_muted),
+                        )
+                        .child(
+                            shell::text(TextStyle::Callout, theme.text, key.clone())
+                                .flex_1()
+                                .min_w_0()
+                                .truncate(),
+                        )
+                        .child(Self::prop_type_chip(theme, Some(sugg_kind)))
+                        .child(shell::text(
+                            TextStyle::Caption,
+                            theme.text_faint,
+                            if count == 1 {
+                                "1 note".to_string()
+                            } else {
+                                format!("{count} notes")
+                            },
+                        ))
+                        .tooltip(|window, cx| {
+                            Tooltip::text("Use this property on this note", window, cx)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.start_add_property_with(&key, sugg_kind, cx);
+                        })),
+                );
+            }
             let value: AnyElement = if kind == crate::properties::PropKind::Checkbox {
                 gpui::div()
                     .id("prop-add-toggle")
                     .cursor_pointer()
-                    .child(theme.toggle(checked))
+                    .child(
+                        stack::row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(theme.toggle(checked))
+                            .child(shell::text(
+                                TextStyle::Callout,
+                                theme.text,
+                                if checked { "Yes" } else { "No" },
+                            )),
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(add) = &mut this.prop_add {
                             add.checked = !add.checked;
@@ -1399,47 +1656,45 @@ impl NotesApp {
                     .into_any_element()
             } else {
                 stack::column()
-                    .flex_1()
-                    .min_w_0()
                     .gap(px(4.0))
                     .when(kind == crate::properties::PropKind::Date, |col| {
                         col.child(add.date_picker.clone())
                     })
                     .child(add.value_field.clone())
+                    .child(shell::hint(theme, kind.example()))
                     .into_any_element()
             };
+            let kind_picker = self.prop_kind_picker(theme, kind, true, cx);
             column = column.child(
                 stack::column()
                     .gap(px(6.0))
-                    .px(px(4.0))
-                    .py(px(6.0))
+                    .px(px(8.0))
+                    .py(px(8.0))
+                    .rounded(px(8.0))
+                    .bg(theme.surface_card)
+                    .border_1()
+                    .border_color(theme.border_faint)
+                    .child(shell::text(
+                        TextStyle::Callout,
+                        theme.text,
+                        "Add a property to this note",
+                    ))
+                    .child(shell::text(
+                        TextStyle::Caption2,
+                        theme.text_faint,
+                        "NAME \\u{2014} pick one your vault already uses, or type a new one",
+                    ))
                     .child(add.key_field.clone())
-                    .child(
-                        stack::row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                theme
-                                    .button(kind.label(), ButtonStyle::Secondary, None)
-                                    .id("prop-add-kind")
-                                    .tooltip(|window, cx| {
-                                        Tooltip::text("Property type", window, cx)
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some(add) = &mut this.prop_add {
-                                            add.kind = add.kind.next();
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(value),
-                    )
+                    .when(shown > 0, |col| col.child(suggestions))
+                    .child(kind_picker)
+                    .child(shell::text(TextStyle::Caption2, theme.text_faint, "VALUE"))
+                    .child(value)
                     .child(
                         stack::row()
                             .gap(px(6.0))
                             .child(
                                 theme
-                                    .button("Add", ButtonStyle::Prominent, None)
+                                    .button("Add to this note", ButtonStyle::Prominent, None)
                                     .id("prop-add-commit")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.commit_add_property(cx);
@@ -1471,7 +1726,7 @@ impl NotesApp {
                     .child(shell::text(
                         TextStyle::Callout,
                         theme.text_muted,
-                        "Add property",
+                        "Add property\u{2026}",
                     ))
                     .on_click(cx.listener(|this, _, _, cx| this.start_add_property(cx))),
             );
@@ -1549,9 +1804,15 @@ impl NotesApp {
         self.ensure_loaded(note);
         let key_field = cx.new(|cx| {
             TextField::new(cx)
-                .with_placeholder("Property name")
+                .with_placeholder("e.g. course")
                 .with_key_context(PROPERTY_CONTEXT)
         });
+        cx.subscribe(&key_field, |_, _, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                cx.notify();
+            }
+        })
+        .detach();
         let value_field = cx.new(|cx| {
             TextField::new(cx)
                 .with_placeholder("Value")
@@ -1585,13 +1846,121 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// Open the picker prefilled with a known property (starter chip,
+    /// vault-library suggestion): name + type set, value ready to type.
+    pub(super) fn start_add_property_with(
+        &mut self,
+        key: &str,
+        kind: crate::properties::PropKind,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_add_property(cx);
+        if let Some(add) = &mut self.prop_add {
+            add.kind = kind;
+            let field = add.key_field.clone();
+            let key = key.to_string();
+            field.update(cx, |field, cx| field.set_content(key, cx));
+        }
+        cx.notify();
+    }
+
+    /// Vault-library "+": add the property straight to this note with
+    /// an empty value of the library's type, ready to fill in.
+    pub(super) fn add_library_property(
+        &mut self,
+        key: &str,
+        kind: crate::properties::PropKind,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(note) = self.active_note() else {
+            self.show_notice("Open a note first", cx);
+            return;
+        };
+        self.ensure_loaded(note);
+        let block = self
+            .notes
+            .get(note)
+            .and_then(|current| current.frontmatter.as_deref());
+        let empty = match kind {
+            crate::properties::PropKind::Checkbox => crate::properties::PropValue::Bool(false),
+            crate::properties::PropKind::List => crate::properties::PropValue::List(Vec::new()),
+            crate::properties::PropKind::Tags => crate::properties::PropValue::Tags(Vec::new()),
+            _ => crate::properties::PropValue::Empty,
+        };
+        match crate::properties::add(block, key, &empty) {
+            Ok(block) => {
+                self.apply_property_block(note, block, cx);
+                self.show_notice(
+                    format!("Added '{key}' to this note \u{2014} click its value to fill it in"),
+                    cx,
+                );
+            }
+            Err(error) => self.show_notice(error, cx),
+        }
+    }
+
+    pub(super) fn start_rename_property(
+        &mut self,
+        note: usize,
+        index: usize,
+        key: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let key = key.to_string();
+        let field = cx.new(|cx| {
+            let mut field = TextField::new(cx)
+                .with_placeholder("Property name")
+                .with_key_context(PROPERTY_CONTEXT);
+            field.set_content(key.clone(), cx);
+            field
+        });
+        self.prop_add = None;
+        self.prop_edit = None;
+        self.prop_rename = Some(PropRename {
+            note,
+            index,
+            key,
+            field,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn commit_rename_property(&mut self, cx: &mut Context<Self>) {
+        let Some(rename) = self.prop_rename.take() else {
+            return;
+        };
+        let new_key = rename.field.read(cx).content().to_string();
+        self.ensure_loaded(rename.note);
+        let block = self
+            .notes
+            .get(rename.note)
+            .and_then(|current| current.frontmatter.clone());
+        let current_key = crate::properties::parse(block.as_deref())
+            .into_iter()
+            .nth(rename.index)
+            .map(|prop| prop.key);
+        if current_key.as_deref() != Some(rename.key.as_str()) {
+            self.show_notice("That property changed; reopen the properties pane", cx);
+            return;
+        }
+        match crate::properties::rename_at(block.as_deref(), rename.index, &new_key) {
+            Ok(block) => self.apply_property_block(rename.note, block, cx),
+            Err(error) => {
+                self.prop_rename = Some(rename);
+                self.show_notice(error, cx);
+            }
+        }
+    }
+
     pub(super) fn commit_property_action(
         &mut self,
         _: &CommitProperty,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.prop_add.is_some() {
+        if self.prop_rename.is_some() {
+            self.commit_rename_property(cx);
+        } else if self.prop_add.is_some() {
             self.commit_add_property(cx);
         } else if self.prop_edit.is_some() {
             self.commit_edit_property(cx);
@@ -1604,9 +1973,10 @@ impl NotesApp {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.prop_add.is_some() || self.prop_edit.is_some() {
+        if self.prop_add.is_some() || self.prop_edit.is_some() || self.prop_rename.is_some() {
             self.prop_add = None;
             self.prop_edit = None;
+            self.prop_rename = None;
             cx.notify();
         }
     }

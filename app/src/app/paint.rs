@@ -4509,80 +4509,161 @@ impl NotesApp {
                 let properties = crate::properties::parse(entry.frontmatter.as_deref());
                 any = true;
                 let mut card = stack::column()
-                    .gap(px(2.0))
+                    .gap(px(4.0))
                     .px(px(12.0))
-                    .py(px(8.0))
+                    .py(px(10.0))
                     .rounded(px(8.0))
                     .bg(theme.surface_card)
                     .border_1()
                     .border_color(theme.border_faint)
                     .child(
-                        gpui::div()
-                            .text_size(crate::ui_tokens::TEXT_LABEL)
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.text_faint)
-                            .child("PROPERTIES"),
+                        stack::row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                gpui::div()
+                                    .text_size(crate::ui_tokens::TEXT_LABEL)
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_faint)
+                                    .child("NOTE DETAILS"),
+                            )
+                            .child(
+                                gpui::div()
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                                    .text_color(theme.text_faint)
+                                    .child("properties \\u{00b7} click a row to edit"),
+                            ),
                     );
                 if properties.is_empty() {
                     card = card.child(
                         gpui::div()
-                            .id(SharedString::from(format!("inline-add-property-{note}")))
                             .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
-                            .cursor_pointer()
-                            .hover(|s| s.text_color(theme.text))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_in_right(RightTab::Properties, cx);
-                                this.start_add_property(cx);
-                            }))
-                            .child("Add property\u{2026}"),
-                    );
-                }
-                for property in properties {
-                    let value = match &property.value {
-                        crate::properties::PropValue::Text(text)
-                        | crate::properties::PropValue::Number(text)
-                        | crate::properties::PropValue::Date(text)
-                        | crate::properties::PropValue::Raw(text) => text.clone(),
-                        crate::properties::PropValue::Bool(value) => value.to_string(),
-                        crate::properties::PropValue::List(items)
-                        | crate::properties::PropValue::Tags(items) => items.join(", "),
-                        crate::properties::PropValue::Empty => String::new(),
-                    };
-                    card = card.child(
-                        stack::row()
-                            .gap(px(12.0))
-                            .py(px(2.0))
                             .child(
-                                gpui::div()
-                                    .w(px(160.0))
-                                    .flex_none()
-                                    .text_size(crate::ui_tokens::TEXT_SMALL)
-                                    .text_color(theme.text_muted)
-                                    .child(property.key),
-                            )
-                            .child(
-                                gpui::div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(crate::ui_tokens::TEXT_SMALL)
-                                    .text_color(theme.text)
-                                    .child(value),
+                                "No details yet \\u{2014} e.g. course: CSE 301, exam_date: 2026-12-25, tags: exam.",
                             ),
                     );
                 }
-                col = col.child(
+                for (index, property) in properties.into_iter().enumerate() {
+                    let kind = property.value.kind();
+                    let value_el: AnyElement = match &property.value {
+                        crate::properties::PropValue::Bool(value) => gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .text_color(theme.text)
+                            .child(if *value { "Yes" } else { "No" })
+                            .into_any_element(),
+                        crate::properties::PropValue::List(items)
+                        | crate::properties::PropValue::Tags(items) => {
+                            let mut chips = stack::row().flex_wrap().gap(px(4.0));
+                            if items.is_empty() {
+                                chips = chips.child(
+                                    gpui::div()
+                                        .text_size(crate::ui_tokens::TEXT_SMALL)
+                                        .text_color(theme.text_faint)
+                                        .child("Click to add"),
+                                );
+                            }
+                            for item in items {
+                                let label = if matches!(
+                                    property.value,
+                                    crate::properties::PropValue::Tags(_)
+                                ) {
+                                    format!("#{item}")
+                                } else {
+                                    item.clone()
+                                };
+                                chips = chips.child(
+                                    gpui::div()
+                                        .px(px(7.0))
+                                        .py(px(2.0))
+                                        .rounded(px(999.0))
+                                        .bg(theme.surface)
+                                        .border_1()
+                                        .border_color(theme.border_faint)
+                                        .text_size(crate::ui_tokens::TEXT_SMALL)
+                                        .text_color(theme.text)
+                                        .child(label),
+                                );
+                            }
+                            chips.into_any_element()
+                        }
+                        crate::properties::PropValue::Empty => gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .text_color(theme.text_faint)
+                            .child("Click to add a value")
+                            .into_any_element(),
+                        crate::properties::PropValue::Raw(_) => gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .text_color(theme.text_muted)
+                            .child("Advanced value \\u{2014} edit in Source mode")
+                            .into_any_element(),
+                        value => gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .text_color(theme.text)
+                            .child(value.display())
+                            .into_any_element(),
+                    };
+                    card = card.child(
+                        gpui::div()
+                            .id(SharedString::from(format!(
+                                "inline-property-{note}-{index}"
+                            )))
+                            .cursor_pointer()
+                            .tooltip(|window, cx| {
+                                ui::tooltip::Tooltip::text(
+                                    "Edit in the Properties pane",
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.show_in_right(RightTab::Properties, cx);
+                                if kind != Some(crate::properties::PropKind::Checkbox) {
+                                    this.start_edit_property(note, index, cx);
+                                }
+                            }))
+                            .child(
+                                stack::row()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .py(px(2.0))
+                                    .child(
+                                        theme
+                                            .icon(kind.map_or(glyph::Code, Self::prop_kind_glyph))
+                                            .size(crate::ui_tokens::ICON_14)
+                                            .text_color(theme.text_muted),
+                                    )
+                                    .child(
+                                        gpui::div()
+                                            .w(px(150.0))
+                                            .flex_none()
+                                            .truncate()
+                                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                                            .text_color(theme.text_muted)
+                                            .child(property.key),
+                                    )
+                                    .child(Self::prop_type_chip(theme, kind))
+                                    .child(stack::column().flex_1().min_w_0().child(value_el)),
+                            ),
+                    );
+                }
+                card = card.child(
                     gpui::div()
-                        .id(SharedString::from(format!("inline-properties-{note}")))
+                        .id(SharedString::from(format!("inline-add-property-{note}")))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
+                        .text_color(theme.text_muted)
                         .cursor_pointer()
+                        .hover(|s| s.text_color(theme.text))
                         .tooltip(|window, cx| {
-                            ui::tooltip::Tooltip::text("Edit in the Properties pane", window, cx)
+                            ui::tooltip::Tooltip::text("Add a detail to this note", window, cx)
                         })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_in_right(RightTab::Properties, cx);
+                            this.start_add_property(cx);
                         }))
-                        .child(card),
+                        .child("+ Add property\\u{2026}"),
                 );
+                col = col.child(card);
             }
         }
         any.then(|| col.into_any_element())
