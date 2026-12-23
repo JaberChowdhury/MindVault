@@ -810,17 +810,6 @@ pub struct NotesApp {
     mermaid_viewer_raster: Option<(u64, f32, std::sync::Arc<gpui::RenderImage>)>,
     mermaid_viewer_pan: gpui::Point<gpui::Pixels>,
     mermaid_viewer_drag: Option<(gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>)>,
-    /// Cached expanded-viewer raster: (code, raster scale, theme
-    /// name, image, base w/h). Re-rendered only when the zoom
-    /// bucket, code or theme changes — not every frame.
-    mermaid_viewer_cache: Option<(
-        String,
-        f32,
-        &'static str,
-        std::sync::Arc<gpui::RenderImage>,
-        f32,
-        f32,
-    )>,
     /// Import wizard overlay state (Wave 10; see `app/import_pane.rs`).
     import_wizard: Option<import_pane::ImportWizard>,
     /// Mermaid diagram editor overlay state (Wave 10).
@@ -1946,7 +1935,6 @@ impl NotesApp {
             mermaid_viewer_raster: None,
             mermaid_viewer_pan: gpui::Point::default(),
             mermaid_viewer_drag: None,
-            mermaid_viewer_cache: None,
             import_wizard: None,
             diagram_editor: None,
             explorer_menu: ContextMenu::default(),

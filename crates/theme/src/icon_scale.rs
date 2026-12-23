@@ -38,9 +38,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// Settings slider range for the user's icon size, as a factor.
 pub const USER_RANGE: (f32, f32) = (0.75, 1.50);
 /// How far document zoom may move icons, as a factor.
-pub const ZOOM_RANGE: (f32, f32) = (0.75, 1.50);
+pub const ZOOM_RANGE: (f32, f32) = (0.25, 5.0);
 /// The composed scale's hard limits, whatever the inputs.
-pub const TOTAL_RANGE: (f32, f32) = (0.60, 1.90);
+pub const TOTAL_RANGE: (f32, f32) = (0.18, 7.50);
 
 static USER: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 static ZOOM: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
@@ -120,11 +120,11 @@ mod tests {
 
     #[test]
     fn compose_clamps_extremes() {
-        // Full zoom range (+20pt on 16 = 2.25x) stops at 1.50 for icons.
-        assert_eq!(compose(1.0, 2.25), 1.50);
-        assert_eq!(compose(1.0, 0.5), 0.75);
-        // User max × zoom max would be 2.25; total caps at 1.90.
-        assert_eq!(compose(1.5, 1.5), TOTAL_RANGE.1);
+        // Icons follow zoom all the way to 500% (MD 2026-12-23).
+        assert_eq!(compose(1.0, 5.0), 5.0);
+        assert_eq!(compose(1.0, 0.25), 0.25);
+        // User max x zoom max composes fully.
+        assert_eq!(compose(1.5, 5.0), TOTAL_RANGE.1);
         assert_eq!(compose(0.75, 0.75), TOTAL_RANGE.0.max(0.75 * 0.75));
         assert_eq!(compose(f32::NAN, f32::INFINITY), 1.0);
         assert_eq!(compose(99.0, 1.0), USER_RANGE.1);
