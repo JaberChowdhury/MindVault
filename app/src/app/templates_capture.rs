@@ -1662,13 +1662,27 @@ impl NotesApp {
     // ---- quick-capture settings -----------------------------------------
     // Every change writes the config through immediately.
 
-    pub(crate) fn cycle_capture_add_kind(&mut self, cx: &mut Context<Self>) {
-        self.capture.add_kind = self.capture.add_kind.next();
+    /// Segmented-control setters for the add-choice form.
+    pub(crate) fn set_capture_add_kind(
+        &mut self,
+        kind: crate::quick_capture::CaptureTarget,
+        cx: &mut Context<Self>,
+    ) {
+        self.capture.add_kind = kind;
         cx.notify();
     }
 
-    pub(crate) fn toggle_capture_add_position(&mut self, cx: &mut Context<Self>) {
-        self.capture.add_position = self.capture.add_position.toggled();
+    pub(crate) fn set_capture_add_position(
+        &mut self,
+        position: crate::quick_capture::CapturePosition,
+        cx: &mut Context<Self>,
+    ) {
+        self.capture.add_position = position;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_capture_advanced(&mut self, cx: &mut Context<Self>) {
+        self.capture.settings_advanced_open = !self.capture.settings_advanced_open;
         cx.notify();
     }
 

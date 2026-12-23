@@ -676,7 +676,7 @@ fn render_shell(
     let viewport = window.viewport_size();
     let card_w = match in_window {
         true => f32::from(viewport.width),
-        false => 980.0_f32.min((f32::from(viewport.width) - 32.0).max(320.0)),
+        false => 1080.0_f32.min((f32::from(viewport.width) - 32.0).max(320.0)),
     };
     // Narrow windows: the nav collapses to an icon rail so the
     // content keeps a usable measure instead of being crushed
@@ -687,18 +687,18 @@ fn render_shell(
 
     let mut nav = stack::column()
         .flex_none()
-        .w(px(if narrow { 60.0 } else { modal::NAV_W }))
+        .w(px(if narrow { 64.0 } else { 264.0 }))
         .h_full()
         .bg(theme.sidebar_bg())
         .border_r_1()
         .border_color(theme.border_faint)
-        .p(px(if narrow { 8.0 } else { 12.0 }))
-        .gap(px(4.0));
+        .p(px(if narrow { 8.0 } else { 16.0 }))
+        .gap(px(10.0));
     if !narrow {
         nav = nav.child(app.settings_search_field());
     }
     let nav_scroll = {
-        let mut col = stack::column().gap(px(4.0));
+        let mut col = stack::column().gap(px(2.0));
         for (group, tabs) in SettingsTab::GROUPS {
             if !narrow {
                 let label = i18n::t(
@@ -821,15 +821,16 @@ fn render_shell(
             .into_any_element();
     }
 
-    // Cap the card to the window: a fixed 980x700 card clipped its
-    // close affordances and content in small windows (scenario audit).
+    // Cap the card to the window: a fixed card clipped its close
+    // affordances and content in small windows (scenario audit).
+    // 1080x760 gives the grouped cards room to breathe (HIG pass).
     let card = modal::card(theme)
         .w(px(card_w))
-        .max_w(px(980.0))
+        .max_w(px(1080.0))
         .h(px(
-            700.0_f32.min((f32::from(viewport.height) - 32.0).max(320.0))
+            760.0_f32.min((f32::from(viewport.height) - 32.0).max(320.0))
         ))
-        .max_h(px(700.0))
+        .max_h(px(760.0))
         .child(topbar)
         .child(body);
 
@@ -862,83 +863,87 @@ fn search_results(
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let results = search_entries(query);
-    let mut col = stack::column().p(px(28.0)).gap(px(4.0));
+    let mut col = stack::column().w_full().gap(px(0.0));
     if results.is_empty() {
-        return col
-            .child(
-                gpui::div()
-                    .text_size(crate::ui_tokens::TEXT_BODY)
-                    .text_color(theme.text_muted)
-                    .child(format!(
-                        "No settings match \u{201c}{}\u{201d}. Try a shorter word, like \u{201c}font\u{201d} or \u{201c}delete\u{201d}.",
-                        query.trim()
-                    )),
-            )
-            .into_any_element();
-    }
-    let mut current_tab: Option<SettingsTab> = None;
-    for entry in results {
-        if current_tab != Some(entry.tab) {
-            current_tab = Some(entry.tab);
-            col = col.child(group_title(theme, entry.tab.name()));
-        }
-        let tab = entry.tab;
-        let hover = theme.element_hover;
         col = col.child(
-            stack::row()
-                .id(SharedString::from(format!(
-                    "settings-search-{}-{}",
-                    tab.id(),
-                    entry.title
-                )))
-                .w_full()
-                .items_center()
-                .gap(px(12.0))
-                .py(px(10.0))
-                .px(px(10.0))
-                .rounded(px(8.0))
-                .border_b_1()
-                .border_color(theme.border_faint)
-                .hover(move |s| s.bg(hover))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.jump_to_setting(tab, cx);
-                }))
-                .child(
-                    ui::icons::icon(tab.icon())
-                        .size(crate::ui_tokens::ICON_14)
-                        .text_color(theme.text_muted),
-                )
-                .child(
-                    stack::column()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.0))
-                        .child(
-                            gpui::div()
-                                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
-                                .text_color(theme.text)
-                                .child(entry.title),
-                        )
-                        .child(
-                            gpui::div()
-                                .text_size(crate::ui_tokens::TEXT_SMALL)
-                                .text_color(theme.text_muted)
-                                .child(format!("{} \u{b7} {}", tab.name(), entry.group)),
-                        ),
-                )
-                .child(
-                    ui::icons::icon(glyph::ChevronRight)
-                        .size(crate::ui_tokens::ICON_14)
-                        .text_color(theme.text_faint),
-                ),
+            gpui::div()
+                .pt(px(28.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
+                .text_color(theme.text_muted)
+                .child(format!(
+                    "No settings match \u{201c}{}\u{201d}. Try a shorter word, like \u{201c}font\u{201d} or \u{201c}delete\u{201d}.",
+                    query.trim()
+                )),
         );
+        return centred_content(col.into_any_element());
     }
-    col.into_any_element()
+    // One grouped card per tab, rows separated by inset hairlines —
+    // the same shape as the tab bodies the results jump to.
+    let mut index = 0;
+    while index < results.len() {
+        let tab = results[index].tab;
+        let mut rows: Vec<AnyElement> = Vec::new();
+        while index < results.len() && results[index].tab == tab {
+            let entry = results[index];
+            let hover = theme.element_hover;
+            rows.push(
+                stack::row()
+                    .id(SharedString::from(format!(
+                        "settings-search-{}-{}",
+                        tab.id(),
+                        entry.title
+                    )))
+                    .w_full()
+                    .min_h(px(52.0))
+                    .items_center()
+                    .gap(px(12.0))
+                    .py(px(10.0))
+                    .px(px(16.0))
+                    .hover(move |s| s.bg(hover))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.jump_to_setting(tab, cx);
+                    }))
+                    .child(
+                        ui::icons::icon(tab.icon())
+                            .size(crate::ui_tokens::ICON_15)
+                            .text_color(theme.text_muted),
+                    )
+                    .child(
+                        stack::column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.0))
+                            .child(
+                                gpui::div()
+                                    .text_size(crate::ui_tokens::TEXT_SUBHEAD)
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(theme.text)
+                                    .child(entry.title),
+                            )
+                            .child(
+                                gpui::div()
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                                    .text_color(theme.text_muted)
+                                    .child(format!("{} \u{b7} {}", tab.name(), entry.group)),
+                            ),
+                    )
+                    .child(
+                        ui::icons::icon(glyph::ChevronRight)
+                            .size(crate::ui_tokens::ICON_14)
+                            .text_color(theme.text_faint),
+                    )
+                    .into_any_element(),
+            );
+            index += 1;
+        }
+        col = col.child(group_section(theme, tab.name(), None, None, rows));
+    }
+    centred_content(col.into_any_element())
 }
 
 fn search_header(theme: &Theme, query: &str, locale: Locale) -> AnyElement {
-    modal::content_header(
+    settings_header(
         theme,
         &i18n::t(locale, "settings.search"),
         &format!(
@@ -952,17 +957,63 @@ fn search_header(theme: &Theme, query: &str, locale: Locale) -> AnyElement {
             query.trim()
         ),
     )
-    .into_any_element()
+}
+
+/// Tab title + one-line description, aligned with the centred
+/// content measure below it (the shared modal header is full-width,
+/// which would leave the title stranded left of the cards).
+fn settings_header(theme: &Theme, title: &str, description: &str) -> AnyElement {
+    stack::column()
+        .flex_none()
+        .w_full()
+        .items_center()
+        .px(px(36.0))
+        .pt(px(30.0))
+        .child(
+            stack::column()
+                .w_full()
+                .max_w(px(CONTENT_MAX_W))
+                .gap(px(5.0))
+                .child(
+                    gpui::div()
+                        .text_size(px(26.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(title.to_string()),
+                )
+                .child(
+                    gpui::div()
+                        .text_size(crate::ui_tokens::TEXT_BODY)
+                        .text_color(theme.text_muted)
+                        .child(description.to_string()),
+                ),
+        )
+        .into_any_element()
+}
+
+/// The readable measure every tab body sits in: cards never stretch
+/// the full pane, so labels and controls stay within one glance.
+const CONTENT_MAX_W: f32 = 680.0;
+
+fn centred_content(body: AnyElement) -> AnyElement {
+    stack::column()
+        .w_full()
+        .items_center()
+        .px(px(36.0))
+        .pb(px(48.0))
+        .child(gpui::div().w_full().max_w(px(CONTENT_MAX_W)).child(body))
+        .into_any_element()
 }
 
 fn section_label(theme: &Theme, label: &str) -> AnyElement {
     gpui::div()
-        .px(px(8.0))
-        .pt(px(10.0))
-        .pb(px(4.0))
-        .text_size(crate::ui_tokens::TEXT_LABEL)
-        .text_color(theme.text_faint)
-        .child(label.to_uppercase())
+        .px(px(10.0))
+        .pt(px(18.0))
+        .pb(px(6.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(theme.text_muted)
+        .child(label.to_string())
         .into_any_element()
 }
 
@@ -988,10 +1039,10 @@ fn nav_item(
         .id(SharedString::from(format!("settings-tab-{}", tab.id())))
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .h(px(32.0))
-        .px(px(8.0))
-        .rounded(px(8.0))
+        .gap(px(10.0))
+        .h(px(36.0))
+        .px(px(10.0))
+        .rounded(px(9.0))
         .border_1()
         .border_color(gpui::transparent_black())
         .bg(bg)
@@ -1005,13 +1056,18 @@ fn nav_item(
         }))
         .child(
             ui::icons::icon(tab.icon())
-                .size(crate::ui_tokens::ICON_14)
+                .size(crate::ui_tokens::ICON_15)
                 .text_color(icon_color),
         );
     if !narrow {
         item = item.child(
             gpui::div()
                 .text_size(crate::ui_tokens::TEXT_BODY)
+                .font_weight(if active {
+                    gpui::FontWeight::SEMIBOLD
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
                 .text_color(text)
                 .child(tab.name_localized(locale)),
         );
@@ -1024,12 +1080,11 @@ fn nav_item(
 }
 
 fn content_header(theme: &Theme, tab: SettingsTab, locale: Locale) -> AnyElement {
-    modal::content_header(
+    settings_header(
         theme,
         &tab.name_localized(locale),
         &tab.description_localized(locale),
     )
-    .into_any_element()
 }
 
 fn content_body(
@@ -1054,61 +1109,68 @@ fn content_body(
         SettingsTab::Migration => crate::app::render_migration(app, theme, cx),
         SettingsTab::About => about_tab(app, theme, cx),
     };
-    stack::column()
-        .p(px(28.0))
-        .gap(px(8.0))
-        .child(body)
-        .into_any_element()
+    centred_content(body)
 }
 
 fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     use ui::widgets::{Controls as _, SliderDrag, slider_fraction};
 
-    let mut col = stack::column().gap(px(8.0));
+    let mut col = stack::column().gap(px(0.0));
 
     col = col
-        .child(group_title(theme, "Accessibility"))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Reduce motion",
-            "Animations snap to their end state, hover fades and the caret blink hold still.",
-            toggle_switch(
-                theme,
-                app.settings().reduce_motion,
-                "reduce-motion-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_reduce_motion(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Shortcut hints while holding Ctrl",
-            "Hold Ctrl (Cmd on macOS) alone for a moment to see shortcut hints.              Any key, Esc, or releasing Ctrl dismisses them.",
-            toggle_switch(
-                theme,
-                app.settings().whichkey_hints,
-                "whichkey-hints-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_whichkey_hints(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Wrap long lines in diffs",
-            "Version history and Git diffs soft-wrap long lines instead of cutting them off.",
-            toggle_switch(
-                theme,
-                app.settings().diff_wrap,
-                "diff-wrap-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_diff_wrap(cx)),
-            ),
+            "Accessibility",
+            None,
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Reduce motion",
+                    "Animations snap to their end state, hover fades and the caret blink hold still.",
+                    toggle_switch(
+                        theme,
+                        app.settings().reduce_motion,
+                        "reduce-motion-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_reduce_motion(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Shortcut hints while holding Ctrl",
+                    "Hold Ctrl (Cmd on macOS) alone for a moment to see shortcut hints. Any key or Esc dismisses them.",
+                    toggle_switch(
+                        theme,
+                        app.settings().whichkey_hints,
+                        "whichkey-hints-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_whichkey_hints(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Wrap long lines in diffs",
+                    "Version history and Git diffs soft-wrap long lines instead of cutting them off.",
+                    toggle_switch(
+                        theme,
+                        app.settings().diff_wrap,
+                        "diff-wrap-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_diff_wrap(cx)),
+                    ),
+                ),
+            ],
         ));
-    col = col
-        .child(group_title_scoped(theme, "Color scheme", Scope::Global))
-        .child(setting_row(
+    col = col.child(group_section(
+        theme,
+        "Color scheme",
+        Some(Scope::Global),
+        None,
+        [setting_row(
             theme,
             "Base color scheme",
             "Choose how the app follows light or dark appearance.",
             mode_control(theme, cx),
-        ));
+        )],
+    ));
 
     // User theme files + snippets sit with the other theme
     // choices, before the glass slider that modifies them.
@@ -1148,105 +1210,108 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         );
 
     col = col
-        .child(group_title_scoped(theme, "Glass opacity", Scope::Global))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Glass intensity",
-            if selected_is_glass {
-                "0 = solid, 100 = most transparent. The editor stays \
-                 more opaque than the sidebar so text keeps its \
-                 contrast. Blur behind the window needs compositor \
-                 support (KWin/ext-background-effect on Linux, \
-                 vibrancy on macOS); without it, glass is plain \
-                 translucency over the desktop."
-            } else {
-                "Select a Glass theme to enable this slider."
-            },
-            slider_row.into_any_element(),
+            "Glass opacity",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Glass intensity",
+                    if selected_is_glass {
+                        "0 = solid, 100 = most transparent. The editor stays more opaque than the sidebar so text keeps its contrast."
+                    } else {
+                        "Select a Glass theme to enable this slider."
+                    },
+                    slider_row.into_any_element(),
+                ),
+            ],
         ));
 
     // System accent + custom icon (Wave 14 platform chrome).
     let detected_accent = crate::platform::system_accent();
     col = col
-        .child(group_title_scoped(theme, "Platform", Scope::Global))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Use system accent colour",
-            &match &detected_accent {
-                Some(hex) => format!(
-                    "Follow the OS accent ({hex}: KDE/GNOME on Linux, AppleAccentColor on macOS, DWM on Windows) instead of the theme accent. A user-theme accent token still wins."
+            "Platform",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Use system accent colour",
+                    &match &detected_accent {
+                        Some(hex) => format!("Follow the OS accent colour ({hex}) instead of the theme accent."),
+                        None => "Follow the OS accent colour instead of the theme accent. None detected on this desktop right now.".to_string(),
+                    },
+                    toggle_switch(
+                        theme,
+                        app.settings().use_system_accent,
+                        "system-accent-toggle",
+                        cx.listener(|this, _, window, cx| this.toggle_system_accent(window, cx)),
+                    ),
                 ),
-                None => "Follow the OS accent colour instead of the theme accent. None detected on this desktop right now.".to_string(),
-            },
-            toggle_switch(
-                theme,
-                app.settings().use_system_accent,
-                "system-accent-toggle",
-                cx.listener(|this, _, window, cx| this.toggle_system_accent(window, cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Custom app icon",
-            &if app.settings().custom_icon.is_empty() {
-                "Use your own launcher/taskbar icon image. Linux writes a user desktop entry; macOS/Windows take the icon from the app bundle, so there it cannot change at runtime. Native menus: macOS menu bar is installed; Linux/Windows keep in-app chrome. Translucent window: pick a Glass theme above.".to_string()
-            } else {
-                format!("Current: {}. Linux desktop-entry override; restart may be needed.", app.settings().custom_icon)
-            },
-            stack::row()
-                .items_center()
-                .gap(px(8.0))
-                .child(action_button(
+                setting_row(
                     theme,
-                    "custom-icon-pick",
-                    "Choose\u{2026}",
-                    cx.listener(|this, _, _, cx| this.pick_custom_icon(cx)),
-                ))
-                .child(action_button(
+                    "Custom app icon",
+                    &if app.settings().custom_icon.is_empty() {
+                        "Use your own launcher/taskbar icon image. On Linux this writes a user desktop entry; on macOS/Windows the icon comes from the app bundle.".to_string()
+                    } else {
+                        format!("Current: {}. Linux desktop-entry override; restart may be needed.", app.settings().custom_icon)
+                    },
+                    stack::row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(action_button(
+                            theme,
+                            "custom-icon-pick",
+                            "Choose\u{2026}",
+                            cx.listener(|this, _, _, cx| this.pick_custom_icon(cx)),
+                        ))
+                        .child(action_button(
+                            theme,
+                            "custom-icon-clear",
+                            "Reset",
+                            cx.listener(|this, _, _, cx| this.clear_custom_icon(cx)),
+                        ))
+                        .into_any_element(),
+                ),
+                setting_row(
                     theme,
-                    "custom-icon-clear",
-                    "Reset",
-                    cx.listener(|this, _, _, cx| this.clear_custom_icon(cx)),
-                ))
-                .into_any_element(),
+                    "Settings in its own window",
+                    "Open Settings as a separate window you can move and resize, instead of a dialog over the vault.",
+                    toggle_switch(
+                        theme,
+                        app.settings().settings_in_window,
+                        "settings-in-window-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_settings_in_window(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Window frame style",
+                    "MindVault paints its own titlebar, or the operating system draws the window frame. Applies to new windows and after a restart.",
+                    choice_control(
+                        theme,
+                        "window-frame-style",
+                        app.settings().window_frame,
+                        cx,
+                        |this, choice, cx| this.set_window_frame_style(choice, cx),
+                    ),
+                ),
+            ],
         ));
 
-    col = col
-        .child(setting_row(
-            theme,
-            "Settings in its own window",
-            "Open Settings as a separate window you can move and resize, instead of a dialog over the vault. The dialog's pop-out button does this for one visit either way.",
-            toggle_switch(
-                theme,
-                app.settings().settings_in_window,
-                "settings-in-window-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_settings_in_window(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Window frame style",
-            "MindVault frame: the app paints its own titlebar and caption buttons. Native frame: the operating system draws the window frame and titlebar. Applies to new windows and after a restart; a compositor without server decorations (GNOME Wayland) keeps the MindVault frame either way.",
-            choice_control(
-                theme,
-                "window-frame-style",
-                app.settings().window_frame,
-                cx,
-                |this, choice, cx| this.set_window_frame_style(choice, cx),
-            ),
-        ));
-
-    col = col
-        .child(group_title_scoped(theme, "Themes", Scope::Global))
-        .child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child("Bezel themes + DBDelve themes (normal / glass)."),
-        );
+    col = col.child(group_header(
+        theme,
+        "Themes",
+        Some(Scope::Global),
+        Some("Bezel and DBDelve themes, each in a normal and a glass variant."),
+    ));
 
     // 2-column grid: normal | glass
-    let mut grid = gpui::div().flex().flex_col().gap(px(8.0)).pt(px(6.0));
+    let mut grid = gpui::div().flex().flex_col().gap(px(10.0));
 
     // group by (family, appearance) preserving order
     let mut seen: Vec<(String, Appearance)> = Vec::new();
@@ -1284,28 +1349,35 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
     col = col.child(fonts_section(app, theme, cx));
     col = col.child(theme_editor(app, theme, cx));
     col = col
-        .child(group_title_scoped(theme, "Interface", Scope::Global))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Show ribbon",
-            "The icon rail at the far left (files, search, graph, canvas\u{2026}). Turning it off keeps every command reachable from the palette and hotkeys.",
-            toggle_switch(
-                theme,
-                app.settings().show_ribbon,
-                "show-ribbon-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_show_ribbon(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Show tab title bar",
-            "The header row above a note: back/forward, the note title and the more-options menu.",
-            toggle_switch(
-                theme,
-                app.settings().show_tab_title_bar,
-                "show-tab-title-bar-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_show_tab_title_bar(cx)),
-            ),
+            "Interface",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Show ribbon",
+                    "The icon rail at the far left. Turning it off keeps every command reachable from the palette and hotkeys.",
+                    toggle_switch(
+                        theme,
+                        app.settings().show_ribbon,
+                        "show-ribbon-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_show_ribbon(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Show tab title bar",
+                    "The header row above a note: back/forward, the note title and the more-options menu.",
+                    toggle_switch(
+                        theme,
+                        app.settings().show_tab_title_bar,
+                        "show-tab-title-bar-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_show_tab_title_bar(cx)),
+                    ),
+                ),
+            ],
         ));
     col.into_any_element()
 }
@@ -1322,21 +1394,9 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
     use crate::fonts::FontSlot;
 
     let fonts = app.fonts().clone();
-    let mut col = stack::column()
-        .gap(px(4.0))
-        .child(group_title_scoped(theme, "Fonts", Scope::Global))
-        .child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(
-                    "Editor is source mode, reading is live preview, monospace is code. \
-                     Every change previews live and is saved immediately.",
-                ),
-        );
-
+    let mut rows: Vec<AnyElement> = Vec::new();
     for slot in FontSlot::ALL {
-        col = col.child(font_slot_row(app, theme, slot, &fonts, cx));
+        rows.push(font_slot_row(app, theme, slot, &fonts, cx));
     }
 
     // Zoom: the same adjustment Ctrl/Cmd +/-/0 moves, as a stepper.
@@ -1345,57 +1405,69 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
     } else {
         format!("{}% ({:+.0}pt)", fonts.zoom_percent(), fonts.zoom)
     };
-    col = col
-        .child(setting_row(
-            theme,
-            "Zoom",
-            "Document zoom over the sizes above. Ctrl/Cmd + and Ctrl/Cmd - step it, \
-             Ctrl/Cmd+0 resets it; the level is remembered across restarts.",
-            stack::row()
-                .items_center()
-                .gap(px(6.0))
-                .child(small_button(
-                    theme,
-                    SharedString::from("font-zoom-out"),
-                    "\u{2212}",
-                    false,
-                    cx.listener(|this, _, _, cx| this.step_zoom(-1.0, cx)),
-                ))
-                .child(
-                    gpui::div()
-                        .min_w(px(120.0))
-                        .text_size(crate::ui_tokens::TEXT_SMALL)
-                        .text_color(theme.text)
-                        .child(zoom_label),
-                )
-                .child(small_button(
-                    theme,
-                    SharedString::from("font-zoom-in"),
-                    "+",
-                    false,
-                    cx.listener(|this, _, _, cx| this.step_zoom(1.0, cx)),
-                ))
-                .child(small_button(
-                    theme,
-                    SharedString::from("font-zoom-reset"),
-                    "Reset",
-                    fonts.zoom.abs() < f32::EPSILON,
-                    cx.listener(|this, _, _, cx| this.reset_zoom(cx)),
-                ))
-                .into_any_element(),
-        ))
-        .child(stack::row().py(px(4.0)).child(small_button(
-            theme,
-            SharedString::from("fonts-reset"),
-            "Reset all fonts",
-            false,
-            cx.listener(|this, _, _, cx| {
-                this.update_fonts(cx, |fonts| {
-                    *fonts = crate::fonts::FontSettings::default();
-                });
-            }),
-        )));
-    col.into_any_element()
+    rows.push(setting_row(
+        theme,
+        "Zoom",
+        "Document zoom over the sizes above. Ctrl/Cmd + and - step it; Ctrl/Cmd+0 resets it.",
+        stack::row()
+            .items_center()
+            .gap(px(6.0))
+            .child(small_button(
+                theme,
+                SharedString::from("font-zoom-out"),
+                "\u{2212}",
+                false,
+                cx.listener(|this, _, _, cx| this.step_zoom(-1.0, cx)),
+            ))
+            .child(
+                gpui::div()
+                    .min_w(px(120.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                    .text_color(theme.text)
+                    .child(zoom_label),
+            )
+            .child(small_button(
+                theme,
+                SharedString::from("font-zoom-in"),
+                "+",
+                false,
+                cx.listener(|this, _, _, cx| this.step_zoom(1.0, cx)),
+            ))
+            .child(small_button(
+                theme,
+                SharedString::from("font-zoom-reset"),
+                "Reset",
+                fonts.zoom.abs() < f32::EPSILON,
+                cx.listener(|this, _, _, cx| this.reset_zoom(cx)),
+            ))
+            .into_any_element(),
+    ));
+    rows.push(
+        stack::row()
+            .px(px(16.0))
+            .py(px(12.0))
+            .child(small_button(
+                theme,
+                SharedString::from("fonts-reset"),
+                "Reset all fonts",
+                false,
+                cx.listener(|this, _, _, cx| {
+                    this.update_fonts(cx, |fonts| {
+                        *fonts = crate::fonts::FontSettings::default();
+                    });
+                }),
+            ))
+            .into_any_element(),
+    );
+    group_section(
+        theme,
+        "Fonts",
+        Some(Scope::Global),
+        Some(
+            "Editor is source mode, reading is live preview, monospace is code. Every change previews live and is saved immediately.",
+        ),
+        rows,
+    )
 }
 
 fn font_slot_row(
@@ -1417,10 +1489,9 @@ fn font_slot_row(
     let open = app.font_picker() == Some(slot);
 
     let mut col = stack::column()
-        .gap(px(2.0))
-        .py(px(8.0))
-        .border_b_1()
-        .border_color(theme.border_faint)
+        .gap(px(6.0))
+        .px(px(16.0))
+        .py(px(14.0))
         .child(
             stack::row()
                 .items_start()
@@ -2540,175 +2611,112 @@ fn theme_card(
 
 fn mode_control(theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let is_dark = matches!(theme.appearance, Appearance::Dark);
-    stack::row()
-        .gap(px(6.0))
-        .child(mode_button(theme, "Dark", is_dark, Appearance::Dark, cx))
-        .child(mode_button(theme, "Light", !is_dark, Appearance::Light, cx))
-        .into_any_element()
+    segmented(
+        theme,
+        vec![
+            mode_button(theme, "Dark", is_dark, Appearance::Dark, cx),
+            mode_button(theme, "Light", !is_dark, Appearance::Light, cx),
+        ],
+    )
 }
 
 fn mode_button(
     theme: &Theme,
-    label: &str,
+    label: &'static str,
     active: bool,
     appearance: Appearance,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
-    let hover = theme.element_hover;
-    let bg = if active {
-        theme.accent
-    } else {
-        theme.surface_raised
-    };
-    let text = if active {
-        theme.on_accent
-    } else {
-        theme.text_muted
-    };
-    gpui::div()
-        .id(SharedString::from(format!("mode-{label}")))
-        .px(px(12.0))
-        .py(px(6.0))
-        .rounded(px(8.0))
-        .bg(bg)
-        .text_size(crate::ui_tokens::TEXT_BODY)
-        .text_color(text)
-        .hover(move |s| s.bg(if active { bg } else { hover }))
-        .cursor_pointer()
-        // Through the theme itself (same family, other appearance),
-        // so the choice is written through to the persisted theme
-        // name and survives restart — flipping only the session
-        // appearance mode did not.
-        .on_click(cx.listener(move |this, _, window, cx| {
+    // Through the theme itself (same family, other appearance),
+    // so the choice is written through to the persisted theme
+    // name and survives restart — flipping only the session
+    // appearance mode did not.
+    segment(
+        theme,
+        SharedString::from(format!("mode-{label}")),
+        label,
+        active,
+        cx.listener(move |this, _, window, cx| {
             this.apply_appearance(appearance, window, cx);
-        }))
-        .child(label.to_string())
-        .into_any_element()
+        }),
+    )
 }
 
-/// Explorer sort mode as three chips, like the tab-width picker.
+/// Explorer sort mode as a segmented control, like the tab-width picker.
 fn explorer_sort_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     use crate::explorer_ops::SortMode;
     let current = app.explorer_sort();
-    let mut row = stack::row().gap(px(6.0));
-    for (mode, label) in [
-        (SortMode::NameAsc, "A\u{2192}Z"),
-        (SortMode::NameDesc, "Z\u{2192}A"),
-        (SortMode::Manual, "Manual"),
-    ] {
-        let active = mode == current;
-        let hover = theme.element_hover;
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_raised
-        };
-        let text = if active {
-            theme.on_accent
-        } else {
-            theme.text_muted
-        };
-        row = row.child(
-            gpui::div()
-                .id(SharedString::from(format!("explorer-sort-{}", mode.id())))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(bg)
-                .text_size(crate::ui_tokens::TEXT_BODY)
-                .text_color(text)
-                .hover(move |s| s.bg(if active { bg } else { hover }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.set_explorer_sort(mode, cx)))
-                .child(label),
-        );
-    }
-    row.into_any_element()
+    segmented(
+        theme,
+        [
+            (SortMode::NameAsc, "A\u{2192}Z"),
+            (SortMode::NameDesc, "Z\u{2192}A"),
+            (SortMode::Manual, "Manual"),
+        ]
+        .into_iter()
+        .map(|(mode, label)| {
+            segment(
+                theme,
+                SharedString::from(format!("explorer-sort-{}", mode.id())),
+                label,
+                mode == current,
+                cx.listener(move |this, _, _, cx| this.set_explorer_sort(mode, cx)),
+            )
+        })
+        .collect(),
+    )
 }
 
-/// Explorer presentation (tree / navigator) as two chips, like the
+/// Explorer presentation (tree / navigator) as a segmented control, like the
 /// sort picker. Writes through per vault via `set_explorer_mode`.
 fn explorer_mode_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     use crate::explorer_ops::ExplorerMode;
     let current = app.explorer_mode();
-    let mut row = stack::row().gap(px(6.0));
-    for (mode, label) in [
-        (ExplorerMode::Tree, "Tree"),
-        (ExplorerMode::Navigator, "Navigator"),
-    ] {
-        let active = mode == current;
-        let hover = theme.element_hover;
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_raised
-        };
-        let text = if active {
-            theme.on_accent
-        } else {
-            theme.text_muted
-        };
-        row = row.child(
-            gpui::div()
-                .id(SharedString::from(format!("explorer-mode-{}", mode.id())))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(bg)
-                .text_size(crate::ui_tokens::TEXT_BODY)
-                .text_color(text)
-                .hover(move |s| s.bg(if active { bg } else { hover }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.set_explorer_mode(mode, cx)))
-                .child(label),
-        );
-    }
-    row.into_any_element()
+    segmented(
+        theme,
+        [
+            (ExplorerMode::Tree, "Tree"),
+            (ExplorerMode::Navigator, "Navigator"),
+        ]
+        .into_iter()
+        .map(|(mode, label)| {
+            segment(
+                theme,
+                SharedString::from(format!("explorer-mode-{}", mode.id())),
+                label,
+                mode == current,
+                cx.listener(move |this, _, _, cx| this.set_explorer_mode(mode, cx)),
+            )
+        })
+        .collect(),
+    )
 }
 
-/// Language chips: System (localised) + each language's own name.
+/// Language segments: System (localised) + each language's own name.
 /// Picking one repaints the chrome immediately and persists.
 fn locale_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let current = app.settings().locale;
-    let mut row = stack::row().gap(px(6.0)).flex_wrap();
-    for choice in Locale::ALL {
-        let choice = *choice;
-        let active = choice == current;
-        let hover = theme.element_hover;
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_raised
-        };
-        let label = if choice == Locale::System {
-            i18n::t(current, "general.language.system")
-        } else {
-            choice.label()
-        };
-        row = row.child(
-            gpui::div()
-                .id(SharedString::from(format!("locale-{}", choice.id())))
-                .role(gpui::Role::Button)
-                .aria_label(label)
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(bg)
-                .border_1()
-                .border_color(theme.border_faint)
-                .text_size(px(13.0))
-                .text_color(if active {
-                    theme.on_accent
+    segmented(
+        theme,
+        Locale::ALL
+            .iter()
+            .map(|choice| {
+                let choice = *choice;
+                let label = if choice == Locale::System {
+                    i18n::t(current, "general.language.system")
                 } else {
-                    theme.text_muted
-                })
-                .hover(move |s| s.bg(if active { bg } else { hover }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.set_locale(choice, cx)))
-                .child(label),
-        );
-    }
-    row.into_any_element()
+                    choice.label()
+                };
+                segment(
+                    theme,
+                    SharedString::from(format!("locale-{}", choice.id())),
+                    label,
+                    choice == current,
+                    cx.listener(move |this, _, _, cx| this.set_locale(choice, cx)),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
@@ -2720,9 +2728,10 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
     let autosave_enabled = app.settings().autosave_enabled;
     let locale = app.settings().locale;
     let (translated, total) = i18n::coverage(locale);
-    let language_desc = format!(
-        "{} {} {}",
-        i18n::t(locale, "general.language.desc"),
+    // Coverage + a formatted example go in the group footnote, not
+    // the row: the row description stays one plain sentence.
+    let language_footnote = format!(
+        "{} {}",
         i18n::tf(
             locale,
             "general.language.coverage",
@@ -2744,81 +2753,103 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         ),
     );
     let mut col = stack::column()
-        .gap(px(6.0))
-        .child(group_title_scoped(
+        .gap(px(0.0))
+        .child(group_section(
             theme,
             i18n::t(locale, "general.language"),
-            Scope::Global,
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    i18n::t(locale, "general.language"),
+                    i18n::t(locale, "general.language.desc"),
+                    locale_picker(app, theme, cx),
+                ),
+            ],
         ))
-        .child(setting_row(
+        .child(group_footnote(theme, &language_footnote))
+        .child(group_section(
             theme,
-            i18n::t(locale, "general.language"),
-            &language_desc,
-            locale_picker(app, theme, cx),
+            "Vault",
+            Some(Scope::Vault),
+            None,
+            [
+                info_row(theme, "Vault name", "The name of this vault.", app.vault_name()),
+                info_row(theme, "Vault path", "The folder this vault is loaded from.", &vault_path),
+                setting_row(
+                    theme,
+                    "Per-vault settings",
+                    "\u{201c}This vault\u{201d} settings travel with the folder; \u{201c}All vaults\u{201d} settings live in the global config. Changes save immediately.",
+                    action_button(
+                        theme,
+                        "open-vault-config-folder",
+                        "Open .mindvault\u{2026}",
+                        cx.listener(|this, _, _, cx| this.open_vault_config_folder(cx)),
+                    ),
+                ),
+            ],
         ))
-        .child(group_title_scoped(theme, "Vault", Scope::Vault))
-        .child(info_row(theme, "Vault name", "The name of this vault.", app.vault_name()))
-        .child(info_row(theme, "Vault path", "The folder this vault is loaded from.", &vault_path))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Per-vault settings",
-            "Settings marked \u{201c}This vault\u{201d} live in this vault's .mindvault/state.json and travel with the folder; \u{201c}All vaults\u{201d} settings live in the global config. Every change writes through immediately \u{2014} there is no Apply button to forget.",
-            action_button(
-                theme,
-                "open-vault-config-folder",
-                "Open .mindvault\u{2026}",
-                cx.listener(|this, _, _, cx| this.open_vault_config_folder(cx)),
+            "MCP server",
+            None,
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Enable MCP server for this vault",
+                    "Let MCP clients (Claude Desktop, Claude Code, other agents) search and read this vault. Off by default; turning it off revokes access immediately.",
+                    toggle_switch(
+                        theme,
+                        app.settings().mcp_enabled,
+                        "mcp-enabled-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_mcp_enabled(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Allow MCP clients to write",
+                    "Also let MCP clients create and update notes. Only applies while the server above is on; leave off for read-only access.",
+                    toggle_switch(
+                        theme,
+                        app.settings().mcp_allow_write,
+                        "mcp-allow-write-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_mcp_allow_write(cx)),
+                    ),
+                ),
+            ],
+        ))
+        .child(group_footnote(
+            theme,
+            &format!(
+                "Client setup: point your MCP client at the mindvault-mcp binary with this vault as its argument \u{2014} {{\"command\": \"mindvault-mcp\", \"args\": [\"{vault_path}\"]}} \u{2014} see docs/mcp.md for Claude Desktop/Code examples."
             ),
         ))
-        .child(group_title(theme, "MCP server"))
-        .child(setting_row(
+        .child(group_header(
             theme,
-            "Enable MCP server for this vault",
-            "Let MCP clients (Claude Desktop, Claude Code, other agents) search and read this vault through the mindvault-mcp binary. Off by default, per vault: enabling this vault exposes no other. Turning it off revokes access for already-connected clients immediately.",
-            toggle_switch(
-                theme,
-                app.settings().mcp_enabled,
-                "mcp-enabled-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_mcp_enabled(cx)),
+            "Recent vaults",
+            Some(Scope::Global),
+            Some(
+                "Switch between vaults. Each keeps its own tabs, bookmarks and layout; switching saves unsaved notes first.",
             ),
-        ))
-        .child(setting_row(
-            theme,
-            "Allow MCP clients to write",
-            "Additionally let MCP clients create and update notes (and create the daily note) in this vault. Only applies while the MCP server is enabled above; leave off for read-only access.",
-            toggle_switch(
-                theme,
-                app.settings().mcp_allow_write,
-                "mcp-allow-write-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_mcp_allow_write(cx)),
-            ),
-        ))
-        .child(
-            gpui::div()
-                .py(px(8.0))
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(format!(
-                    "Client setup: point your MCP client at the mindvault-mcp binary with this vault as its argument — {{\"command\": \"mindvault-mcp\", \"args\": [\"{vault_path}\"]}} — see docs/mcp.md for Claude Desktop/Code examples."
-                )),
-        )
-        .child(group_title_scoped(theme, "Recent vaults", Scope::Global))
-        .child(gpui::div().text_size(crate::ui_tokens::TEXT_SMALL).text_color(theme.text_muted).child(
-            "Switch between vaults. Each vault keeps its own tabs, bookmarks and panel layout in its .mindvault folder; switching saves unsaved notes first.",
         ));
+    let mut vault_rows: Vec<AnyElement> = Vec::new();
     if app.recent_vaults().is_empty() {
-        col = col.child(
+        vault_rows.push(
             gpui::div()
-                .py(px(8.0))
+                .px(px(16.0))
+                .py(px(14.0))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_faint)
-                .child("No recent vaults yet."),
+                .child("No recent vaults yet.")
+                .into_any_element(),
         );
     }
     for path in app.recent_vaults() {
-        col = col.child(vault_row(app, theme, path, cx));
+        vault_rows.push(vault_row(app, theme, path, cx));
     }
-    col = col.child(setting_row(
+    vault_rows.push(setting_row(
         theme,
         "Open another vault",
         "Pick a folder to open as a vault. It is added to the recent list.",
@@ -2831,249 +2862,320 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
             }),
         ),
     ));
+    col = col.child(group_card(theme, vault_rows));
     col
-        .child(group_title_scoped(theme, "Search", Scope::Global))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Show search context",
-            "Show matching lines with highlighted terms under each result in the search panel (Ctrl+Shift+F). Search supports Obsidian operators: path:, file:, tag:, line:, section:, task:, task-todo:, task-done:, /regex/, -negation, OR, \"exact phrase\" and [property:value].",
-            toggle_switch(
-                theme,
-                app.settings().search_show_context,
-                "search-context-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_search_context(cx)),
-            ),
+            "Search",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Show search context",
+                    "Show matching lines under each result in the search panel (Ctrl+Shift+F). Operators like path:, tag: and /regex/ work too.",
+                    toggle_switch(
+                        theme,
+                        app.settings().search_show_context,
+                        "search-context-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_search_context(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Sort search results by title",
+                    "Off: ranked by relevance. On: alphabetical by title.",
+                    toggle_switch(
+                        theme,
+                        app.settings().search_sort_title,
+                        "search-sort-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_search_sort(cx)),
+                    ),
+                ),
+            ],
         ))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Sort search results by title",
-            "Off: ranked by relevance (BM25 over title, tags, headings and body, PDFs included). On: alphabetical by title.",
-            toggle_switch(
-                theme,
-                app.settings().search_sort_title,
-                "search-sort-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_search_sort(cx)),
-            ),
+            "Local AI",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Related notes (on-device)",
+                    "Show a Related tab with notes that share vocabulary with the open note. Fully offline \u{2014} nothing leaves this machine.",
+                    toggle_switch(
+                        theme,
+                        app.settings().local_ai_enabled,
+                        "local-ai-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_local_ai(cx)),
+                    ),
+                ),
+            ],
         ))
-        .child(group_title_scoped(theme, "Local AI", Scope::Global))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Related notes (on-device)",
-            "Embed every note on this device (hashing TF-IDF vectors, 384 dimensions) and show the Related tab in the right sidebar: notes sharing vocabulary and phrasing with the open note. Fully offline \u{2014} no cloud, no account, nothing leaves the machine; the index (hashes and term counts, never note text) is cached in the vault's .mindvault folder. It matches shared words, not meaning: synonyms with no shared stems will not meet. Off stops indexing and empties the pane.",
-            toggle_switch(
-                theme,
-                app.settings().local_ai_enabled,
-                "local-ai-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_local_ai(cx)),
-            ),
+            "File explorer",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Explorer mode",
+                    "Tree is the classic nested file tree. Navigator shows folders above the selected folder's notes, with previews.",
+                    explorer_mode_picker(app, theme, cx),
+                ),
+                setting_row(
+                    theme,
+                    "Sort order",
+                    "How files and folders are ordered. In Manual order, drag files to rearrange them.",
+                    explorer_sort_picker(app, theme, cx),
+                ),
+                setting_row(
+                    theme,
+                    "Auto-reveal active file",
+                    "When you switch notes, expand the explorer to the active note and scroll it into view.",
+                    toggle_switch(
+                        theme,
+                        app.auto_reveal_active_file(),
+                        "auto-reveal-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_auto_reveal_active_file(cx)),
+                    ),
+                ),
+            ],
         ))
-        .child(group_title_scoped(theme, "File explorer", Scope::Global))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Explorer mode",
-            "Tree is the classic nested file tree. Navigator shows the folder tree above the selected folder's notes with previews. Per vault; the explorer header switch and the Toggle navigator explorer command change the same setting.",
-            explorer_mode_picker(app, theme, cx),
+            "Saving",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Autosave",
+                    "Save notes automatically after a short pause in typing. Closing a tab or window saves first, too.",
+                    toggle_switch(
+                        theme,
+                        autosave_enabled,
+                        "autosave-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_autosave(cx)),
+                    ),
+                ),
+            ],
         ))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Sort order",
-            "How files and folders are ordered in the explorer. Manual order is yours: drag a file onto a sibling to reorder it, or use Move up/down in a row's context menu. The explorer header button cycles the same modes.",
-            explorer_sort_picker(app, theme, cx),
+            "Print & export",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Embed images in HTML export",
+                    "Inline local images so an HTML export is one self-contained file. Off: image files are copied alongside.",
+                    toggle_switch(
+                        theme,
+                        app.settings().export_embed_images,
+                        "export-embed-images-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_export_embed_images(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Include note title in exports",
+                    "Add the note title as a heading when the note does not start with one (HTML, plain text and site pages).",
+                    toggle_switch(
+                        theme,
+                        app.settings().export_include_title,
+                        "export-include-title-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_export_include_title(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Open exported site",
+                    "Open the site index in your browser after exporting the vault as a static site.",
+                    toggle_switch(
+                        theme,
+                        app.settings().export_open_site,
+                        "export-open-site-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_export_open_site(cx)),
+                    ),
+                ),
+            ],
         ))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Auto-reveal active file",
-            "When you switch notes, expand the explorer to the active note and scroll it into view.",
-            toggle_switch(
-                theme,
-                app.auto_reveal_active_file(),
-                "auto-reveal-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_auto_reveal_active_file(cx)),
-            ),
+            "Publish",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Published site theme",
+                    "Colour scheme of the published site. Auto follows each reader's system preference. Click to cycle.",
+                    gpui::div()
+                        .id("publish-theme-setting")
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.surface_raised)
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
+                        .text_color(theme.text)
+                        .cursor_pointer()
+                        .child(app.settings().publish_theme.label())
+                        .on_click(cx.listener(|this, _, _, cx| this.cycle_publish_theme(cx)))
+                        .into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Publish scope",
+                    "Which notes Publish includes by default. Notes with publish: false are always excluded. Click to cycle.",
+                    gpui::div()
+                        .id("publish-scope-setting")
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.surface_raised)
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
+                        .text_color(theme.text)
+                        .cursor_pointer()
+                        .child(app.settings().publish_scope.label())
+                        .on_click(cx.listener(|this, _, _, cx| this.cycle_publish_scope(cx)))
+                        .into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Preview after publish",
+                    "Serve the published folder on 127.0.0.1 and open it in the browser right after publishing.",
+                    toggle_switch(
+                        theme,
+                        app.settings().publish_open_preview,
+                        "publish-open-preview-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_publish_open_preview(cx)),
+                    ),
+                ),
+            ],
         ))
-        .child(group_title_scoped(theme, "Saving", Scope::Global))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Autosave",
-            "Save dirty notes automatically after a short pause in typing. Closing a tab or window also saves first; unsaved notes that cannot be saved block the close instead of being dropped.",
-            toggle_switch(
-                theme,
-                autosave_enabled,
-                "autosave-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_autosave(cx)),
-            ),
+            "Advanced",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Notify when startup is slow",
+                    "Report how long startup took when it passes a few seconds, so a slow vault or disk is visible.",
+                    toggle_switch(
+                        theme,
+                        app.settings().notify_slow_startup,
+                        "notify-slow-startup-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_notify_slow_startup(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Check for updates automatically",
+                    "Check GitHub Releases on startup and every 6 hours. Nothing downloads or installs without your click.",
+                    toggle_switch(
+                        theme,
+                        app.settings().auto_update_check,
+                        "auto-update-check-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_auto_update_check(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Crash reporting (local only)",
+                    "While on, a crash is written to a local log file. Nothing is uploaded or sent anywhere.",
+                    toggle_switch(
+                        theme,
+                        app.settings().crash_reporting,
+                        "crash-reporting-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_crash_reporting(cx)),
+                    ),
+                ),
+            ],
         ))
-        .child(group_title_scoped(theme, "Print & export", Scope::Global))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Embed images in HTML export",
-            "Inline local images as data URIs so a single-file HTML export is self-contained and a site export needs no asset files. Off: site export copies image files alongside the pages; single-file HTML keeps relative paths. Mermaid diagrams always export as inline SVG.",
-            toggle_switch(
-                theme,
-                app.settings().export_embed_images,
-                "export-embed-images-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_export_embed_images(cx)),
-            ),
+            "Developer",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Performance overlay",
+                    "Show a draggable FPS / CPU / GPU / memory meter over the workspace.",
+                    toggle_switch(
+                        theme,
+                        app.settings().show_stats,
+                        "show-stats-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_stats(cx)),
+                    ),
+                ),
+            ],
         ))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Include note title in exports",
-            "Add the note title as a heading when the note does not start with one (HTML, plain text and site pages).",
-            toggle_switch(
-                theme,
-                app.settings().export_include_title,
-                "export-include-title-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_export_include_title(cx)),
-            ),
+            "Git integration",
+            None,
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Enable Git integration",
+                    "Show git status colors in the explorer, the Git panel (stage, commit, pull, push, branches) and version history.",
+                    toggle_switch(
+                        theme,
+                        git_enabled,
+                        "git-integration-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_git_integration(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Git auto-commit (this vault)",
+                    "Commit this vault automatically, on save or on a timer. Never pushes, and pauses during conflicts.",
+                    auto_commit_mode_control(app, theme, cx),
+                ),
+                setting_row(
+                    theme,
+                    "Auto-commit interval",
+                    "Minutes between interval auto-commits. Only applies in Interval mode.",
+                    auto_commit_interval_control(app, theme, cx),
+                ),
+            ],
         ))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Open exported site",
-            "Open the site index in the default browser after Export vault as static site. DOCX/ODT export uses the pandoc program when installed; print uses lp when present and otherwise opens the PDF in your viewer.",
-            toggle_switch(
-                theme,
-                app.settings().export_open_site,
-                "export-open-site-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_export_open_site(cx)),
-            ),
-        ))
-        .child(group_title_scoped(theme, "Publish", Scope::Global))
-        .child(setting_row(
-            theme,
-            "Published site theme",
-            "Colour scheme of the published static site. Auto follows each reader's system preference; readers can toggle on the site itself. Click to cycle.",
-            gpui::div()
-                .id("publish-theme-setting")
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(px(999.0))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.surface_raised)
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text)
-                .cursor_pointer()
-                .child(app.settings().publish_theme.label())
-                .on_click(cx.listener(|this, _, _, cx| this.cycle_publish_theme(cx)))
-                .into_any_element(),
-        ))
-        .child(setting_row(
-            theme,
-            "Publish scope",
-            "Which notes Publish includes by default: the whole vault, one folder, or the notes ticked in the Publish dialog. Notes with publish: false frontmatter are always excluded. Click to cycle.",
-            gpui::div()
-                .id("publish-scope-setting")
-                .px(px(10.0))
-                .py(px(4.0))
-                .rounded(px(999.0))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.surface_raised)
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text)
-                .cursor_pointer()
-                .child(app.settings().publish_scope.label())
-                .on_click(cx.listener(|this, _, _, cx| this.cycle_publish_scope(cx)))
-                .into_any_element(),
-        ))
-        .child(setting_row(
-            theme,
-            "Preview after publish",
-            "Serve the published folder on 127.0.0.1 and open it in the browser right after publishing.",
-            toggle_switch(
-                theme,
-                app.settings().publish_open_preview,
-                "publish-open-preview-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_publish_open_preview(cx)),
-            ),
-        ))
-        .child(group_title_scoped(theme, "Advanced", Scope::Global))
-        .child(setting_row(
-            theme,
-            "Notify when startup is slow",
-            "After opening, report how long startup took when it passes a few seconds, so a slow vault or disk is visible instead of mysterious. The last startup time is on the About tab.",
-            toggle_switch(
-                theme,
-                app.settings().notify_slow_startup,
-                "notify-slow-startup-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_notify_slow_startup(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Check for updates automatically",
-            "Check GitHub Releases for a newer MindVault on startup and every 6 hours. Nothing downloads or installs without your click on the update banner; the Check for updates command checks on demand either way.",
-            toggle_switch(
-                theme,
-                app.settings().auto_update_check,
-                "auto-update-check-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_auto_update_check(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Crash reporting (local only)",
-            "Off by default. While on, a crash appends the panic message and backtrace to a local crash log next to the app log. Nothing is uploaded or sent anywhere; use About \u{2192} Diagnostics to open the folder or copy a diagnostics summary.",
-            toggle_switch(
-                theme,
-                app.settings().crash_reporting,
-                "crash-reporting-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_crash_reporting(cx)),
-            ),
-        ))
-        .child(group_title_scoped(theme, "Developer", Scope::Global))
-        .child(setting_row(
-            theme,
-            "Performance overlay",
-            "Show a draggable FPS / CPU / GPU / memory meter over the workspace. GPU reads as unavailable where the platform does not measure it. Also available as the Toggle performance overlay command.",
-            toggle_switch(
-                theme,
-                app.settings().show_stats,
-                "show-stats-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_stats(cx)),
-            ),
-        ))
-        .child(group_title(theme, "Git integration"))
-        .child(setting_row(
-            theme,
-            "Enable Git integration",
-            "Show git status colors in the explorer, the Git panel (stage, commit, pull, push, branches) and version history.",
-            toggle_switch(
-                theme,
-                git_enabled,
-                "git-integration-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_git_integration(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Git auto-commit (this vault)",
-            "Opt-in, per vault, off by default. On save commits the vault subtree shortly after a note save (debounced, so a burst of autosaves is one commit); Interval commits on a timer while the vault is open. Auto-commit never pushes, never touches files outside the vault, and pauses with a notice during conflicts or a merge/rebase.",
-            auto_commit_mode_control(app, theme, cx),
-        ))
-        .child(setting_row(
-            theme,
-            "Auto-commit interval",
-            "Minutes between interval auto-commits. Only applies in Interval mode.",
-            auto_commit_interval_control(app, theme, cx),
-        ))
-        .child(group_title_scoped(theme, "Sync", Scope::Vault))
-        .child(setting_row(
-            theme,
-            "Git sync (this vault)",
-            "Opt-in, per vault, off by default. On a timer: auto-commit the vault, pull, then push (never forced). A conflicting pull pauses and the Sync dialog offers keep mine / theirs / both per file; status shows in the status bar.",
-            sync_git_control(app, theme, cx),
-        ))
-        .child(setting_row(
-            theme,
-            "Remote sync — WebDAV / S3 (this vault)",
-            "Sync this vault's files to a WebDAV server or S3-compatible bucket with a hash manifest and three-way diff (dry-run preview first; both-sides-changed files conflict and are never auto-overwritten). The password/secret key lives only in the OS keychain.",
-            action_button(
-                theme,
-                "open-sync-dialog",
-                "Open Sync dialog…",
-                cx.listener(|this, _, _, cx| this.open_sync_dialog(cx)),
-            ),
+            "Sync",
+            Some(Scope::Vault),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Git sync (this vault)",
+                    "On a timer: commit, pull, then push (never forced). Conflicts pause sync and ask you what to keep.",
+                    sync_git_control(app, theme, cx),
+                ),
+                setting_row(
+                    theme,
+                    "Remote sync — WebDAV / S3 (this vault)",
+                    "Sync this vault to a WebDAV server or S3 bucket, with a preview first. Secrets live only in the OS keychain.",
+                    action_button(
+                        theme,
+                        "open-sync-dialog",
+                        "Open Sync dialog…",
+                        cx.listener(|this, _, _, cx| this.open_sync_dialog(cx)),
+                    ),
+                ),
+            ],
         ))
         .into_any_element()
 }
@@ -3085,44 +3187,25 @@ fn auto_commit_mode_control(
 ) -> AnyElement {
     use crate::git::AutoCommitMode;
     let current = app.settings().git_auto_commit.mode;
-    let mut row = stack::row().gap(px(6.0));
-    for mode in [
-        AutoCommitMode::Off,
-        AutoCommitMode::OnSave,
-        AutoCommitMode::Interval,
-    ] {
-        let active = current == mode;
-        let hover = theme.element_hover;
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_raised
-        };
-        row = row.child(
-            gpui::div()
-                .id(SharedString::from(format!(
-                    "git-auto-commit-{}",
-                    mode.label()
-                )))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(bg)
-                .text_size(crate::ui_tokens::TEXT_BODY)
-                .text_color(if active {
-                    theme.on_accent
-                } else {
-                    theme.text_muted
-                })
-                .hover(move |s| s.bg(if active { bg } else { hover }))
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.set_git_auto_commit_mode(mode, cx)),
-                )
-                .child(mode.label()),
-        );
-    }
-    row.into_any_element()
+    segmented(
+        theme,
+        [
+            AutoCommitMode::Off,
+            AutoCommitMode::OnSave,
+            AutoCommitMode::Interval,
+        ]
+        .into_iter()
+        .map(|mode| {
+            segment(
+                theme,
+                SharedString::from(format!("git-auto-commit-{}", mode.label())),
+                mode.label(),
+                current == mode,
+                cx.listener(move |this, _, _, cx| this.set_git_auto_commit_mode(mode, cx)),
+            )
+        })
+        .collect(),
+    )
 }
 
 fn auto_commit_interval_control(
@@ -3131,104 +3214,65 @@ fn auto_commit_interval_control(
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let current = app.settings().git_auto_commit.interval_minutes;
-    let mut row = stack::row().gap(px(6.0));
-    for minutes in [5_u32, 15, 30, 60] {
-        let active = current == minutes;
-        let hover = theme.element_hover;
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_raised
-        };
-        row =
-            row.child(
-                gpui::div()
-                    .id(SharedString::from(format!(
-                        "git-auto-commit-interval-{minutes}"
-                    )))
-                    .px(px(12.0))
-                    .py(px(6.0))
-                    .rounded(px(8.0))
-                    .bg(bg)
-                    .text_size(crate::ui_tokens::TEXT_BODY)
-                    .text_color(if active {
-                        theme.on_accent
-                    } else {
-                        theme.text_muted
-                    })
-                    .hover(move |s| s.bg(if active { bg } else { hover }))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
+    segmented(
+        theme,
+        [5_u32, 15, 30, 60]
+            .into_iter()
+            .map(|minutes| {
+                segment(
+                    theme,
+                    SharedString::from(format!("git-auto-commit-interval-{minutes}")),
+                    format!("{minutes} min"),
+                    current == minutes,
+                    cx.listener(move |this, _, _, cx| {
                         this.set_git_auto_commit_interval(minutes, cx)
-                    }))
-                    .child(format!("{minutes} min")),
-            );
-    }
-    row.into_any_element()
+                    }),
+                )
+            })
+            .collect(),
+    )
 }
 
-/// Git-sync on/off + interval chips (Settings → General → Sync;
+/// Git-sync on/off + interval segments (Settings → General → Sync;
 /// the same setters the Sync dialog uses, write-through).
 fn sync_git_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let git = &app.settings().sync.git;
-    let mut row = stack::row().gap(px(6.0));
-    for (label, enabled) in [("Off", false), ("On", true)] {
-        let active = git.enabled == enabled;
-        let hover = theme.element_hover;
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_raised
-        };
-        row = row.child(
-            gpui::div()
-                .id(SharedString::from(format!("sync-git-{label}")))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(bg)
-                .text_size(crate::ui_tokens::TEXT_BODY)
-                .text_color(if active {
-                    theme.on_accent
-                } else {
-                    theme.text_muted
-                })
-                .hover(move |style| style.bg(if active { bg } else { hover }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.set_git_sync_enabled(enabled, cx)))
-                .child(label),
-        );
-    }
-    for minutes in [5_u32, 15, 30, 60] {
-        let active = git.interval_minutes == minutes;
-        let hover = theme.element_hover;
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_raised
-        };
-        row = row.child(
-            gpui::div()
-                .id(SharedString::from(format!("sync-git-interval-{minutes}")))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(bg)
-                .text_size(crate::ui_tokens::TEXT_BODY)
-                .text_color(if active {
-                    theme.on_accent
-                } else {
-                    theme.text_muted
-                })
-                .hover(move |style| style.bg(if active { bg } else { hover }))
-                .cursor_pointer()
-                .on_click(
+    let on_off = segmented(
+        theme,
+        [("Off", false), ("On", true)]
+            .into_iter()
+            .map(|(label, enabled)| {
+                segment(
+                    theme,
+                    SharedString::from(format!("sync-git-{label}")),
+                    label,
+                    git.enabled == enabled,
+                    cx.listener(move |this, _, _, cx| this.set_git_sync_enabled(enabled, cx)),
+                )
+            })
+            .collect(),
+    );
+    let intervals = segmented(
+        theme,
+        [5_u32, 15, 30, 60]
+            .into_iter()
+            .map(|minutes| {
+                segment(
+                    theme,
+                    SharedString::from(format!("sync-git-interval-{minutes}")),
+                    format!("{minutes} min"),
+                    git.interval_minutes == minutes,
                     cx.listener(move |this, _, _, cx| this.set_git_sync_interval(minutes, cx)),
                 )
-                .child(format!("{minutes} min")),
-        );
-    }
-    row.into_any_element()
+            })
+            .collect(),
+    );
+    stack::row()
+        .gap(px(8.0))
+        .flex_wrap()
+        .child(on_off)
+        .child(intervals)
+        .into_any_element()
 }
 
 /// One recent-vault row in the switcher: name + path, click to switch,
@@ -3271,15 +3315,8 @@ fn vault_row(
         .w_full()
         .items_center()
         .gap(px(12.0))
-        .py(px(10.0))
-        .px(px(10.0))
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(if is_current {
-            theme.accent
-        } else {
-            theme.border_faint
-        })
+        .py(px(12.0))
+        .px(px(16.0))
         .child(
             ui::icons::icon(glyph::Vault)
                 .size(crate::ui_tokens::ICON_16)
@@ -3414,242 +3451,241 @@ fn toggle_switch(
         .into_any_element()
 }
 
-/// Tab size as three chips — 2, 4, 8 — the sizes Obsidian offers.
+/// Tab size as three segments — 2, 4, 8 — the sizes Obsidian offers.
 fn tab_width_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let current = app.settings().indent_tab_width;
-    let mut row = stack::row().gap(px(6.0));
-    for width in [2u8, 4, 8] {
-        let active = width == current;
-        let hover = theme.element_hover;
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_raised
-        };
-        let text = if active {
-            theme.on_accent
-        } else {
-            theme.text_muted
-        };
-        row = row.child(
-            gpui::div()
-                .id(SharedString::from(format!("indent-tab-width-{width}")))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(bg)
-                .text_size(crate::ui_tokens::TEXT_BODY)
-                .text_color(text)
-                .hover(move |s| s.bg(if active { bg } else { hover }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.set_indent_tab_width(width, cx)))
-                .child(width.to_string()),
-        );
-    }
-    row.into_any_element()
+    segmented(
+        theme,
+        [2u8, 4, 8]
+            .into_iter()
+            .map(|width| {
+                segment(
+                    theme,
+                    SharedString::from(format!("indent-tab-width-{width}")),
+                    width.to_string(),
+                    width == current,
+                    cx.listener(move |this, _, _, cx| this.set_indent_tab_width(width, cx)),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let settings = app.settings();
     stack::column()
-        .gap(px(6.0))
-        .child(group_title_scoped(theme, "Editor", Scope::Global))
-        .child(setting_row(
+        .gap(px(0.0))
+        .child(group_section(
             theme,
-            "Default view for new tabs",
-            "What a note opened in a new tab shows first. Existing tabs keep the view you left them in.",
-            choice_control(
-                theme,
-                "default-view",
-                settings.default_view,
-                cx,
-                |this, choice, cx| this.set_default_view(choice, cx),
-            ),
+            "Editor",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Default view for new tabs",
+                    "What a note opened in a new tab shows first. Existing tabs keep the view you left them in.",
+                    choice_control(
+                        theme,
+                        "default-view",
+                        settings.default_view,
+                        cx,
+                        |this, choice, cx| this.set_default_view(choice, cx),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Default editing mode",
+                    "The editing face new tabs use, and the one leaving reading view returns to.",
+                    choice_control(
+                        theme,
+                        "default-editing-mode",
+                        settings.default_editing_mode,
+                        cx,
+                        |this, choice, cx| this.set_default_editing_mode(choice, cx),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Show editing mode in status bar",
+                    "Name the current face (Live preview, Source, Reading) at the right of the status bar.",
+                    toggle_switch(
+                        theme,
+                        settings.show_editing_mode_status,
+                        "show-editing-mode-status-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_show_editing_mode_status(cx)),
+                    ),
+                ),
+            ],
         ))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Default editing mode",
-            "The editing face new tabs use, and the one leaving reading view returns to.",
-            choice_control(
-                theme,
-                "default-editing-mode",
-                settings.default_editing_mode,
-                cx,
-                |this, choice, cx| this.set_default_editing_mode(choice, cx),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Show editing mode in status bar",
-            "Name the current face (Live preview, Source, Reading) at the right of the status bar.",
-            toggle_switch(
-                theme,
-                settings.show_editing_mode_status,
-                "show-editing-mode-status-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_show_editing_mode_status(cx)),
-            ),
-        ))
-        .child(group_title_scoped(theme, "Display", Scope::Global))
-        .child(setting_row(
-            theme,
-            "Inline title",
-            "Show the file name as an editable title at the top of the document. Clicking it renames the file (links update as usual).",
-            toggle_switch(
-                theme,
-                settings.inline_title,
-                "inline-title-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_inline_title(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Properties in document",
-            "Frontmatter at the top of the document: as a property list, as raw YAML source, or hidden. The Properties pane edits them either way.",
-            choice_control(
-                theme,
-                "properties-in-document",
-                settings.properties_in_document,
-                cx,
-                |this, choice, cx| this.set_properties_in_document(choice, cx),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Readable line length",
-            "Limit the editor to a readable maximum line length.",
-            toggle_switch(
-                theme,
-                app.readable_line_length(),
-                "readable-line-length-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_readable_line_length(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Formatting toolbar",
-            "Bold, headings, lists and more above the editor. Also in the note menu and command palette.",
-            toggle_switch(
-                theme,
-                app.formatting_toolbar(),
-                "formatting-toolbar-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_formatting_toolbar(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Typewriter / focus mode",
-            "Keep the caret line centred while you write and dim the paragraphs around it.",
-            toggle_switch(
-                theme,
-                app.focus_mode(),
-                "focus-mode-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_focus_mode(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Show line numbers",
-            "Number the lines in source mode.",
-            toggle_switch(
-                theme,
-                app.line_numbers(),
-                "line-numbers-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_line_numbers(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Render math",
-            "Typeset $inline$ and $$block$$ LaTeX. Off shows the TeX source instead.",
-            toggle_switch(
-                theme,
-                app.render_math(),
-                "render-math-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_render_math(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Indent using tabs",
-            "Tab indents with a tab character. Off indents with spaces, tab size at a time. In live preview Tab nests list items either way.",
-            toggle_switch(
-                theme,
-                app.settings().indent_use_tabs,
-                "indent-use-tabs-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_indent_use_tabs(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Tab size",
-            "Spaces per indent level when indenting with spaces, and what Shift-Tab takes back.",
-            tab_width_picker(app, theme, cx),
-        ))
-        .child(setting_row(
-            theme,
-            "Auto pair brackets and markdown syntax",
-            "Typing (, [, {, quotes, **, [[, ==, $ and friends inserts the closing half; typing over it steps over it, typing one over a selection wraps it, and backspace in an empty pair takes both halves.",
-            toggle_switch(
-                theme,
-                app.settings().auto_pair,
-                "auto-pair-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_auto_pair(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Strict line breaks",
-            "A single newline is a space, as in standard Markdown; a line break needs a blank line, two trailing spaces, or a trailing backslash. Off, a single newline breaks the line, as in Obsidian by default.",
-            toggle_switch(
-                theme,
-                app.settings().strict_line_breaks,
-                "strict-line-breaks-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_strict_line_breaks(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Fold heading",
-            "Fold all content under a heading by selecting the collapse icon next to it.",
-            toggle_switch(
-                theme,
-                app.settings().fold_heading,
-                "fold-heading-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_fold_heading(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Fold indent",
-            "Fold part of an indentation, such as lists, by selecting the collapse icon.",
-            toggle_switch(
-                theme,
-                app.settings().fold_indent,
-                "fold-indent-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_fold_indent(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Show indentation guides",
-            "Show vertical relationship lines between list items.",
-            toggle_switch(
-                theme,
-                app.settings().show_indent_guides,
-                "indent-guides-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_indent_guides(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Vim key bindings",
-            "Modal editing in the editor: normal, insert and visual modes (hjkl, w/b/e, gg/G, dd/yy/p, counts, u and Ctrl+R). Esc returns to normal mode; the current mode shows in the status bar.",
-            toggle_switch(
-                theme,
-                app.vim_enabled(),
-                "vim-mode-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_vim_mode(cx)),
-            ),
+            "Display",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Inline title",
+                    "Show the file name as an editable title at the top of the document. Clicking it renames the file (links update as usual).",
+                    toggle_switch(
+                        theme,
+                        settings.inline_title,
+                        "inline-title-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_inline_title(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Properties in document",
+                    "Frontmatter at the top of the document: a property list, raw YAML, or hidden.",
+                    choice_control(
+                        theme,
+                        "properties-in-document",
+                        settings.properties_in_document,
+                        cx,
+                        |this, choice, cx| this.set_properties_in_document(choice, cx),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Readable line length",
+                    "Limit the editor to a readable maximum line length.",
+                    toggle_switch(
+                        theme,
+                        app.readable_line_length(),
+                        "readable-line-length-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_readable_line_length(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Formatting toolbar",
+                    "Bold, headings, lists and more above the editor. Also in the note menu and command palette.",
+                    toggle_switch(
+                        theme,
+                        app.formatting_toolbar(),
+                        "formatting-toolbar-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_formatting_toolbar(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Typewriter / focus mode",
+                    "Keep the caret line centred while you write and dim the paragraphs around it.",
+                    toggle_switch(
+                        theme,
+                        app.focus_mode(),
+                        "focus-mode-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_focus_mode(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Show line numbers",
+                    "Number the lines in source mode.",
+                    toggle_switch(
+                        theme,
+                        app.line_numbers(),
+                        "line-numbers-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_line_numbers(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Render math",
+                    "Typeset $inline$ and $$block$$ LaTeX. Off shows the TeX source instead.",
+                    toggle_switch(
+                        theme,
+                        app.render_math(),
+                        "render-math-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_render_math(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Indent using tabs",
+                    "Tab indents with a tab character. Off indents with spaces, tab size at a time.",
+                    toggle_switch(
+                        theme,
+                        app.settings().indent_use_tabs,
+                        "indent-use-tabs-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_indent_use_tabs(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Tab size",
+                    "Spaces per indent level when indenting with spaces, and what Shift-Tab takes back.",
+                    tab_width_picker(app, theme, cx),
+                ),
+                setting_row(
+                    theme,
+                    "Auto pair brackets and markdown syntax",
+                    "Typing (, [, {, quotes, **, [[ and friends inserts the closing half automatically.",
+                    toggle_switch(
+                        theme,
+                        app.settings().auto_pair,
+                        "auto-pair-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_auto_pair(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Strict line breaks",
+                    "A single newline is a space, as in standard Markdown. Off, a single newline breaks the line.",
+                    toggle_switch(
+                        theme,
+                        app.settings().strict_line_breaks,
+                        "strict-line-breaks-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_strict_line_breaks(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Fold heading",
+                    "Fold all content under a heading by selecting the collapse icon next to it.",
+                    toggle_switch(
+                        theme,
+                        app.settings().fold_heading,
+                        "fold-heading-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_fold_heading(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Fold indent",
+                    "Fold part of an indentation, such as lists, by selecting the collapse icon.",
+                    toggle_switch(
+                        theme,
+                        app.settings().fold_indent,
+                        "fold-indent-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_fold_indent(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Show indentation guides",
+                    "Show vertical relationship lines between list items.",
+                    toggle_switch(
+                        theme,
+                        app.settings().show_indent_guides,
+                        "indent-guides-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_indent_guides(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Vim key bindings",
+                    "Modal editing with normal, insert and visual modes (hjkl, dd/yy/p, counts, u and Ctrl+R).",
+                    toggle_switch(
+                        theme,
+                        app.vim_enabled(),
+                        "vim-mode-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_vim_mode(cx)),
+                    ),
+                ),
+            ],
         ))
         .child(links_section(app, theme, cx))
         .child(writing_section(app, theme, cx))
@@ -3662,115 +3698,95 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
 /// of those names). Every control writes through immediately.
 fn links_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let settings = app.settings();
-    let mut delays = stack::row().gap(px(6.0));
-    for delay_ms in crate::link_intel::PREVIEW_DELAYS_MS {
-        let active =
-            crate::link_intel::preview_delay_choice(settings.page_preview_delay_ms) == delay_ms;
-        let hover = theme.element_hover;
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_raised
-        };
-        let text = if active {
-            theme.on_accent
-        } else {
-            theme.text_muted
-        };
-        delays = delays.child(
-            gpui::div()
-                .id(SharedString::from(format!("page-preview-delay-{delay_ms}")))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(bg)
-                .text_size(crate::ui_tokens::TEXT_BODY)
-                .text_color(text)
-                .hover(move |s| s.bg(if active { bg } else { hover }))
-                .cursor_pointer()
-                .tooltip(|window, cx| {
-                    ui::tooltip::Tooltip::text(
-                        "How long the pointer rests on a link before its preview opens",
-                        window,
-                        cx,
-                    )
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_page_preview_delay(delay_ms, cx);
-                }))
-                .child(format!("{:.1}s", delay_ms as f32 / 1000.0)),
-        );
-    }
+    let delays = segmented(
+        theme,
+        crate::link_intel::PREVIEW_DELAYS_MS
+            .iter()
+            .map(|delay_ms| {
+                let delay_ms = *delay_ms;
+                segment(
+                    theme,
+                    SharedString::from(format!("page-preview-delay-{delay_ms}")),
+                    format!("{:.1}s", delay_ms as f32 / 1000.0),
+                    crate::link_intel::preview_delay_choice(settings.page_preview_delay_ms)
+                        == delay_ms,
+                    cx.listener(move |this, _, _, cx| {
+                        this.set_page_preview_delay(delay_ms, cx);
+                    }),
+                )
+            })
+            .collect(),
+    );
     stack::column()
-        .gap(px(6.0))
-        .child(group_title_scoped(theme, "Links", Scope::Global))
-        .child(setting_row(
+        .gap(px(0.0))
+        .child(group_section(
             theme,
-            "Page preview",
-            "Hover a wikilink to preview the note it names — the whole note, \
-             or just the heading or block the link points at. The preview \
-             scrolls; click its title to open the note. It is read-only: \
-             editing happens in the note itself.",
-            toggle_switch(
-                theme,
-                settings.page_preview_enabled,
-                "page-preview-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_page_preview(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Require Ctrl for page preview",
-            "Only preview while Ctrl is held (Cmd on macOS), as in Obsidian. \
-             Holding it after the pointer is already resting works too: \
-             move slightly, or press it before you hover.",
-            toggle_switch(
-                theme,
-                settings.page_preview_require_ctrl,
-                "page-preview-require-ctrl-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_page_preview_require_ctrl(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Page preview delay",
-            "How long the pointer rests on a link before its preview opens.",
-            delays.into_any_element(),
-        ))
-        .child(setting_row(
-            theme,
-            "Ctrl+click opens web viewer",
-            "Ctrl+click (Cmd on macOS) a web link to read it in the              reader-mode web viewer instead of the system browser.              Plain click still opens your browser; the viewer is a              reader, not a browser — no JavaScript, forms or logins.",
-            toggle_switch(
-                theme,
-                settings.web_ctrl_click_viewer,
-                "web-ctrl-click-viewer-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_web_ctrl_click_viewer(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Fetch link previews",
-            "Fetch title, description and favicon for bookmark cards              and web-link hovers, cached in the vault for offline use.              Off: cards show the host only and nothing is requested              until you open the web viewer yourself.",
-            toggle_switch(
-                theme,
-                settings.link_previews_enabled,
-                "link-previews-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_link_previews(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Backlinks in document",
-            "Show linked and unlinked mentions in a section at the end of \
-             every note, collapsible from its header. The Backlinks pane \
-             keeps working either way.",
-            toggle_switch(
-                theme,
-                settings.backlinks_in_document,
-                "backlinks-in-document-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_backlinks_in_document(cx)),
-            ),
+            "Links",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Page preview",
+                    "Hover a wikilink to preview the note it names, without opening it.",
+                    toggle_switch(
+                        theme,
+                        settings.page_preview_enabled,
+                        "page-preview-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_page_preview(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Require Ctrl for page preview",
+                    "Only preview while Ctrl is held (Cmd on macOS), as in Obsidian.",
+                    toggle_switch(
+                        theme,
+                        settings.page_preview_require_ctrl,
+                        "page-preview-require-ctrl-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_page_preview_require_ctrl(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Page preview delay",
+                    "How long the pointer rests on a link before its preview opens.",
+                    delays,
+                ),
+                setting_row(
+                    theme,
+                    "Ctrl+click opens web viewer",
+                    "Ctrl+click (Cmd on macOS) a web link to read it in the reader-mode viewer instead of your browser.",
+                    toggle_switch(
+                        theme,
+                        settings.web_ctrl_click_viewer,
+                        "web-ctrl-click-viewer-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_web_ctrl_click_viewer(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Fetch link previews",
+                    "Fetch title, description and favicon for bookmark cards and web-link hovers, cached for offline use.",
+                    toggle_switch(
+                        theme,
+                        settings.link_previews_enabled,
+                        "link-previews-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_link_previews(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Backlinks in document",
+                    "Show linked and unlinked mentions in a section at the end of every note.",
+                    toggle_switch(
+                        theme,
+                        settings.backlinks_in_document,
+                        "backlinks-in-document-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_backlinks_in_document(cx)),
+                    ),
+                ),
+            ],
         ))
         .into_any_element()
 }
@@ -3783,67 +3799,73 @@ fn writing_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) ->
         |format: &str, fallback: &str| crate::writing::format_insert(now, format, fallback);
     let settings = app.settings();
     stack::column()
-        .gap(px(6.0))
-        .child(group_title_scoped(theme, "Writing", Scope::Global))
-        .child(setting_row(
+        .gap(px(0.0))
+        .child(group_section(
             theme,
-            "Word count goal",
-            "Default goal for every note, shown as progress in the status bar. \
-             Empty or 0 turns it off; a note's word-goal frontmatter overrides it.",
-            gpui::div()
-                .w(px(120.0))
-                .child(app.word_goal_field())
-                .into_any_element(),
-        ))
-        .child(setting_row(
-            theme,
-            "Date format",
-            &format!(
-                "Insert date command, moment-style. Now: {}",
-                preview(&settings.date_format, crate::writing::DEFAULT_DATE_FORMAT)
-            ),
-            gpui::div()
-                .w(px(220.0))
-                .child(app.date_format_field())
-                .into_any_element(),
-        ))
-        .child(setting_row(
-            theme,
-            "Time format",
-            &format!(
-                "Insert time command, moment-style. Now: {}",
-                preview(&settings.time_format, crate::writing::DEFAULT_TIME_FORMAT)
-            ),
-            gpui::div()
-                .w(px(220.0))
-                .child(app.time_format_field())
-                .into_any_element(),
-        ))
-        .child(setting_row(
-            theme,
-            "Date and time format",
-            &format!(
-                "Insert date and time command, moment-style. Now: {}",
-                preview(
-                    &settings.datetime_format,
-                    crate::writing::DEFAULT_DATETIME_FORMAT
-                )
-            ),
-            gpui::div()
-                .w(px(220.0))
-                .child(app.datetime_format_field())
-                .into_any_element(),
-        ))
-        .child(setting_row(
-            theme,
-            "Emoji picker",
-            "Typing : opens shortcode autocomplete (:rocket: and friends) in the editor.",
-            toggle_switch(
-                theme,
-                settings.emoji_picker_enabled,
-                "emoji-picker-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_emoji_picker(cx)),
-            ),
+            "Writing",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Word count goal",
+                    "Default goal for every note, shown as progress in the status bar. Empty or 0 turns it off.",
+                    gpui::div()
+                        .w(px(120.0))
+                        .child(app.word_goal_field())
+                        .into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Date format",
+                    &format!(
+                        "Insert date command, moment-style. Now: {}",
+                        preview(&settings.date_format, crate::writing::DEFAULT_DATE_FORMAT)
+                    ),
+                    gpui::div()
+                        .w(px(220.0))
+                        .child(app.date_format_field())
+                        .into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Time format",
+                    &format!(
+                        "Insert time command, moment-style. Now: {}",
+                        preview(&settings.time_format, crate::writing::DEFAULT_TIME_FORMAT)
+                    ),
+                    gpui::div()
+                        .w(px(220.0))
+                        .child(app.time_format_field())
+                        .into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Date and time format",
+                    &format!(
+                        "Insert date and time command, moment-style. Now: {}",
+                        preview(
+                            &settings.datetime_format,
+                            crate::writing::DEFAULT_DATETIME_FORMAT
+                        )
+                    ),
+                    gpui::div()
+                        .w(px(220.0))
+                        .child(app.datetime_format_field())
+                        .into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Emoji picker",
+                    "Typing : opens shortcode autocomplete (:rocket: and friends) in the editor.",
+                    toggle_switch(
+                        theme,
+                        settings.emoji_picker_enabled,
+                        "emoji-picker-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_emoji_picker(cx)),
+                    ),
+                ),
+            ],
         ))
         .into_any_element()
 }
@@ -3857,80 +3879,70 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
 
     let enabled = app.settings().spellcheck_enabled;
     let current = app.settings().spellcheck_dictionary;
-    let mut col = stack::column()
-        .gap(px(6.0))
-        .child(group_title_scoped(theme, "Spellcheck", Scope::Global))
-        .child(setting_row(
-            theme,
-            "Spellcheck",
-            "Underline misspelled words in live preview. Right-click a \
-             word for suggestions or to ignore it in this vault. Code, \
-             links, URLs and frontmatter are never checked.",
-            toggle_switch(
-                theme,
-                enabled,
-                "spellcheck-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_spellcheck(cx)),
-            ),
-        ));
-
-    let mut dictionaries = stack::row().gap(px(6.0));
-    for kind in DictionaryKind::ALL {
-        let active = kind == current;
-        let hover = theme.element_hover;
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_raised
-        };
-        let text = if active {
-            theme.on_accent
-        } else {
-            theme.text_muted
-        };
-        dictionaries = dictionaries.child(
-            gpui::div()
-                .id(SharedString::from(format!(
-                    "spellcheck-dictionary-{}",
-                    kind.id()
-                )))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(bg)
-                .text_size(crate::ui_tokens::TEXT_BODY)
-                .text_color(text)
-                .hover(move |s| s.bg(if active { bg } else { hover }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_spellcheck_dictionary(kind, cx);
-                }))
-                .child(kind.label()),
-        );
-    }
-    col = col.child(setting_row(
+    let dictionaries = segmented(
         theme,
-        "Dictionary",
-        "Bundled English dictionaries (offline). Other languages are \
-         not bundled yet.",
-        dictionaries.into_any_element(),
+        DictionaryKind::ALL
+            .iter()
+            .map(|kind| {
+                let kind = *kind;
+                segment(
+                    theme,
+                    SharedString::from(format!("spellcheck-dictionary-{}", kind.id())),
+                    kind.label(),
+                    kind == current,
+                    cx.listener(move |this, _, _, cx| {
+                        this.set_spellcheck_dictionary(kind, cx);
+                    }),
+                )
+            })
+            .collect(),
+    );
+    let mut col = stack::column().gap(px(0.0)).child(group_section(
+        theme,
+        "Spellcheck",
+        Some(Scope::Global),
+        None,
+        [
+            setting_row(
+                theme,
+                "Spellcheck",
+                "Underline misspelled words in live preview. Right-click a word for suggestions or to ignore it in this vault.",
+                toggle_switch(
+                    theme,
+                    enabled,
+                    "spellcheck-toggle",
+                    cx.listener(|this, _, _, cx| this.toggle_spellcheck(cx)),
+                ),
+            ),
+            setting_row(
+                theme,
+                "Dictionary",
+                "Bundled English dictionaries, fully offline. Other languages are not bundled yet.",
+                dictionaries,
+            ),
+        ],
     ));
 
     let ignored = app.spellcheck_ignored();
-    col = col.child(group_title(
+    col = col.child(group_header(
         theme,
         &format!("Ignored in this vault ({})", ignored.len()),
+        Some(Scope::Vault),
+        None,
     ));
     if ignored.is_empty() {
-        col = col.child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(
-                    "No ignored words yet. Right-click a misspelled word \
-                     and choose Ignore to add one.",
-                ),
-        );
+        col = col.child(group_card(
+            theme,
+            [
+                gpui::div()
+                    .px(px(16.0))
+                    .py(px(14.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                    .text_color(theme.text_muted)
+                    .child("No ignored words yet. Right-click a misspelled word and choose Ignore to add one.")
+                    .into_any_element(),
+            ],
+        ));
     } else {
         // Bounded display; the full list still applies.
         const SHOWN: usize = 50;
@@ -3970,17 +3982,22 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
                     ),
             );
         }
-        col = col.child(chips);
+        col = col.child(group_card(
+            theme,
+            [gpui::div()
+                .px(px(16.0))
+                .py(px(14.0))
+                .child(chips)
+                .into_any_element()],
+        ));
         if ignored.len() > SHOWN {
-            col = col.child(
-                gpui::div()
-                    .text_size(crate::ui_tokens::TEXT_SMALL)
-                    .text_color(theme.text_muted)
-                    .child(format!(
-                        "Showing the first {SHOWN} of {} ignored words.",
-                        ignored.len()
-                    )),
-            );
+            col = col.child(group_footnote(
+                theme,
+                &format!(
+                    "Showing the first {SHOWN} of {} ignored words.",
+                    ignored.len()
+                ),
+            ));
         }
     }
     col.into_any_element()
@@ -4232,11 +4249,11 @@ fn changelog_section(app: &NotesApp, theme: &Theme) -> AnyElement {
             if !section.is_empty() {
                 block = block.child(
                     gpui::div()
-                        .pt(px(4.0))
-                        .text_size(px(11.0))
+                        .pt(px(6.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text_faint)
-                        .child(section.to_uppercase()),
+                        .text_color(theme.text_muted)
+                        .child(section.clone()),
                 );
             }
             for bullet in bullets {
@@ -4325,51 +4342,76 @@ fn data_safety_section(app: &NotesApp, theme: &Theme) -> AnyElement {
     column.into_any_element()
 }
 
+// ---- grouped settings primitives (Apple HIG pass) ---------------------------
+//
+// Every tab is a stack of groups: a sentence-case header (with an
+// optional scope pill and one plain-language description line), one
+// inset card whose rows are separated by hairlines inset to the text,
+// and an optional footnote under the card for the detail that used to
+// bloat row descriptions. `setting_row` is the card row: label and a
+// short description on the left, the control on the right.
+
+/// Group header: sentence-case semibold title, optional scope pill
+/// (where the settings live), optional description under it.
+/// Generous space above separates one group from the last.
+pub(crate) fn group_header(
+    theme: &Theme,
+    title: &str,
+    scope: Option<Scope>,
+    description: Option<&str>,
+) -> AnyElement {
+    let mut col = stack::column()
+        .w_full()
+        .gap(px(4.0))
+        .pt(px(28.0))
+        .pb(px(10.0));
+    let mut title_row = stack::row().w_full().items_center().gap(px(8.0)).child(
+        gpui::div()
+            .text_size(crate::ui_tokens::TEXT_HEADLINE)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme.text)
+            .child(title.to_string()),
+    );
+    if let Some(scope) = scope {
+        title_row = title_row.child(
+            gpui::div()
+                .px(px(7.0))
+                .py(px(2.0))
+                .rounded(px(999.0))
+                .bg(theme.surface_raised)
+                .border_1()
+                .border_color(theme.border_faint)
+                .text_size(crate::ui_tokens::TEXT_CAPTION)
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.text_muted)
+                .child(scope.label()),
+        );
+    }
+    col = col.child(title_row);
+    if let Some(description) = description {
+        col = col.child(
+            gpui::div()
+                .text_size(crate::ui_tokens::TEXT_SMALL)
+                .text_color(theme.text_muted)
+                .child(description.to_string()),
+        );
+    }
+    col.into_any_element()
+}
+
 fn group_title(theme: &Theme, title: &str) -> AnyElement {
-    gpui::div()
-        .pt(px(14.0))
-        .pb(px(4.0))
-        .text_size(crate::ui_tokens::TEXT_LABEL)
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(theme.text_faint)
-        .child(title.to_uppercase())
-        .into_any_element()
+    group_header(theme, title, None, None)
 }
 
 /// A group heading that says where its settings live: this vault's
 /// `.mindvault/state.json`, or the global config for every vault.
 /// Per-vault settings UI is only honest if the scope is visible.
 fn group_title_scoped(theme: &Theme, title: &str, scope: Scope) -> AnyElement {
-    stack::row()
-        .w_full()
-        .items_center()
-        .gap(px(8.0))
-        .pt(px(14.0))
-        .pb(px(4.0))
-        .child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_LABEL)
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(theme.text_faint)
-                .child(title.to_uppercase()),
-        )
-        .child(
-            gpui::div()
-                .px(px(6.0))
-                .py(px(1.0))
-                .rounded(px(6.0))
-                .bg(theme.surface_raised)
-                .border_1()
-                .border_color(theme.border_faint)
-                .text_size(crate::ui_tokens::TEXT_CAPTION)
-                .text_color(theme.text_muted)
-                .child(scope.label()),
-        )
-        .into_any_element()
+    group_header(theme, title, Some(scope), None)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Scope {
+pub(crate) enum Scope {
     Vault,
     Global,
 }
@@ -4383,8 +4425,123 @@ impl Scope {
     }
 }
 
-/// A row of choice chips for a `Choice` setting: one chip per
-/// option, the current one filled. `on_pick` writes through.
+/// The inset grouped card: rounded surface, faint border, rows
+/// separated by hairlines inset to the row text (16px), never a
+/// border under the last row.
+pub(crate) fn group_card(theme: &Theme, rows: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+    let mut card = stack::column()
+        .w_full()
+        .gap(px(0.0))
+        .rounded(px(12.0))
+        .bg(theme.surface_card)
+        .border_1()
+        .border_color(theme.border_faint)
+        .overflow_hidden();
+    for (index, row) in rows.into_iter().enumerate() {
+        if index > 0 {
+            card = card.child(
+                gpui::div()
+                    .ml(px(16.0))
+                    .h(px(1.0))
+                    .bg(theme.border_faint)
+                    .flex_none(),
+            );
+        }
+        card = card.child(row);
+    }
+    card.into_any_element()
+}
+
+/// Header + card: the shape most groups take.
+pub(crate) fn group_section(
+    theme: &Theme,
+    title: &str,
+    scope: Option<Scope>,
+    description: Option<&str>,
+    rows: impl IntoIterator<Item = AnyElement>,
+) -> AnyElement {
+    stack::column()
+        .w_full()
+        .gap(px(0.0))
+        .child(group_header(theme, title, scope, description))
+        .child(group_card(theme, rows))
+        .into_any_element()
+}
+
+/// Small muted text under a group card: token lists, file locations,
+/// the caveat that does not belong in a row description.
+pub(crate) fn group_footnote(theme: &Theme, text: &str) -> AnyElement {
+    gpui::div()
+        .w_full()
+        .px(px(16.0))
+        .pt(px(8.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
+        .text_color(theme.text_muted)
+        .child(text.to_string())
+        .into_any_element()
+}
+
+/// Segmented control track: one joined container the segments sit
+/// in, instead of a row of separate chips.
+pub(crate) fn segmented(theme: &Theme, segments: Vec<AnyElement>) -> AnyElement {
+    let mut track = stack::row()
+        .gap(px(2.0))
+        .flex_wrap()
+        .p(px(3.0))
+        .rounded(px(10.0))
+        .bg(theme.surface)
+        .border_1()
+        .border_color(theme.border_faint);
+    for segment in segments {
+        track = track.child(segment);
+    }
+    track.into_any_element()
+}
+
+/// One segment of a segmented control: the selected one is raised
+/// on the accent, the rest sit flat on the track.
+pub(crate) fn segment(
+    theme: &Theme,
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    active: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let label = label.into();
+    let hover = theme.element_hover;
+    let bg = if active {
+        theme.accent
+    } else {
+        gpui::transparent_black()
+    };
+    gpui::div()
+        .id(id.into())
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .px(px(12.0))
+        .py(px(5.0))
+        .rounded(px(7.0))
+        .bg(bg)
+        .text_size(crate::ui_tokens::TEXT_SMALL_PLUS)
+        .font_weight(if active {
+            gpui::FontWeight::SEMIBOLD
+        } else {
+            gpui::FontWeight::NORMAL
+        })
+        .text_color(if active {
+            theme.on_accent
+        } else {
+            theme.text_muted
+        })
+        .hover(move |s| s.bg(if active { bg } else { hover }))
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(label)
+        .into_any_element()
+}
+
+/// A segmented control for a `Choice` setting: one segment per
+/// option, the current one selected. `on_pick` writes through.
 fn choice_control<T: Choice + 'static>(
     theme: &Theme,
     id_prefix: &'static str,
@@ -4392,67 +4549,62 @@ fn choice_control<T: Choice + 'static>(
     cx: &mut Context<NotesApp>,
     on_pick: impl Fn(&mut NotesApp, T, &mut Context<NotesApp>) + Clone + 'static,
 ) -> AnyElement {
-    let mut row = stack::row().gap(px(6.0)).flex_wrap();
-    for choice in T::ALL {
-        let choice = *choice;
-        let active = choice == current;
-        let hover = theme.element_hover;
-        let bg = if active {
-            theme.accent
-        } else {
-            theme.surface_raised
-        };
-        let on_pick = on_pick.clone();
-        row = row.child(
-            gpui::div()
-                .id(SharedString::from(format!("{id_prefix}-{}", choice.id())))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(8.0))
-                .bg(bg)
-                .border_1()
-                .border_color(theme.border_faint)
-                .text_size(crate::ui_tokens::TEXT_BODY)
-                .text_color(if active {
-                    theme.on_accent
-                } else {
-                    theme.text_muted
-                })
-                .hover(move |s| s.bg(if active { bg } else { hover }))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| on_pick(this, choice, cx)))
-                .child(choice.label()),
-        );
-    }
-    row.into_any_element()
+    let segments = T::ALL
+        .iter()
+        .map(|choice| {
+            let choice = *choice;
+            let on_pick = on_pick.clone();
+            segment(
+                theme,
+                SharedString::from(format!("{id_prefix}-{}", choice.id())),
+                choice.label(),
+                choice == current,
+                cx.listener(move |this, _, _, cx| on_pick(this, choice, cx)),
+            )
+        })
+        .collect();
+    segmented(theme, segments)
 }
 
-fn setting_row(theme: &Theme, title: &str, description: &str, control: AnyElement) -> AnyElement {
+/// One settings row inside a group card (or standing alone in tabs
+/// not yet grouped): label + short plain-language description on
+/// the left, control on the right, at least 52px tall with 16px
+/// padding. Long descriptions wrap to about two lines at the
+/// content measure; detail beyond that belongs in a footnote.
+pub(crate) fn setting_row(
+    theme: &Theme,
+    title: &str,
+    description: &str,
+    control: AnyElement,
+) -> AnyElement {
     stack::row()
         .w_full()
-        .items_start()
+        .min_h(px(52.0))
+        .items_center()
         .flex_wrap()
-        .gap(px(16.0))
+        .gap(px(24.0))
+        .px(px(16.0))
         .py(px(12.0))
-        .border_b_1()
-        .border_color(theme.border_faint)
         .child(
             stack::column()
                 .flex_1()
                 .min_w(px(220.0))
-                .gap(px(3.0))
+                .gap(px(2.0))
                 .child(
                     gpui::div()
                         .text_size(crate::ui_tokens::TEXT_SUBHEAD)
+                        .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(theme.text)
                         .child(title.to_string()),
                 )
-                .child(
-                    gpui::div()
-                        .text_size(crate::ui_tokens::TEXT_SMALL)
-                        .text_color(theme.text_muted)
-                        .child(description.to_string()),
-                ),
+                .when(!description.is_empty(), |col| {
+                    col.child(
+                        gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .text_color(theme.text_muted)
+                            .child(description.to_string()),
+                    )
+                }),
         )
         .child(control)
         .into_any_element()

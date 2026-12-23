@@ -627,13 +627,7 @@ impl NotesApp {
 // ---- Settings → Migration rendering -----------------------------------------
 
 fn section_title(theme: &Theme, title: &str) -> AnyElement {
-    gpui::div()
-        .pt(px(14.0))
-        .pb(px(2.0))
-        .text_size(crate::ui_tokens::TEXT_LABEL)
-        .text_color(theme.text_faint)
-        .child(title.to_uppercase())
-        .into_any_element()
+    crate::settings::group_header(theme, title, None, None)
 }
 
 fn body_text(theme: &Theme, text: impl Into<SharedString>) -> AnyElement {

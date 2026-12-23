@@ -1480,19 +1480,21 @@ pub(crate) fn settings_section(
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let config = app.linter_config().clone();
-    let mut col = stack::column().gap(px(6.0));
+    let mut col = stack::column().gap(px(0.0));
 
-    col = col.child(group_title(theme, "Linter")).child(
-        gpui::div()
-            .text_size(crate::ui_tokens::TEXT_SMALL)
-            .text_color(theme.text_muted)
-            .child(
-                "Formatting rules for this vault, stored in .mindvault/state.json. \
+    col = col
+        .child(crate::settings::group_header(theme, "Linter", None, None))
+        .child(
+            gpui::div()
+                .text_size(crate::ui_tokens::TEXT_SMALL)
+                .text_color(theme.text_muted)
+                .child(
+                    "Formatting rules for this vault, stored in .mindvault/state.json. \
                  Code blocks and existing frontmatter are never rewritten beyond \
                  the YAML keys you enable; linting is idempotent, so running it \
                  twice changes nothing the second time. Kanban boards are skipped.",
-            ),
-    );
+                ),
+        );
 
     col = col.child(rule_row(
         theme,
@@ -1530,7 +1532,12 @@ pub(crate) fn settings_section(
     );
 
     col = col
-        .child(group_title(theme, "YAML frontmatter"))
+        .child(crate::settings::group_header(
+            theme,
+            "YAML frontmatter",
+            None,
+            None,
+        ))
         .child(rule_row(
             theme,
             "YAML title",
@@ -1557,7 +1564,7 @@ pub(crate) fn settings_section(
         ));
 
     col = col
-        .child(group_title(theme, "Headings"))
+        .child(crate::settings::group_header(theme, "Headings", None, None))
         .child(rule_row(
             theme,
             "Heading spacing",
@@ -1582,7 +1589,7 @@ pub(crate) fn settings_section(
             &config,
             cx,
         ))
-        .child(setting_row(
+        .child(crate::settings::setting_row(
             theme,
             "Capitalization style",
             "Title Case capitalizes every major word; Sentence case only the first.",
@@ -1598,7 +1605,7 @@ pub(crate) fn settings_section(
                 }),
             ),
         ))
-        .child(setting_row(
+        .child(crate::settings::setting_row(
             theme,
             "File name and first heading",
             "Keep the file name and the first # heading equal, in either direction. \
@@ -1617,7 +1624,7 @@ pub(crate) fn settings_section(
         ));
 
     col = col
-        .child(group_title(theme, "Spacing"))
+        .child(crate::settings::group_header(theme, "Spacing", None, None))
         .child(rule_row(
             theme,
             "Blank lines around lists",
@@ -1650,7 +1657,7 @@ pub(crate) fn settings_section(
             &config,
             cx,
         ))
-        .child(setting_row(
+        .child(crate::settings::setting_row(
             theme,
             "Maximum blank lines",
             "How many consecutive empty lines the rule above allows.",
@@ -1666,7 +1673,7 @@ pub(crate) fn settings_section(
             ),
         ));
 
-    col.child(group_title(theme, "Lists and emphasis"))
+    col.child(crate::settings::group_header(theme, "Lists and emphasis", None, None))
         .child(rule_row(
             theme,
             "Ordered list renumbering",
@@ -1683,7 +1690,7 @@ pub(crate) fn settings_section(
             &config,
             cx,
         ))
-        .child(setting_row(
+        .child(crate::settings::setting_row(
             theme,
             "Emphasis delimiters",
             "*asterisk* or _underscore_ for italic and bold.",
@@ -1709,7 +1716,7 @@ fn rule_row(
     config: &LinterConfig,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
-    setting_row(
+    crate::settings::setting_row(
         theme,
         title,
         description,
@@ -1722,46 +1729,6 @@ fn rule_row(
             .child(theme.toggle(rule.get(config)))
             .into_any_element(),
     )
-}
-
-fn setting_row(theme: &Theme, title: &str, description: &str, control: AnyElement) -> AnyElement {
-    stack::row()
-        .w_full()
-        .items_start()
-        .gap(px(16.0))
-        .py(px(12.0))
-        .border_b_1()
-        .border_color(theme.border_faint)
-        .child(
-            stack::column()
-                .flex_1()
-                .min_w_0()
-                .gap(px(3.0))
-                .child(
-                    gpui::div()
-                        .text_size(crate::ui_tokens::TEXT_SUBHEAD)
-                        .text_color(theme.text)
-                        .child(title.to_string()),
-                )
-                .child(
-                    gpui::div()
-                        .text_size(crate::ui_tokens::TEXT_SMALL)
-                        .text_color(theme.text_muted)
-                        .child(description.to_string()),
-                ),
-        )
-        .child(control)
-        .into_any_element()
-}
-
-fn group_title(theme: &Theme, title: &str) -> AnyElement {
-    gpui::div()
-        .pt(px(10.0))
-        .pb(px(4.0))
-        .text_size(crate::ui_tokens::TEXT_LABEL)
-        .text_color(theme.text_faint)
-        .child(title.to_uppercase())
-        .into_any_element()
 }
 
 fn action_button(

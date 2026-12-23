@@ -85,15 +85,6 @@ impl CaptureTarget {
             Self::NewNote => "New note",
         }
     }
-
-    pub(crate) fn next(self) -> Self {
-        match self {
-            Self::DailyNote => Self::InboxNote,
-            Self::InboxNote => Self::ExistingNote,
-            Self::ExistingNote => Self::NewNote,
-            Self::NewNote => Self::DailyNote,
-        }
-    }
 }
 
 /// Whether a capture lands at the end or the start of its target (or of
@@ -111,13 +102,6 @@ impl CapturePosition {
         match self {
             Self::Append => "Append",
             Self::Prepend => "Prepend",
-        }
-    }
-
-    pub(crate) fn toggled(self) -> Self {
-        match self {
-            Self::Append => Self::Prepend,
-            Self::Prepend => Self::Append,
         }
     }
 }
@@ -852,6 +836,9 @@ pub(crate) struct CaptureState {
     pub(crate) add_format: Entity<TextField>,
     pub(crate) add_kind: CaptureTarget,
     pub(crate) add_position: CapturePosition,
+    /// Settings: the add-choice form's Advanced disclosure (target
+    /// path, heading, entry format) is expanded. Session only.
+    pub(crate) settings_advanced_open: bool,
     // Settings: unique-note form.
     pub(crate) unique_format: Entity<TextField>,
     pub(crate) unique_folder: Entity<TextField>,
@@ -874,20 +861,16 @@ impl CaptureState {
                 .with_key_context(CAPTURE_CONTEXT)
         });
         let note_picker = cx.new(|cx| Combobox::new(Vec::new(), "Pick a note\u{2026}", cx));
-        let add_name = cx.new(|cx| TextField::new(cx).with_placeholder("Choice name"));
-        let add_target = cx.new(|cx| {
-            TextField::new(cx).with_placeholder("Target path (optional, vault-relative)")
-        });
-        let add_heading = cx.new(|cx| TextField::new(cx).with_placeholder("Heading (optional)"));
-        let add_format =
-            cx.new(|cx| TextField::new(cx).with_placeholder("Format, e.g. - [ ] {{VALUE}}"));
+        let add_name = cx.new(|cx| TextField::new(cx).with_placeholder("e.g. Meeting note"));
+        let add_target = cx.new(|cx| TextField::new(cx).with_placeholder("e.g. Notes/Inbox.md"));
+        let add_heading = cx.new(|cx| TextField::new(cx).with_placeholder("e.g. Log"));
+        let add_format = cx.new(|cx| TextField::new(cx).with_placeholder("- [ ] {{VALUE}}"));
         let unique_format = cx.new(|cx| {
             let mut field = TextField::new(cx).with_placeholder("{{date:YYYYMMDDHHmmss}}");
             field.set_content(config.unique.format.clone(), cx);
             field
         });
-        let unique_folder =
-            cx.new(|cx| TextField::new(cx).with_placeholder("Folder (empty = vault root)"));
+        let unique_folder = cx.new(|cx| TextField::new(cx).with_placeholder("Vault root"));
         Self {
             config,
             open: false,
@@ -904,6 +887,7 @@ impl CaptureState {
             add_format,
             add_kind: CaptureTarget::ExistingNote,
             add_position: CapturePosition::Append,
+            settings_advanced_open: false,
             unique_format,
             unique_folder,
             settings_message: None,
@@ -957,9 +941,63 @@ fn button(
 
 fn field_label(theme: &Theme, label: &str) -> AnyElement {
     gpui::div()
-        .text_size(crate::ui_tokens::TEXT_LABEL)
-        .text_color(theme.text_faint)
-        .child(label.to_uppercase())
+        .text_size(crate::ui_tokens::TEXT_SMALL)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(theme.text)
+        .child(label.to_string())
+        .into_any_element()
+}
+
+/// One form row inside a group card: plain-language label and a
+/// short helper line on the left, the field (or control) on the
+/// right at a fixed readable width — never a full-width text box
+/// with only a placeholder to explain it.
+fn form_row(theme: &Theme, label: &str, helper: &str, control: AnyElement) -> AnyElement {
+    stack::row()
+        .w_full()
+        .min_h(px(52.0))
+        .items_center()
+        .flex_wrap()
+        .gap(px(24.0))
+        .px(px(16.0))
+        .py(px(12.0))
+        .child(
+            stack::column()
+                .flex_1()
+                .min_w(px(200.0))
+                .gap(px(2.0))
+                .child(field_label(theme, label))
+                .when(!helper.is_empty(), |col| {
+                    col.child(
+                        gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .text_color(theme.text_muted)
+                            .child(helper.to_string()),
+                    )
+                }),
+        )
+        .child(gpui::div().w(px(300.0)).max_w_full().child(control))
+        .into_any_element()
+}
+
+/// A form row whose control needs the full card width (the
+/// destination segmented control): label above, control below.
+fn form_row_stacked(theme: &Theme, label: &str, helper: &str, control: AnyElement) -> AnyElement {
+    stack::column()
+        .w_full()
+        .gap(px(8.0))
+        .px(px(16.0))
+        .py(px(12.0))
+        .child(field_label(theme, label))
+        .when(!helper.is_empty(), |col| {
+            col.child(
+                gpui::div()
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                    .text_color(theme.text_muted)
+                    .child(helper.to_string()),
+            )
+        })
+        .child(control)
         .into_any_element()
 }
 
@@ -1155,55 +1193,52 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
 /// delete, an add-choice form, and the unique-note settings. Choices
 /// persist per vault in `.mindvault/quick-capture.json`, which can
 /// also be edited by hand.
+///
+/// Layout (HIG pass): grouped cards like the rest of Settings — the
+/// choices as one list card, the add form as a card whose advanced
+/// fields (target path, heading, entry format) hide behind an
+/// Advanced disclosure, and unique-note settings as their own card
+/// with a live filename example.
 pub(crate) fn settings_section(
     app: &NotesApp,
     theme: &Theme,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
+    use crate::settings::{Scope, group_card, group_footnote, group_header, segment, segmented};
+
     let state = app.capture_state();
     let hover = theme.element_hover;
-    let mut col = stack::column().gap(px(6.0));
+    let mut col = stack::column().gap(px(0.0));
 
-    col = col
-        .child(
+    // ---- choices ----------------------------------------------------
+    col = col.child(group_header(
+        theme,
+        "Quick capture",
+        Some(Scope::Vault),
+        Some("Choices shown in the quick-capture dialog. Each one sends your text to a note in this vault."),
+    ));
+
+    let mut choice_rows: Vec<AnyElement> = Vec::new();
+    if app.vault_path().is_none() {
+        choice_rows.push(
             gpui::div()
-                .pt(px(8.0))
-                .pb(px(4.0))
-                .text_size(crate::ui_tokens::TEXT_LABEL)
-                .text_color(theme.text_faint)
-                .child("QUICK CAPTURE"),
-        )
-        .child(
-            gpui::div()
+                .px(px(16.0))
+                .py(px(14.0))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
-                .child(
-                    "Capture choices for the quick-capture dialog. Formats support \
-                     {{VALUE}}, {{date}}, {{time}} and {{date:YYYY-MM-DD}}-style tokens; \
-                     \\n is a newline. Stored per vault in .mindvault/quick-capture.json.",
-                ),
-        );
-
-    if app.vault_path().is_none() {
-        col = col.child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_faint)
-                .child("Open a vault to configure its capture choices."),
+                .child("Open a vault to configure its capture choices.")
+                .into_any_element(),
         );
     }
-
     for (index, choice) in state.config.choices.iter().enumerate() {
-        col = col.child(
+        choice_rows.push(
             stack::row()
                 .w_full()
+                .min_h(px(52.0))
                 .items_center()
                 .gap(px(12.0))
-                .py(px(8.0))
-                .px(px(10.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(theme.border_faint)
+                .py(px(10.0))
+                .px(px(16.0))
                 .child(
                     stack::column()
                         .flex_1()
@@ -1211,13 +1246,14 @@ pub(crate) fn settings_section(
                         .gap(px(2.0))
                         .child(
                             gpui::div()
-                                .text_size(crate::ui_tokens::TEXT_BODY)
+                                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
+                                .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(theme.text)
                                 .child(choice.name.clone()),
                         )
                         .child(
                             gpui::div()
-                                .text_size(crate::ui_tokens::TEXT_LABEL)
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
                                 .text_color(theme.text_muted)
                                 .child(format!("{} \u{b7} {}", choice.describe(), choice.format)),
                         ),
@@ -1241,99 +1277,219 @@ pub(crate) fn settings_section(
                                 .size(crate::ui_tokens::ICON_14)
                                 .text_color(theme.text_muted),
                         ),
-                ),
+                )
+                .into_any_element(),
         );
     }
-
     col = col
-        .child(field_label(theme, "Add a choice"))
-        .child(state.add_name.clone())
-        .child(
-            stack::row()
-                .gap(px(8.0))
-                .child(button(
-                    theme,
-                    "capture-add-kind".to_string(),
-                    format!("Target: {}", state.add_kind.label()),
-                    false,
-                    cx.listener(|this, _, _, cx| this.cycle_capture_add_kind(cx)),
-                ))
-                .child(button(
-                    theme,
-                    "capture-add-position".to_string(),
-                    state.add_position.label().to_string(),
-                    false,
-                    cx.listener(|this, _, _, cx| this.toggle_capture_add_position(cx)),
-                )),
-        )
-        .child(state.add_target.clone())
-        .child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_LABEL)
-                .text_color(theme.text_faint)
-                .child(
-                    "Target path: the note for inbox/existing (blank = Inbox.md, or pick \
-                     in the dialog), the folder for a new note. Ignored for daily notes.",
-                ),
-        )
-        .child(state.add_heading.clone())
-        .child(state.add_format.clone())
-        .child(
-            stack::row()
-                .gap(px(8.0))
-                .child(button(
-                    theme,
-                    "capture-add-choice".to_string(),
-                    "Add choice".to_string(),
-                    true,
-                    cx.listener(|this, _, _, cx| this.add_capture_choice(cx)),
-                ))
-                .child(button(
-                    theme,
-                    "capture-reset-choices".to_string(),
-                    "Reset to defaults".to_string(),
-                    false,
-                    cx.listener(|this, _, _, cx| this.reset_capture_choices(cx)),
-                )),
-        );
-
-    col = col
-        .child(
-            gpui::div()
-                .pt(px(8.0))
-                .pb(px(4.0))
-                .text_size(crate::ui_tokens::TEXT_LABEL)
-                .text_color(theme.text_faint)
-                .child("UNIQUE NOTE"),
-        )
-        .child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(
-                    "Timestamp-ID (Zettelkasten) notes. The format names the file; \
-                     collisions get -2, -3, \u{2026} and never overwrite.",
-                ),
-        )
-        .child(field_label(theme, "Filename format"))
-        .child(state.unique_format.clone())
-        .child(field_label(theme, "Folder"))
-        .child(state.unique_folder.clone())
-        .child(stack::row().gap(px(8.0)).child(button(
+        .child(group_card(theme, choice_rows))
+        .child(group_footnote(
             theme,
-            "capture-save-unique".to_string(),
-            "Save unique-note settings".to_string(),
-            true,
-            cx.listener(|this, _, _, cx| this.save_unique_settings(cx)),
-        )));
+            "Stored per vault in .mindvault/quick-capture.json, which you can also edit by hand.",
+        ));
+
+    // ---- add a choice -----------------------------------------------
+    let destinations = segmented(
+        theme,
+        [
+            CaptureTarget::DailyNote,
+            CaptureTarget::InboxNote,
+            CaptureTarget::ExistingNote,
+            CaptureTarget::NewNote,
+        ]
+        .into_iter()
+        .map(|kind| {
+            segment(
+                theme,
+                SharedString::from(format!("capture-add-kind-{}", kind.label())),
+                kind.label(),
+                state.add_kind == kind,
+                cx.listener(move |this, _, _, cx| this.set_capture_add_kind(kind, cx)),
+            )
+        })
+        .collect(),
+    );
+    let positions = segmented(
+        theme,
+        [CapturePosition::Append, CapturePosition::Prepend]
+            .into_iter()
+            .map(|position| {
+                segment(
+                    theme,
+                    SharedString::from(format!("capture-add-position-{}", position.label())),
+                    position.label(),
+                    state.add_position == position,
+                    cx.listener(move |this, _, _, cx| this.set_capture_add_position(position, cx)),
+                )
+            })
+            .collect(),
+    );
+
+    let advanced_open = state.settings_advanced_open;
+    let mut form_rows: Vec<AnyElement> = vec![
+        form_row(
+            theme,
+            "Name",
+            "Shown in the quick-capture dialog.",
+            state.add_name.clone().into_any_element(),
+        ),
+        form_row_stacked(
+            theme,
+            "Destination",
+            "Where the captured text goes.",
+            destinations,
+        ),
+        form_row(
+            theme,
+            "Position",
+            "Add to the end of the note, or the start.",
+            positions,
+        ),
+        // Advanced disclosure: target path, heading and entry format
+        // are power-user fields; the common case never sees them.
+        stack::row()
+            .id("capture-advanced-toggle")
+            .w_full()
+            .min_h(px(52.0))
+            .items_center()
+            .gap(px(12.0))
+            .px(px(16.0))
+            .py(px(12.0))
+            .hover(move |style| style.bg(hover))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_capture_advanced(cx)))
+            .child(
+                stack::column()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.0))
+                    .child(field_label(theme, "Advanced"))
+                    .child(
+                        gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .text_color(theme.text_muted)
+                            .child("Target path, heading and entry format."),
+                    ),
+            )
+            .child(
+                ui::icons::icon(if advanced_open {
+                    glyph::ChevronDown
+                } else {
+                    glyph::ChevronRight
+                })
+                .size(crate::ui_tokens::ICON_14)
+                .text_color(theme.text_faint),
+            )
+            .into_any_element(),
+    ];
+    if advanced_open {
+        form_rows.push(form_row(
+            theme,
+            "Target path",
+            "The note for inbox/existing (blank = Inbox.md, or pick in the dialog), the folder for a new note. Ignored for daily notes.",
+            state.add_target.clone().into_any_element(),
+        ));
+        form_rows.push(form_row(
+            theme,
+            "Heading",
+            "Put the entry under this heading, creating it if needed. Leave blank for none.",
+            state.add_heading.clone().into_any_element(),
+        ));
+        form_rows.push(form_row(
+            theme,
+            "Entry format",
+            "How the text is written. {{VALUE}} is your text; {{date}} and {{time}} also work, and \\n is a new line.",
+            state.add_format.clone().into_any_element(),
+        ));
+    }
+    form_rows.push(
+        stack::row()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .px(px(16.0))
+            .py(px(12.0))
+            .child(button(
+                theme,
+                "capture-reset-choices".to_string(),
+                "Reset to defaults".to_string(),
+                false,
+                cx.listener(|this, _, _, cx| this.reset_capture_choices(cx)),
+            ))
+            .child(button(
+                theme,
+                "capture-add-choice".to_string(),
+                "Add choice".to_string(),
+                true,
+                cx.listener(|this, _, _, cx| this.add_capture_choice(cx)),
+            ))
+            .into_any_element(),
+    );
+    col = col
+        .child(group_header(theme, "Add a choice", None, None))
+        .child(group_card(theme, form_rows));
+
+    // ---- unique note --------------------------------------------------
+    let unique_format = state.unique_format.read(cx).content().to_string();
+    let unique_folder = state.unique_folder.read(cx).content().to_string();
+    let example_name = format!(
+        "{}.md",
+        unique_stem(&unique_format, chrono::Local::now().naive_local())
+    );
+    let example = if unique_folder.trim().is_empty() {
+        example_name
+    } else {
+        format!(
+            "{}/{example_name}",
+            unique_folder.trim().trim_end_matches('/')
+        )
+    };
+    col = col
+        .child(group_header(
+            theme,
+            "Unique note",
+            Some(Scope::Vault),
+            Some("Create a note named from the current time — handy for Zettelkasten-style IDs. A name that is taken gets -2, -3, … and never overwrites."),
+        ))
+        .child(group_card(
+            theme,
+            [
+                form_row(
+                    theme,
+                    "Filename format",
+                    &format!("Example: {example}"),
+                    state.unique_format.clone().into_any_element(),
+                ),
+                form_row(
+                    theme,
+                    "Folder",
+                    "Where unique notes are created. Leave blank for the vault root.",
+                    state.unique_folder.clone().into_any_element(),
+                ),
+                stack::row()
+                    .w_full()
+                    .items_center()
+                    .justify_end()
+                    .px(px(16.0))
+                    .py(px(12.0))
+                    .child(button(
+                        theme,
+                        "capture-save-unique".to_string(),
+                        "Save".to_string(),
+                        true,
+                        cx.listener(|this, _, _, cx| this.save_unique_settings(cx)),
+                    ))
+                    .into_any_element(),
+            ],
+        ))
+        .child(group_footnote(
+            theme,
+            "Formats use the same tokens as captures: {{date:YYYYMMDDHHmmss}}, {{date}}, {{time}}. Changes save as you type; Save checks the folder is inside the vault.",
+        ));
 
     if let Some(message) = &state.settings_message {
-        col = col.child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(message.clone()),
-        );
+        col = col.child(group_footnote(theme, message));
     }
 
     col.into_any_element()
