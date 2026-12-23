@@ -14,6 +14,24 @@
 use super::*;
 use crate::update::{InstallOutcome, UpdateState};
 
+/// Render release-notes/changelog markdown with our own markdown
+/// renderer (headings, bullets, code, tables, https links),
+/// sanitised first: no HTML, images, embeds or non-https links
+/// from feed text ever reach the renderer.
+pub(crate) fn render_notes_markdown(notes: &str, window: &mut Window, cx: &mut App) -> AnyElement {
+    let doc = markdown::parse(&crate::update::sanitize_notes_markdown(notes));
+    markdown::render_with(
+        &doc,
+        markdown::Editing {
+            caption: markdown::Caption::Hidden,
+            copy: markdown::CopyButton::Hidden,
+            ..markdown::Editing::default()
+        },
+        window,
+        cx,
+    )
+}
+
 impl NotesApp {
     /// Settings → General toggle, write-through like every other
     /// preference. Turning it on checks right away.
@@ -33,9 +51,6 @@ impl NotesApp {
         if std::env::vars_os().any(|(key, _)| key.to_string_lossy().starts_with("SHOT_")) {
             return;
         }
-        if crate::update::feed().is_none() {
-            return;
-        }
         cx.spawn(async move |this, cx| {
             loop {
                 let alive = this
@@ -48,9 +63,13 @@ impl NotesApp {
                 if !alive {
                     break;
                 }
-                cx.background_executor()
-                    .timer(crate::update::CHECK_INTERVAL)
-                    .await;
+                let interval = this
+                    .update(cx, |this, _| {
+                        this.updater
+                            .next_check_delay(this.settings.update_frequency.interval())
+                    })
+                    .unwrap_or(crate::update::CHECK_INTERVAL);
+                cx.background_executor().timer(interval).await;
             }
         })
         .detach();
@@ -127,7 +146,183 @@ impl NotesApp {
         self.updater.busy()
     }
 
+    /// Persist last-checked time + one-line result (Settings ->
+    /// Updates). Every completed check records, manual or auto.
+    fn record_update_check(&mut self, result: &str, cx: &mut Context<Self>) {
+        self.settings.update_last_checked = chrono::Local::now().timestamp();
+        self.settings.update_last_result = result.to_string();
+        self.persist_state(cx);
+    }
+
+    pub(crate) fn set_update_source(
+        &mut self,
+        source: crate::settings::UpdateSource,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.update_source = source;
+        self.updater.feed_test_result = None;
+        // A different feed invalidates the ETag cache.
+        self.settings.update_etag.clear();
+        self.settings.update_cached_feed.clear();
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_update_frequency(
+        &mut self,
+        frequency: crate::settings::UpdateFrequency,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.update_frequency = frequency;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Reset to the GitHub default and clear the custom URL.
+    pub(crate) fn reset_update_source(&mut self, cx: &mut Context<Self>) {
+        self.settings.update_source = crate::settings::UpdateSource::GitHub;
+        self.settings.update_custom_url.clear();
+        self.updater.feed_test_result = None;
+        self.update_custom_url_field
+            .update(cx, |field, cx| field.set_content(String::new(), cx));
+        self.persist_state(cx);
+        self.show_notice("Update source reset to GitHub Releases.", cx);
+        cx.notify();
+    }
+
+    pub(crate) fn update_custom_url_field(&self) -> Entity<TextField> {
+        self.update_custom_url_field.clone()
+    }
+
+    pub(crate) fn update_feed_test(&self) -> (bool, Option<String>) {
+        (
+            self.updater.testing_feed,
+            self.updater.feed_test_result.clone(),
+        )
+    }
+
+    /// Settings -> Updates "Test connection": validate + fetch +
+    /// parse the custom feed; installs nothing.
+    pub(crate) fn test_update_feed(&mut self, cx: &mut Context<Self>) {
+        if self.updater.testing_feed {
+            return;
+        }
+        let url = self.settings.update_custom_url.clone();
+        if let Err(error) = crate::update::validate_custom_feed_url(&url) {
+            self.updater.feed_test_result = Some(error);
+            cx.notify();
+            return;
+        }
+        self.updater.testing_feed = true;
+        self.updater.feed_test_result = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { crate::update::test_custom_feed(&url) })
+                .await;
+            this.update(cx, |this, cx| {
+                this.updater.testing_feed = false;
+                this.updater.feed_test_result = Some(match result {
+                    Ok(summary) => summary,
+                    Err(error) => format!("Connection failed: {error}"),
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Pending update's release notes, when one is held.
+    pub(crate) fn update_pending_notes(&self) -> String {
+        match &self.updater.state {
+            UpdateState::Available(update)
+            | UpdateState::Downloading { update, .. }
+            | UpdateState::Installing { update }
+            | UpdateState::ReadyToRestart { update, .. } => update.notes.clone(),
+            UpdateState::Failed {
+                update: Some(update),
+                ..
+            } => update.notes.clone(),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Failed { update: None, .. } => String::new(),
+        }
+    }
+
+    /// Contextual Settings -> Updates action for the held state.
+    pub(crate) fn update_primary_action_label(&self) -> Option<&'static str> {
+        match &self.updater.state {
+            UpdateState::Available(_) => Some("Download"),
+            UpdateState::Failed {
+                update: Some(_), ..
+            } => Some("Retry"),
+            UpdateState::ReadyToRestart { .. } => Some("Restart now"),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Downloading { .. }
+            | UpdateState::Installing { .. }
+            | UpdateState::Failed { update: None, .. } => None,
+        }
+    }
+
+    pub(crate) fn update_primary_action(&mut self, cx: &mut Context<Self>) {
+        // A prompt hidden with "Later" must not block Settings.
+        self.updater.prompt_hidden = false;
+        match &self.updater.state {
+            UpdateState::ReadyToRestart { .. } => self.restart_for_update(cx),
+            UpdateState::Available(_)
+            | UpdateState::Failed {
+                update: Some(_), ..
+            } => self.install_update(cx),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Downloading { .. }
+            | UpdateState::Installing { .. }
+            | UpdateState::Failed { update: None, .. } => {}
+        }
+    }
+
+    /// Open the pending release's notes page, else the GitHub
+    /// releases page for the default source.
+    pub(crate) fn open_update_release_notes(&mut self, cx: &mut Context<Self>) {
+        let url = match &self.updater.state {
+            UpdateState::Available(update)
+            | UpdateState::Downloading { update, .. }
+            | UpdateState::Installing { update }
+            | UpdateState::ReadyToRestart { update, .. }
+                if update.html_url.starts_with("https://") =>
+            {
+                update.html_url.clone()
+            }
+            UpdateState::Failed {
+                update: Some(update),
+                ..
+            } if update.html_url.starts_with("https://") => update.html_url.clone(),
+            UpdateState::Idle
+            | UpdateState::Checking
+            | UpdateState::Available(_)
+            | UpdateState::Downloading { .. }
+            | UpdateState::Installing { .. }
+            | UpdateState::ReadyToRestart { .. }
+            | UpdateState::Failed { .. } => crate::update::RELEASES_URL.to_string(),
+        };
+        cx.open_url(&url);
+    }
+
     fn spawn_update_check(&mut self, manual: bool, cx: &mut Context<Self>) {
+        // Automatic checks never hammer the feed: at most one per
+        // 15 minutes across restarts (ETag revalidation makes even
+        // that cheap). Manual checks always run.
+        if !manual && self.settings.update_last_checked > 0 {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            if now - self.settings.update_last_checked < 15 * 60 {
+                return;
+            }
+        }
         if matches!(
             self.updater.state,
             UpdateState::Downloading { .. }
@@ -136,14 +331,26 @@ impl NotesApp {
         ) {
             return;
         }
-        let Some(feed) = crate::update::feed() else {
-            if manual {
-                self.show_notice(
-                    "Update checking is disabled (MINDVAULT_UPDATE_FEED=off).",
-                    cx,
-                );
+        let custom = (self.settings.update_source == crate::settings::UpdateSource::Custom)
+            .then(|| self.settings.update_custom_url.clone());
+        let feed = match crate::update::feed_for(custom.as_deref()) {
+            Ok(Some(feed)) => feed,
+            Ok(None) => {
+                if manual {
+                    self.show_notice(
+                        "Update checking is disabled (MINDVAULT_UPDATE_FEED=off).",
+                        cx,
+                    );
+                }
+                return;
             }
-            return;
+            Err(error) => {
+                self.record_update_check(&error, cx);
+                if manual {
+                    self.show_notice(error, cx);
+                }
+                return;
+            }
         };
         // Keep an existing banner up while a re-check runs; only a
         // bare state shows as Checking.
@@ -154,18 +361,35 @@ impl NotesApp {
             self.updater.state = UpdateState::Checking;
         }
         cx.notify();
+        let cache = crate::update::FeedCache {
+            etag: self.settings.update_etag.clone(),
+            body: self.settings.update_cached_feed.clone(),
+        };
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { crate::update::check(&feed) })
+                .background_spawn(async move { crate::update::check_feed(&feed, &cache) })
                 .await;
             this.update(cx, |this, cx| {
                 match result {
-                    Ok(outcome) => {
-                        if let Some(notice) = this.updater.apply_outcome(outcome, manual) {
+                    Ok(result) => {
+                        this.updater.consecutive_failures = 0;
+                        this.updater.retry_after_secs = None;
+                        if let Some(cache) = result.cache {
+                            this.settings.update_etag = cache.etag;
+                            this.settings.update_cached_feed = cache.body;
+                        }
+                        let summary = result.outcome.notice();
+                        this.record_update_check(&summary, cx);
+                        if let Some(notice) = this.updater.apply_outcome(result.outcome, manual) {
                             this.show_notice(notice, cx);
                         }
                     }
                     Err(error) => {
+                        this.updater.consecutive_failures =
+                            this.updater.consecutive_failures.saturating_add(1);
+                        this.updater.retry_after_secs = error.retry_after_secs;
+                        let error = error.message;
+                        this.record_update_check(&error, cx);
                         if matches!(this.updater.state, UpdateState::Checking) {
                             this.updater.state = UpdateState::Idle;
                         }
@@ -434,6 +658,7 @@ impl NotesApp {
     pub(super) fn update_prompt(
         &self,
         theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if self.updater.prompt_hidden {
@@ -671,35 +896,16 @@ impl NotesApp {
             });
 
         if self.updater.show_notes && !notes.trim().is_empty() {
-            let mut panel = stack::column()
+            let panel = stack::column()
                 .id("update-notes-panel")
                 .max_h(px(240.0))
                 .overflow_y_scroll()
-                .gap(px(3.0))
                 .p(px(10.0))
                 .rounded(px(8.0))
                 .bg(theme.surface_raised.opacity(0.55))
                 .border_1()
-                .border_color(theme.border_faint);
-            for line in crate::update::notes_lines(&notes) {
-                panel = panel.child(match line {
-                    crate::update::NotesLine::Heading(text) => gpui::div()
-                        .mt(px(6.0))
-                        .text_size(px(13.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(text),
-                    crate::update::NotesLine::Bullet(text) => gpui::div()
-                        .pl(px(14.0))
-                        .text_size(px(12.5))
-                        .text_color(theme.text)
-                        .child(format!("\u{2022}  {text}")),
-                    crate::update::NotesLine::Text(text) => gpui::div()
-                        .text_size(px(12.5))
-                        .text_color(theme.text_muted)
-                        .child(text),
-                });
-            }
+                .border_color(theme.border_faint)
+                .child(render_notes_markdown(&notes, window, cx));
             card = card.child(panel);
             if let UpdateState::Available(update) = &self.updater.state
                 && update.html_url.starts_with("https://")

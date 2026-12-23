@@ -53,18 +53,28 @@ version="${MINDVAULT_VERSION:-}"
 if [ -n "$version" ]; then
     case "$version" in v*) ;; *) version="v$version" ;; esac
 elif [ "$DRY_RUN" = "1" ]; then
-    version="v0.0.0"  # placeholder; a real run queries the GitHub API
-    say "[dry-run] would query https://api.github.com/repos/$REPO/releases/latest for the latest tag"
+    version="v0.0.0"  # placeholder; a real run reads the static manifest
+    say "[dry-run] would read https://raw.githubusercontent.com/$REPO/main/update.json for the latest tag"
 else
-    api="https://api.github.com/repos/$REPO/releases/latest"
+    # No GitHub API (unauthenticated rate limits): static manifest
+    # on main, then the releases/latest redirect as fallback.
+    manifest="https://raw.githubusercontent.com/$REPO/main/update.json"
+    json=""
     if command -v curl >/dev/null 2>&1; then
-        json="$(curl -fsSL "$api")" || die "could not query $api"
+        json="$(curl -fsSL "$manifest" 2>/dev/null)" || json=""
+        if [ -z "$json" ]; then
+            effective="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null)" || effective=""
+            version="${effective##*/}"
+            case "$version" in v*) ;; *) version="" ;; esac
+        fi
     elif command -v wget >/dev/null 2>&1; then
-        json="$(wget -qO- "$api")" || die "could not query $api"
+        json="$(wget -qO- "$manifest" 2>/dev/null)" || json=""
     else
         die "need curl or wget to download MindVault"
     fi
-    version="$(printf '%s' "$json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    if [ -n "$json" ]; then
+        version="$(printf '%s' "$json" | sed -n 's/.*"tag"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    fi
     [ -n "$version" ] || die "could not determine latest release tag (set MINDVAULT_VERSION to pin one)"
 fi
 
