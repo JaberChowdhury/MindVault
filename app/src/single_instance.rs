@@ -30,8 +30,27 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub enum OpenRequest {
     /// Just bring the running window to the front.
     Focus,
+    /// Liveness probe (MCP app_status): answered, never activates.
+    Ping,
     /// Route a `mindvault://` URI in the running window.
     Uri { uri: String },
+    /// Execute an app command by id (MCP admin tier). The GUI runs it
+    /// through the same `run_command` dispatch as the palette.
+    Command { id: String },
+    /// Open a note in the running window (MCP write tier).
+    OpenNote {
+        /// Absolute vault path the note belongs to; the GUI switches
+        /// vaults when it differs from the open one.
+        vault: String,
+        /// Vault-relative note path.
+        path: String,
+        new_tab: bool,
+        /// `right` / `down` split, when asked.
+        split: Option<String>,
+        /// `block` / `live-preview` / `source` / `reading`.
+        mode: Option<String>,
+        heading: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -99,6 +118,12 @@ fn token() -> String {
 /// Try to hand `request` to the running instance named by the
 /// state file in `config_dir`. `true` only when the running app
 /// acknowledged it; a missing/stale state file is `false`.
+/// Is a GUI instance answering on the IPC endpoint? A `Ping`
+/// request: acknowledged by the IPC thread, ignored by the window.
+pub fn is_running(config_dir: &Path) -> bool {
+    forward(config_dir, &OpenRequest::Ping)
+}
+
 pub fn forward(config_dir: &Path, request: &OpenRequest) -> bool {
     let Some(state) = read_state(config_dir) else {
         return false;

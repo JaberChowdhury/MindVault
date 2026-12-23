@@ -45,6 +45,7 @@ mod linter;
 mod local_ai;
 mod math;
 pub mod mcp;
+mod mcp_log;
 mod media;
 mod mermaid_editor;
 mod mindmap_view;

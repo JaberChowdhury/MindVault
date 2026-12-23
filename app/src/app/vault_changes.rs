@@ -735,6 +735,9 @@ impl NotesApp {
                     mcp: crate::vault_config::McpSettings {
                         enabled: self.settings.mcp_enabled,
                         allow_write: self.settings.mcp_allow_write,
+                        allow_destructive: self.settings.mcp_allow_destructive,
+                        allow_admin: self.settings.mcp_allow_admin,
+                        token_hash: self.settings.mcp_token_hash.clone(),
                     },
                     graph: self.graph_settings.clone(),
                     visual: self.visual_settings.clone(),
@@ -1579,6 +1582,10 @@ impl NotesApp {
             // never carried over from a previously open vault.
             self.settings.mcp_enabled = false;
             self.settings.mcp_allow_write = false;
+            self.settings.mcp_allow_destructive = false;
+            self.settings.mcp_allow_admin = false;
+            self.settings.mcp_token_hash = None;
+            self.settings.mcp_token_shown = None;
             self.linter = crate::linter::LinterConfig::default();
             // No vault: its ignore list never carries over.
             self.spellcheck_ignored.clear();
@@ -1644,6 +1651,10 @@ impl NotesApp {
         self.active_workspace = state.active_workspace.clone();
         self.settings.mcp_enabled = state.mcp.enabled;
         self.settings.mcp_allow_write = state.mcp.allow_write;
+        self.settings.mcp_allow_destructive = state.mcp.allow_destructive;
+        self.settings.mcp_allow_admin = state.mcp.allow_admin;
+        self.settings.mcp_token_hash = state.mcp.token_hash.clone();
+        self.settings.mcp_token_shown = None;
         self.linter = state.linter.clone();
         self.linter.sanitize();
         self.spellcheck_ignored = crate::spellcheck::sanitize_ignored(&state.spellcheck_ignored);
@@ -4748,6 +4759,38 @@ impl NotesApp {
     /// `toggle_mcp_enabled`); write-through like every setting.
     pub(crate) fn toggle_mcp_allow_write(&mut self, cx: &mut Context<Self>) {
         self.settings.mcp_allow_write = !self.settings.mcp_allow_write;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_mcp_allow_destructive(&mut self, cx: &mut Context<Self>) {
+        self.settings.mcp_allow_destructive = !self.settings.mcp_allow_destructive;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_mcp_allow_admin(&mut self, cx: &mut Context<Self>) {
+        self.settings.mcp_allow_admin = !self.settings.mcp_allow_admin;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Generate a fresh MCP access token: only its SHA-256 persists;
+    /// the plaintext is shown once in Settings (and copied) so the
+    /// user can put it in the client config as MINDVAULT_MCP_TOKEN.
+    pub(crate) fn generate_mcp_token(&mut self, cx: &mut Context<Self>) {
+        let token = crate::mcp::generate_token();
+        self.settings.mcp_token_hash =
+            Some(crate::sync::sha256_hex(token.as_bytes()));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(token.clone()));
+        self.settings.mcp_token_shown = Some(token);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn clear_mcp_token(&mut self, cx: &mut Context<Self>) {
+        self.settings.mcp_token_hash = None;
+        self.settings.mcp_token_shown = None;
         self.persist_state(cx);
         cx.notify();
     }

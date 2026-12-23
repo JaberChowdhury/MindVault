@@ -779,6 +779,9 @@ pub struct NotesApp {
     font_picker: Option<crate::fonts::FontSlot>,
     font_filter: Entity<TextField>,
     settings: crate::settings::SettingsState,
+    /// Live MCP log modal state (None = closed; see mcp_log_pane.rs).
+    mcp_log: Option<mcp_log_pane::McpLogPane>,
+    mcp_log_generation: u64,
     /// Linter rules for this vault (see `linter.rs`), persisted in
     /// `.mindvault/state.json`; every Settings → Linter control
     /// writes through immediately.
@@ -1924,6 +1927,8 @@ impl NotesApp {
             font_picker: None,
             font_filter,
             settings: crate::settings::SettingsState::default(),
+            mcp_log: None,
+            mcp_log_generation: 0,
             pdf_export: crate::pdf_export::PdfExportState::new(cx),
             export_dialog: crate::export::ExportDialogState::default(),
             publish_dialog: crate::publish::PublishDialogState::default(),
@@ -2486,6 +2491,15 @@ impl NotesApp {
             this.settings.tab = crate::settings::SettingsTab::General;
             this.settings.mcp_enabled = true;
             this.settings.mcp_allow_write = true;
+            this.settings.mcp_allow_destructive = true;
+            this.settings.mcp_allow_admin = true;
+        }
+        // SHOT_MCP_LOG=1: the live MCP log modal with seeded entries
+        // (in memory only; the vault's real log file is untouched).
+        if std::env::var_os("SHOT_MCP_LOG").is_some() {
+            this.settings.mcp_enabled = true;
+            this.open_mcp_log(cx);
+            this.seed_mcp_log_shot();
         }
         // SHOT_LINTER=1: Settings → Linter with a seeded rule set
         // (format-on-save + YAML on) so the toggles photograph
@@ -4697,6 +4711,7 @@ mod graph_kanban;
 mod import_pane;
 mod inspector;
 mod links_tasks;
+mod mcp_log_pane;
 mod media_pane;
 mod multi_window;
 mod obsidian_pane;
@@ -5190,6 +5205,9 @@ impl Render for NotesApp {
         }
         if self.help_open {
             frame = frame.child(self.render_help(&theme, cx));
+        }
+        if self.mcp_log.is_some() {
+            frame = frame.child(self.render_mcp_log(&theme, cx));
         }
         if self.pending_delete.is_some() {
             frame = frame.child(self.render_delete_confirm(&theme, cx));
