@@ -2266,9 +2266,11 @@ mod tests {
         // that used to wrap the period onto its own line.
         assert!(ordered_marker_width(10, 14.0, 17.5) > 17.5);
         assert!(ordered_marker_width(100, 14.0, 17.5) > ordered_marker_width(10, 14.0, 17.5));
-        // A larger font or document zoom: even one wide digit plus its
-        // period needs more than the fixed column.
-        assert!(ordered_marker_width(2, 20.0, 25.0) > 25.0);
-        assert!(ordered_marker_width(8, 22.0, 27.5) > ordered_marker_width(8, 20.0, 25.0));
+        // The base column is 1.25em now, so it already scales with
+        // font/zoom: one digit fits it at any size, and digit growth
+        // beyond it scales with the body size too.
+        assert_eq!(ordered_marker_width(2, 20.0, 25.0), 25.0);
+        assert!(ordered_marker_width(100, 20.0, 25.0) > ordered_marker_width(100, 14.0, 17.5));
+        assert!(ordered_marker_width(100, 22.0, 27.5) > ordered_marker_width(100, 20.0, 25.0));
     }
 }
