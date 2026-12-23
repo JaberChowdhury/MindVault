@@ -66,10 +66,20 @@ const PULSE_FPS: f32 = 30.0;
 /// the view drops off, letting the clock park.
 const PULSE_LEASE: Duration = Duration::from_millis(300);
 
-/// Redraw rate for hover fades. [`HOVER_FADE`] is 150ms, so this paints it in
-/// nine steps — the drive it replaces ran at the display's rate, whatever that
-/// was.
-const HOVER_FPS: f32 = 60.0;
+/// The fastest rate anything here claims: a 120Hz display's refresh.
+/// gpui presents vsync-driven (Wayland frame callback; X11 RandR
+/// refresh timer), so claiming 120 on a 60Hz panel simply coalesces
+/// to 60 presented frames — the lease is a ceiling, not a spin.
+/// Drag/tab-slide leases already claim this; hover and floating
+/// drags were the last 60fps caps (Wave 16).
+pub const DISPLAY_FPS: f32 = 120.0;
+
+/// Redraw rate for hover fades. [`HOVER_FADE`] is 150ms, so at
+/// [`DISPLAY_FPS`] this paints it in eighteen steps on a 120Hz
+/// panel, nine on a 60Hz one. A fade is transient (150ms), so the
+/// full-rate claim costs a handful of frames, unlike the spinners'
+/// deliberate [`PULSE_FPS`].
+const HOVER_FPS: f32 = DISPLAY_FPS;
 
 /// Floor on how long the clock sleeps between wake-ups, so a lease asking for
 /// an absurd rate cannot turn the loop into a spin.

@@ -29,10 +29,12 @@ use gpui::{
 };
 use motion::Painter;
 
-/// Redraw rate while a panel is being dragged, beside [`motion`]'s 30 for
-/// spinners and 60 for hover fades. gpui's own drag redraws the whole window
-/// once per pointer sample, and a pointer reports faster than a window paints.
-const DRAG_FPS: f32 = 60.0;
+/// Redraw rate while a panel is being dragged: the display rate
+/// ([`motion::DISPLAY_FPS`]), beside [`motion`]'s 30 for spinners.
+/// gpui's own drag redraws the whole window once per pointer
+/// sample, and a pointer reports faster than a window paints — the
+/// lease coalesces samples to presented frames, 120Hz included.
+const DRAG_FPS: f32 = motion::DISPLAY_FPS;
 
 /// How long a claim outlives the move that took it. A pointer holding still
 /// has nothing to paint, so the clock parks and the next move claims again.
