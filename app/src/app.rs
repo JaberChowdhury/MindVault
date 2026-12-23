@@ -236,6 +236,11 @@ struct SplitPane {
     /// Pin/stack/group state for `other`, swapping with
     /// `NotesApp::tab_state` on focus like the strips do.
     other_state: crate::tab_state::PaneTabState,
+    /// Back/forward history for `other`, swapping with
+    /// `NotesApp::history` on focus like the strips do, so each
+    /// pane navigates its own trail (Obsidian per-leaf history).
+    other_history: Vec<NoteId>,
+    other_history_at: usize,
 }
 
 /// What one tab context menu stands for: the visual pane it was
@@ -780,6 +785,9 @@ pub struct NotesApp {
     diagram_editor: Option<import_pane::DiagramEditor>,
     explorer_menu: ContextMenu<Self, ExplorerMenu>,
     editor_menu: ContextMenu<Self, ()>,
+    /// Breadcrumb segment / history dropdowns, keyed by a slug
+    /// naming the segment (`folder:<rel>`, `history:back`, …).
+    breadcrumb_menu: ContextMenu<Self, String>,
     tabs_menu: ContextMenu<Self, ()>,
     /// Right-click menu on one tab (pin/group/stacked/close…).
     tab_menu: ContextMenu<Self, TabMenuKey>,
@@ -1857,6 +1865,7 @@ impl NotesApp {
             diagram_editor: None,
             explorer_menu: ContextMenu::default(),
             editor_menu: ContextMenu::default(),
+            breadcrumb_menu: ContextMenu::default(),
             tabs_menu: ContextMenu::default(),
             tab_menu: ContextMenu::default(),
             tab_group_editing: None,
@@ -3348,6 +3357,60 @@ impl NotesApp {
         if let Some(path) = std::env::var_os("MINDVAULT_OPEN_DRAWING") {
             this.open_drawing_path(PathBuf::from(path), cx);
         }
+        // SHOT_BREADCRUMB=deep|split|history: seed MD's example
+        // deep path (Academic/7th semister/operating system/final/
+        // available codes) with a back/forward trail, in-memory.
+        if let Ok(mode) = std::env::var("SHOT_BREADCRUMB") {
+            this.vault_path = Some(PathBuf::from("/vault"));
+            this.vault_name = "Obsidian_repo".into();
+            let chain = ["Academic", "7th semister", "operating system", "final"];
+            let mut parent = None;
+            let mut acc = PathBuf::from("/vault");
+            for name in chain {
+                acc.push(name);
+                this.folders.push(Folder {
+                    name: name.into(),
+                    path: Some(acc.clone()),
+                    parent,
+                });
+                parent = Some(this.folders.len() - 1);
+            }
+            let mk = |this: &mut NotesApp, title: &str, rel: &str, folder: Option<usize>| {
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    title: title.into(),
+                    source: format!("# {title}\n\nSeeded for the breadcrumb screenshot.\n"),
+                    frontmatter: None,
+                    folder,
+                    path: Some(PathBuf::from("/vault").join(rel)),
+                });
+                this.notes.len() - 1
+            };
+            let first = mk(&mut this, "lecture 23", "Academic/lecture 23.md", Some(0));
+            let deep = mk(
+                &mut this,
+                "available codes",
+                "Academic/7th semister/operating system/final/available codes.md",
+                parent,
+            );
+            let last = mk(&mut this, "syllabus", "syllabus.md", None);
+            this.show(first, cx);
+            this.show(deep, cx);
+            this.show(last, cx);
+            this.back(cx);
+            if mode == "root" {
+                this.forward(cx);
+            }
+            if mode == "split" {
+                this.split_pane(crate::layout::SplitAxis::Right, cx);
+            }
+            if mode == "history" {
+                // Menu needs a window; SHOT_MENU-style first-render
+                // handling is overkill — the dropdown is covered by
+                // unit tests, the shot shows the trail state.
+                this.show_notice("History: back to lecture 23, forward to syllabus", cx);
+            }
+        }
         // SHOT_GRAPH=global|local opens the graph pane (controls panel
         // shown, tag + attachment nodes on, labels forced visible) so
         // the shot example can photograph labels/groups/legend.
@@ -4090,6 +4153,7 @@ mod ai_pane;
 pub(crate) use ai_pane::render_ai_settings;
 mod bases_pane;
 mod bookmarks_pane;
+mod breadcrumb_pane;
 mod canvas_drawings;
 mod commands_pane;
 mod export_pane;
@@ -4494,7 +4558,19 @@ impl Render for NotesApp {
         } else {
             self.delete_focus_done = false;
         }
-        let mut frame = gpui::div().relative().size_full();
+        let mut frame = gpui::div()
+            .relative()
+            .size_full()
+            // Mouse back/forward buttons navigate the focused
+            // pane's trail, like Obsidian.
+            .on_mouse_down(
+                gpui::MouseButton::Navigate(gpui::NavigationDirection::Back),
+                cx.listener(|this, _, _, cx| this.back(cx)),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Navigate(gpui::NavigationDirection::Forward),
+                cx.listener(|this, _, _, cx| this.forward(cx)),
+            );
         // SHOT_BACKDROP=#rrggbb|photo: paint a desktop behind the
         // window for the headless shot example (glass audit). Never
         // set outside screenshot runs.
