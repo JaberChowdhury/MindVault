@@ -1,0 +1,58 @@
+# MindVault Flatpak manifest (binary-repackaging template).
+#
+# __VERSION__ (e.g. v0.0.2) and __SHA256__ (of the linux-x86_64 release
+# tarball) are substituted by packaging/flatpak/make-flatpak.sh, which
+# then runs flatpak-builder and `flatpak build-bundle`. The rendered
+# manifest + the .desktop/.metainfo.xml beside this file are what
+# flatpak-builder consumes; this template alone is not buildable until
+# rendered (the tarball hash does not exist before the release build).
+#
+# Why repackage the tarball instead of building from source: a source
+# build needs cargo vendoring for the offline flatpak sandbox plus the
+# GPUI native stack, which is unproven. The tarball is the exact binary
+# set the release already ships and checksums. Revisit for Flathub
+# (which prefers source builds) once vendoring is worked out.
+app-id: io.github.JaberChowdhury.MindVault
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: markdown-editor
+finish-args:
+  # GPU + display (GPUI renders with Vulkan; Wayland preferred, X11 fallback)
+  - --device=dri
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Vaults are user folders anywhere on disk; there is no portal-based
+  # file picking in the app yet, so home access is required. This is
+  # broad -- narrow it if/when portal support lands.
+  - --filesystem=home
+  - --talk-name=org.freedesktop.Notifications
+modules:
+  - name: mindvault
+    buildsystem: simple
+    build-commands:
+      - install -Dm0755 markdown-editor /app/bin/markdown-editor
+      - install -Dm0755 mindvault /app/bin/mindvault
+      - install -Dm0755 mindvault-mcp /app/bin/mindvault-mcp
+      - install -Dm0644 io.github.JaberChowdhury.MindVault.desktop
+        /app/share/applications/io.github.JaberChowdhury.MindVault.desktop
+      - install -Dm0644 io.github.JaberChowdhury.MindVault.metainfo.xml
+        /app/share/metainfo/io.github.JaberChowdhury.MindVault.metainfo.xml
+      - install -Dm0644 assets/icon/mindvault.svg
+        /app/share/icons/hicolor/scalable/apps/io.github.JaberChowdhury.MindVault.svg
+      - install -Dm0644 assets/icon/png/mindvault-256.png
+        /app/share/icons/hicolor/256x256/apps/io.github.JaberChowdhury.MindVault.png
+      - install -Dm0644 README.md /app/share/doc/mindvault/README.md
+      - install -Dm0644 LICENSE /app/share/doc/mindvault/copyright
+    sources:
+      # strip-components defaults to 1, so the tarball's top-level
+      # mindvault-<version>-linux-x86_64/ directory is removed and the
+      # binaries/assets land at the build root.
+      - type: archive
+        url: https://github.com/JaberChowdhury/MindVault/releases/download/__VERSION__/mindvault-__VERSION__-linux-x86_64.tar.gz
+        sha256: __SHA256__
+      - type: file
+        path: io.github.JaberChowdhury.MindVault.desktop
+      - type: file
+        path: io.github.JaberChowdhury.MindVault.metainfo.xml
