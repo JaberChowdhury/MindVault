@@ -554,7 +554,7 @@ mod tests {
                 "about.update_available",
                 &[("version", "0.0.2")]
             ),
-            "Update available: v0.0.2. Use the banner above to download and install it."
+            "Update available: v0.0.2. Use the update prompt to download and install it."
         );
         // Unknown placeholder stays visible.
         assert!(tf(Locale::En, "about.update_available", &[]).contains("{version}"));
