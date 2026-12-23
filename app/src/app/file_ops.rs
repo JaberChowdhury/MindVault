@@ -203,6 +203,45 @@ impl NotesApp {
                     return;
                 }
                 let Some(old_path) = self.note_path(note) else {
+                    // Naming a file-less note `name.todo` creates
+                    // a board instead of a note with that title.
+                    if crate::todo_format::is_todo_name(&name) {
+                        self.file_rename = None;
+                        self.file_rename_armed = false;
+                        let dir = self
+                            .notes
+                            .get(note)
+                            .and_then(|entry| entry.folder)
+                            .and_then(|folder| self.folders.get(folder))
+                            .and_then(|folder| folder.path.clone())
+                            .or_else(|| self.vault_path.clone())
+                            .unwrap_or_else(|| PathBuf::from("."));
+                        let board_path = dir.join(&name);
+                        if board_path.exists() {
+                            self.set_status(
+                                format!("\u{201c}{name}\u{201d} already exists here"),
+                                true,
+                            );
+                            cx.notify();
+                            return;
+                        }
+                        let board = crate::todo_format::TodoBoard::new(
+                            crate::todo_format::todo_title_for_path(&board_path),
+                        );
+                        match crate::save::atomic_write_bytes(&board_path, &board.to_bytes()) {
+                            Ok(()) => {
+                                self.convert_note_to_board(note, board_path, cx);
+                            }
+                            Err(error) => {
+                                self.set_status(
+                                    format!("Could not create \u{201c}{name}\u{201d}: {error}"),
+                                    true,
+                                );
+                                cx.notify();
+                            }
+                        }
+                        return;
+                    }
                     // No file yet: the title is the name.
                     if let Some(entry) = self.notes.get_mut(note) {
                         entry.title = name.clone();
@@ -217,7 +256,14 @@ impl NotesApp {
                     .parent()
                     .map(PathBuf::from)
                     .unwrap_or_else(|| PathBuf::from("."));
-                let new_path = parent.join(format!("{name}.md"));
+                // `name.todo` (any case) is a board, not
+                // `name.todo.md`: keep the typed extension and
+                // let the rename convert the note to a board.
+                let new_path = if crate::todo_format::is_todo_name(&name) {
+                    parent.join(&name)
+                } else {
+                    parent.join(format!("{name}.md"))
+                };
                 if let Some(problem) = self.rename_collision(&old_path, &new_path) {
                     return self.rename_failed(problem, cx);
                 }

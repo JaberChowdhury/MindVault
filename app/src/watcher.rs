@@ -109,13 +109,29 @@ pub(crate) fn is_skipped_dir(name: &str) -> bool {
 /// the root, not `.md`, or under a hidden/skipped directory (relative to the
 /// root, so a vault that itself lives in a hidden directory still works).
 pub(crate) fn is_ignored_path(root: &Path, path: &Path) -> bool {
+    is_ignored_with(root, path, false)
+}
+
+/// Like [`is_ignored_path`] but `.todo` boards count as worth
+/// reporting: the watcher must see external board creation,
+/// edits and renames (an external empty `.todo` appears in the
+/// explorer as a board; `note.md -> board.todo` converts).
+/// The note *index* keeps using the md-only predicate, so a
+/// board is never indexed as a note.
+pub(crate) fn is_watched_path(root: &Path, path: &Path) -> bool {
+    !is_ignored_with(root, path, true)
+}
+
+fn is_ignored_with(root: &Path, path: &Path, include_todo: bool) -> bool {
     let Ok(relative) = path.strip_prefix(root) else {
         return true;
     };
     let is_markdown = path
         .extension()
         .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("md") || (include_todo && ext.eq_ignore_ascii_case("todo"))
+        });
     if !is_markdown {
         return true;
     }
@@ -173,7 +189,7 @@ fn classify_event(root: &Path, event: &Event) -> Vec<RawChange> {
         event
             .paths
             .iter()
-            .filter(|path| !is_ignored_path(root, path))
+            .filter(|path| is_watched_path(root, path))
             .cloned()
     };
     match &event.kind {
@@ -185,7 +201,7 @@ fn classify_event(root: &Path, event: &Event) -> Vec<RawChange> {
             RenameMode::Both => {
                 let mut iter = event.paths.iter();
                 match (iter.next(), iter.next()) {
-                    (Some(from), Some(to)) if !is_ignored_path(root, to) => {
+                    (Some(from), Some(to)) if is_watched_path(root, to) => {
                         vec![
                             RawChange::RenameFrom(from.clone()),
                             RawChange::RenameTo(to.clone()),
@@ -193,7 +209,7 @@ fn classify_event(root: &Path, event: &Event) -> Vec<RawChange> {
                     }
                     // Renamed out of the vault / into a skipped dir: the
                     // source file is simply gone from the explorer's view.
-                    (Some(from), _) if !is_ignored_path(root, from) => {
+                    (Some(from), _) if is_watched_path(root, from) => {
                         vec![RawChange::Removed(from.clone())]
                     }
                     _ => Vec::new(),
@@ -649,6 +665,15 @@ mod tests {
         assert!(!is_ignored_path(root, Path::new("/vault/note.md")));
         assert!(!is_ignored_path(root, Path::new("/vault/sub/Note.MD")));
         assert!(is_ignored_path(root, Path::new("/vault/image.png")));
+        // Boards are watched but never note-indexed.
+        assert!(is_ignored_path(root, Path::new("/vault/Board.todo")));
+        assert!(is_watched_path(root, Path::new("/vault/Board.todo")));
+        assert!(is_watched_path(root, Path::new("/vault/sub/Board.TODO")));
+        assert!(!is_watched_path(
+            root,
+            Path::new("/vault/.hidden/Board.todo")
+        ));
+        assert!(!is_watched_path(root, Path::new("/vault/image.png")));
         assert!(is_ignored_path(root, Path::new("/vault/.git/config.md")));
         assert!(is_ignored_path(root, Path::new("/vault/.hidden/note.md")));
         assert!(is_ignored_path(root, Path::new("/vault/.note.md")));

@@ -257,3 +257,37 @@ fn code_size_and_family_follow_the_host(cx: &mut TestAppContext) {
         None
     );
 }
+
+/// Effective line height (MD 2026-12-24): at the app's Obsidian
+/// default base (16pt) the resolved typography every face paints
+/// with — blocks, live preview, source (body metrics) and reading
+/// all take `resolved_typography` — is 16pt on 24pt lines, the
+/// 1.5 token, and zoom keeps the ratio.
+#[gpui::test]
+fn resolved_line_height_is_1_5_at_the_obsidian_default(cx: &mut TestAppContext) {
+    let (editor, mut cx) = open_at(None, Some(16.0), cx);
+    cx.update(|_, cx| editor.update(cx, |editor, cx| editor.set_code_text_size(Some(14.0), cx)));
+    let metrics = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let t = editor.read(cx).resolved_typography(cx);
+            (
+                t.body.size(),
+                t.body.line_height(),
+                t.code.size(),
+                t.code.line_height(),
+            )
+        })
+    };
+    let (body, body_line, code, code_line) = metrics(&mut cx);
+    assert!((body - 16.0).abs() < 0.01, "body {body}");
+    assert!((body_line - 24.0).abs() < 0.01, "body line {body_line}");
+    assert!((code - 14.0).abs() < 0.01, "code {code}");
+    assert!((code_line - 21.0).abs() < 0.01, "code line {code_line}");
+    cx.simulate_keystrokes(&format!("{PRIMARY}-="));
+    cx.run_until_parked();
+    let (body, body_line, _, _) = metrics(&mut cx);
+    assert!(
+        (body_line / body - 1.5).abs() < 0.001,
+        "zoomed {body}/{body_line}"
+    );
+}

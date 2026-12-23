@@ -182,6 +182,32 @@ impl ViewMode {
         (mode, edit, pre_source)
     }
 
+    /// Faces after the default editing mode changes under an
+    /// open tab: (mode, edit_mode, pre_source_mode). An editing
+    /// tab switches live to `new_edit`; a reading tab stays
+    /// reading and only its return face moves. Switching to
+    /// source keeps the rendered face the tab came from as the
+    /// source-toggle return.
+    pub(crate) fn live_default_faces(
+        mode: Self,
+        pre_source_mode: Self,
+        new_edit: Self,
+    ) -> (Self, Self, Self) {
+        let new_edit = new_edit.editing_or_default();
+        let pre_source = match new_edit {
+            Self::Blocks | Self::LivePreview => new_edit,
+            Self::Source | Self::Reading => match mode {
+                Self::Blocks | Self::LivePreview => mode,
+                Self::Source | Self::Reading => pre_source_mode,
+            },
+        };
+        if mode.is_editing() {
+            (new_edit, new_edit, pre_source)
+        } else {
+            (mode, new_edit, pre_source)
+        }
+    }
+
     fn editing_or_default(self) -> Self {
         if self.is_editing() {
             self
@@ -246,14 +272,28 @@ impl TabView {
         }
     }
 
-    /// Adopt a new default editing face (Settings changed):
-    /// leaving reading must return to the configured face, not
-    /// the face stamped when the tab first opened. The face
-    /// currently showing is left alone.
-    pub(crate) fn apply_default_editing(&mut self, edit: ViewMode) {
-        let (_, edit, pre_source) = ViewMode::for_new_tab(edit, false);
-        self.edit_mode = edit;
+    /// Adopt a new default editing face (Settings changed),
+    /// live (MD 2026-12-24): a tab currently editing switches
+    /// to the new face immediately; a tab in reading stays in
+    /// reading, but leaving it returns to the new face, not
+    /// the one stamped when the tab first opened. Returns
+    /// whether the visible face changed (the caller then puts
+    /// the editor entity in the new face's form).
+    pub(crate) fn apply_default_editing(&mut self, edit: ViewMode) -> bool {
+        let (mode, edit_mode, pre_source) =
+            ViewMode::live_default_faces(self.mode, self.pre_source_mode, edit);
+        self.edit_mode = edit_mode;
         self.pre_source_mode = pre_source;
+        if mode == self.mode {
+            return false;
+        }
+        self.mode = mode;
+        // Same clearing `set` does: a stale reading selection
+        // must not reappear over edited text.
+        self.selection = None;
+        self.dragging = false;
+        self.drag_anchor = None;
+        true
     }
 
     /// Switch faces, remembering the editing face for the return
@@ -338,6 +378,44 @@ mod tests {
             ViewMode::for_new_tab(ViewMode::LivePreview, false).2,
             ViewMode::LivePreview
         );
+    }
+
+    #[test]
+    fn default_editing_change_switches_editing_tabs_live() {
+        // Regression (MD 2026-12-24): changing Settings ->
+        // Default editing mode left the visible editor in its
+        // old face. Editing tabs switch immediately, in every
+        // direction; reading tabs keep reading and only their
+        // return face moves.
+        for from in [ViewMode::Blocks, ViewMode::LivePreview, ViewMode::Source] {
+            for to in [ViewMode::Blocks, ViewMode::LivePreview, ViewMode::Source] {
+                let (mode, edit_mode, _) = ViewMode::live_default_faces(from, ViewMode::Blocks, to);
+                assert_eq!(mode, to, "editing {from:?} -> {to:?} live");
+                assert_eq!(edit_mode, to);
+            }
+            let (mode, edit_mode, _) =
+                ViewMode::live_default_faces(ViewMode::Reading, ViewMode::Blocks, from);
+            assert_eq!(mode, ViewMode::Reading, "reading stays reading");
+            assert_eq!(
+                mode.toggled_reading(edit_mode),
+                from,
+                "leaving reading returns to the new default {from:?}"
+            );
+        }
+        // Live-switching to source keeps the rendered return
+        // face for the source toggle.
+        let (_, _, pre) = ViewMode::live_default_faces(
+            ViewMode::LivePreview,
+            ViewMode::LivePreview,
+            ViewMode::Source,
+        );
+        assert_eq!(pre, ViewMode::LivePreview);
+        let (_, _, pre) = ViewMode::live_default_faces(
+            ViewMode::Reading,
+            ViewMode::LivePreview,
+            ViewMode::Source,
+        );
+        assert_eq!(pre, ViewMode::LivePreview);
     }
 
     #[test]

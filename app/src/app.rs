@@ -3591,6 +3591,62 @@ impl NotesApp {
                 this.pending_focus = this.note_id(note);
             }
         }
+        // SHOT_LINE_HEIGHT=blocks|live|source|reading seeds the
+        // same wrapped-prose note in that face at Obsidian's
+        // default type (16pt, 1.5 line height, zoom 100%),
+        // whatever the host config carries, for the four-face
+        // line-height shots (MD 2026-12-24). In-memory only.
+        if let Ok(spec) = std::env::var("SHOT_LINE_HEIGHT") {
+            let mode = match spec.as_str() {
+                "blocks" => Some(crate::reading::ViewMode::Blocks),
+                "live" | "live-preview" => Some(crate::reading::ViewMode::LivePreview),
+                "source" => Some(crate::reading::ViewMode::Source),
+                "reading" => Some(crate::reading::ViewMode::Reading),
+                _ => None,
+            };
+            if let Some(mode) = mode {
+                this.fonts = crate::fonts::FontSettings::default();
+                let note = this.notes.len();
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    source: concat!(
+                        "# Line height\n\n",
+                        "A first paragraph set at the Obsidian default body size, ",
+                        "wrapping over several lines so the leading between ",
+                        "consecutive rows can be judged in every face: block ",
+                        "editor, live preview, source and reading should all ",
+                        "paint sixteen point type on twenty-four point lines.\n\n",
+                        "A second paragraph after a blank line, also wrapping ",
+                        "far enough to show its own row rhythm and the gap ",
+                        "that separates it from the paragraph above it in ",
+                        "the rendered faces and the blank row in source.\n\n",
+                        "- A list item that wraps over the column width so ",
+                        "its continuation line shows the same leading\n",
+                        "- A second item\n\n",
+                        "Closing paragraph.\n",
+                    )
+                    .to_string(),
+                    title: "Line height".to_string(),
+                    frontmatter: None,
+                    folder: None,
+                    path: None,
+                });
+                this.tabs = Strip::from_iter(this.note_id(note));
+                if let Some(id) = this.note_id(note) {
+                    this.tabs.activate(&id);
+                }
+                this.left_open = false;
+                this.right_open = false;
+                // MD's actual default: left-aligned, full width
+                // (readable column is opt-in).
+                this.readable_line_length = false;
+                this.settings.line_numbers = false;
+                this.ensure_open(note, cx);
+                this.set_view_mode_for(note, mode, cx);
+                this.apply_fonts(cx);
+                this.pending_focus = this.note_id(note);
+            }
+        }
         // SHOT_LP_TABLES=1 seeds one in-memory note in live preview
         // with an aligned table (inline marks in cells, zebra rows),
         // misspellings for the squiggles, line numbers on, the caret

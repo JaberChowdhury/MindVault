@@ -235,6 +235,15 @@ impl NotesApp {
                 self.pdf_viewer = None;
                 self.open_media_preview(path, cx);
             }
+            Some(path) if crate::todo_format::is_todo_path(&path) => self.open_todo_path(path, cx),
+            Some(path) if crate::attachments::classify(&path) == crate::attachments::Kind::Base => {
+                self.open_base_path(path, cx)
+            }
+            Some(path)
+                if crate::attachments::classify(&path) == crate::attachments::Kind::Canvas =>
+            {
+                self.open_canvas_path(path, cx)
+            }
             Some(path) => self.open_path_in_default_app(&path, cx),
             None => self.show_notice(format!("No file in the vault matches [[{note}]]"), cx),
         }
@@ -270,6 +279,31 @@ impl NotesApp {
             self.show_notice(format!("[[{note}]] does not name a note in this vault"), cx);
             return;
         };
+        // `[[Board.todo]]` / switcher `Board.todo` creates and
+        // opens a board with the basic JSON, never a note.
+        if crate::todo_format::is_todo_path(&path) {
+            if !path.is_file() {
+                if let Some(parent) = path.parent()
+                    && let Err(error) = std::fs::create_dir_all(parent)
+                {
+                    self.show_notice(format!("Could not create [[{note}]]: {error}"), cx);
+                    return;
+                }
+                let board = crate::todo_format::TodoBoard::new(
+                    crate::todo_format::todo_title_for_path(&path),
+                );
+                let bytes = board.to_bytes();
+                self.own_writes
+                    .record_write(&path, crate::watcher::content_hash(&bytes));
+                if let Err(error) = crate::save::atomic_write_bytes(&path, &bytes) {
+                    self.show_notice(format!("Could not create [[{note}]]: {error}"), cx);
+                    return;
+                }
+            }
+            self.register_todo_attachment(&path);
+            self.open_todo_path(path, cx);
+            return;
+        }
         if let Some(existing) = self.note_index_for_path(&path) {
             self.show(existing, cx);
             return;

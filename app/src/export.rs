@@ -1870,6 +1870,38 @@ pub(crate) enum PrintOutcome {
 /// otherwise open it in the system PDF viewer (`xdg-open` / `open`)
 /// as the honest fallback. `path_var` is injectable for tests.
 pub(crate) fn print_pdf_bytes(title: &str, bytes: &[u8], path_var: &str) -> PrintOutcome {
+    print_pdf_bytes_with(title, bytes, path_var, &|lp, title, pdf| {
+        std::process::Command::new(lp)
+            .arg("-t")
+            .arg(title)
+            .arg(pdf)
+            .output()
+            .map(|output| LpRun {
+                success: output.status.success(),
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            })
+            .map_err(|error| error.to_string())
+    })
+}
+
+/// One `lp` invocation's result, split from the process so the
+/// queueing logic is testable without executing anything: a fake
+/// `lp` script in a temp dir fails on hosts whose temp mount is
+/// `noexec` (MD's laptop, 2026-12-24) even though the real `lp`
+/// route is fine.
+struct LpRun {
+    success: bool,
+    stdout: String,
+    stderr: String,
+}
+
+fn print_pdf_bytes_with(
+    title: &str,
+    bytes: &[u8],
+    path_var: &str,
+    run_lp: &dyn Fn(&Path, &str, &Path) -> Result<LpRun, String>,
+) -> PrintOutcome {
     let pdf =
         std::env::temp_dir().join(format!("mindvault-print-{}.pdf", sanitize_filename(title)));
     if let Err(error) = crate::save::atomic_write_bytes(&pdf, bytes) {
@@ -1879,14 +1911,10 @@ pub(crate) fn print_pdf_bytes(title: &str, bytes: &[u8], path_var: &str) -> Prin
         ));
     }
     if let Some(lp) = find_program_in("lp", path_var) {
-        match std::process::Command::new(&lp)
-            .arg("-t")
-            .arg(title)
-            .arg(&pdf)
-            .output()
-        {
-            Ok(output) if output.status.success() => {
-                let detail = String::from_utf8_lossy(&output.stdout)
+        match run_lp(&lp, title, &pdf) {
+            Ok(run) if run.success => {
+                let detail = run
+                    .stdout
                     .lines()
                     .next()
                     .unwrap_or_default()
@@ -1897,13 +1925,8 @@ pub(crate) fn print_pdf_bytes(title: &str, bytes: &[u8], path_var: &str) -> Prin
                     detail,
                 };
             }
-            Ok(output) => {
-                let why = String::from_utf8_lossy(&output.stderr)
-                    .lines()
-                    .next()
-                    .unwrap_or("lp failed")
-                    .trim()
-                    .to_string();
+            Ok(run) => {
+                let why = run.stderr.lines().next().unwrap_or("lp failed").trim();
                 return open_in_viewer(pdf, path_var, format!("lp could not print ({why})"));
             }
             Err(error) => {
@@ -2588,22 +2611,46 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn print_queues_via_lp_when_present() {
+        // Hermetic: the `lp` runner is injected, so nothing is
+        // executed — a fake script in a temp dir cannot run on
+        // a `noexec` temp mount (the laptop failure this
+        // replaces), and a real `lp` on the host is never
+        // reached because `path_var` names only the temp dir.
         use std::os::unix::fs::PermissionsExt as _;
         let dir = temp_dir("print-lp");
         let lp = dir.join("lp");
-        std::fs::write(&lp, "#!/bin/sh\necho \"request id is fake-1\"\n").expect("fake lp");
+        std::fs::write(&lp, "not executed").expect("fake lp");
         let mut perms = std::fs::metadata(&lp).expect("meta").permissions();
         perms.set_mode(0o755);
         std::fs::set_permissions(&lp, perms).expect("chmod");
-        let outcome = print_pdf_bytes("Queued Note", b"%PDF-fake", &dir.to_string_lossy());
+        let seen = std::cell::RefCell::new(None);
+        let outcome = print_pdf_bytes_with(
+            "Queued Note",
+            b"%PDF-fake",
+            &dir.to_string_lossy(),
+            &|program, title, pdf| {
+                *seen.borrow_mut() =
+                    Some((program.to_path_buf(), title.to_string(), pdf.to_path_buf()));
+                Ok(LpRun {
+                    success: true,
+                    stdout: "request id is fake-1\n".to_string(),
+                    stderr: String::new(),
+                })
+            },
+        );
         match outcome {
-            PrintOutcome::Queued { detail, .. } => {
+            PrintOutcome::Queued { program, detail } => {
+                assert_eq!(program, lp);
                 assert!(detail.contains("request id is fake-1"), "{detail}");
             }
             other @ (PrintOutcome::OpenedInViewer { .. } | PrintOutcome::Failed(_)) => {
                 panic!("expected queued, got {other:?}")
             }
         }
+        let (program, title, pdf) = seen.into_inner().expect("lp runner called");
+        assert_eq!(program, lp);
+        assert_eq!(title, "Queued Note");
+        assert!(pdf.ends_with("mindvault-print-Queued Note.pdf"), "{pdf:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

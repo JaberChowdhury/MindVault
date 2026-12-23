@@ -864,7 +864,7 @@ fn default_true() -> bool {
 
 /// Current editor-defaults version (left alignment, line numbers
 /// off). Bump only with a new one-time defaults migration.
-pub(crate) const EDITOR_DEFAULTS_VERSION: u32 = 2;
+pub(crate) const EDITOR_DEFAULTS_VERSION: u32 = 3;
 
 fn default_editor_alignment() -> String {
     "left".to_string()
@@ -883,12 +883,21 @@ impl GlobalState {
             self.editor_alignment = default_editor_alignment();
             self.line_numbers = false;
             self.readable_line_length = false;
-        } else if self.editor_defaults_version < EDITOR_DEFAULTS_VERSION
-            && self.editor_alignment != "centered"
-        {
+        } else if self.editor_defaults_version < 2 && self.editor_alignment != "centered" {
             // v2 (MD 21:21): expand to full width unless the user
             // deliberately chose the centred readable column.
             self.readable_line_length = false;
+        }
+        if self.editor_defaults_version < 3 {
+            // v3 (MD 2026-12-24): font sizes pinned at the old
+            // legacy-migration default (13/13/11.5) were never a
+            // choice and kept every face off Obsidian's 16pt/1.5
+            // line height; move exactly that triple to 16/16/14.
+            // Any other sizes are deliberate and stay. The marker
+            // bump below makes a later re-pick of 13/13/11.5 stick.
+            if let Some(fonts) = &mut self.fonts {
+                fonts.migrate_legacy_default_sizes();
+            }
         }
         self.editor_defaults_version = EDITOR_DEFAULTS_VERSION;
         if self.editor_alignment != "centered" {
@@ -1481,6 +1490,39 @@ mod tests {
         legacy.editor_alignment = "diagonal".to_string();
         legacy.migrate_editor_defaults();
         assert_eq!(legacy.editor_alignment, "left");
+    }
+
+    #[test]
+    fn editor_defaults_v3_migrates_pinned_legacy_font_sizes_once() {
+        // v2 state with the legacy-pinned triple: Obsidian
+        // 16/16/14 lands, readable choice untouched by v3.
+        let mut state: GlobalState = serde_json::from_str(
+            r#"{"editor_defaults_version":2,"readable_line_length":true,
+                "fonts":{"editor_size":13.0,"reading_size":13.0,"mono_size":11.5}}"#,
+        )
+        .unwrap();
+        state.migrate_editor_defaults();
+        let fonts = state.fonts.as_ref().unwrap();
+        assert_eq!(fonts.editor_size, 16.0);
+        assert_eq!(fonts.reading_size, 16.0);
+        assert_eq!(fonts.mono_size, 14.0);
+        assert!(state.readable_line_length, "v3 must not redo v2");
+        assert_eq!(state.editor_defaults_version, EDITOR_DEFAULTS_VERSION);
+        // Re-picking the old sizes after the marker sticks.
+        let fonts = state.fonts.as_mut().unwrap();
+        fonts.editor_size = 13.0;
+        fonts.reading_size = 13.0;
+        fonts.mono_size = 11.5;
+        state.migrate_editor_defaults();
+        assert_eq!(state.fonts.as_ref().unwrap().reading_size, 13.0);
+        // Deliberate non-legacy sizes at v2 are preserved.
+        let mut deliberate: GlobalState = serde_json::from_str(
+            r#"{"editor_defaults_version":2,
+                "fonts":{"editor_size":15.0,"reading_size":15.0,"mono_size":13.0}}"#,
+        )
+        .unwrap();
+        deliberate.migrate_editor_defaults();
+        assert_eq!(deliberate.fonts.as_ref().unwrap().reading_size, 15.0);
     }
 
     #[test]
