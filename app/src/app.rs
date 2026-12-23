@@ -1826,7 +1826,7 @@ impl NotesApp {
             stacked_scroll: [ScrollHandle::new(), ScrollHandle::new()],
             stacked_reveal: std::cell::Cell::new(false),
             file_list_scroll: gpui::UniformListScrollHandle::default(),
-            readable_line_length: false,
+            readable_line_length: true,
             notice: None,
             help_open: false,
             git_status: crate::git::GitStatusMap::default(),
@@ -2670,6 +2670,42 @@ impl NotesApp {
             this.right_open = false;
             this.ensure_stacked_open(cx);
             this.pending_focus = this.note_id(note);
+        }
+        // SHOT_SPACING=<zoom points> seeds an nmos-fabrication-shaped
+        // note (headings, bullets, long lines, mermaid flow, math) at
+        // that zoom with readable length on, for spacing shots
+        // against Obsidian (MD 2026-12-23).
+        if let Ok(zoom) = std::env::var("SHOT_SPACING") {
+            this.fonts.zoom = zoom.parse().unwrap_or(0.0);
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source: concat!(
+                    "of cream or chocolate you have silicon, oxide, and aluminum, and instead of knives you use masks, and acid.\n\n",
+                    "```mermaid\nflowchart LR\n A[1. Base / P-type Si] --> B[2. Mask-1: Cut Window] --> C[3. Gate Oxide + Poly] --> D[4. Mask-2: Shape Gate]\n```\n\n",
+                    "## 1. Substrate Preparation\n\n",
+                    "- Pure single-crystal Si \u{2192} A clean silicon block.\n",
+                    "- P-type impurity lightly doped \u{2192} A lightly doped base that the rest of the structure is built on.\n\n",
+                    "## 2. Cut the \"Window\" with Mask-1 (Active Area)\n\n",
+                    "- Thick $SiO_2$ ($1\\,\\mu m$) \u{2192} A thick protective blanket over the block.\n",
+                    "- Photoresist \u{2192} A light-sensitive coating.\n",
+                    "- UV light through Mask-1 \u{2192} Shines through mask openings to define where work happens.\n",
+                    "- Developer + HF acid \u{2192} Washes/etches away unwanted areas to open the $SiO_2$ window.\n",
+                ).to_string(),
+                title: "nmos fabrication".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.readable_line_length = true;
+            this.right_open = false;
+            this.ensure_open(note, cx);
+            this.pending_focus = this.note_id(note);
+            this.apply_zoom(cx);
         }
         // SHOT_CALLOUTS=1 seeds one in-memory note exercising callouts,
         // comments, highlight and raw HTML (Wave 7), so the shot example
