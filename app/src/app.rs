@@ -2966,6 +2966,17 @@ impl NotesApp {
         // paint. In-memory only: nothing here persists.
         if let Ok(mode) = std::env::var("SHOT_FOCUS") {
             let mut source = String::from("# Writing in focus mode\n");
+            if std::env::var_os("SHOT_SOURCE_GUTTER").is_some() {
+                // 740 lines so the gutter shows three-digit numbers
+                // (716-740) at uniform mono size, caret mid-document.
+                for i in 1..=740 {
+                    if i % 100 == 0 {
+                        source.push_str(&format!("## Section {i}\n"));
+                    } else {
+                        source.push_str(&format!("Line {i} of the source gutter seed.\n"));
+                    }
+                }
+            }
             for i in 1..=14 {
                 source.push_str(&format!(
                     "\nParagraph {i} of the seeded note. It sits above or below the caret, so focus mode dims it while the paragraph being written stays at full strength in the middle of the pane.\n"
