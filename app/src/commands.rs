@@ -126,6 +126,8 @@ actions!(
         CmdExportDrawingPng,
         CmdNewBase,
         CmdOpenBase,
+        CmdNewTodoBoard,
+        CmdOpenTodoBoard,
         CmdNewKanbanBoard,
         CmdToggleKanbanBoard,
         CmdToggleLeftSidebar,
@@ -1693,6 +1695,26 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Table,
         CmdOpenBase
+    ),
+    command!(
+        "new-todo-board",
+        "New todo board",
+        "File",
+        "Create a new .todo board in the vault",
+        "todo board tasks kanban create",
+        None,
+        glyph::ListTodo,
+        CmdNewTodoBoard
+    ),
+    command!(
+        "open-todo-board",
+        "Open todo board",
+        "View",
+        "Open a .todo board from the vault",
+        "todo board tasks kanban",
+        None,
+        glyph::ListTodo,
+        CmdOpenTodoBoard
     ),
     command!(
         "new-kanban-board",
@@ -3840,6 +3862,8 @@ where
     let root = on!(root, CmdExportDrawingPng, "export-drawing-png");
     let root = on!(root, CmdNewBase, "new-base");
     let root = on!(root, CmdOpenBase, "open-base");
+    let root = on!(root, CmdNewTodoBoard, "new-todo-board");
+    let root = on!(root, CmdOpenTodoBoard, "open-todo-board");
     let root = on!(root, CmdNewKanbanBoard, "new-kanban-board");
     let root = on!(root, CmdToggleKanbanBoard, "toggle-kanban-board");
     let root = on!(root, CmdToggleLeftSidebar, "toggle-left-sidebar");

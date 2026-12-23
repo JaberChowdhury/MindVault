@@ -427,6 +427,8 @@ impl NotesApp {
             "close-tab" => {
                 if self.stats_tab_active() {
                     self.close_stats_tab(cx);
+                } else if let Some(id) = self.active_note_id().filter(|id| self.is_todo_tab(*id)) {
+                    self.close_todo_tab(id, cx);
                 } else if let Some(note) = self.active_note() {
                     self.close(note, cx);
                 }
@@ -597,6 +599,8 @@ impl NotesApp {
             "open-canvas" => self.open_canvas_command(cx),
             "new-base" => self.create_base(cx),
             "open-base" => self.open_base_command(cx),
+            "new-todo-board" => self.create_todo_board(cx),
+            "open-todo-board" => self.open_todo_command(cx),
             "toggle-left-sidebar" => {
                 self.left_open = !self.left_open;
                 self.persist_state(cx);

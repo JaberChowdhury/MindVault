@@ -62,6 +62,10 @@ impl NotesApp {
     }
 
     pub(super) fn drain_watcher(&mut self, cx: &mut Context<Self>) {
+        // The watcher only tracks `.md`; the open `.todo` board
+        // polls its own hash on this tick (clean: reload, modal
+        // open: conflict banner). See todo_board.rs.
+        self.todo_check_external(cx);
         if let Some(watcher) = &self.watcher {
             while let Some(batch) = watcher.try_recv_batch() {
                 self.watcher_queue.extend(batch);
@@ -2670,6 +2674,10 @@ impl NotesApp {
                     .attachments
                     .get(index)
                     .is_some_and(|a| a.kind == crate::attachments::Kind::Base);
+                let is_todo = self
+                    .attachments
+                    .get(index)
+                    .is_some_and(|a| a.kind == crate::attachments::Kind::Todo);
                 let mut items = Vec::new();
                 if is_image {
                     items.push(menu::Item::action("Preview").with_icon(glyph::Image));
@@ -2679,6 +2687,9 @@ impl NotesApp {
                 }
                 if is_base {
                     items.push(menu::Item::action("Open base").with_icon(glyph::Table));
+                }
+                if is_todo {
+                    items.push(menu::Item::action("Open todo board").with_icon(glyph::ListTodo));
                 }
                 items.push(menu::Item::action("Open in default app").with_icon(glyph::AppWindow));
                 items.push(menu::Item::Separator);
@@ -2748,6 +2759,7 @@ impl NotesApp {
                 items.push(menu::Item::action("New note").with_icon(glyph::FilePlus));
                 items.push(menu::Item::action("New canvas").with_icon(glyph::SquareDashed));
                 items.push(menu::Item::action("New base").with_icon(glyph::Table));
+                items.push(menu::Item::action("New todo board").with_icon(glyph::ListTodo));
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("Open vault...").with_icon(glyph::Folder));
                 items.push(menu::Item::Separator);
@@ -3009,9 +3021,10 @@ impl NotesApp {
                 let is_image = attachment.kind == crate::attachments::Kind::Image;
                 let is_canvas = attachment.kind == crate::attachments::Kind::Canvas;
                 let is_base = attachment.kind == crate::attachments::Kind::Base;
-                let shift = usize::from(is_image || is_canvas || is_base);
+                let is_todo = attachment.kind == crate::attachments::Kind::Todo;
+                let shift = usize::from(is_image || is_canvas || is_base || is_todo);
                 match index {
-                    0 if is_image || is_canvas || is_base => {
+                    0 if is_image || is_canvas || is_base || is_todo => {
                         self.open_attachment(attachment_index, cx)
                     }
                     i if i == shift => self.open_path_in_default_app(&path, cx),
@@ -3060,8 +3073,8 @@ impl NotesApp {
                     .get(folder)
                     .and_then(|f| f.path.as_ref())
                     .is_some();
-                // no path:  [Expand/Collapse, sep, New note, New canvas, New base, sep, Open vault..., sep, Rename..., Delete, sep, Set icon, Remove icon]
-                // has path: [Expand/Collapse, sep, Reveal, Copy path, Bookmark folder, sep, New note, New canvas, New base, sep, Open vault..., sep, Rename..., Delete, sep, Set icon, Remove icon]
+                // no path:  [Expand/Collapse, sep, New note, New canvas, New base, New todo board, sep, Open vault..., sep, Rename..., Delete, sep, Set icon, Remove icon]
+                // has path: [Expand/Collapse, sep, Reveal, Copy path, Bookmark folder, sep, New note, New canvas, New base, New todo board, sep, Open vault..., sep, Rename..., Delete, sep, Set icon, Remove icon]
                 match (index, has_path) {
                     (0, _) => self.toggle_folder(folder, cx),
                     (2, true) => {
@@ -3073,10 +3086,11 @@ impl NotesApp {
                     (2, false) | (6, true) => self.add_note(cx),
                     (3, false) | (7, true) => self.create_canvas_in(Some(folder), cx),
                     (4, false) | (8, true) => self.create_base_in(Some(folder), cx),
-                    (6, false) | (10, true) => self.open_vault_picker(window, cx),
-                    (8, false) | (12, true) => self.prompt_rename_folder(folder, window, cx),
-                    (9, false) | (13, true) => self.request_delete_folder(folder, cx),
-                    (11, false) | (15, true) => {
+                    (5, false) | (9, true) => self.create_todo_in(Some(folder), cx),
+                    (7, false) | (11, true) => self.open_vault_picker(window, cx),
+                    (9, false) | (13, true) => self.prompt_rename_folder(folder, window, cx),
+                    (10, false) | (14, true) => self.request_delete_folder(folder, cx),
+                    (12, false) | (16, true) => {
                         let path = self.folders.get(folder).and_then(|f| f.path.clone());
                         let label = self
                             .folders
@@ -3085,7 +3099,7 @@ impl NotesApp {
                             .unwrap_or_else(|| "Folder".to_string());
                         self.open_icon_picker(path.as_deref(), label, true, window, cx);
                     }
-                    (12, false) | (16, true) => {
+                    (13, false) | (17, true) => {
                         let path = self.folders.get(folder).and_then(|f| f.path.clone());
                         self.remove_icon_for_path(path.as_deref(), cx);
                     }

@@ -327,6 +327,8 @@ impl NotesApp {
             self.open_canvas_path(path, cx);
         } else if attachment.kind == crate::attachments::Kind::Base {
             self.open_base_path(path, cx);
+        } else if attachment.kind == crate::attachments::Kind::Todo {
+            self.open_todo_path(path, cx);
         } else if attachment.kind == crate::attachments::Kind::Pdf {
             self.open_pdf_viewer(path, 0, cx);
         } else if matches!(
@@ -345,6 +347,109 @@ impl NotesApp {
         } else {
             self.open_path_in_default_app(&path, cx);
         }
+    }
+
+    // ---- todo board host bridge -------------------------------------
+    //
+    // `todo_board.rs` lives at the crate root (like kanban/bases),
+    // so the app-private pieces it needs are exposed here as one
+    // narrow bridge instead of widening fields across the app.
+
+    pub(crate) fn todo_leave_panes(&mut self, cx: &mut Context<Self>) -> bool {
+        self.leave_panes(cx)
+    }
+
+    /// Clear the surfaces a board tab replaces in front of it
+    /// (the open_stats_tab set).
+    pub(crate) fn todo_clear_surfaces(&mut self) {
+        self.base_pane = None;
+        self.web_pane = None;
+        self.history_tab_active = false;
+        self.attachment_preview = None;
+        self.graph = None;
+        self.mindmap = None;
+        self.slides = None;
+    }
+
+    pub(crate) fn todo_folder_path(&self, folder: Option<usize>) -> Option<PathBuf> {
+        folder
+            .and_then(|folder| self.folders.get(folder))
+            .and_then(|folder| folder.path.clone())
+    }
+
+    /// List a just-created board/export in the explorer without a
+    /// rescan (classify decides the kind).
+    pub(crate) fn todo_register_attachment(&mut self, path: &Path) {
+        if self.attachments.iter().any(|a| a.path == path) {
+            return;
+        }
+        let folder = self.ensure_folder_for_path(path);
+        self.attachments.push(AttachmentFile {
+            name: path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("attachment")
+                .to_string(),
+            path: path.to_path_buf(),
+            folder,
+            kind: crate::attachments::classify(path),
+        });
+    }
+
+    pub(crate) fn todo_record_own_write(&self, path: &Path, hash: u64) {
+        self.own_writes.record_write(path, hash);
+    }
+
+    /// Focus a board's synthetic tab wherever it lives (the
+    /// open_stats_tab shape): the other pane if it holds the tab,
+    /// else this strip, opening the tab if it is new.
+    pub(crate) fn todo_focus_tab(&mut self, id: NoteId, cx: &mut Context<Self>) {
+        if !self.tabs.contains(&id)
+            && self
+                .split
+                .as_ref()
+                .is_some_and(|split| split.other.contains(&id))
+        {
+            self.focus_other_pane(cx);
+        }
+        self.tabs.open(id);
+        self.pending_focus = None;
+        self.ensure_split_editor(cx);
+    }
+
+    /// Remove a board tab from its strip; `false` when pinned
+    /// (refused, with the usual notice). Mirrors close_stats_tab.
+    pub(crate) fn todo_close_tab_strip(&mut self, id: NoteId, cx: &mut Context<Self>) -> bool {
+        if !self.tabs.contains(&id)
+            && self
+                .split
+                .as_ref()
+                .is_some_and(|split| split.other.contains(&id))
+        {
+            self.focus_other_pane(cx);
+        }
+        if self.tab_state.is_pinned(id) {
+            self.show_notice(
+                format!(
+                    "\u{201c}{}\u{201d} is pinned \u{2014} unpin the tab to close it",
+                    self.todo_tab_title(id)
+                ),
+                cx,
+            );
+            return false;
+        }
+        self.tabs.close(&id);
+        self.tab_state.forget(id);
+        if self.tabs.is_empty()
+            && let Some(split) = self.split.take()
+        {
+            self.tabs = split.other;
+            self.tab_state = split.other_state;
+            self.split_editor = None;
+        }
+        self.pending_focus = self.tabs.active().copied();
+        self.ensure_split_editor(cx);
+        true
     }
 
     pub(crate) fn open_path_in_default_app(&mut self, path: &Path, cx: &mut Context<Self>) {
