@@ -669,6 +669,13 @@ impl NotesApp {
             link_path_style: self.settings.link_path_style.id().to_string(),
             notify_slow_startup: self.settings.notify_slow_startup,
             auto_update_check: self.settings.auto_update_check,
+            update_source: self.settings.update_source.id().to_string(),
+            update_custom_url: self.settings.update_custom_url.clone(),
+            update_frequency: self.settings.update_frequency.id().to_string(),
+            update_last_checked: self.settings.update_last_checked,
+            update_last_result: self.settings.update_last_result.clone(),
+            update_etag: self.settings.update_etag.clone(),
+            update_cached_feed: self.settings.update_cached_feed.clone(),
             crash_reporting: self.settings.crash_reporting,
             locale: self.settings.locale.id().to_string(),
             core_disabled: self.settings.core_disabled.iter().cloned().collect(),
@@ -1310,6 +1317,16 @@ impl NotesApp {
         self.settings.link_path_style = crate::settings::Choice::from_id(&global.link_path_style);
         self.settings.notify_slow_startup = global.notify_slow_startup;
         self.settings.auto_update_check = global.auto_update_check;
+        self.settings.update_source = crate::settings::Choice::from_id(&global.update_source);
+        self.settings.update_custom_url = global.update_custom_url.clone();
+        self.settings.update_frequency = crate::settings::Choice::from_id(&global.update_frequency);
+        self.settings.update_last_checked = global.update_last_checked;
+        self.settings.update_last_result = global.update_last_result.clone();
+        self.settings.update_etag = global.update_etag.clone();
+        self.settings.update_cached_feed = global.update_cached_feed.clone();
+        self.update_custom_url_field.update(cx, |field, cx| {
+            field.set_content(global.update_custom_url.clone(), cx)
+        });
         self.settings.crash_reporting = global.crash_reporting;
         crate::diagnostics::set_crash_reporting(global.crash_reporting);
         self.settings.locale = crate::i18n::Locale::from_id(&global.locale);

@@ -1114,6 +1114,8 @@ pub struct NotesApp {
     /// Auto-update state (see `update.rs` / `app/update_pane.rs`):
     /// the banner, download progress and the dismissed version.
     updater: crate::update::Updater,
+    /// Settings -> Updates custom feed URL field (write-through).
+    update_custom_url_field: Entity<TextField>,
     /// This window's id in the multi-window registry (Wave 13;
     /// see `crate::multi_window`).
     pub(crate) window_id: crate::multi_window::AppWindowId,
@@ -1592,6 +1594,25 @@ impl NotesApp {
         let plugin_install_url_field = cx.new(|cx| {
             TextField::new(cx).with_placeholder("Plugin .zip URL (https://\u{2026}/plugin.zip)")
         });
+        let update_custom_url_field = cx.new(|cx| {
+            TextField::new(cx)
+                .with_placeholder("https://example.com/mindvault/releases/latest.json")
+                .with_label("Custom update URL")
+        });
+        cx.subscribe(&update_custom_url_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                if value != this.settings.update_custom_url {
+                    this.settings.update_custom_url = value;
+                    this.settings.update_etag.clear();
+                    this.settings.update_cached_feed.clear();
+                    this.updater.feed_test_result = None;
+                    this.persist_state(cx);
+                    cx.notify();
+                }
+            }
+        })
+        .detach();
         let hotkey_filter_field =
             cx.new(|cx| TextField::new(cx).with_placeholder("Filter hotkeys\u{2026}"));
         cx.subscribe(&hotkey_filter_field, |_, _, event, cx| {
@@ -1955,6 +1976,7 @@ impl NotesApp {
             plugin_pending_uninstall: None,
             closed_tabs: Vec::new(),
             updater: crate::update::Updater::default(),
+            update_custom_url_field,
             // Placeholder, replaced by registration below before
             // `new` returns; the registry is the only minter.
             window_id: crate::multi_window::AppWindowId(0),
@@ -3928,6 +3950,7 @@ mod reading_pane;
 mod settings_panes;
 mod templates_capture;
 mod update_pane;
+pub(crate) use update_pane::render_notes_markdown;
 mod vault;
 mod vault_changes;
 mod vault_replace_pane;
@@ -4318,7 +4341,7 @@ impl Render for NotesApp {
         frame = frame.child(ui::window::frame(root, window, cx));
         // Compact Zed-style update prompt, floating bottom-right
         // over the workspace (never a full-width banner).
-        if let Some(prompt) = self.update_prompt(&theme, cx) {
+        if let Some(prompt) = self.update_prompt(&theme, window, cx) {
             frame = frame.child(prompt);
         }
         if self.settings.open && self.settings.in_own_window {

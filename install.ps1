@@ -32,12 +32,21 @@ $version = $env:MINDVAULT_VERSION
 if ($version) {
     if (-not $version.StartsWith('v')) { $version = "v$version" }
 } elseif ($DryRun) {
-    $version = 'v0.0.0'  # placeholder; a real run queries the GitHub API
-    Say "[dry-run] would query https://api.github.com/repos/$Repo/releases/latest for the latest tag"
+    $version = 'v0.0.0'  # placeholder; a real run reads the static manifest
+    Say "[dry-run] would read https://raw.githubusercontent.com/$Repo/main/update.json for the latest tag"
 } else {
-    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" `
-        -Headers @{ 'User-Agent' = 'mindvault-installer' }
-    $version = $release.tag_name
+    # No GitHub API (unauthenticated rate limits): static manifest
+    # on main, then the releases/latest redirect as fallback.
+    try {
+        $manifest = Invoke-RestMethod -Uri "https://raw.githubusercontent.com/$Repo/main/update.json" `
+            -Headers @{ 'User-Agent' = 'mindvault-installer' }
+        $version = $manifest.tag
+    } catch {
+        $response = Invoke-WebRequest -Uri "https://github.com/$Repo/releases/latest" `
+            -MaximumRedirection 0 -ErrorAction SilentlyContinue
+        $location = $response.Headers.Location
+        if ($location) { $version = ($location -split '/')[-1] }
+    }
     if (-not $version) { throw 'Could not determine latest release tag (set $env:MINDVAULT_VERSION to pin one).' }
 }
 

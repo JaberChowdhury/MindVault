@@ -591,3 +591,38 @@ jobs:
           fi
           gh release edit "$TAG" --notes-file "$tmp/body-new.md"
           gh release view "$TAG"
+
+      # Static update manifest: the updater reads update.json from
+      # raw.githubusercontent.com (main) instead of the GitHub API
+      # (unauthenticated rate limits). Regenerate from the exact
+      # published archives + notes and commit it back to main,
+      # unless main already advertises a newer version. A push to
+      # main cannot retrigger this workflow (tags only).
+      - name: Publish update.json manifest to main
+        shell: bash
+        run: |
+          python3 script/update-manifest.py --tag "$TAG" \
+            --repo "${{ github.repository }}" \
+            --dist dist --notes release-notes.md > /tmp/update.json
+          cat /tmp/update.json
+          git fetch origin main
+          git checkout -B main origin/main
+          if [ -f update.json ]; then
+            current="$(python3 -c 'import json;print(json.load(open("update.json"))["version"])')"
+            new="${TAG#v}"
+            newer="$(python3 -c "import sys;a=[int(x) for x in sys.argv[1].split('-')[0].split('.')];b=[int(x) for x in sys.argv[2].split('-')[0].split('.')];print(1 if a>b else 0)" "$current" "$new")"
+            if [ "$newer" = "1" ]; then
+              echo "main already advertises $current (> $new); leaving update.json alone."
+              exit 0
+            fi
+          fi
+          cp /tmp/update.json update.json
+          if git diff --quiet -- update.json; then
+            echo "update.json already current."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add update.json
+          git commit -m "chore(release): update.json for $TAG"
+          git push origin main
