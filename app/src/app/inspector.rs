@@ -1885,7 +1885,9 @@ impl NotesApp {
             crate::properties::PropKind::Checkbox => crate::properties::PropValue::Bool(false),
             crate::properties::PropKind::List => crate::properties::PropValue::List(Vec::new()),
             crate::properties::PropKind::Tags => crate::properties::PropValue::Tags(Vec::new()),
-            _ => crate::properties::PropValue::Empty,
+            crate::properties::PropKind::Text
+            | crate::properties::PropKind::Number
+            | crate::properties::PropKind::Date => crate::properties::PropValue::Empty,
         };
         match crate::properties::add(block, key, &empty) {
             Ok(block) => {
