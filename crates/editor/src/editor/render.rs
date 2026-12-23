@@ -28,9 +28,9 @@ impl Render for Editor {
         self.blink
             .run(focused, |editor: &mut Self| &mut editor.blink, cx);
         let selection = focused.then_some(self.selection);
-        // The source line a reveal owed in source mode lands on.
+        // The source line a reveal owed in a text-buffer mode lands on.
         let reveal_line = match self.mode {
-            Mode::Source => {
+            Mode::LivePreview | Mode::Source => {
                 self.refresh_source_view(cx);
                 self.source_view().line_of(self.selection.head.offset)
             }
@@ -494,6 +494,40 @@ impl Render for Editor {
                                 focus_line: self.focus_mode.then_some(reveal_line),
                                 line_numbers: Some(self.line_numbers),
                                 font_body: self.font_family.clone(),
+                                ..Default::default()
+                            },
+                            cx,
+                        ),
+                        // The same one text as the source, painted as it
+                        // reads away from the caret. No line numbers: the
+                        // markup that is showing is the caret's own line.
+                        Mode::LivePreview => markdown::render_live_preview(
+                            self.source_view(),
+                            markdown::Editing {
+                                selection,
+                                caret_shape,
+                                caret_on: self.blink.on,
+                                layouts: Some(&self.layouts),
+                                annotations: &self.annotations(),
+                                placeholder: if focused {
+                                    self.placeholder
+                                        .clone()
+                                        .or_else(|| self.chrome.slash.then(|| PLACEHOLDER.into()))
+                                } else {
+                                    None
+                                },
+                                keep: if self.reveal.is_some() {
+                                    std::slice::from_ref(&reveal_line)
+                                } else {
+                                    &[]
+                                },
+                                scroll: self.scroll.as_ref(),
+                                typography: Some(self.resolved_typography(cx)),
+                                text_color: self.text_color,
+                                focus_line: self.focus_mode.then_some(reveal_line),
+                                line_numbers: Some(false),
+                                font_body: self.font_family.clone(),
+                                base: self.base.as_deref(),
                                 ..Default::default()
                             },
                             cx,

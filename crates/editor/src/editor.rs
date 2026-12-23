@@ -118,8 +118,23 @@ pub enum Mode {
     /// The document as it reads.
     #[default]
     Blocks,
+    /// The markdown a save would write, in one editable text, with the
+    /// markup away from the caret rendered as it reads — Obsidian's
+    /// live preview. The same single text buffer as [`Mode::Source`];
+    /// only the painting differs.
+    LivePreview,
     /// The markdown a save would write, in one editable text.
     Source,
+}
+
+impl Mode {
+    /// Whether the document is held as one text buffer of markdown —
+    /// [`Mode::LivePreview`] and [`Mode::Source`] — rather than as
+    /// blocks. Typing, keys, IME, find and vim all treat the two
+    /// alike; only rendering tells them apart.
+    pub fn is_text_buffer(self) -> bool {
+        matches!(self, Mode::LivePreview | Mode::Source)
+    }
 }
 
 /// A file dragged in from the host's own explorer, as the markdown that
@@ -209,8 +224,9 @@ impl Default for Chrome {
 /// from the next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Formatting {
-    /// Which form the document is in. In [`Mode::Source`] the markup is already
-    /// spelled out, so [`Self::marks`] is empty and a bar has nothing to light.
+    /// Which form the document is in. In a text-buffer mode
+    /// ([`Mode::is_text_buffer`]) the markup is already spelled out, so
+    /// [`Self::marks`] is empty and a bar has nothing to light.
     pub mode: Mode,
     /// The marks the selection carries throughout — and at a collapsed caret,
     /// the ones the next character typed would carry, cmd-B before typing
@@ -399,7 +415,7 @@ pub struct Editor {
     /// change, and replaced whenever another editor changes the document.
     doc: Tracked,
     /// The source view's text and the [`Tracked::revision`] it was built at.
-    /// Read only in [`Mode::Source`].
+    /// Read only in the text-buffer modes, which share it.
     source_view: Option<(u64, markdown::SourceText)>,
     /// Highlighting the source view's text after an edit. Dropping it cancels.
     source_spans: Option<Task<()>>,
@@ -423,9 +439,9 @@ pub struct Editor {
     line_numbers: bool,
     indent_settings: IndentSettings,
     placeholder: Option<SharedString>,
-    /// In [`Mode::Source`] `doc` is one fenced block holding the markdown, so
-    /// every operation below that is about *blocks* asks [`Editor::blocks`]
-    /// first.
+    /// In a text-buffer mode `doc` is one fenced block holding the markdown,
+    /// so every operation below that is about *blocks* asks
+    /// [`Editor::blocks`] first.
     mode: Mode,
     /// Collapsed for an ordinary caret, so there is one position here rather
     /// than a caret and a range that can disagree.
