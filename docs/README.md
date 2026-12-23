@@ -67,6 +67,9 @@ readable by any markdown tool — including Obsidian.
 
 - [Benchmarks](benchmarks.md) — the numbers behind the speed claims, and
   the harness that keeps them honest in CI.
+- [Obsidian comparison protocol](obsidian-comparison.md) — the fairness
+  rules a MindVault-vs-Obsidian number must satisfy before it is
+  published (same vault, same machine, release vs release).
 
 ## Still stuck?
 

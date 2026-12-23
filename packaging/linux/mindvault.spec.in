@@ -1,0 +1,47 @@
+# MindVault RPM spec template. Rendered by packaging/linux/make-rpm.sh
+# (@VERSION@/@RELEASE@/@STAGE@/@DATE@ substituted); not usable as-is.
+# Binaries are prebuilt (cargo build in the release workflow); this spec
+# only lays out the staged /usr tree, mirroring the .deb layout.
+Name:           mindvault
+Version:        @VERSION@
+Release:        @RELEASE@%{?dist}
+Summary:        Obsidian-style markdown vault
+License:        MIT
+URL:            https://github.com/JaberChowdhury/MindVault
+BuildArch:      x86_64
+# Prebuilt binaries: do not let rpmbuild invent soname Requires from
+# whatever the build runner happened to link; the explicit list below
+# mirrors the GPUI system libraries (Fedora package names).
+AutoReqProv:    no
+# Prebuilt binaries: no debuginfo package, no strip/build-id post steps.
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+Requires:       glibc, libgcc, libstdc++
+Requires:       fontconfig, freetype
+Requires:       libwayland-client, libxkbcommon, libxkbcommon-x11
+Requires:       libX11, libX11-xcb, libxcb
+Requires:       vulkan-loader, dbus-libs
+
+%description
+MindVault is a desktop markdown vault app (GUI: markdown-editor,
+CLI: mindvault, MCP server: mindvault-mcp). Notes are plain .md files
+in a folder you own: local-first, no account, works offline.
+
+%install
+rm -rf %{buildroot}
+mkdir -p %{buildroot}
+cp -a @STAGE@/usr %{buildroot}/
+
+%files
+%license /usr/share/doc/mindvault/copyright
+/usr/bin/markdown-editor
+/usr/bin/mindvault
+/usr/bin/mindvault-mcp
+/usr/share/applications/mindvault.desktop
+/usr/share/icons/hicolor/scalable/apps/mindvault.svg
+/usr/share/icons/hicolor/*/apps/mindvault.png
+/usr/share/doc/mindvault/README.md
+
+%changelog
+* @DATE@ MindVault Contributors - @VERSION@-@RELEASE@
+- Release build from the MindVault release workflow (unsigned).

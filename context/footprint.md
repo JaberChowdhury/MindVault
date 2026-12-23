@@ -1,6 +1,7 @@
 # Battery / memory footprint — measured, not claimed
 
-Wave 14. Roadmap item: "measure and publish; native app should idle
+Wave 14, updated Wave 15 (harness + protocol; laptop run pending).
+Roadmap item: "measure and publish; native app should idle
 in tens of MB, not hundreds." This file is the measurement record;
 the user-facing summary lives in `docs/benchmarks.md`. Numbers are
 labelled by host and profile and are only as good as the harness
@@ -22,6 +23,17 @@ that produced them (`script/stress.py`, `leak_check` example).
   Debug binaries carry line tables and no LTO; release is
   `lto=fat, codegen-units=1, strip=symbols` (workspace Cargo.toml),
   so debug sizes are an upper bound, never the shipped size.
+- **Wave 15 harness**: `script/stress.py footprint --profile
+  release --label laptop --vk-icd system` records all shipped
+  binaries (GUI/CLI/MCP + gzip proxy — GUI size was previously
+  unmeasured), cold-start min/median, shot wall-minus-settle, idle
+  RSS start/peak/end parsed from `leak_check` (previously only the
+  raw line was kept), host/load/rev/renderer labels and warnings;
+  a release run fails if shipped binaries are not release-profile.
+  `script/stress.py compare` + `docs/obsidian-comparison.md` define
+  the same-vault/same-machine Obsidian protocol and refuse
+  mismatched or debug comparisons. Unit tests:
+  `script/test_stress.py`.
 
 ## Results
 
@@ -52,10 +64,35 @@ upper bound, and the shipped-binary/idle numbers must come from a
 release build (laptop or CI artifact) before any footprint claim
 is made to users.
 
+Wave 15, VM (4 vCPUs, load 6.10 at start from sibling workers),
+**debug build**, lavapipe, `f93065d`,
+`script/stress.py footprint --level L2 --quick --profile debug
+--label VM` (all L2 budgets pass):
+
+| measure | value |
+|---|---|
+| parked idle CPU (5 s) | 0.00% of one core |
+| idle/soak RSS (40 notes) | 229.0 start / 237.7 peak / 237.7 end MiB, GROWING |
+| leak close-all RSS (3 rounds) | 243.4→243.5 MiB, slope +0.1 |
+| GUI shot peak RSS, 10k (main / graph) | 435.1 / 530.8 MiB |
+| cold CLI start min/median; scan+index; cold search p50/p95 | 0.006/0.007 s; 1.457 s; 6.286/10.415 s |
+| shipped binaries GUI/CLI/MCP (debug) | 437.1 / 140.3 / 72.6 MiB (649.9 total; 135.0 MiB gzip) |
+| persisted search index (10k) | 10.0 MiB |
+
+vs Wave 13/14: idle CPU still 0, but RSS is up (shot main 435 vs
+400 MiB at Wave 13 L2, graph 531 vs 495, soak end 237.7 vs
+212–228) and the soak verdict is GROWING again (peak == end, flat
+close-all slope, contended sampling). Not proof of a leak and not
+proof of absence — re-check on a quiet machine in release. The
+release build was deliberately not run on the shared VM (fat LTO
+would monopolise the flock); the harness now fails a
+`--profile release` run whose shipped binaries are not
+release-profile, so the laptop run cannot silently measure debug.
+
 ## Verdict on "tens of MB"
 
 Not yet. Idle CPU is genuinely ~0 (battery-friendly wakeup
-behaviour), but idle RSS in the measured profile is **212–228
+behaviour), but idle RSS in the measured profile is **212–238
 MiB — hundreds, not tens**. Caveats that inflate it: debug build
 (line tables, unoptimised code, larger allocations), lavapipe
 software Vulkan (renderer buffers a hardware GPU would hold in
