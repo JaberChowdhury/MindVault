@@ -23,10 +23,12 @@
 # dominated by gpui + editor + markdown + ui, all opt-3.
 [profile.release]
 opt-level = "z"
-# Belt and braces with root Cargo.toml; shipped bundles carry no
-# debug info or symbol table (Zed #63429: ~-25% installed size).
 debug = false
-strip = "symbols"
+# NOTE: `strip` set here via --config does NOT strip the final binary
+# (measured 2026-12-23: bundle CLI kept a 2.9 MiB .symtab/.strtab that
+# the plain --release build strips via root Cargo.toml). Stripping is
+# therefore done with explicit linker flags per-OS below
+# (Zed #63429: strip local symbols, ~-25% installed size).
 
 [profile.release.package]
 "*" = { opt-level = 3 }
@@ -50,6 +52,7 @@ markdown-editor = { codegen-units = 1 }
 rustflags = [
     "-C", "link-arg=-fuse-ld=lld",
     "-C", "link-arg=-Wl,--icf=safe",
+    "-C", "link-arg=-Wl,--strip-all",
 ]
 
 # macOS: hide Rust-mangled exports from the dynamic symbol table
@@ -58,6 +61,7 @@ rustflags = [
 [target.'cfg(target_os = "macos")']
 rustflags = [
     "-C", "link-arg=-Wl,-unexported_symbol,__R*",
+    "-C", "link-arg=-Wl,-x",
 ]
 
 # Windows (MSVC): identical COMDAT folding + unreferenced-data
