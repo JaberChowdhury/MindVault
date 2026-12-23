@@ -61,23 +61,25 @@ fn a_registration_carrying_a_grammar_is_ready() {
     assert_eq!(registry::ready(), vec!["css", "html"]);
 }
 
-/// Registering does not disturb the rows already there.
+/// Registering does not disturb the rows already there. Uses a name
+/// no other test registers: the registry is process-global and tests
+/// run in parallel, so sharing "gleam" raced the count assertion.
 #[test]
 fn the_seeded_rows_survive_a_registration() {
     let before = registry::names().len();
 
     registry::register(Entry {
-        name: "gleam",
-        aliases: &["gleam"],
-        files: &["gleam"],
+        name: "gleam-seeded-check",
+        aliases: &["gleam-seeded-check"],
+        files: &["gleamseeded"],
         lang: None,
     });
 
-    assert_eq!(registry::names().len(), before + 1);
+    assert!(registry::names().len() > before);
     assert_eq!(registry::of_tag("rs").map(Known::name), Some("rust"));
     assert_eq!(registry::of_tag("svelte"), Some(Known::Named("svelte")));
     assert_eq!(
-        registry::of_path(Path::new("main.gleam")),
-        Some(Known::Named("gleam"))
+        registry::of_path(Path::new("main.gleamseeded")),
+        Some(Known::Named("gleam-seeded-check"))
     );
 }
