@@ -20,11 +20,13 @@ banner shows them under "What's new".
 - **release:** changelog previous-tag excludes annotated release tag (`b32a607`)
 - **appearance:** icons no longer scale with Ctrl +/- zoom (`35a1d20`)
 - **editor:** default editing mode applies to new tabs and leaving reading (`233bab4`)
+- Obsidian line height, live default mode, .todo always a board (`07068a4`)
 
 ### Chores
 
 - **release:** update.json for v0.0.4 (`6377842`)
 - **release:** update.json for v0.0.4 (`b238ab9`)
+- **release:** v0.0.5 (`129a098`)
 
 ## [0.0.4] - 2026-12-24
 
