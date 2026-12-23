@@ -793,6 +793,14 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// Settings disclosure group expand/collapse (session only).
+    pub(crate) fn toggle_disclosure(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        if !self.settings.disclosures_open.remove(id) {
+            self.settings.disclosures_open.insert(id.to_string());
+        }
+        cx.notify();
+    }
+
     pub(crate) fn toggle_show_ribbon(&mut self, cx: &mut Context<Self>) {
         self.settings.show_ribbon = !self.settings.show_ribbon;
         self.persist_state(cx);
