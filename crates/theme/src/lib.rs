@@ -40,6 +40,8 @@ pub use app::AppExt;
 pub mod appearance;
 
 mod brand;
+pub mod corner;
+pub use corner::CornerCurve;
 mod color;
 mod paint;
 mod platform;

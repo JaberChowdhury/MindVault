@@ -96,5 +96,9 @@ pub fn axis_fraction(
 /// A small state dot — the "working / idle / failed" bead on a row. Takes the
 /// tone from the caller so the meaning stays with the caller's domain.
 pub fn status_dot(tone: gpui::Hsla) -> gpui::Div {
-    div().flex_none().size(px(6.0)).rounded_full().bg(tone)
+    div()
+        .flex_none()
+        .size(px(6.0))
+        .rounded(px(theme::corner::radius(999.0)))
+        .bg(tone)
 }

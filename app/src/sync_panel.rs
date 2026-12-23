@@ -715,7 +715,7 @@ fn chip(
         .id(SharedString::from(id))
         .px(px(12.0))
         .py(px(6.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .bg(bg)
         .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(if active {
@@ -789,7 +789,7 @@ impl NotesApp {
             body = body.child(
                 gpui::div()
                     .p(px(10.0))
-                    .rounded(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
                     .bg(if *is_error {
                         theme.danger_muted
                     } else {
@@ -865,7 +865,7 @@ impl NotesApp {
             let mut conflicts = stack::column()
                 .gap(px(6.0))
                 .p(px(10.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.danger_muted)
                 .child(shell::text(
                     TextStyle::Callout,
@@ -1144,7 +1144,7 @@ impl NotesApp {
             .w(px(680.0))
             .max_w(px(680.0))
             .max_h(px(860.0))
-            .rounded(px(12.0))
+            .rounded(px(theme::corner::radius(12.0)))
             .border_1()
             .border_color(theme.border)
             .overflow_hidden()

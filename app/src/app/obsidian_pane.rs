@@ -657,7 +657,7 @@ fn pane_button(
         .flex_none()
         .px(px(10.0))
         .py(px(5.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .bg(if primary {
             theme.element_active
         } else {
@@ -748,7 +748,7 @@ pub(crate) fn render_migration(
             gpui::div()
                 .px(px(10.0))
                 .py(px(8.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)

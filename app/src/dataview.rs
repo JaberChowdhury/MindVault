@@ -1619,7 +1619,7 @@ fn card(theme: &Theme) -> gpui::Div {
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_color(theme.border)
         .bg(theme.surface_card)

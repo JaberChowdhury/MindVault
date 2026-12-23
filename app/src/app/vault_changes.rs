@@ -633,6 +633,7 @@ impl NotesApp {
             datetime_format: self.settings.datetime_format.clone(),
             emoji_picker_enabled: self.settings.emoji_picker_enabled,
             glass_opacity: self.settings.glass_opacity,
+            corner_curve: self.settings.corner_curve.id().to_string(),
             theme_name: Some(self.theme_name.to_string()),
             autosave_enabled: self.settings.autosave_enabled,
             git_integration_enabled: self.settings.git_integration_enabled,
@@ -1360,6 +1361,8 @@ impl NotesApp {
             .update(cx, |field, cx| field.set_content(datetime_format, cx));
         self.spellcheck = None;
         self.settings.glass_opacity = global.glass_opacity.clamp(0, 100);
+        self.settings.corner_curve = theme::CornerCurve::from_id(&global.corner_curve);
+        theme::corner::set_current(self.settings.corner_curve);
         self.settings.autosave_enabled = global.autosave_enabled;
         self.autosave.set_enabled(global.autosave_enabled);
         self.settings.git_integration_enabled = global.git_integration_enabled;
@@ -4555,7 +4558,7 @@ impl NotesApp {
             .id("delete-confirm-card")
             .key_context(super::DIALOG_CONTEXT)
             .w(px(420.0))
-            .rounded(px(12.0))
+            .rounded(px(theme::corner::radius(12.0)))
             .border_1()
             .border_color(theme.border)
             .bg(theme.modal_bg())
@@ -4598,7 +4601,7 @@ impl NotesApp {
                         .gap(px(8.0))
                         .px(px(10.0))
                         .py(px(8.0))
-                        .rounded(px(8.0))
+                        .rounded(px(theme::corner::radius(8.0)))
                         .bg(theme.surface_raised)
                         .border_1()
                         .border_color(theme.border_faint)
@@ -4647,7 +4650,7 @@ impl NotesApp {
                                 .id("delete-confirm-cancel")
                                 .px(px(14.0))
                                 .py(px(7.0))
-                                .rounded(px(8.0))
+                                .rounded(px(theme::corner::radius(8.0)))
                                 .border_1()
                                 .border_color(theme.border)
                                 .hover(move |style| style.bg(hover))
@@ -4671,7 +4674,7 @@ impl NotesApp {
                                 .border_color(gpui::transparent_black())
                                 .px(px(14.0))
                                 .py(px(7.0))
-                                .rounded(px(8.0))
+                                .rounded(px(theme::corner::radius(8.0)))
                                 .bg(danger)
                                 .hover(move |style| style.bg(danger_hover))
                                 .cursor_pointer()

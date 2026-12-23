@@ -659,7 +659,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
             .flex_none()
             .px(px(7.0))
             .py(px(3.0))
-            .rounded(px(6.0))
+            .rounded(px(theme::corner::radius(6.0)))
             .border_1()
             .border_color(if active {
                 theme.accent
@@ -690,7 +690,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
             .id(id)
             .flex_none()
             .p(px(5.0))
-            .rounded(px(6.0))
+            .rounded(px(theme::corner::radius(6.0)))
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .tooltip(move |window, cx| match keystroke {
@@ -803,7 +803,7 @@ pub(crate) fn render_bar(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesAp
                 .flex_none()
                 .px(px(10.0))
                 .py(px(5.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)

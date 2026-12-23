@@ -709,7 +709,7 @@ impl NotesApp {
                         .id(gpui::ElementId::Name(format!("waveform-{i}").into()))
                         .flex_1()
                         .h(px((6.0 + peak * 62.0).max(3.0)))
-                        .rounded(px(1.0))
+                        .rounded(px(theme::corner::radius(1.0)))
                         .bg(if played {
                             theme.accent
                         } else {
@@ -733,7 +733,7 @@ impl NotesApp {
                         .id(gpui::ElementId::Name(format!("seek-{i}").into()))
                         .flex_1()
                         .h_full()
-                        .rounded(px(1.0))
+                        .rounded(px(theme::corner::radius(1.0)))
                         .bg(if played {
                             theme.accent
                         } else {

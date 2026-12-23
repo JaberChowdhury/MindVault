@@ -112,15 +112,15 @@ pub fn sheet_panel(theme: &Theme, side: Side) -> gpui::Div {
     };
     let card = match side {
         Side::Left => card
-            .rounded_r(px(DIALOG_RADIUS))
+            .rounded_r(px(theme::corner::radius(DIALOG_RADIUS)))
             .border_r_1()
             .border_color(border),
         Side::Right => card
-            .rounded_l(px(DIALOG_RADIUS))
+            .rounded_l(px(theme::corner::radius(DIALOG_RADIUS)))
             .border_l_1()
             .border_color(border),
         Side::Bottom => card
-            .rounded_t(px(DIALOG_RADIUS))
+            .rounded_t(px(theme::corner::radius(DIALOG_RADIUS)))
             .border_t_1()
             .border_color(border),
     };

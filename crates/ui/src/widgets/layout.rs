@@ -213,7 +213,7 @@ pub trait Layout: ThemeExt {
                 div()
                     .w(px(GRIP_LENGTH))
                     .h(px(GRIP_THICKNESS))
-                    .rounded_full()
+                    .rounded(px(theme::corner::radius(999.0)))
                     .bg(theme.border_strong),
             )
     }

@@ -125,7 +125,7 @@ pub trait Scaffolding: ThemeExt {
         let frame = div()
             .h(px(OPTION_CARD_HEIGHT))
             .w_full()
-            .rounded(px(OPTION_CARD_RADIUS))
+            .rounded(px(theme::corner::radius(OPTION_CARD_RADIUS)))
             .overflow_hidden()
             .border_1()
             .border_color(theme.border)
@@ -146,7 +146,9 @@ pub trait Scaffolding: ThemeExt {
             .child(
                 div()
                     .w_full()
-                    .rounded(px(OPTION_CARD_RADIUS + RING_GAP + RING_WIDTH))
+                    .rounded(px(theme::corner::radius(
+                        OPTION_CARD_RADIUS + RING_GAP + RING_WIDTH,
+                    )))
                     .p(px(RING_GAP))
                     .border_1()
                     .when(selected, |ring| {
