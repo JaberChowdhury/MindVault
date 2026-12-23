@@ -1,14 +1,16 @@
 ---
 import '../styles/global.css';
-const base = import.meta.env.BASE_URL.replace(/\/$/, '');
-const img = (n) => `${base}/images/${n}.webp`;
 const gh = 'https://github.com/JaberChowdhury/MindVault';
-const builtins = ['Dataview','Excalidraw','Templater','Tasks','Kanban','Calendar','Advanced Tables','Omnisearch','Git','Linter','QuickAdd','Iconize','Commander','Canvas','Bases','Periodic Notes'];
+const groups = [
+  ['Write', 'Live preview, source and reading view. Wikilinks, embeds, callouts, math, Mermaid, footnotes, vim mode, multi-cursor, offline spellcheck.'],
+  ['Organise', 'Graph and local graph, backlinks, tags and properties, bookmarks, split panes, pinned/stacked/grouped tabs, named workspaces.'],
+  ['Query', 'Dataview DQL, Bases, Kanban, Tasks, Calendar and periodic notes, Canvas and Excalidraw-compatible drawings — built in, in open formats.'],
+  ['Find', 'Ranked vault search with operators and PDF text, quick switcher over headings and aliases, vault-wide replace with preview.'],
+  ['Export', 'Vector PDF (Mermaid and text stay selectable), HTML, static site, DOCX/ODT via pandoc, print. Imports: Obsidian, Notion, Evernote, Bear, Roam, Keep, Zotero.'],
+  ['Automate', 'Headless CLI and an MCP server (off by default). Git panel, integrated terminal, capability-gated plugin runtime.'],
+];
 const views = [
-  { id:'editor', label:'Editor', src:img('editor'), note:'Live preview, source and reading view. Wikilinks, embeds, callouts, math and Mermaid render natively — no plugins to install first.' },
-  { id:'graph', label:'Graph', src:img('graph'), note:'The iconic graph, plus a local graph with a relations panel. Force layout that actually settles into clusters.' },
-  { id:'stats', label:'Statistics', src:img('stats'), note:'Vault statistics as a center tab: growth, top tags, longest notes — computed from your files, on your machine.' },
-  { id:'light', label:'Light theme', src:img('light'), note:'90+ themes in dark, light and glass, with audited contrast. Bring your own JSON theme or CSS snippet.' },
+  ['editor', 'Editor'], ['graph', 'Graph'], ['stats', 'Statistics'], ['light', 'Light theme'],
 ];
 ---
 <!doctype html>
@@ -16,174 +18,105 @@ const views = [
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>MindVault — a fast, native markdown vault</title>
-  <meta name="description" content="MindVault is a local-first markdown vault for Linux, macOS and Windows. Written in Rust with GPUI: no Electron, no account, no subscription. Your notes are plain .md files you own." />
-  <link rel="icon" type="image/svg+xml" href={`${base}/favicon.svg`} />
-  <meta property="og:title" content="MindVault — a fast, native markdown vault" />
-  <meta property="og:description" content="A better Obsidian, native and local-first. Plain markdown, built-in Dataview/Excalidraw/Kanban, no account." />
-  <meta property="og:image" content={`${base}/images/hero.webp`} />
+  <title>MindVault — local-first markdown vault</title>
+  <meta name="description" content="MindVault is a native, local-first markdown vault for Linux, macOS and Windows. Plain .md files, no account, MIT licensed." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <meta property="og:title" content="MindVault" />
+  <meta property="og:description" content="A native, local-first markdown vault. Your notes are plain .md files in a folder you own." />
+  <meta property="og:image" content="/images/hero.webp" />
 </head>
 <body>
-<nav><div class="wrap">
-  <a class="brand" href="#"><img src={`${base}/favicon.svg`} alt="" />MindVault</a>
-  <div class="links">
-    <a href="#built-in">Built in</a><a href="#in-action">In action</a>
-    <a href="#pressure">Under pressure</a><a href="#themes">Themes</a>
-    <a href="#install">Install</a><a href={gh}>GitHub</a>
-  </div>
-</div></nav>
-
-<header class="wrap">
-  <section style="padding-top:64px">
-    <span class="pill">v0.0.3 · Linux · macOS · Windows</span>
-    <h1>Your notes.<br />Native, fast, yours.</h1>
-    <p class="lede">MindVault is a local-first markdown vault that aims to be a better
-    Obsidian. Written in Rust with a GPU-rendered GPUI interface — no Electron:
-    instant startup, little memory, smooth scrolling through a 10,000-note vault.
-    Your notes are plain <code>.md</code> files in a folder you own.</p>
-    <p><strong>Free and open source. No account. No subscription. No telemetry.</strong></p>
-    <ul class="checks">
-      <li>Obsidian's best plugins, built in — Dataview, Excalidraw, Kanban, Tasks</li>
-      <li>Graph and local graph with relations</li>
-      <li>Vector PDF export — Mermaid stays crisp and selectable</li>
-      <li>An MCP server and CLI for your agents and scripts</li>
-      <li>90+ themes, dark, light and glass</li>
-      <li>Zed-style auto-update from GitHub Releases</li>
-    </ul>
-    <p><a class="btn" href="#install">Get MindVault</a>&nbsp;
-       <a class="btn ghost" href={gh}>Star on GitHub</a></p>
-    <div class="shot" style="margin-top:44px"><img src={img('hero')} alt="MindVault editor with a markdown note, file explorer and panels" /></div>
-    <p class="caption">MindVault in a glass theme. The vault is just a folder — open it in anything.</p>
-  </section>
-</header>
+<header class="bar"><div class="wrap row">
+  <a class="brand" href="/"><img src="/favicon.svg" alt="" />MindVault</a>
+  <nav><a href="#features">Features</a><a href="#screens">Screenshots</a><a href="#status">Status</a><a href="#install">Install</a><a href={gh}>GitHub</a></nav>
+</div></header>
 
 <main class="wrap">
-  <section class="reveal">
-    <div class="dict">
-      <span class="word">vault</span> <span class="phon">/vɔːlt/ · noun</span>
-      <p>1. a room for keeping valuables safe.<br />
-         2. your whole second brain, as plain files on your own disk.</p>
+  <section class="hero">
+    <div>
+      <p class="kicker">Rust · GPUI · Linux / macOS / Windows</p>
+      <h1>A markdown vault that stays yours.</h1>
+      <p class="lede">MindVault is a native desktop app for a folder of plain
+      <code>.md</code> files. No account, no subscription, no telemetry by
+      default. It works offline, and deleting the app leaves your notes untouched.</p>
+      <p class="cta"><a class="btn" href="#install">Install</a><a class="btn plain" href={gh}>Source on GitHub</a></p>
+      <dl class="facts">
+        <div><dt>Format</dt><dd>Markdown + YAML frontmatter</dd></div>
+        <div><dt>License</dt><dd>MIT</dd></div>
+        <div><dt>Roadmap</dt><dd>236 / 242 items done</dd></div>
+        <div><dt>Themes</dt><dd>90+, dark / light / glass</dd></div>
+      </dl>
     </div>
-    <h2 style="margin-top:44px">A vault that never holds you hostage.</h2>
-    <p class="lede">Most note apps want an account, a subscription and your data on
-    their server. MindVault wants none of that. Delete the app and your folder is
-    untouched, readable by any markdown tool. That's the deal, loudly.</p>
-    <blockquote>“No sign-up, no sync tax, no lock-in. The plugins everyone installs
-    on day one should simply be there — native, fast, and maintained with the app.”</blockquote>
-    <p class="lede">Sync is your choice: git, Syncthing, iCloud, Dropbox, a USB stick.
-    MindVault watches the folder and handles external edits safely.</p>
+    <figure><img src="/images/hero.webp" alt="MindVault editor with file explorer and panels" /></figure>
   </section>
 
-  <section id="built-in" class="reveal">
-    <h2>The plugins you love. Built in.</h2>
-    <p class="lede">Format-compatible with your existing Obsidian vault — wikilinks,
-    frontmatter, <code>.canvas</code>, <code>.base</code>, <code>.excalidraw.md</code> —
-    reimplemented natively in Rust, not bolted on.</p>
-    <div class="wall">{builtins.map((b) => <span>{b}</span>)}</div>
-    <p class="caption">Plus a capability-gated plugin runtime if you still want more.</p>
+  <section id="features">
+    <h2>What's in it</h2>
+    <p class="sub">The tools people usually add to Obsidian as community plugins —
+    Dataview, Excalidraw, Templater, Tasks, Kanban, Calendar, Advanced Tables,
+    Omnisearch-style search, Git, Linter, Iconize, Commander — are part of the
+    app, reimplemented in Rust and compatible with existing vault formats
+    (<code>.canvas</code>, <code>.base</code>, <code>.excalidraw.md</code>).</p>
+    <div class="groups">
+      {groups.map(([t, d]) => <article><h3>{t}</h3><p>{d}</p></article>)}
+    </div>
+    <p class="sub">Data safety: atomic saves, recovery snapshots, delete-to-trash,
+    file-watcher conflict handling, frontmatter preserved byte-for-byte.
+    Sync is your choice — git, Syncthing, iCloud, Dropbox, a USB stick.</p>
   </section>
 
-  <section id="in-action" class="reveal">
-    <h2>In action</h2>
-    <p class="lede">Real screenshots of MindVault. Pick a view.</p>
+  <section id="screens">
+    <h2>Screenshots</h2>
     <div class="tabs" role="tablist">
-      {views.map((v, i) => <button role="tab" data-view={v.id} aria-selected={i === 0 ? 'true' : 'false'}>{v.label}</button>)}
+      {views.map(([id, label], i) => <button role="tab" data-view={id} aria-selected={i === 0 ? 'true' : 'false'}>{label}</button>)}
     </div>
-    <div class="shot"><img id="view-img" src={views[0].src} alt="MindVault screenshot" /></div>
-    <p class="caption" id="view-note">{views[0].note}</p>
+    <figure class="screen"><img id="view-img" src="/images/editor.webp" alt="MindVault screenshot" /></figure>
   </section>
 
-  <section id="pressure" class="reveal">
-    <h2>Under pressure</h2>
-    <p class="lede">Stress-tested, not vibes-tested: seeded vaults up to 50,000 notes,
-    hostile and corrupt files, memory soak with flat RSS. Numbers below are ours,
-    measured on the dev VM and a real laptop; the head-to-head Obsidian run on the
-    same vault is in progress and will land here with its methodology.</p>
-    <table>
-      <tr><th>Measure</th><th>MindVault</th><th>Notes</th></tr>
-      <tr><td>Index a 10,036-note vault</td><td class="num">2.73 s</td><td>cold, VM</td></tr>
-      <tr><td>Vault search p95, 10k notes</td><td class="num">11.2 s → budgeted 15 s</td><td>worst-case corpus</td></tr>
-      <tr><td>Index a 2,032-note vault</td><td class="num">0.67 s</td><td>RSS 346 MiB, budget 400</td></tr>
-      <tr><td>Idle memory, real vault</td><td class="num">~125–140 MB</td><td>installed build, laptop</td></tr>
-      <tr><td>Hostile files (corrupt, read-only, symlink loops)</td><td class="num">9/9, zero data loss</td><td>stress harness</td></tr>
-      <tr><td>Obsidian, same vault</td><td class="num">measuring…</td><td>footprint protocol ready</td></tr>
-    </table>
+  <section id="status">
+    <h2>Status, plainly</h2>
+    <ul class="status">
+      <li><strong>Early.</strong> Usable daily, expect rough edges. Keep backups of important vaults.</li>
+      <li><strong>Unsigned builds.</strong> macOS is not notarized and Windows is not signed yet; your OS may warn once.</li>
+      <li><strong>No native mobile app.</strong> A LAN read/capture companion ships today; iOS/Android are open roadmap items.</li>
+      <li><strong>Performance numbers</strong> are published with their method in
+        <a href={`${gh}/blob/main/docs/benchmarks.md`}>docs/benchmarks.md</a> —
+        no comparison is claimed until it is measured on the same vault and machine.</li>
+      <li>Full progress: <a href={`${gh}/blob/main/context/obsidian-parity-roadmap.md`}>roadmap, 236/242</a>.</li>
+    </ul>
   </section>
 
-  <section class="reveal">
-    <h2>Into the vault</h2>
-    <p class="lede">Everything here works today.</p>
-    <div class="grid">
-      <div class="card"><h3>Write like it's 2026</h3><p>Live preview, typewriter and focus mode, vim keys, multi-cursor, block drag, offline spellcheck, RTL/IME grapheme handling, HTML→markdown paste.</p></div>
-      <div class="card"><h3>Find anything, fast</h3><p>BM25 ranked search with operators and PDF text, quick switcher over headings and aliases, vault-wide replace with preview and snapshots.</p></div>
-      <div class="card"><h3>Query your notes</h3><p>Dataview DQL, Bases tables/cards, Kanban boards that stay plain markdown, Tasks with dates and priorities, calendar and periodic notes.</p></div>
-      <div class="card"><h3>Draw and present</h3><p>Canvas, Excalidraw-compatible drawings, mind maps, chart blocks, slides with speaker view — all in open formats.</p></div>
-      <div class="card"><h3>Export without mush</h3><p>Vector PDF where Mermaid diagrams stay crisp and text stays selectable, plus HTML, DOCX/ODT, print and whole-vault static sites.</p></div>
-      <div class="card"><h3>Agents welcome</h3><p>A capability-gated MCP server (off by default) and a headless CLI: search, capture, daily notes and export from your terminal or your coding agent.</p></div>
-      <div class="card"><h3>Your data, defended</h3><p>Atomic saves, recovery snapshots, trash-not-delete, file-watcher conflict handling, frontmatter preserved byte-for-byte.</p></div>
-      <div class="card"><h3>Keyboard first</h3><p>Obsidian-identical default bindings, every chord rebindable, command palette, which-key hints, Commander pins.</p></div>
-      <div class="card"><h3>Bring your vault</h3><p>Import Obsidian, Notion, Evernote, Bear, Roam, Keep or Zotero with a dry-run first. Nothing is overwritten, ever.</p></div>
-    </div>
-  </section>
-
-  <section id="themes" class="reveal">
-    <h2>Dark or light, glass or solid.</h2>
-    <p class="lede">90+ themes including glassmorphic variants with audited contrast,
-    settings that write through instantly, your own JSON themes and CSS snippets.</p>
-    <div class="duo">
-      <div class="shot"><img src={img('editor')} alt="MindVault dark theme" /></div>
-      <div class="shot"><img src={img('light')} alt="MindVault light theme" /></div>
-    </div>
-  </section>
-
-  <section id="install" class="reveal">
-    <h2>Get it running</h2>
-    <p class="lede">Pick your platform. The installer verifies the download against the
-    release's SHA256SUMS, and the app updates itself from GitHub Releases after that.</p>
-    <div class="tabs" role="tablist">
-      <button role="tab" data-os="unix" aria-selected="true">Linux / macOS</button>
-      <button role="tab" data-os="win" aria-selected="false">Windows</button>
-    </div>
-    <div class="cmd" id="cmd-unix"><code>curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.sh | sh</code><button data-copy>Copy</button></div>
-    <div class="cmd" id="cmd-win" hidden><code>irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex</code><button data-copy>Copy</button></div>
-    <p class="caption">Prebuilt releases: Linux x86_64 (.tar.gz, .deb), macOS arm64, Windows x86_64 —
-    unsigned for now, so your OS may ask once. Prefer manual downloads?
-    <a href={`${gh}/releases`}>GitHub Releases</a>. Early but usable daily — keep backups of important vaults.</p>
+  <section id="install">
+    <h2>Install</h2>
+    <p class="sub">The installer downloads the latest release from GitHub, verifies it
+    against the release's <code>SHA256SUMS</code>, and installs the app.
+    After that, MindVault checks GitHub Releases and offers updates in-app.</p>
+    <h3>Linux / macOS</h3>
+    <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.sh | sh</code><button data-copy>Copy</button></div>
+    <h3>Windows (PowerShell)</h3>
+    <div class="cmd"><code>irm https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/install.ps1 | iex</code><button data-copy>Copy</button></div>
+    <p class="sub">Prebuilt: Linux x86_64, macOS arm64, Windows x86_64.
+    Manual downloads: <a href={`${gh}/releases`}>GitHub Releases</a>.
+    Build from source: <code>cargo run --release -p markdown-editor</code> (Rust 1.90+).</p>
   </section>
 </main>
 
-<footer><div class="wrap">
-  <p><strong style="color:var(--ink)">Your vault is yours.</strong>
-  Free and open source under MIT. No account, no telemetry by default —
-  the only request MindVault makes on its own is an update check.</p>
-  <p><a href={gh}>GitHub</a> · <a href={`${gh}/issues`}>Issues</a> ·
-     <a href={`${gh}/releases`}>Releases</a> ·
-     <a href={`${gh}/blob/main/context/obsidian-parity-roadmap.md`}>Roadmap (236/242)</a></p>
-  <p>Site structure inspired by <a href="https://dbdelve.github.io/">DBDelve</a> —
-  another fast, native Rust/GPUI app worth your time. All copy and assets here are MindVault's own.</p>
+<footer><div class="wrap row">
+  <span>MindVault — MIT licensed.</span>
+  <span><a href={gh}>GitHub</a> · <a href={`${gh}/issues`}>Issues</a> · <a href={`${gh}/releases`}>Releases</a></span>
 </div></footer>
 
-<script define:vars={{ views }}>
-  const imgEl = document.getElementById('view-img');
-  const noteEl = document.getElementById('view-note');
+<script>
+  const img = document.getElementById('view-img');
   document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
     document.querySelectorAll('[data-view]').forEach((x) => x.setAttribute('aria-selected', 'false'));
     b.setAttribute('aria-selected', 'true');
-    const v = views.find((x) => x.id === b.dataset.view);
-    imgEl.src = v.src; noteEl.textContent = v.note;
-  }));
-  document.querySelectorAll('[data-os]').forEach((b) => b.addEventListener('click', () => {
-    document.querySelectorAll('[data-os]').forEach((x) => x.setAttribute('aria-selected', 'false'));
-    b.setAttribute('aria-selected', 'true');
-    document.getElementById('cmd-unix').hidden = b.dataset.os !== 'unix';
-    document.getElementById('cmd-win').hidden = b.dataset.os !== 'win';
+    img.src = `/images/${b.dataset.view}.webp`;
   }));
   document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
     await navigator.clipboard.writeText(b.parentElement.querySelector('code').textContent.trim());
-    b.textContent = 'Copied ✓'; setTimeout(() => (b.textContent = 'Copy'), 1600);
+    b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1500);
   }));
-  const io = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && e.target.classList.add('in')), { threshold: 0.08 });
-  document.querySelectorAll('.reveal').forEach((el) => io.observe(el));
 </script>
 </body>
 </html>
