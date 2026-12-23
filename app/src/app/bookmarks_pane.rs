@@ -194,7 +194,7 @@ impl NotesApp {
         let editor = open.editor.read(cx);
         let head = editor.selection().head;
         match editor.mode() {
-            Mode::Blocks => head.block,
+            Mode::Blocks | Mode::LivePreview => head.block,
             Mode::Source => {
                 let source = open.document.read(cx).source();
                 let marks = <App as markdown::AppExt>::marks(cx);

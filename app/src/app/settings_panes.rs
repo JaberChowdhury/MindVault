@@ -69,7 +69,7 @@ impl NotesApp {
 
     // ---- fonts & zoom -----------------------------------------------------
     //
-    // Editor (source mode) / reading (live preview) / monospace
+    // Editor (source mode) / reading (rendered faces) / monospace
     // family + size, and the zoom adjustment `Ctrl/Cmd +/-/0`
     // moves. See `fonts.rs` for the data; every change here
     // applies live and persists write-through.
@@ -239,8 +239,9 @@ impl NotesApp {
     }
 
     /// Point one editor at the fonts for the mode it is in:
-    /// source takes the editor slot, live preview the reading
-    /// slot; code always takes the monospace size. Called when an
+    /// source takes the editor slot, the rendered faces (block
+    /// editor and live preview) the reading slot; code always
+    /// takes the monospace size. Called when an
     /// editor opens, when its mode changes, and on every font
     /// settings change.
     pub(super) fn apply_font_to_editor(&self, editor: &Entity<Editor>, cx: &mut Context<Self>) {
@@ -258,7 +259,7 @@ impl NotesApp {
                     ),
                     fonts.editor_size,
                 ),
-                Mode::Blocks => (
+                Mode::Blocks | Mode::LivePreview => (
                     fonts
                         .family(FontSlot::Reading)
                         .map(|name| SharedString::from(name.to_string())),
