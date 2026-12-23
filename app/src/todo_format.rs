@@ -1090,7 +1090,7 @@ mod tests {
         assert_eq!(reparsed.cards[0].extra["assignee"]["name"], "MD");
         assert_eq!(board.to_bytes(), reparsed.to_bytes());
         // Setting a known priority drops the stale unknown marker.
-        let mut edited = board.clone();
+        let mut edited = board;
         edited.update_card("k1", LATER, |card| card.priority = Priority::Urgent);
         let saved = edited.to_json_pretty();
         assert!(saved.contains("\"priority\": \"urgent\""), "{saved}");
