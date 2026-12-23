@@ -1,8 +1,6 @@
 # MindVault website
 
-Astro static site for MindVault, deployed to GitHub Pages
-(https://jaberchowdhury.github.io/MindVault/) by `.github/workflows/pages.yml`
-on pushes to `main` that touch `www/web/**`.
+Astro static site. Not deployed yet — MD will deploy on Vercel.
 
 ```sh
 cd www/web
@@ -11,8 +9,16 @@ npm run dev     # local preview
 npm run build   # dist/
 ```
 
-One-time setup: repo Settings → Pages → Source: **GitHub Actions**.
-Drop `base` in `astro.config.mjs` when a custom domain is attached.
+## Deploy on Vercel (when ready)
 
-Page structure inspired by https://dbdelve.github.io/ (DBDelve, GPL-3.0);
-all code, copy and assets here are original to MindVault (MIT).
+1. Import `JaberChowdhury/MindVault` in Vercel.
+2. **Root Directory: `www/web`** — this is the one setting that matters;
+   framework (Astro), build command and output (`dist`) are in `vercel.json`.
+3. Deploy. Then set `site` in `astro.config.mjs` to the production domain.
+
+## Content rules
+
+Every claim on the page must be checkable in this repo (README, roadmap,
+docs). No benchmark numbers on the page — link `docs/benchmarks.md` instead.
+Design is our own; DBDelve's site was inspiration for tone (plain, specific),
+not a template.

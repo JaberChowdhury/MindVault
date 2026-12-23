@@ -1,8 +1,5 @@
 import { defineConfig } from 'astro/config';
 
-// GitHub Pages project site: https://jaberchowdhury.github.io/MindVault/
-// Drop `base` when a custom domain is attached.
-export default defineConfig({
-  site: 'https://jaberchowdhury.github.io',
-  base: '/MindVault',
-});
+// Static site, deployed on Vercel with root directory `www/web`.
+// Set `site` once the production domain is known.
+export default defineConfig({});
