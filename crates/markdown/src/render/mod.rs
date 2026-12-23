@@ -63,14 +63,9 @@ pub use source::*;
 use table::*;
 pub use text::*;
 
-/// Space between two ordinary blocks, and the tighter space inside a list.
-const BLOCK_GAP: f32 = 16.0;
-const LIST_GAP: f32 = 6.0;
-/// One indent level. Wide enough to clear a marker and read as a level.
-const INDENT_WIDTH: f32 = 22.0;
-/// The marker column of a list row.
-const MARKER_WIDTH: f32 = 18.0;
-const MARKER_GAP: f32 = 8.0;
+// Block/list/heading spacing and list geometry live on
+// `Typography` as em tokens (Obsidian defaults), so zoom scales
+// the rhythm with the type instead of leaving fixed-pixel gaps.
 /// What a fence with no info string calls itself, in its header and in a
 /// picker — one spelling, so the label and the menu row cannot disagree.
 pub const PLAIN_LANGUAGE: &str = "Plain";
@@ -834,8 +829,14 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
         .map(|(ix, block)| {
             px(match doc.blocks.get(ix.wrapping_sub(1)) {
                 None => 0.0,
-                Some(previous) if tight(previous, block) => LIST_GAP,
-                Some(_) => BLOCK_GAP,
+                Some(previous) if tight(previous, block) => typography.list_gap(),
+                Some(_) => match &block.kind {
+                    BlockKind::Heading { level, .. } => typography.heading_top(*level),
+                    _ if matches!(doc.blocks[ix - 1].kind, BlockKind::Heading { .. }) => {
+                        typography.heading_bottom()
+                    }
+                    _ => typography.block_gap(),
+                },
             })
         })
         .collect();
@@ -1242,7 +1243,7 @@ fn block_box(
             .map(|level| {
                 div()
                     .absolute()
-                    .left(px((level - 1) as f32 * INDENT_WIDTH + 3.0))
+                    .left(px((level - 1) as f32 * typography.indent() + 3.0))
                     .top(-quote.gap)
                     .bottom_0()
                     .w(px(1.0))
@@ -1259,7 +1260,7 @@ fn block_box(
         // Everything a block draws — cards, bands, captions — is set in the
         // document's face unless it names its own.
         .font_family(theme.font_body.clone())
-        .pl(px(block.indent as f32 * INDENT_WIDTH))
+        .pl(px(block.indent as f32 * typography.indent()))
         .child(
             div()
                 .relative()
@@ -1363,7 +1364,7 @@ fn quoted(
     let bar = div()
         .absolute()
         .left(px(
-            -((block.indent - run.level.min(block.indent)) as f32) * INDENT_WIDTH
+            -((block.indent - run.level.min(block.indent)) as f32) * typography.indent()
         ))
         .top(if run.first { px(0.0) } else { -quote.gap })
         .bottom_0()
@@ -1577,7 +1578,7 @@ fn guess(block: &Block, run: Option<Run>, typography: &Typography, selection_her
     let label =
         run.is_some_and(|run| run.first) && block.quote.as_ref().is_some_and(|q| q.alert.is_some());
     Guess {
-        indent: px(block.indent as f32 * INDENT_WIDTH)
+        indent: px(block.indent as f32 * typography.indent())
             + if quoted {
                 px(QUOTE_BAR + QUOTE_INSET + 10.0)
             } else {
@@ -1648,7 +1649,7 @@ fn block_element(
         BlockKind::Ordered { number, text } => marker_row(
             div()
                 .flex_none()
-                .w(px(MARKER_WIDTH))
+                .w(px(typography.marker_width()))
                 .text_size(px(typography.body.size()))
                 .line_height(px(typography.body.line_height()))
                 .text_color(theme.text_muted)
@@ -1921,7 +1922,7 @@ fn math_source(
 fn disc(typography: &Typography, theme: &Theme) -> AnyElement {
     div()
         .flex_none()
-        .w(px(MARKER_WIDTH))
+        .w(px(typography.marker_width()))
         .h(px(typography.body.line_height()))
         .flex()
         .items_center()
@@ -1984,7 +1985,7 @@ fn checkbox(checked: bool, overlay: Overlay, typography: &Typography, theme: &Th
 
     div()
         .flex_none()
-        .w(px(MARKER_WIDTH))
+        .w(px(typography.marker_width()))
         .h(px(typography.body.line_height()))
         .flex()
         .items_center()
@@ -2148,7 +2149,7 @@ fn marker_row(
     div()
         .flex()
         .flex_row()
-        .gap(px(MARKER_GAP))
+        .gap(px(typography.marker_gap()))
         .child(marker)
         .child(div().flex_1().min_w_0().child(content))
         .into_any_element()

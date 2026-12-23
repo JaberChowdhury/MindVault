@@ -4466,7 +4466,10 @@ impl NotesApp {
         if mode == crate::reading::ViewMode::Source {
             return None;
         }
-        let mut col = stack::column().gap(px(10.0)).pb(px(14.0));
+        let body_px = self.fonts.reading_size + self.fonts.zoom;
+        let mut col = stack::column()
+            .gap(px(body_px * 0.625))
+            .pb(px(body_px * 0.875));
         let mut any = false;
         if self.settings.inline_title {
             any = true;
@@ -4474,7 +4477,8 @@ impl NotesApp {
             col = col.child(
                 gpui::div()
                     .id(SharedString::from(format!("inline-title-{note}")))
-                    .text_size(crate::ui_tokens::TEXT_DISPLAY)
+                    .text_size(px(body_px * 1.802))
+                    .line_height(px(body_px * 1.802 * 1.2))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
                     .cursor_pointer()
@@ -4661,7 +4665,13 @@ impl NotesApp {
                 .flex()
                 .justify_center()
                 .w_full()
-                .child(content.max_w(px(self.effective_line_width())).px(px(34.0)))
+                // Padding sits outside the readable width: Obsidian's
+                // --file-line-width is the text column itself.
+                .child(
+                    content
+                        .max_w(px(self.effective_line_width() + 68.0))
+                        .px(px(34.0)),
+                )
                 .into_any_element()
         } else {
             content.px(px(24.0)).into_any_element()
