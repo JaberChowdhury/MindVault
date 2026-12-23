@@ -23,8 +23,8 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::frontmatter;
 use crate::watcher;
@@ -361,11 +361,12 @@ impl VaultIndex {
                     + note.path.as_os_str().len()
                     + note.title.capacity()
                     + note.body.len()
+                    + note.frontmatter.as_ref().map_or(0, |raw| raw.capacity())
                     + note
-                        .frontmatter
-                        .as_ref()
-                        .map_or(0, |raw| raw.capacity())
-                    + note.aliases.iter().map(|s| s.capacity() + 24).sum::<usize>()
+                        .aliases
+                        .iter()
+                        .map(|s| s.capacity() + 24)
+                        .sum::<usize>()
                     + note.tags.iter().map(|s| s.capacity() + 24).sum::<usize>()
                     + note
                         .headings

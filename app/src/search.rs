@@ -43,8 +43,8 @@
 //! body full of mentions — the old rank order, kept as a special case.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::vault_index::{IndexedNote, cmp_lower, contains_lower, find_lower};
 
@@ -988,8 +988,10 @@ impl SearchEngine {
         // so each incoming document finds its predecessor by binary
         // search.
         let old_slots = std::mem::take(&mut self.slots);
-        let mut old_docs: Vec<Option<DocStats>> =
-            std::mem::take(&mut self.docs).into_iter().map(Some).collect();
+        let mut old_docs: Vec<Option<DocStats>> = std::mem::take(&mut self.docs)
+            .into_iter()
+            .map(Some)
+            .collect();
         let old_count = old_slots.len();
         let mut changed = false;
         let mut seen: HashSet<&str> = HashSet::with_capacity(docs.len());
@@ -1028,10 +1030,7 @@ impl SearchEngine {
         // as the old HashMap-keyed layout did.
         entries.dedup_by(|later, earlier| {
             if later.0 == earlier.0 {
-                *earlier = std::mem::replace(
-                    later,
-                    (Box::from(""), DocStats::default()),
-                );
+                *earlier = std::mem::replace(later, (Box::from(""), DocStats::default()));
                 true
             } else {
                 false
@@ -1295,11 +1294,7 @@ impl SearchEngine {
                 .map(|stats| stats.terms.capacity() * size_of::<(u32, f32)>())
                 .sum::<usize>();
         let vocab: usize = self.vocab.capacity() * size_of::<Arc<str>>()
-            + self
-                .vocab
-                .iter()
-                .map(|term| term.len() + 16)
-                .sum::<usize>()
+            + self.vocab.iter().map(|term| term.len() + 16).sum::<usize>()
             + self.term_ids.capacity() * 32
             + self.vocab_sorted.capacity() * size_of::<u32>();
         let postings: usize = self.postings.capacity() * size_of::<Vec<(u32, f32)>>()
@@ -2043,15 +2038,15 @@ mod tests {
 
         for rel in ["Projects/Release plan.md", "Projects/Notes.md"] {
             assert_eq!(
-                engine
-                    .slot_of(rel)
-                    .map(|slot| engine.docs[slot].hash),
+                engine.slot_of(rel).map(|slot| engine.docs[slot].hash),
                 before.get(rel).copied(),
                 "unchanged note {rel} must keep its statistics"
             );
         }
         assert_ne!(
-            engine.slot_of("Ideas.md").map(|slot| engine.docs[slot].hash),
+            engine
+                .slot_of("Ideas.md")
+                .map(|slot| engine.docs[slot].hash),
             before.get("Ideas.md").copied(),
             "edited note must be re-tokenised"
         );
@@ -2206,7 +2201,9 @@ mod tests {
         );
         let query = parse_query("unique0x7").expect("parse");
         assert_eq!(
-            engine.search(&query, &docs[..1], SortMode::Relevance, 10).len(),
+            engine
+                .search(&query, &docs[..1], SortMode::Relevance, 10)
+                .len(),
             1
         );
     }

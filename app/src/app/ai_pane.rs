@@ -222,7 +222,10 @@ impl NotesApp {
                     let loaded = self.notes.get(note).map(|n| n.source.clone());
                     match loaded {
                         Some(source) if !source.is_empty() => Some(source),
-                        _ => self.index.get(&hit.path).map(|entry| entry.body.to_string()),
+                        _ => self
+                            .index
+                            .get(&hit.path)
+                            .map(|entry| entry.body.to_string()),
                     }
                 })
                 .unwrap_or_default();

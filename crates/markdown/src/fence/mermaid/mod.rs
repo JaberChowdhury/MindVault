@@ -170,9 +170,7 @@ impl Cache {
         // A drawing bigger than the whole budget is shown by its
         // fence but not retained for other fences.
         if est_bytes <= CACHED_BYTES {
-            while self.completed.len() >= CACHED
-                || self.bytes + est_bytes > CACHED_BYTES
-            {
+            while self.completed.len() >= CACHED || self.bytes + est_bytes > CACHED_BYTES {
                 match self.completed.pop_front() {
                     Some((_, _, bytes)) => self.bytes -= bytes,
                     None => break,

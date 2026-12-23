@@ -261,12 +261,7 @@ impl SemanticIndex {
         suggestions
     }
 
-    fn rank(
-        &self,
-        query: &[(u32, f32)],
-        exclude: Option<&Path>,
-        limit: usize,
-    ) -> Vec<SemanticHit> {
+    fn rank(&self, query: &[(u32, f32)], exclude: Option<&Path>, limit: usize) -> Vec<SemanticHit> {
         if query.is_empty() || limit == 0 {
             return Vec::new();
         }

@@ -105,10 +105,10 @@ impl History {
     }
 
     fn trim_to_weight(&mut self) {
-        self.snapshots.trim_undo_to_weight(
-            MAX_RETAINED_SNAPSHOT_BLOCKS,
-            |snapshot: &Snapshot| snapshot.doc.blocks.len() + snapshot.anchors.len(),
-        );
+        self.snapshots
+            .trim_undo_to_weight(MAX_RETAINED_SNAPSHOT_BLOCKS, |snapshot: &Snapshot| {
+                snapshot.doc.blocks.len() + snapshot.anchors.len()
+            });
     }
 
     /// Step back, handing the caller the state to restore. Pushes what it was
