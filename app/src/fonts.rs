@@ -27,8 +27,14 @@ use std::sync::OnceLock;
 pub(crate) const SIZE_RANGE: (f32, f32) = (10.0, 32.0);
 /// Slider range for the monospace size, in points.
 pub(crate) const MONO_SIZE_RANGE: (f32, f32) = (8.0, 28.0);
-/// Zoom adjustment range, in points over the configured sizes.
-pub(crate) const ZOOM_RANGE: (f32, f32) = (-8.0, 20.0);
+/// Document zoom range as a factor of the configured reading size:
+/// 25%..500% (MD, 2026-12-23). The persisted adjustment stays in
+/// points for compatibility; [`FontSettings::zoom_factor`] is the
+/// ratio every clamp and label is defined by.
+pub(crate) const ZOOM_FACTOR_RANGE: (f32, f32) = (0.25, 5.0);
+/// One `Ctrl/Cmd +/-` press multiplies the zoom by this (10% steps,
+/// so 100% -> 500% is ~17 presses at any base size).
+pub(crate) const ZOOM_STEP_FACTOR: f32 = 1.10;
 /// Fresh-install sizes (Obsidian's defaults). Existing installs
 /// without a `fonts` entry migrate from their custom-theme font
 /// size instead — see [`FontSettings::from_legacy_base`].
@@ -195,8 +201,9 @@ impl FontSettings {
         } else {
             1.0
         };
+        let (lo, hi) = self.zoom_range_points();
         self.zoom = if self.zoom.is_finite() {
-            (self.zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1) * 10.0).round() / 10.0
+            (self.zoom.clamp(lo, hi) * 10.0).round() / 10.0
         } else {
             0.0
         };
@@ -257,22 +264,77 @@ impl FontSettings {
     /// the prose around it.
     pub(crate) fn effective_size(&self, slot: FontSlot) -> f32 {
         match slot {
-            FontSlot::Editor => (self.editor_size + self.zoom).clamp(8.0, 48.0),
-            FontSlot::Reading => (self.reading_size + self.zoom).clamp(8.0, 48.0),
+            // The shared point adjustment tops out at the reading
+            // size's 500%, so source rides the same adjustment.
+            FontSlot::Editor => (self.editor_size + self.zoom).clamp(
+                self.editor_size * ZOOM_FACTOR_RANGE.0,
+                self.editor_size + self.reading_size * (ZOOM_FACTOR_RANGE.1 - 1.0),
+            ),
+            FontSlot::Reading => (self.reading_size + self.zoom).clamp(
+                self.reading_size * ZOOM_FACTOR_RANGE.0,
+                self.reading_size * ZOOM_FACTOR_RANGE.1,
+            ),
             FontSlot::Mono => {
-                let ratio = self.effective_size(FontSlot::Reading) / self.reading_size;
-                (self.mono_size * ratio).clamp(6.0, 42.0)
+                let ratio = self.zoom_factor();
+                (self.mono_size * ratio).clamp(
+                    self.mono_size * ZOOM_FACTOR_RANGE.0,
+                    self.mono_size * ZOOM_FACTOR_RANGE.1,
+                )
             }
         }
     }
 
-    /// Move the zoom by `points` (one press of `Ctrl/Cmd +/-`).
-    /// Returns true when it actually moved, so callers only
-    /// persist/notify on a real change.
-    pub(crate) fn step_zoom(&mut self, points: f32) -> bool {
-        let before = self.zoom;
-        self.zoom += points;
+    /// Zoom as a factor of the configured reading size (1.0 = 100%).
+    pub(crate) fn zoom_factor(&self) -> f32 {
+        if self.reading_size > 0.0 {
+            ((self.reading_size + self.zoom) / self.reading_size)
+                .clamp(ZOOM_FACTOR_RANGE.0, ZOOM_FACTOR_RANGE.1)
+        } else {
+            1.0
+        }
+    }
+
+    /// The persisted point adjustment's range for the current
+    /// reading size: 25%..500% expressed in points.
+    pub(crate) fn zoom_range_points(&self) -> (f32, f32) {
+        (
+            self.reading_size * (ZOOM_FACTOR_RANGE.0 - 1.0),
+            self.reading_size * (ZOOM_FACTOR_RANGE.1 - 1.0),
+        )
+    }
+
+    /// Set the zoom to an exact factor (screenshot seed, tests).
+    pub(crate) fn set_zoom_factor(&mut self, factor: f32) {
+        let factor = if factor.is_finite() {
+            factor.clamp(ZOOM_FACTOR_RANGE.0, ZOOM_FACTOR_RANGE.1)
+        } else {
+            1.0
+        };
+        self.zoom = self.reading_size * (factor - 1.0);
         self.sanitize();
+    }
+
+    /// One press of `Ctrl/Cmd +/-`: `direction`'s sign picks in or
+    /// out, the step is multiplicative ([`ZOOM_STEP_FACTOR`]) so it
+    /// feels the same at 50% and at 400%. Crossing 100% lands on it.
+    /// Returns true when it actually moved.
+    pub(crate) fn step_zoom(&mut self, direction: f32) -> bool {
+        if direction == 0.0 || !direction.is_finite() {
+            return false;
+        }
+        let before = self.zoom;
+        let factor = self.zoom_factor();
+        let next = if direction > 0.0 {
+            factor * ZOOM_STEP_FACTOR
+        } else {
+            factor / ZOOM_STEP_FACTOR
+        };
+        let next = if (factor < 1.0) != (next < 1.0) && factor != 1.0 {
+            1.0
+        } else {
+            next
+        };
+        self.set_zoom_factor(next);
         (self.zoom - before).abs() > f32::EPSILON
     }
 
@@ -285,14 +347,7 @@ impl FontSettings {
 
     /// Zoom as a percentage of the reading size, for display.
     pub(crate) fn zoom_percent(&self) -> i32 {
-        (self.effective_size(FontSlot::Reading) / self.reading_size * 100.0).round() as i32
-    }
-
-    /// The document zoom as a factor (effective over configured
-    /// reading size) — how far `Ctrl/Cmd +/-` has moved the text,
-    /// and therefore the icons.
-    pub(crate) fn zoom_factor(&self) -> f32 {
-        self.effective_size(FontSlot::Reading) / self.reading_size
+        (self.zoom_factor() * 100.0).round() as i32
     }
 
     /// The scale chrome icons paint at: the user's icon size
@@ -452,7 +507,7 @@ mod tests {
         assert_eq!(settings.reading_size, DEFAULT_SIZE);
         assert_eq!(settings.mono_family, None);
         assert_eq!(settings.mono_size, MONO_SIZE_RANGE.0);
-        assert_eq!(settings.zoom, ZOOM_RANGE.1);
+        assert_eq!(settings.zoom, 64.0); // 500% of the 16pt default
         assert_eq!(settings.icon_scale, ICON_SCALE_RANGE.1);
     }
 
@@ -477,19 +532,38 @@ mod tests {
         assert!((mono - 13.0 * 21.5 / 18.5).abs() < 0.01, "{mono}");
         assert_eq!(settings.zoom_percent(), 116);
 
+        // Multiplicative steps: +10% of the current factor.
         assert!(settings.step_zoom(1.0));
-        assert_eq!(settings.zoom, 4.0);
+        assert!((settings.zoom_factor() - 21.5 / 18.5 * 1.1).abs() < 0.01);
         assert!(settings.reset_zoom());
         assert_eq!(settings.zoom, 0.0);
         assert!(!settings.reset_zoom());
         assert_eq!(settings.effective_size(FontSlot::Mono), 13.0);
 
-        // Stepping into the clamp banks up nothing to work back.
-        settings.zoom = ZOOM_RANGE.1;
+        // 500% ceiling, 25% floor; stepping into either banks up
+        // nothing to work back through.
+        settings.set_zoom_factor(5.0);
+        assert_eq!(settings.zoom_percent(), 500);
+        assert_eq!(settings.effective_size(FontSlot::Reading), 92.5);
         assert!(!settings.step_zoom(1.0));
-        assert_eq!(settings.zoom, ZOOM_RANGE.1);
-        settings.zoom = ZOOM_RANGE.0;
+        assert_eq!(settings.zoom_percent(), 500);
+        assert!(settings.step_zoom(-1.0));
+        assert!(settings.zoom_percent() < 500);
+        settings.set_zoom_factor(0.25);
+        assert_eq!(settings.zoom_percent(), 25);
         assert!(!settings.step_zoom(-1.0));
+        // Crossing 100% lands on it, from either side.
+        settings.set_zoom_factor(0.95);
+        assert!(settings.step_zoom(1.0));
+        assert_eq!(settings.zoom_percent(), 100);
+        settings.set_zoom_factor(1.05);
+        assert!(settings.step_zoom(-1.0));
+        assert_eq!(settings.zoom_percent(), 100);
+        // Out-of-range factors clamp, never wrap.
+        settings.set_zoom_factor(99.0);
+        assert_eq!(settings.zoom_percent(), 500);
+        settings.set_zoom_factor(0.0);
+        assert_eq!(settings.zoom_percent(), 25);
     }
 
     #[test]
@@ -506,7 +580,10 @@ mod tests {
         // The setting composes multiplicatively, then clamps.
         settings.icon_scale = 1.2;
         assert!((settings.effective_icon_scale() - 1.5).abs() < 1e-6);
-        settings.zoom = ZOOM_RANGE.1;
+        // Full 500% zoom: the factor handed to the icon compose
+        // must reach 5.0, not stop at the old point-range ceiling.
+        settings.set_zoom_factor(ZOOM_FACTOR_RANGE.1);
+        assert_eq!(settings.zoom_factor(), 5.0);
         settings.icon_scale = ICON_SCALE_RANGE.1;
         assert_eq!(
             settings.effective_icon_scale(),

@@ -85,7 +85,8 @@ impl Default for Zoom {
     fn default() -> Self {
         Self {
             min: 0.5,
-            max: 2.0,
+            // 500% inline too, on top of document zoom.
+            max: 5.0,
             step: 1.25,
         }
     }
@@ -683,6 +684,13 @@ pub fn svg(code: &str, size: f32, theme: &Theme) -> Option<(String, f32, f32)> {
 }
 
 pub fn png(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<Vec<u8>> {
+    png_scaled(code, size, theme, scale).map(|(bytes, _)| bytes)
+}
+
+/// [`png`] plus the raster scale actually used after the memory
+/// caps, so a viewer displaying at a zoom can size the image by
+/// the real pixels it got.
+pub fn png_scaled(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<(Vec<u8>, f32)> {
     let fonts = ui::fonts::database();
     let families = Families::resolve(&theme.font_sans, &theme.font_mono, &fonts);
     let parsing = usvg::Options {
@@ -707,14 +715,11 @@ pub fn png(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<Vec<u8>> 
     let shaper = Shaper { families, fonts };
     let drawing = ::mermaid::render(code, &options, &shaper).ok()?;
     let svg = usvg::Tree::from_data(drawing.svg.as_bytes(), &parsing, &resolvers).ok()?;
-    // A bitmap this size is a few hundred megabytes at worst; keep the
-    // longest side under the same ceiling the PDF renderer enforces.
-    let longest = svg.size().width().max(svg.size().height());
-    let scale = if longest > 4000.0 {
-        (4000.0 / longest).min(scale)
-    } else {
-        scale
-    };
+    // Memory-safe caps (see `raster_cap`): side + total pixels, so a
+    // 500%-zoom raster request cannot allocate an unbounded bitmap.
+    // The requested scale already carries any supersampling wanted.
+    let natural = (svg.size().width(), svg.size().height());
+    let scale = scale.min(raster_cap(natural)).max(0.05);
     let size = svg.size().to_int_size().scale_by(scale)?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())?;
     resvg::render(
@@ -738,7 +743,7 @@ pub fn png(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<Vec<u8>> 
     image::DynamicImage::ImageRgba8(buffer)
         .write_to(&mut out, image::ImageFormat::Png)
         .ok()?;
-    Some(out.into_inner())
+    Some((out.into_inner(), scale))
 }
 
 fn drawn(
@@ -854,9 +859,19 @@ pub(crate) fn render(
     code: &str,
     height: Option<u32>,
     block: usize,
+    doc_scale: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> Result<AnyElement, SharedString> {
+    // Document zoom (Ctrl/Cmd +/-): the whole box — viewport
+    // height, diagram, stated fence height — scales with the
+    // text around it, panning when wider than the column.
+    let doc = if doc_scale.is_finite() {
+        doc_scale.clamp(0.1, 10.0)
+    } else {
+        1.0
+    };
+    let height = height.map(|height| (height as f32 * doc).round() as u32);
     let size = TextStyle::Callout.painted();
     let theme = Theme::of(cx).clone();
     let fence = window.use_keyed_state(
@@ -909,13 +924,19 @@ pub(crate) fn render(
     );
     let view = *state.read(cx);
     let zoom = Zoom::of(cx);
+    // Fit is measured against the unzoomed box, then the document
+    // zoom multiplies it: at 500% the diagram is 5x its fitted
+    // size and pans inside the column instead of shrinking back.
     let fit = view
         .frame
         .map_or(1.0, |frame| fit(natural, f32::from(frame.width)));
     let floor = zoom.min.min(fit);
     // Until a press, a diagram opens filling the width at a readable
     // scale: small ones scale up, wide ones down to the readable floor.
-    let scale = view.zoom.unwrap_or(fit).clamp(floor, zoom.max);
+    // `view.zoom` is relative to the document zoom, so Ctrl/Cmd +/-
+    // rescales an already-zoomed diagram proportionally.
+    let relative = view.zoom.unwrap_or(fit).clamp(floor, zoom.max);
+    let scale = relative * doc;
     let pan = view.frame.map_or(view.pan, |frame| {
         clamp_pan(view.pan, (natural.0 * scale, natural.1 * scale), frame)
     });
@@ -941,7 +962,7 @@ pub(crate) fn render(
         .w_full()
         .map(|el| match height {
             Some(_) => el.flex_1().min_h_0(),
-            None => el.h(px(natural.1 * fit)),
+            None => el.h(px(natural.1 * fit * doc)),
         })
         .overflow_hidden()
         .map(|el| match view.held {
@@ -998,7 +1019,7 @@ pub(crate) fn render(
                         .h(px(natural.1 * scale)),
                 ),
         )
-        .child(controls(&id, &state, view, scale, floor, zoom, &theme));
+        .child(controls(&id, &state, view, relative, floor, zoom, &theme));
 
     let expand = expand_button(code, key as usize, &theme, window, cx);
     Ok(fence_panel(&theme)

@@ -62,7 +62,7 @@ impl Default for Options {
             choose_connection_node: false,
             external_drops: false,
             min_zoom: 0.25,
-            max_zoom: 4.0,
+            max_zoom: 8.0,
             zoom_step: 1.25,
             wheel_zoom: 0.01,
             drag_threshold: 3.0,
