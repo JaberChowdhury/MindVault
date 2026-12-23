@@ -74,6 +74,9 @@ fn pan_is_clamped_to_the_diagram_edges() {
         frame,
     );
     assert_eq!((f32::from(p.x), f32::from(p.y)), (-600.0, 0.0));
+}
+
+#[test]
 fn raster_scale_supersamples_quantizes_and_caps() {
     use crate::fence::mermaid::raster_scale;
     let natural = (400.0, 760.0);
