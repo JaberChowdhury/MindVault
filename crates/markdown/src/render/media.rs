@@ -59,7 +59,7 @@ impl Shown {
 /// loading again — its cached copy dropped because the file changed — or
 /// failing on a half-written file, the image it last loaded to. A picture
 /// never loaded yet paints as gpui paints any loading image.
-fn steady(source: ImageSource, window: &mut Window, cx: &mut App) -> ImageSource {
+pub(super) fn steady(source: ImageSource, window: &mut Window, cx: &mut App) -> ImageSource {
     let ImageSource::Resource(resource) = &source else {
         return source;
     };

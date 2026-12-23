@@ -133,6 +133,130 @@ fn selection_rects_cover_touched_lines(cx: &mut TestAppContext) {
     });
 }
 
+/// A mermaid fence paints as a widget over its lines: a press on it
+/// lands at the fence's start (which reveals the source), vertical
+/// motion steps onto it rather than over it, and its body lines record
+/// no text rows while it stands.
+#[gpui::test]
+fn a_widget_fence_hits_and_steps_as_one_row(cx: &mut TestAppContext) {
+    let source = "before\n\n```mermaid\ngraph TD\n  A --> B\n```\n\nafter";
+    let fence_start = source.find("```mermaid").unwrap();
+    let fence_end = source.find("\n\nafter").unwrap();
+    let (page, mut cx) = open(source, Some(caret(source.len())), cx);
+    cx.update(|_, cx| {
+        let layouts = &page.read(cx).layouts;
+        let (before, before_h) = layouts
+            .position(Cursor::new(0, Part::Code, 0), Affinity::Downstream)
+            .unwrap();
+        let (after, _) = layouts
+            .position(
+                Cursor::new(0, Part::Code, source.len()),
+                Affinity::Downstream,
+            )
+            .unwrap();
+        assert!(
+            after.y > before.y + before_h * 4.0,
+            "the widget stands tall"
+        );
+        // The middle of the widget: a press there is the fence's start.
+        let middle = point(before.x + px(40.0), (before.y + after.y) / 2.0);
+        assert_eq!(
+            layouts.hit(middle),
+            Some((
+                Cursor::new(0, Part::Code, fence_start),
+                Affinity::Downstream
+            ))
+        );
+        // Its body has no text position while the widget stands.
+        assert!(
+            layouts
+                .position(
+                    Cursor::new(0, Part::Code, fence_start + 12),
+                    Affinity::Downstream
+                )
+                .is_none(),
+            "the hidden body records no rows"
+        );
+        // Stepping down from the blank line above lands on the widget,
+        // and stepping up from the blank line below lands at its end.
+        assert_eq!(
+            layouts.step_row(
+                Cursor::new(0, Part::Code, fence_start - 1),
+                Affinity::Downstream,
+                before.x,
+                true
+            ),
+            Some((
+                Cursor::new(0, Part::Code, fence_start),
+                Affinity::Downstream
+            ))
+        );
+        assert_eq!(
+            layouts.step_row(
+                Cursor::new(0, Part::Code, fence_end + 1),
+                Affinity::Downstream,
+                after.x,
+                false
+            ),
+            Some((Cursor::new(0, Part::Code, fence_end), Affinity::Downstream))
+        );
+    });
+}
+
+/// The caret inside a widget fence reveals its source lines, opening
+/// line included, and they hit as code.
+#[gpui::test]
+fn the_caret_inside_a_widget_fence_reveals_it(cx: &mut TestAppContext) {
+    let source = "```mermaid\ngraph TD\n```\nafter";
+    let body = source.find("graph").unwrap();
+    let (page, mut cx) = open(source, Some(caret(body + 2)), cx);
+    cx.update(|_, cx| {
+        let layouts = &page.read(cx).layouts;
+        let (at, height) = layouts
+            .position(Cursor::new(0, Part::Code, body + 2), Affinity::Downstream)
+            .expect("the revealed body has a position");
+        assert_eq!(
+            layouts.hit(point(at.x, at.y + height / 2.0)),
+            Some((Cursor::new(0, Part::Code, body + 2), Affinity::Downstream))
+        );
+        // The opening line paints its spelling, above the body.
+        let (open_at, _) = layouts
+            .position(Cursor::new(0, Part::Code, 0), Affinity::Downstream)
+            .expect("the revealed opening line has a position");
+        assert!(open_at.y < at.y);
+    });
+}
+
+/// A picture and an embed alone on their lines are widgets: a press on
+/// either lands at the construct's start, revealing its line.
+#[gpui::test]
+fn sole_images_and_embeds_hit_as_widgets(cx: &mut TestAppContext) {
+    let source = "before\n\n![a cat](cat.png)\n\n![[Other Note]]\n\nafter";
+    let image_start = source.find("![").unwrap();
+    let embed_start = source.find("![[").unwrap();
+    let (page, mut cx) = open(source, Some(caret(source.len())), cx);
+    cx.update(|_, cx| {
+        let layouts = &page.read(cx).layouts;
+        let top_of = |offset| {
+            layouts
+                .top(Cursor::new(0, Part::Code, offset))
+                .unwrap_or_else(|| panic!("no top for offset {offset}"))
+        };
+        let (before, _) = layouts
+            .position(Cursor::new(0, Part::Code, 0), Affinity::Downstream)
+            .unwrap();
+        // A press just under each widget's top is that widget's start.
+        for start in [image_start, embed_start] {
+            let y = top_of(start) + px(12.0);
+            assert_eq!(
+                layouts.hit(point(before.x + px(30.0), y)),
+                Some((Cursor::new(0, Part::Code, start), Affinity::Downstream)),
+                "widget at {start} hits at its start"
+            );
+        }
+    });
+}
+
 /// Without a selection nothing reveals, and a fence's body still hits.
 #[gpui::test]
 fn no_selection_decorates_everything(cx: &mut TestAppContext) {

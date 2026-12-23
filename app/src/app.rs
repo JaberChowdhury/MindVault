@@ -3067,6 +3067,77 @@ impl NotesApp {
             this.set_view_mode_for(note, crate::reading::ViewMode::Reading, cx);
             this.pending_focus = this.note_id(note);
         }
+        // SHOT_LPW=1 seeds live preview's widgets: a mermaid fence, a
+        // picture alone on its line, an embed and a chart fence, with
+        // the caret in the heading so every widget stands. The picture
+        // is the app icon off disk (absolute, so the in-memory note's
+        // missing folder does not matter). In-memory only.
+        if std::env::var_os("SHOT_LPW").is_some() {
+            let target = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source: "The embedded note body, transcluded into live preview.\n".to_string(),
+                title: "Widget target".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            let _ = target;
+            let icon = std::env::current_dir()
+                .map(|dir| dir.join("assets/icon/png/mindvault-256.png"))
+                .unwrap_or_default();
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source: format!(
+                    concat!(
+                        "# Live preview widgets\n\n",
+                        "A diagram fence paints the diagram:\n\n",
+                        "```mermaid\n",
+                        "graph LR\n",
+                        "  Source --> LivePreview\n",
+                        "  LivePreview --> Diagram\n",
+                        "  LivePreview --> Picture\n",
+                        "```\n\n",
+                        "A picture alone on its line:\n\n",
+                        "![the app icon|180]({})\n\n",
+                        "An embed transcludes:\n\n",
+                        "![[Widget target]]\n\n",
+                        "A chart fence paints the chart:\n\n",
+                        "```chart\n",
+                        "type: bar\n",
+                        "title: Widgets\n",
+                        "labels: [Diagram, Picture, Embed, Chart]\n",
+                        "series:\n",
+                        "  - title: Painted\n",
+                        "    data: [3, 5, 4, 6]\n",
+                        "```\n\n",
+                        "Tasks and dataview fences paint theirs:\n\n",
+                        "```tasks\n",
+                        "not done\n",
+                        "limit 3\n",
+                        "```\n\n",
+                        "```dataview\n",
+                        "LIST\n",
+                        "LIMIT 3\n",
+                        "```\n",
+                    ),
+                    icon.display()
+                ),
+                title: "Live preview widgets".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.readable_line_length = true;
+            this.ensure_open(note, cx);
+            this.set_view_mode_for(note, crate::reading::ViewMode::LivePreview, cx);
+            this.pending_focus = this.note_id(note);
+        }
         // SHOT_MODE=blocks|live|source|reading seeds one
         // in-memory note exercising the rendered faces (heading,
         // marks, wikilink, table, tasks, callout, math, fence)

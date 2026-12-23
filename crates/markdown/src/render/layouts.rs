@@ -43,6 +43,12 @@ pub(super) struct Frames {
     checkboxes: Vec<(usize, Bounds<Pixels>)>,
     /// A table cell's box, padding included.
     cells: Vec<(usize, Part, Bounds<Pixels>)>,
+    /// A widget standing for a span of source it does not paint as text —
+    /// live preview's diagram, picture or transclusion over the lines it
+    /// replaces. A press on it lands at the span's start, which reveals
+    /// the source it stands for; vertical motion steps onto it the same
+    /// way, rather than over it.
+    widgets: Vec<WidgetRow>,
     /// Kept across frames: [`Self::clear`] leaves it.
     heights: Heights,
     /// Kept across frames until the column has shown it.
@@ -123,6 +129,15 @@ pub(super) struct Painted {
     align: TextAlign,
 }
 
+/// One widget's box and the source span it stands for. See
+/// [`Frames::widgets`].
+pub(super) struct WidgetRow {
+    block: usize,
+    part: Part,
+    range: Range<usize>,
+    bounds: Bounds<Pixels>,
+}
+
 pub(super) struct PaintedRow {
     painted: usize,
     block: usize,
@@ -147,6 +162,19 @@ impl BlockLayouts {
     /// rather than doing nothing.
     pub fn hit(&self, point: Point<Pixels>) -> Option<(Cursor, Affinity)> {
         let frames = self.0.borrow();
+        // A widget first: it paints no text rows of its own, and the rows
+        // above and below it are not what a press on it means. Its own
+        // controls stop the presses they take before the editor asks.
+        if let Some(widget) = frames
+            .widgets
+            .iter()
+            .find(|widget| widget.bounds.contains(&point))
+        {
+            return Some((
+                Cursor::new(widget.block, widget.part, widget.range.start),
+                Affinity::Downstream,
+            ));
+        }
         if let Some(row) = frames.rows.iter().find(|row| row.bounds.contains(&point)) {
             return cursor_in_row(&frames, row, point.x);
         }
@@ -274,8 +302,8 @@ impl BlockLayouts {
     /// over the gaps.
     pub fn rects(&self, selection: Selection) -> Vec<Bounds<Pixels>> {
         let (start, end) = selection.ordered();
-        self.0
-            .borrow()
+        let frames = self.0.borrow();
+        let mut rects: Vec<Bounds<Pixels>> = frames
             .texts
             .iter()
             .filter_map(|painted| {
@@ -299,7 +327,23 @@ impl BlockLayouts {
                     .then(|| range_rects(&painted.layout, &range, 0.0, 0.0, painted.align))
             })
             .flatten()
-            .collect()
+            .collect();
+        // A widget the selection covers whole is one box: it has no rows
+        // to wash, and leaving it out would say the selection jumps it.
+        for widget in &frames.widgets {
+            let from = Cursor::new(widget.block, widget.part, widget.range.start);
+            let to = Cursor::new(widget.block, widget.part, widget.range.end);
+            if start <= from && to <= end {
+                rects.push(widget.bounds);
+            }
+        }
+        rects.sort_by(|a, b| {
+            a.origin
+                .y
+                .partial_cmp(&b.origin.y)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        rects
     }
 
     /// The position one painted row above or below `at` nearest `x`. Walks
@@ -320,10 +364,50 @@ impl BlockLayouts {
         let row = row_of(&frames, at, affinity)?;
         let ix = frames.rows.iter().position(|r| std::ptr::eq(r, row))?;
         let next = match down {
-            true => frames.rows.get(ix + 1)?,
-            false => frames.rows.get(ix.checked_sub(1)?)?,
+            true => frames.rows.get(ix + 1),
+            false => ix.checked_sub(1).and_then(|ix| frames.rows.get(ix)),
         };
-        cursor_in_row(&frames, next, x)
+        // A widget between this row and the next is the row stepped onto:
+        // it paints no text row, so without this vertical motion would
+        // jump the span it stands for and the caret could never enter it
+        // from the keyboard. Landing at its start reveals its source.
+        let widget = frames.widgets.iter().filter(|widget| match down {
+            true => {
+                widget.bounds.top() >= row.bounds.bottom() - px(0.5)
+                    && next.is_none_or(|next| widget.bounds.top() < next.bounds.top())
+            }
+            false => {
+                widget.bounds.bottom() <= row.bounds.top() + px(0.5)
+                    && next.is_none_or(|next| widget.bounds.bottom() > next.bounds.bottom())
+            }
+        });
+        let widget = match down {
+            true => widget.min_by(|a, b| {
+                a.bounds
+                    .top()
+                    .partial_cmp(&b.bounds.top())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
+            false => widget.max_by(|a, b| {
+                a.bounds
+                    .bottom()
+                    .partial_cmp(&b.bounds.bottom())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            }),
+        };
+        if let Some(widget) = widget {
+            // The edge stepped in from, as a text row answers: down lands
+            // at the span's start, up at its end.
+            let offset = match down {
+                true => widget.range.start,
+                false => widget.range.end,
+            };
+            return Some((
+                Cursor::new(widget.block, widget.part, offset),
+                Affinity::Downstream,
+            ));
+        }
+        cursor_in_row(&frames, next?, x)
     }
 
     /// Whether `point` is inside painted text.
@@ -539,6 +623,22 @@ impl BlockLayouts {
         self.0.borrow_mut().cells.push((ix, part, bounds));
     }
 
+    /// A widget painted over `range` of a part — see [`Frames::widgets`].
+    pub(super) fn record_widget(
+        &self,
+        block: usize,
+        part: Part,
+        range: Range<usize>,
+        bounds: Bounds<Pixels>,
+    ) {
+        self.0.borrow_mut().widgets.push(WidgetRow {
+            block,
+            part,
+            range,
+            bounds,
+        });
+    }
+
     /// The height last measured for `key`, or else for whatever block was
     /// last at `ix`.
     pub(super) fn height(&self, ix: usize, key: u64) -> Option<Pixels> {
@@ -648,6 +748,7 @@ impl BlockLayouts {
         frames.painted.clear();
         frames.checkboxes.clear();
         frames.cells.clear();
+        frames.widgets.clear();
     }
 }
 

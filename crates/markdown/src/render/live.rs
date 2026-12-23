@@ -21,7 +21,17 @@
 //! Decoration is a pure function of one line plus its [`Ctx`] (inside a
 //! fence, a table row, frontmatter…), so it is unit-tested without a window:
 //! shown text, hidden ranges, and offset round-trips through the pairs.
+//!
+//! Some constructs paint as a thing rather than as decorated text — a
+//! diagram fence, a picture or an embed alone on its line. Those are
+//! [`super::live_widgets`]' widgets: the fence's opening line carries the
+//! widget and its body lines hide, a sole image or embed's line is the
+//! widget, and the caret or selection touching the span reveals the
+//! source in place of the widget, as it reveals any line's syntax. A
+//! press on a widget lands at its span's start through the recorded
+//! widget row, so clicking the diagram is how its source is reached.
 
+use super::live_widgets::{Sole, Widget, fence_paints, sole};
 use super::*;
 use ui::input::overdraw::Layers;
 
@@ -1770,6 +1780,157 @@ fn line_element(
     line.child(text).into_any_element()
 }
 
+/// Which lines paint as widgets, which lines a widget hides, and which
+/// lines reveal because the caret is inside their fence. Pure: lines,
+/// their contexts and the reveal range in, the plan out.
+struct Plan {
+    /// The widget a line carries, at the fence's opening line or the
+    /// sole construct's line.
+    widgets: Vec<Option<Widget>>,
+    /// Lines a fence widget replaces: its body and closing lines.
+    hidden: Vec<bool>,
+    /// Lines of a widget fence the caret or selection touches: the whole
+    /// fence reveals, not only the touched line, so the opening line
+    /// shows its ``` spelling rather than a label while its body is
+    /// being edited.
+    force_reveal: Vec<bool>,
+}
+
+fn plan(
+    lines: &[&str],
+    ranges: &[Range<usize>],
+    ctxs: &[Ctx],
+    reveal: Option<&Range<usize>>,
+) -> Plan {
+    let touched = |span: &Range<usize>| {
+        reveal.is_some_and(|range| span.start <= range.end && range.start <= span.end)
+    };
+    let mut widgets: Vec<Option<Widget>> = vec![None; lines.len()];
+    let mut hidden = vec![false; lines.len()];
+    let mut force_reveal = vec![false; lines.len()];
+    let mut embeds = 0usize;
+    let mut index = 0;
+    while index < lines.len() {
+        if let Ctx::FenceOpen(lang) = &ctxs[index] {
+            // The fence's last line: its closing line, or the document's
+            // end for a fence never closed.
+            let mut last = index;
+            while last + 1 < lines.len() && matches!(ctxs[last + 1], Ctx::FenceBody) {
+                last += 1;
+            }
+            if last + 1 < lines.len() && matches!(ctxs[last + 1], Ctx::FenceClose) {
+                last += 1;
+            }
+            // The language as the block parser reads the info string: a
+            // trailing size is the fence's stated height, and anything
+            // else after the name is part of the name — `mermaid foo`
+            // paints as code in blocks, and here too.
+            let info = lines[index][lang.start..].trim();
+            let (language, height) = crate::parse::split_size(info);
+            if fence_paints(language) {
+                let span = ranges[index].start..ranges[last].end;
+                if touched(&span) {
+                    for line in index..=last {
+                        force_reveal[line] = true;
+                    }
+                } else {
+                    let body_start = (ranges[index].end + 1).min(ranges[last].end);
+                    let body_end = if matches!(ctxs[last], Ctx::FenceClose) {
+                        ranges[last].start.saturating_sub(1).max(body_start)
+                    } else {
+                        ranges[last].end
+                    };
+                    widgets[index] = Some(Widget::Fence {
+                        language: language.to_string(),
+                        code: body_start..body_end,
+                        height,
+                        span,
+                    });
+                    for line in index + 1..=last {
+                        hidden[line] = true;
+                    }
+                }
+            }
+            index = last + 1;
+            continue;
+        }
+        if matches!(ctxs[index], Ctx::Normal) {
+            // Alone on its line, or alone after a list marker: a picture
+            // pasted into a list item is still the item's picture.
+            let line = lines[index];
+            let indent = line.len() - line.trim_start_matches(' ').len();
+            let construct = sole(line).or_else(|| {
+                let item = list_item(line, indent..line.len())?;
+                match sole(&line[item.content..]) {
+                    Some(Sole::Image {
+                        url,
+                        alt,
+                        width,
+                        range,
+                    }) => Some(Sole::Image {
+                        url,
+                        alt,
+                        width,
+                        range: item.content + range.start..item.content + range.end,
+                    }),
+                    Some(Sole::Embed {
+                        destination,
+                        display,
+                        range,
+                    }) => Some(Sole::Embed {
+                        destination,
+                        display,
+                        range: item.content + range.start..item.content + range.end,
+                    }),
+                    None => None,
+                }
+            });
+            match construct {
+                Some(Sole::Image {
+                    url,
+                    alt,
+                    width,
+                    range,
+                }) if !touched(&ranges[index]) => {
+                    widgets[index] = Some(Widget::Image {
+                        url,
+                        alt,
+                        width,
+                        span: ranges[index].start + range.start..ranges[index].start + range.end,
+                    });
+                }
+                Some(Sole::Embed {
+                    destination,
+                    display,
+                    range,
+                }) => {
+                    // Counted whether or not this one paints, so an
+                    // embed's place past the cap does not move when the
+                    // caret enters another.
+                    let capped = embeds >= MAX_EMBEDS_PER_DOC;
+                    embeds += 1;
+                    if !touched(&ranges[index]) {
+                        widgets[index] = Some(Widget::Embed {
+                            destination,
+                            display,
+                            capped,
+                            span: ranges[index].start + range.start
+                                ..ranges[index].start + range.end,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        index += 1;
+    }
+    Plan {
+        widgets,
+        hidden,
+        force_reveal,
+    }
+}
+
 /// Paint a document's markdown source as live preview: decorated in place,
 /// syntax hidden except on the lines the caret or selection touches, which
 /// reveal raw. The caret is a [`Cursor`] at block 0 in [`Part::Code`], as
@@ -1782,6 +1943,13 @@ fn line_element(
 /// view's furniture and are not painted here, whatever
 /// [`Editing::line_numbers`] says; typewriter dimming
 /// ([`Editing::focus_line`]) is honoured as in the source view.
+///
+/// A painted fence, a picture or an embed alone on its line paints as a
+/// widget (see the module docs) while the caret is elsewhere, resolving
+/// relative pictures against [`Editing::base`]. Widgets are built by the
+/// column, which is where a window is; without [`Editing::layouts`]
+/// there is no column and no window, so those lines keep their decorated
+/// text.
 pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) -> AnyElement {
     let code: &str = &source.code;
     let theme = editing.theme(cx);
@@ -1795,6 +1963,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         keep,
         scroll,
         focus_line,
+        base,
         ..
     } = editing;
     let typography = typography.unwrap_or_else(|| cx.typography());
@@ -1820,7 +1989,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         sizing: None,
         table_controls: false,
         copy: CopyButton::Hidden,
-        base: None,
+        base,
         highlight: crate::paint::marks::highlight_paint_of(cx),
         find: crate::paint::find::find_paint_of(cx),
         comment: crate::paint::comment::comment_paint_of(cx),
@@ -1903,7 +2072,11 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
     // Built a line at a time by the same column the source view uses. A
     // line's height key carries its context and reveal as well as its text:
     // a heading decorated, a heading revealed and a `#` inside a fence are
-    // three heights for one line of source.
+    // three heights for one line of source. A widget line's key carries
+    // the widget instead — a fence is as tall as its body draws, not as
+    // its opening line reads — and the lines a widget hides are the
+    // column's hidden items: no height, never built, indices unchanged.
+    let plan = plan(&lines, &source.ranges, &ctxs, reveal.as_ref());
     let ranges = source.ranges.clone();
     let keys: Rc<[u64]> = source
         .ranges
@@ -1914,7 +2087,11 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
             "live".hash(&mut hasher);
             source.hashes[index].hash(&mut hasher);
             ctxs[index].tag().hash(&mut hasher);
-            revealed(span).hash(&mut hasher);
+            (revealed(span) || plan.force_reveal[index]).hash(&mut hasher);
+            plan.hidden[index].hash(&mut hasher);
+            if let Some(widget) = &plan.widgets[index] {
+                widget.key(code).hash(&mut hasher);
+            }
             typography.body.size().to_bits().hash(&mut hasher);
             typography.code.size().to_bits().hash(&mut hasher);
             hasher.finish()
@@ -1925,7 +2102,20 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         .iter()
         .enumerate()
         .map(|(index, span)| {
-            let kind = kind_of(&lines[index], &ctxs[index], revealed(span));
+            if let Some(widget) = &plan.widgets[index] {
+                return Guess {
+                    chars: 0,
+                    line: px(0.0),
+                    rows: 0,
+                    extra: px(widget.guess_height(code, cx)),
+                    indent: px(0.0),
+                };
+            }
+            let kind = kind_of(
+                &lines[index],
+                &ctxs[index],
+                revealed(span) || plan.force_reveal[index],
+            );
             Guess {
                 chars: span.len(),
                 line: px(metrics(kind, &typography).1),
@@ -1944,10 +2134,13 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
     layouts.prune(&keys);
     let code = source.code.clone();
     let sink = layouts.clone();
+    let widgets: Rc<[Option<Widget>]> = plan.widgets.into();
+    let force_reveal: Rc<[bool]> = plan.force_reveal.into();
+    let base = base.map(Path::to_path_buf);
     let column = Column {
         layouts: layouts.clone(),
         keys,
-        hidden: Rc::from([]),
+        hidden: plan.hidden.into(),
         gaps,
         guesses,
         keep: kept,
@@ -1956,9 +2149,26 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
             let ranges = ranges.clone();
             Rc::new(move |at| ranges.partition_point(|line| line.end < at.offset))
         },
-        build: Box::new(move |index, window, _| {
+        build: Box::new(move |index, window, cx| {
+            if let Some(widget) = &widgets[index] {
+                return widget.paint(
+                    &code,
+                    index,
+                    base.as_deref(),
+                    opacity(index),
+                    &sink,
+                    &theme,
+                    &typography,
+                    window,
+                    cx,
+                );
+            }
             let span = ranges[index].clone();
-            let deco = decorate(&code[span.clone()], &ctxs[index], revealed(&span));
+            let deco = decorate(
+                &code[span.clone()],
+                &ctxs[index],
+                revealed(&span) || force_reveal[index],
+            );
             line_element(
                 deco,
                 span,
@@ -2251,6 +2461,128 @@ mod tests {
         );
         assert_eq!(paint("claim[^1] here").text, "claim1 here");
         assert_eq!(paint("[^1]: the note").text, "1 the note");
+    }
+
+    fn planned(source: &str, reveal: Option<Range<usize>>) -> Plan {
+        let lines: Vec<&str> = source.split('\n').collect();
+        let mut ranges = Vec::new();
+        let mut at = 0;
+        for line in &lines {
+            ranges.push(at..at + line.len());
+            at += line.len() + 1;
+        }
+        let ctxs = contexts(&lines);
+        plan(&lines, &ranges, &ctxs, reveal.as_ref())
+    }
+
+    #[test]
+    fn a_mermaid_fence_is_a_widget_hiding_its_body() {
+        let source = "before\n```mermaid\ngraph TD\n  A --> B\n```\nafter";
+        let plan = planned(source, None);
+        let Some(Widget::Fence {
+            language,
+            code,
+            height,
+            span,
+        }) = &plan.widgets[1]
+        else {
+            panic!("the fence line carries a widget: {:?}", plan.widgets[1]);
+        };
+        assert_eq!(language, "mermaid");
+        assert_eq!(&source[code.clone()], "graph TD\n  A --> B");
+        assert_eq!(*height, None);
+        assert_eq!(
+            &source[span.clone()],
+            "```mermaid\ngraph TD\n  A --> B\n```"
+        );
+        assert_eq!(
+            plan.hidden,
+            vec![false, false, true, true, true, false],
+            "body and closing lines hide behind the widget"
+        );
+        assert!(plan.widgets[0].is_none() && plan.widgets[5].is_none());
+    }
+
+    #[test]
+    fn the_caret_inside_a_widget_fence_reveals_the_whole_fence() {
+        let source = "```chart 300\ntype: bar\n```\nafter";
+        // Caret in the body.
+        let plan = planned(source, Some(14..14));
+        assert!(plan.widgets[0].is_none(), "no widget while editing");
+        assert_eq!(plan.hidden, vec![false, false, false, false]);
+        assert_eq!(
+            plan.force_reveal,
+            vec![true, true, true, false],
+            "the opening line reveals its spelling too"
+        );
+        // Away from the fence it paints, at its stated height.
+        let plan = planned(source, Some(source.len()..source.len()));
+        let Some(Widget::Fence { height, .. }) = &plan.widgets[0] else {
+            panic!("the chart fence paints");
+        };
+        assert_eq!(*height, Some(300));
+    }
+
+    #[test]
+    fn an_unclosed_widget_fence_runs_to_the_end() {
+        let source = "```tasks\nnot done";
+        let plan = planned(source, None);
+        let Some(Widget::Fence { code, span, .. }) = &plan.widgets[0] else {
+            panic!("the unclosed fence still paints");
+        };
+        assert_eq!(&source[code.clone()], "not done");
+        assert_eq!(span.end, source.len());
+        assert_eq!(plan.hidden, vec![false, true]);
+    }
+
+    #[test]
+    fn a_code_fence_keeps_its_source_lines() {
+        let plan = planned("```rust\nfn main() {}\n```", None);
+        assert!(plan.widgets.iter().all(Option::is_none));
+        assert!(plan.hidden.iter().all(|hidden| !hidden));
+        // A language with words after it is not the painted language,
+        // matching the block parser's reading of the info string.
+        let plan = planned("```mermaid foo\ngraph TD\n```", None);
+        assert!(plan.widgets.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn sole_images_and_embeds_are_widgets_until_the_caret_arrives() {
+        let source = "![a cat|320](cat.png)\n\n![[Other Note#Section]]\n\n- ![listed](listed.png)\ntext ![inline](x.png) here";
+        let plan = planned(source, None);
+        let Some(Widget::Image {
+            url,
+            alt,
+            width,
+            span,
+        }) = &plan.widgets[0]
+        else {
+            panic!("the sole image paints");
+        };
+        assert_eq!(
+            (url.as_str(), alt.as_str(), *width),
+            ("cat.png", "a cat", Some(320))
+        );
+        assert_eq!(&source[span.clone()], "![a cat|320](cat.png)");
+        let Some(Widget::Embed {
+            destination,
+            capped,
+            ..
+        }) = &plan.widgets[2]
+        else {
+            panic!("the sole embed paints");
+        };
+        assert_eq!(destination, "Other Note#Section");
+        assert!(!capped);
+        assert!(
+            matches!(&plan.widgets[4], Some(Widget::Image { url, .. }) if url == "listed.png"),
+            "an image alone in a list item paints"
+        );
+        assert!(plan.widgets[5].is_none(), "an inline image stays text");
+        // The caret on the image's line reveals it.
+        let plan = planned(source, Some(3..3));
+        assert!(plan.widgets[0].is_none());
+        assert!(plan.widgets[2].is_some(), "the embed still paints");
     }
 
     #[test]
