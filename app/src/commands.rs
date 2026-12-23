@@ -109,6 +109,7 @@ actions!(
         CmdShowTags,
         CmdShowOutline,
         CmdShowBacklinks,
+        CmdShowLinks,
         CmdShowRelatedNotes,
         CmdToggleBacklinksInDocument,
         CmdShowProperties,
@@ -1263,6 +1264,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::Link2,
         CmdShowBacklinks
+    ),
+    command!(
+        "show-links",
+        "Show links",
+        "View",
+        "Outgoing links and unlinked mentions of the active note",
+        "links outgoing mentions",
+        None,
+        glyph::ArrowRight,
+        CmdShowLinks
     ),
     command!(
         "toggle-backlinks-in-document",
@@ -3794,6 +3805,7 @@ where
     let root = on!(root, CmdShowTags, "show-tags");
     let root = on!(root, CmdShowOutline, "show-outline");
     let root = on!(root, CmdShowBacklinks, "show-backlinks");
+    let root = on!(root, CmdShowLinks, "show-links");
     let root = on!(
         root,
         CmdToggleBacklinksInDocument,

@@ -1712,18 +1712,26 @@ impl NotesApp {
         let locale = self.settings.locale;
         let overrides = &self.hotkey_overrides;
         let core_disabled = self.settings.core_disabled.clone();
+        let plugin_settings = self.settings.plugin_settings.clone();
         let git_enabled = self.settings.git_integration_enabled;
+        let page_preview_enabled = self.settings.page_preview_enabled;
         let item = move |id: &'static str,
                          icon: &'static [u8],
                          active: bool,
                          tip: String,
                          command: Option<&'static str>| {
-            // Core plugins off: the ribbon button goes away.
-            let disabled = command.is_some_and(|command| {
-                crate::settings::core_plugin_for_command(command).is_some_and(|plugin| {
-                    core_disabled.contains(plugin.id) || (plugin.id == "git" && !git_enabled)
-                })
-            });
+            // Plugin off (or its ribbon row hidden): button goes away.
+            let disabled =
+                command.is_some_and(|command| {
+                    crate::settings::core_plugin_for_command(command).is_some_and(|plugin| {
+                        plugin.ribbon.as_ref().is_some_and(|ribbon| {
+                            ribbon.element_id == id && ribbon.command == command
+                        }) && (!crate::builtin_plugins::enabled(&core_disabled, plugin.id)
+                            || (plugin.id == "git" && !git_enabled)
+                            || (plugin.id == "page-preview" && !page_preview_enabled)
+                            || !crate::builtin_plugins::ribbon_visible(&plugin_settings, plugin.id))
+                    })
+                });
             if disabled {
                 return gpui::div().id(id).w(px(0.0)).h(px(0.0)).opacity(0.0);
             }
@@ -2042,7 +2050,7 @@ impl NotesApp {
                     glyph::ArrowRight,
                     links,
                     crate::i18n::t(locale, "ribbon.links").to_string(),
-                    None,
+                    Some("show-links"),
                 ),
                 cx,
                 |this, _window, cx| {

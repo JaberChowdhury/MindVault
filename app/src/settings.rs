@@ -518,8 +518,16 @@ pub struct SettingsState {
     pub link_path_style: LinkPathStyle,
     /// Tell the user when startup was slow, with the breakdown.
     pub notify_slow_startup: bool,
-    /// Core plugin ids turned off (global, write-through).
+    /// Built-in plugin ids turned off in this vault (per vault,
+    /// write-through; see `builtin_plugins.rs`). The global config
+    /// keeps a legacy copy only as a first-open seed.
     pub core_disabled: std::collections::BTreeSet<String>,
+    /// Per-vault built-in plugin tweaks, `"<plugin>.<key>"` (today
+    /// the ribbon-visibility row; see `builtin_plugins.rs`).
+    pub plugin_settings: std::collections::BTreeMap<String, bool>,
+    /// Session only: the built-in plugin whose settings page is
+    /// open inside Settings → Core plugins.
+    pub core_plugin_page: Option<&'static str>,
     /// Canvas: dragged cards snap to other cards' edges.
     pub canvas_snap_objects: bool,
     /// Canvas: file-card names above their content.
@@ -626,6 +634,8 @@ impl Default for SettingsState {
             link_path_style: LinkPathStyle::default(),
             notify_slow_startup: true,
             core_disabled: std::collections::BTreeSet::new(),
+            plugin_settings: std::collections::BTreeMap::new(),
+            core_plugin_page: None,
             canvas_snap_objects: true,
             canvas_card_names: CanvasCardNames::default(),
             canvas_zoom_threshold: 0,
@@ -883,6 +893,7 @@ fn search_results(
             col = col.child(group_title(theme, entry.tab.name()));
         }
         let tab = entry.tab;
+        let plugin = entry.plugin;
         let hover = theme.element_hover;
         col = col.child(
             stack::row()
@@ -901,8 +912,9 @@ fn search_results(
                 .border_color(theme.border_faint)
                 .hover(move |s| s.bg(hover))
                 .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.jump_to_setting(tab, cx);
+                .on_click(cx.listener(move |this, _, _, cx| match plugin {
+                    Some(id) => this.open_core_plugin_page(id, cx),
+                    None => this.jump_to_setting(tab, cx),
                 }))
                 .child(
                     ui::icons::icon(tab.icon())
@@ -2712,7 +2724,6 @@ fn locale_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
 }
 
 fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
-    let git_enabled = app.settings().git_integration_enabled;
     let vault_path = app
         .vault_path()
         .map(|path| path.display().to_string())
@@ -3033,6 +3044,16 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_stats(cx)),
             ),
         ))
+        .child(git_settings_section(app, theme, cx))
+        .into_any_element()
+}
+
+/// Git integration + Sync: the exact section the Git plugin's
+/// settings page embeds, so its gear never lands on General.
+fn git_settings_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let git_enabled = app.settings().git_integration_enabled;
+    stack::column()
+        .gap(px(6.0))
         .child(group_title(theme, "Git integration"))
         .child(setting_row(
             theme,
@@ -5632,314 +5653,275 @@ fn canvas_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
 
 // ---- Core plugins -----------------------------------------------------------
 //
-// Obsidian's core-plugin list, for the modules MindVault actually
-// has. A toggle is real: the module's commands refuse to run (and
-// leave the palette), its ribbon buttons hide, and pane-opening
-// commands land on a notice naming the switch. Modules with their
-// own settings tab get a gear that jumps there.
+// The registry lives in `builtin_plugins.rs`: every ribbon option
+// and built-in module is a plugin there. This tab is its list
+// (icon, name, on/off) plus a settings page per plugin (gear):
+// Enabled, Show in ribbon, the plugin's own schema rows, its
+// dedicated tab if it has one, and its commands.
 
-pub struct CorePlugin {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub description: &'static str,
-    pub commands: &'static [&'static str],
-    pub tab: Option<SettingsTab>,
-}
+pub use crate::builtin_plugins::BUILTIN_PLUGINS as CORE_PLUGINS;
+pub use crate::builtin_plugins::BuiltinPlugin as CorePlugin;
 
-pub const CORE_PLUGINS: &[CorePlugin] = &[
-    CorePlugin {
-        id: "graph",
-        name: "Graph view",
-        description: "Visualise links between notes, globally and locally.",
-        commands: &[
-            "graph-global",
-            "graph-local",
-            "graph-controls",
-            "graph-animate",
-            "graph-fit",
-        ],
-        tab: None,
-    },
-    CorePlugin {
-        id: "canvas",
-        name: "Canvas",
-        description: "Infinite whiteboards of cards and connectors (.canvas files).",
-        commands: &["new-canvas", "open-canvas"],
-        tab: Some(SettingsTab::Canvas),
-    },
-    CorePlugin {
-        id: "daily-notes",
-        name: "Daily notes",
-        description: "Daily, weekly and other periodic notes, plus the calendar.",
-        commands: &[
-            "daily-note",
-            "weekly-note",
-            "monthly-note",
-            "quarterly-note",
-            "yearly-note",
-            "show-calendar",
-        ],
-        tab: Some(SettingsTab::Templates),
-    },
-    CorePlugin {
-        id: "templates",
-        name: "Templates",
-        description: "Insert template notes, with dynamic <% tp.* %> blocks.",
-        commands: &["insert-template", "create-note-from-template"],
-        tab: Some(SettingsTab::Templates),
-    },
-    CorePlugin {
-        id: "bookmarks",
-        name: "Bookmarks",
-        description: "Bookmark files, headings, blocks, searches and folders.",
-        commands: &[
-            "toggle-bookmark",
-            "bookmark-heading",
-            "bookmark-block",
-            "bookmark-search",
-            "bookmark-folder",
-            "bookmark-all-tabs",
-            "new-bookmark-group",
-            "show-bookmarks",
-        ],
-        tab: None,
-    },
-    CorePlugin {
-        id: "search",
-        name: "Search",
-        description: "Full-text search panel with Obsidian operators.",
-        commands: &["show-search"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "backlinks",
-        name: "Backlinks",
-        description: "Linked and unlinked mentions, in the pane and in the document.",
-        commands: &["show-backlinks", "toggle-backlinks-in-document"],
-        tab: Some(SettingsTab::Editor),
-    },
-    CorePlugin {
-        id: "outline",
-        name: "Outline",
-        description: "The active note's headings as a navigable tree.",
-        commands: &["show-outline"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "properties",
-        name: "Properties view",
-        description: "Frontmatter properties across the vault.",
-        commands: &["show-properties"],
-        tab: Some(SettingsTab::Editor),
-    },
-    CorePlugin {
-        id: "tags",
-        name: "Tags view",
-        description: "Browse and rename tags.",
-        commands: &["show-tags", "rename-tag"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "page-preview",
-        name: "Page preview",
-        description: "Hover a wikilink to preview the note it names.",
-        commands: &[],
-        tab: Some(SettingsTab::Editor),
-    },
-    CorePlugin {
-        id: "quick-switcher",
-        name: "Quick switcher",
-        description: "Find or create a note by name (Ctrl+O).",
-        commands: &["quick-switcher"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "command-palette",
-        name: "Command palette",
-        description: "Search and run any command (Ctrl+P). Settings stays reachable from the ribbon gear.",
-        commands: &["open-command-palette"],
-        tab: Some(SettingsTab::Hotkeys),
-    },
-    CorePlugin {
-        id: "random-note",
-        name: "Random note",
-        description: "Open a random note from the vault or the current search.",
-        commands: &["random-note", "random-note-from-search"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "bases",
-        name: "Bases",
-        description: "Database views over note properties (.base files).",
-        commands: &["new-base", "open-base"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "kanban",
-        name: "Kanban",
-        description: "Markdown-backed boards.",
-        commands: &["new-kanban-board", "toggle-kanban-board"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "drawings",
-        name: "Drawings",
-        description: "Excalidraw-compatible drawings (.excalidraw.md).",
-        commands: &[
-            "new-drawing",
-            "open-drawing",
-            "export-drawing-svg",
-            "export-drawing-png",
-        ],
-        tab: Some(SettingsTab::FilesLinks),
-    },
-    CorePlugin {
-        id: "slides",
-        name: "Slides",
-        description: "Present a note as slides, and export the deck.",
-        commands: &[
-            "start-presentation",
-            "export-slides-html",
-            "export-slides-pdf",
-        ],
-        tab: None,
-    },
-    CorePlugin {
-        id: "mind-map",
-        name: "Mind map",
-        description: "The active note's headings and links as a map.",
-        commands: &["open-mind-map"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "terminal",
-        name: "Terminal",
-        description: "Integrated terminal panel.",
-        commands: &["toggle-terminal", "new-terminal"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "git",
-        name: "Git",
-        description: "Source-control panel, version history and auto-commit.",
-        commands: &[
-            "show-git-panel",
-            "git-commit",
-            "git-pull",
-            "git-push",
-            "open-sync",
-            "git-sync-now",
-            "remote-sync-now",
-        ],
-        tab: Some(SettingsTab::General),
-    },
-    CorePlugin {
-        id: "linter",
-        name: "Linter",
-        description: "Format-on-save rules for YAML, headings and spacing.",
-        commands: &["lint-current-file", "lint-vault"],
-        tab: Some(SettingsTab::Linter),
-    },
-    CorePlugin {
-        id: "audio-recorder",
-        name: "Audio recorder",
-        description: "Record audio into the vault.",
-        commands: &["record-audio"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "tasks",
-        name: "Tasks",
-        description: "Task creation and queries across the vault.",
-        commands: &["create-task", "edit-task", "insert-tasks-query"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "dataview",
-        name: "Dataview",
-        description: "Query blocks over note properties.",
-        commands: &["insert-dataview-query", "insert-chart-block"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "file-recovery",
-        name: "File recovery",
-        description: "Snapshots and version history for notes.",
-        commands: &["file-recovery", "version-history"],
-        tab: None,
-    },
-    CorePlugin {
-        id: "web-viewer",
-        name: "Web viewer",
-        description: "Reader-mode web pages and clipping into notes.",
-        commands: &["open-web-viewer", "save-web-clip"],
-        tab: Some(SettingsTab::Editor),
-    },
-];
-
-/// The core plugin a command belongs to, if any.
+/// The built-in plugin a command belongs to, if any.
 pub fn core_plugin_for_command(command_id: &str) -> Option<&'static CorePlugin> {
-    CORE_PLUGINS
-        .iter()
-        .find(|plugin| plugin.commands.contains(&command_id))
+    crate::builtin_plugins::plugin_for_command(command_id)
 }
 
 fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    if let Some(id) = app.settings().core_plugin_page {
+        if let Some(plugin) = crate::builtin_plugins::by_id(id) {
+            return core_plugin_page(app, theme, plugin, cx);
+        }
+    }
     let mut col = stack::column()
         .gap(px(6.0))
-        .child(group_title_scoped(theme, "Core plugins", Scope::Global))
+        .child(group_title_scoped(theme, "Core plugins", Scope::Vault))
         .child(
             gpui::div()
                 .py(px(4.0))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
-                    "Built-in feature modules. Turning one off removes its commands \
-                     from the palette, hides its ribbon buttons, and refuses its \
-                     shortcuts with a notice — nothing is deleted, and turning it \
-                     back on restores it exactly.",
+                    "Every ribbon option is a built-in plugin. Turning one off                      hides its ribbon button, removes its commands from the                      palette, closes its pane, and refuses its shortcuts with                      a notice \u{2014} nothing is deleted, and turning it back                      on restores it exactly. The gear opens the plugin's own                      settings. Choices are saved per vault.",
                 ),
         );
     for plugin in CORE_PLUGINS {
         let enabled = app.core_plugin_enabled(plugin.id);
         let id = plugin.id;
         let mut controls = stack::row().items_center().gap(px(8.0));
-        if let Some(tab) = plugin.tab {
+        controls = controls.child(
+            gpui::div()
+                .id(SharedString::from(format!("core-plugin-settings-{id}")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(28.0))
+                .rounded(px(8.0))
+                .hover(|s| s.bg(theme.element_hover))
+                .cursor_pointer()
+                .tooltip(move |window, cx| {
+                    ui::tooltip::Tooltip::text(format!("{} settings", plugin.name), window, cx)
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_core_plugin_page(id, cx);
+                }))
+                .child(
+                    ui::icons::icon(glyph::Settings)
+                        .size(crate::ui_tokens::ICON_14)
+                        .text_color(theme.text_muted),
+                ),
+        );
+        if plugin.essential {
             controls = controls.child(
                 gpui::div()
-                    .id(SharedString::from(format!("core-plugin-settings-{id}")))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(28.0))
-                    .rounded(px(8.0))
-                    .hover(|s| s.bg(theme.element_hover))
-                    .cursor_pointer()
-                    .tooltip(move |window, cx| {
-                        ui::tooltip::Tooltip::text(format!("{} settings", tab.name()), window, cx)
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.jump_to_setting(tab, cx);
-                    }))
-                    .child(
-                        ui::icons::icon(glyph::Settings)
-                            .size(crate::ui_tokens::ICON_14)
-                            .text_color(theme.text_muted),
-                    ),
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .bg(theme.surface_raised)
+                    .text_size(crate::ui_tokens::TEXT_CAPTION)
+                    .text_color(theme.text_muted)
+                    .child("Always on"),
             );
+        } else {
+            controls = controls.child(toggle_switch(
+                theme,
+                enabled,
+                SharedString::from(format!("core-plugin-{id}-toggle")),
+                cx.listener(move |this, _, _, cx| this.toggle_core_plugin(id, cx)),
+            ));
         }
-        controls = controls.child(toggle_switch(
-            theme,
-            enabled,
-            SharedString::from(format!("core-plugin-{id}-toggle")),
-            cx.listener(move |this, _, _, cx| this.toggle_core_plugin(id, cx)),
-        ));
+        col = col.child(
+            stack::row()
+                .w_full()
+                .items_start()
+                .gap(px(12.0))
+                .py(px(12.0))
+                .border_b_1()
+                .border_color(theme.border_faint)
+                .child(
+                    ui::icons::icon(plugin.icon)
+                        .size(crate::ui_tokens::ICON_16)
+                        .text_color(if enabled {
+                            theme.text
+                        } else {
+                            theme.text_faint
+                        }),
+                )
+                .child(
+                    stack::column()
+                        .flex_1()
+                        .min_w(px(220.0))
+                        .gap(px(3.0))
+                        .child(
+                            gpui::div()
+                                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
+                                .text_color(theme.text)
+                                .child(plugin.name),
+                        )
+                        .child(
+                            gpui::div()
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
+                                .text_color(theme.text_muted)
+                                .child(plugin.description),
+                        ),
+                )
+                .child(controls),
+        );
+    }
+    col.into_any_element()
+}
+
+fn core_plugin_page(
+    app: &NotesApp,
+    theme: &Theme,
+    plugin: &'static CorePlugin,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let id = plugin.id;
+    let enabled = app.core_plugin_enabled(id);
+    let mut col = stack::column()
+        .gap(px(6.0))
+        .child(
+            gpui::div()
+                .id("core-plugin-back")
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .cursor_pointer()
+                .text_size(crate::ui_tokens::TEXT_BODY)
+                .text_color(theme.text_muted)
+                .hover(|s| s.text_color(theme.text))
+                .on_click(cx.listener(|this, _, _, cx| this.open_core_plugin_page("", cx)))
+                .child(
+                    ui::icons::icon(glyph::ChevronLeft)
+                        .size(crate::ui_tokens::ICON_14)
+                        .text_color(theme.text_muted),
+                )
+                .child("Core plugins"),
+        )
+        .child(group_title_scoped(theme, plugin.name, Scope::Vault))
+        .child(
+            gpui::div()
+                .py(px(4.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
+                .text_color(theme.text_muted)
+                .child(plugin.description),
+        );
+    if plugin.essential {
         col = col.child(setting_row(
             theme,
-            plugin.name,
-            plugin.description,
-            controls.into_any_element(),
+            "Enabled",
+            "Always on, so Settings, Help and the vault switcher can never lock you out.",
+            gpui::div()
+                .px(px(8.0))
+                .py(px(3.0))
+                .rounded(px(6.0))
+                .bg(theme.surface_raised)
+                .text_size(crate::ui_tokens::TEXT_CAPTION)
+                .text_color(theme.text_muted)
+                .child("Always on")
+                .into_any_element(),
         ));
+    } else {
+        col = col.child(setting_row(
+            theme,
+            "Enabled",
+            "Off hides the ribbon button, closes its pane and refuses its commands.",
+            toggle_switch(
+                theme,
+                enabled,
+                SharedString::from(format!("core-plugin-{id}-enabled-toggle")),
+                cx.listener(move |this, _, _, cx| this.toggle_core_plugin(id, cx)),
+            ),
+        ));
+    }
+    if plugin.ribbon.is_some() {
+        let visible = crate::builtin_plugins::ribbon_visible(&app.settings().plugin_settings, id);
+        col = col.child(setting_row(
+            theme,
+            "Show in ribbon",
+            "Keep the plugin on but hide its ribbon button; its commands still work.",
+            toggle_switch(
+                theme,
+                visible,
+                SharedString::from(format!("core-plugin-{id}-ribbon-toggle")),
+                cx.listener(move |this, _, _, cx| this.toggle_plugin_ribbon(id, cx)),
+            ),
+        ));
+    }
+    for setting in plugin.settings {
+        let key = setting.key;
+        col = col.child(setting_row(
+            theme,
+            setting.title,
+            setting.description,
+            toggle_switch(
+                theme,
+                app.plugin_setting(id, setting.binding),
+                SharedString::from(format!("core-plugin-{id}-{key}-toggle")),
+                cx.listener(move |this, _, _, cx| this.toggle_plugin_setting(id, key, cx)),
+            ),
+        ));
+    }
+    // Exact-section deep link: plugins whose settings live in a
+    // shared tab embed that section here, so the gear never lands
+    // on a tab top (Git used to open General). Plugins with their
+    // own tab embed it too; the rest are fully described by the
+    // schema rows above.
+    match id {
+        "git" => col = col.child(git_settings_section(app, theme, cx)),
+        "linter" => col = col.child(crate::linter::settings_section(app, theme, cx)),
+        "canvas" => col = col.child(canvas_tab(app, theme, cx)),
+        "templates" | "daily-notes" | "calendar" => col = col.child(templates_tab(app, theme, cx)),
+        "ai" => col = col.child(crate::app::render_ai_settings(app, theme, cx)),
+        "drawings" => {
+            col = col.child(setting_row(
+                theme,
+                "Drawings folder",
+                "Folder inside the vault where new drawings (Excalidraw-compatible .excalidraw.md files) are created, relative to the vault root. Leave empty to create them at the vault root.",
+                gpui::div()
+                    .w(px(220.0))
+                    .child(app.drawings_field())
+                    .into_any_element(),
+            ));
+        }
+        "command-palette" => {
+            col =
+                col.child(setting_row(
+                    theme,
+                    "Hotkeys",
+                    "Rebind the palette and every other command.",
+                    gpui::div()
+                        .id("core-plugin-command-palette-tab")
+                        .px(px(12.0))
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .bg(theme.surface_raised)
+                        .border_1()
+                        .border_color(theme.border_faint)
+                        .cursor_pointer()
+                        .text_size(crate::ui_tokens::TEXT_BODY)
+                        .text_color(theme.text)
+                        .hover(|s| s.bg(theme.element_hover))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.jump_to_setting(SettingsTab::Hotkeys, cx)
+                        }))
+                        .child("Hotkeys")
+                        .into_any_element(),
+                ));
+        }
+        _ => {}
+    }
+    if !plugin.commands.is_empty() {
+        col = col.child(group_title(theme, "Commands"));
+        for command_id in plugin.commands {
+            if let Some(command) = crate::commands::command(command_id) {
+                let chord = crate::commands::effective_chord(command, app.hotkey_overrides())
+                    .map(|chord| chord.display())
+                    .unwrap_or_default();
+                col = col.child(info_row(theme, command.title, command.description, &chord));
+            }
+        }
     }
     col.into_any_element()
 }
@@ -5957,6 +5939,8 @@ pub struct SettingEntry {
     pub group: &'static str,
     pub title: &'static str,
     pub keywords: &'static str,
+    /// Built-in plugin whose settings page this entry opens.
+    pub plugin: Option<&'static str>,
 }
 
 const fn entry(
@@ -5970,6 +5954,7 @@ const fn entry(
         group,
         title,
         keywords,
+        plugin: None,
     }
 }
 
@@ -6840,17 +6825,37 @@ fn core_plugin_entries() -> &'static [SettingEntry] {
     use std::sync::OnceLock;
     static ENTRIES: OnceLock<Vec<SettingEntry>> = OnceLock::new();
     ENTRIES.get_or_init(|| {
-        CORE_PLUGINS
-            .iter()
-            .map(|plugin| SettingEntry {
+        let mut entries = Vec::new();
+        for plugin in CORE_PLUGINS {
+            entries.push(SettingEntry {
                 tab: SettingsTab::CorePlugins,
                 group: "Core plugins",
                 // Names are &'static str in the registry; leak the
                 // formatted title once, like theme family names do.
                 title: Box::leak(format!("{} (core plugin)", plugin.name).into_boxed_str()),
-                keywords: plugin.description,
-            })
-            .collect()
+                keywords: Box::leak(
+                    format!(
+                        "{} {} plugin ribbon toggle enable disable",
+                        plugin.id, plugin.description
+                    )
+                    .into_boxed_str(),
+                ),
+                plugin: Some(plugin.id),
+            });
+            for setting in plugin.settings {
+                entries.push(SettingEntry {
+                    tab: SettingsTab::CorePlugins,
+                    group: plugin.name,
+                    title: setting.title,
+                    keywords: Box::leak(
+                        format!("{} {} {}", plugin.name, plugin.id, setting.description)
+                            .into_boxed_str(),
+                    ),
+                    plugin: Some(plugin.id),
+                });
+            }
+        }
+        entries
     })
 }
 
@@ -6900,6 +6905,13 @@ mod tests {
         assert!(search_entries("").is_empty());
         assert!(search_entries("zzz-no-such-setting").is_empty());
         let graph = search_entries("graph view");
+        let stats = search_entries("vault statistics");
+        assert!(
+            stats
+                .iter()
+                .any(|entry| entry.plugin == Some("vault-statistics")),
+            "ribbon plugins are searchable to their page"
+        );
         assert!(
             graph
                 .iter()

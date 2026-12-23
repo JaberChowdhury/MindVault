@@ -737,6 +737,8 @@ impl NotesApp {
                     new_notes_folder: self.settings.new_notes_folder.clone(),
                     canvas_folder: self.settings.canvas_folder.clone(),
                     auto_update_links: self.settings.auto_update_links,
+                    core_disabled: Some(self.settings.core_disabled.iter().cloned().collect()),
+                    plugin_settings: self.settings.plugin_settings.clone(),
                 },
             );
         }
@@ -1313,16 +1315,11 @@ impl NotesApp {
         self.settings.crash_reporting = global.crash_reporting;
         crate::diagnostics::set_crash_reporting(global.crash_reporting);
         self.settings.locale = crate::i18n::Locale::from_id(&global.locale);
-        self.settings.core_disabled = global
-            .core_disabled
-            .iter()
-            .filter(|id| {
-                crate::settings::CORE_PLUGINS
-                    .iter()
-                    .any(|plugin| plugin.id == id.as_str())
-            })
-            .cloned()
-            .collect();
+        // Legacy global list seeds vaults that predate per-vault
+        // plugin choices; the vault's own list (below) wins.
+        self.settings.core_disabled =
+            crate::builtin_plugins::sanitize_disabled(global.core_disabled.iter().cloned());
+        self.settings.plugin_settings = std::collections::BTreeMap::new();
         self.settings.canvas_snap_objects = global.canvas_snap_objects;
         self.settings.canvas_card_names =
             crate::settings::Choice::from_id(&global.canvas_card_names);
@@ -1672,6 +1669,12 @@ impl NotesApp {
         self.canvas_folder_field
             .update(cx, |field, cx| field.set_content(canvas_folder, cx));
         self.settings.auto_update_links = state.auto_update_links;
+        if let Some(disabled) = &state.core_disabled {
+            self.settings.core_disabled =
+                crate::builtin_plugins::sanitize_disabled(disabled.iter().cloned());
+        }
+        self.settings.plugin_settings =
+            crate::builtin_plugins::sanitize_settings(&state.plugin_settings);
         // Templates folder + periodic config, same echo-safe pattern:
         // config first, then the fields that mirror it.
         self.templates_folder = state
