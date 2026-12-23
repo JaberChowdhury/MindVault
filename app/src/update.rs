@@ -11,7 +11,7 @@
 //! The pure half lives here — version comparison, release-asset
 //! selection, checksum verification, archive staging and the binary
 //! swap — so it is unit-testable without a window. The shell half
-//! (banner, timers, restart) is `app/update_pane.rs`.
+//! (pill, timers, restart) is `app/update_pane.rs`.
 //!
 //! Fetching shells out to the system `curl`, the same pattern as
 //! `web.rs`: `Cargo.lock` carries no HTTP client. Extraction shells
@@ -469,7 +469,7 @@ pub(crate) struct AvailableUpdate {
     pub(crate) allow_local_urls: bool,
 }
 
-/// What one check concluded. Only `Available` ever paints a banner;
+/// What one check concluded. Only `Available` ever lights the pill;
 /// the rest are answers for a manual check's notice (auto checks
 /// stay silent unless there is something to install).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1121,7 +1121,7 @@ pub(crate) fn verify_checksum(
 // ---- download + install --------------------------------------------------------
 
 /// Where an update is staged: `<temp>/mindvault-update-<version>`.
-/// Deterministic so the banner can poll the archive's size for
+/// Deterministic so the pill can poll the archive's size for
 /// progress while curl writes it.
 pub(crate) fn staging_dir(version: &Version) -> PathBuf {
     std::env::temp_dir().join(format!("mindvault-update-{version}"))
@@ -1581,7 +1581,7 @@ fn sanitize_notes_line(raw: &str) -> String {
 
 // ---- shell state ---------------------------------------------------------------
 
-/// Where the updater is, for the banner. `Available` is the only
+/// Where the updater is, for the pill. `Available` is the only
 /// state that asks the user anything; installing never starts
 /// without the click that moves it to `Downloading`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1616,18 +1616,18 @@ pub(crate) enum UpdateState {
 }
 
 /// Updater state held by the shell, including the version the user
-/// dismissed (a periodic re-check must not resurrect its banner;
+/// dismissed (a periodic re-check must not resurrect its pill;
 /// a newer release still may).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Updater {
     pub(crate) state: UpdateState,
     pub(crate) dismissed: Option<Version>,
-    /// Prompt "What's new" expansion (release notes panel).
+    /// Pill dropdown "What's new" expansion (release notes).
     pub(crate) show_notes: bool,
-    /// The compact prompt was dismissed with "Later" while an
-    /// update is ready to restart into. The state (and the
-    /// installed update) is kept; a manual check re-shows it.
-    pub(crate) prompt_hidden: bool,
+    /// The status-bar pill's dropdown is expanded. The pill
+    /// itself is always present and morphs through every state;
+    /// "Later" only collapses this dropdown.
+    pub(crate) pill_open: bool,
     /// Settings -> Updates "Test connection" in flight / result.
     pub(crate) testing_feed: bool,
     pub(crate) feed_test_result: Option<String>,
@@ -1643,11 +1643,87 @@ impl Default for Updater {
             state: UpdateState::Idle,
             dismissed: None,
             show_notes: false,
-            prompt_hidden: false,
+            pill_open: false,
             testing_feed: false,
             feed_test_result: None,
             consecutive_failures: 0,
             retry_after_secs: None,
+        }
+    }
+}
+
+/// How the single status-bar update pill presents itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PillTone {
+    /// Idle: quiet version text.
+    Subtle,
+    /// Something to act on (available / checking).
+    Accent,
+    /// Downloading/installing, with 0..=1 fill for the pill.
+    Progress(f32),
+    /// Installed, waiting on the user's restart click.
+    Ready,
+    /// Failed; dropdown carries the error + Retry.
+    Danger,
+}
+
+/// The pill's label + tone for the current state. One element
+/// morphs through the whole flow: available -> updating % ->
+/// installing -> restart, never separate banners.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PillLabel {
+    pub(crate) text: String,
+    pub(crate) tone: PillTone,
+    /// Clicking toggles the dropdown (vs. idle, which opens
+    /// Settings -> Updates).
+    pub(crate) expandable: bool,
+}
+
+impl Updater {
+    pub(crate) fn pill_label(&self) -> PillLabel {
+        match &self.state {
+            UpdateState::Idle => PillLabel {
+                text: format!("MindVault v{}", current_version()),
+                tone: PillTone::Subtle,
+                expandable: false,
+            },
+            UpdateState::Checking => PillLabel {
+                text: "Checking for updates\u{2026}".to_string(),
+                tone: PillTone::Accent,
+                expandable: true,
+            },
+            UpdateState::Available(update) => PillLabel {
+                text: format!("Update available v{}", update.version),
+                tone: PillTone::Accent,
+                expandable: true,
+            },
+            UpdateState::Downloading { update, downloaded } => {
+                let fraction = if update.asset.size > 0 {
+                    (*downloaded as f64 / update.asset.size as f64).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                PillLabel {
+                    text: format!("Updating\u{2026} {:.0}%", fraction * 100.0),
+                    tone: PillTone::Progress(fraction as f32),
+                    expandable: true,
+                }
+            }
+            UpdateState::Installing { update } => PillLabel {
+                text: format!("Installing v{}\u{2026}", update.version),
+                tone: PillTone::Progress(1.0),
+                expandable: true,
+            },
+            UpdateState::ReadyToRestart { .. } => PillLabel {
+                text: "Restart to update".to_string(),
+                tone: PillTone::Ready,
+                expandable: true,
+            },
+            UpdateState::Failed { .. } => PillLabel {
+                text: "Update failed".to_string(),
+                tone: PillTone::Danger,
+                expandable: true,
+            },
         }
     }
 }
@@ -1667,7 +1743,7 @@ impl Updater {
 
     /// Fold a check outcome in. Returns the notice to show for a
     /// manual check (`None` for silent auto checks and for the
-    /// banner case, which speaks for itself).
+    /// pill case, which speaks for itself).
     pub(crate) fn apply_outcome(&mut self, outcome: CheckOutcome, manual: bool) -> Option<String> {
         // A download/install/ready-to-restart is never replaced by
         // a (periodic) re-check finding the same or a newer release.
@@ -1685,7 +1761,7 @@ impl Updater {
                     self.state = UpdateState::Idle;
                     return None;
                 }
-                // The banner speaks for itself; no duplicate notice.
+                // The pill speaks for itself; no duplicate notice.
                 self.state = UpdateState::Available(update);
                 None
             }
@@ -1694,7 +1770,7 @@ impl Updater {
             | CheckOutcome::DevBuild { .. }
             | CheckOutcome::NoAsset { .. }) => {
                 // A re-check that finds nothing newer clears a
-                // stale banner, but never interrupts a download.
+                // stale pill state, but never interrupts a download.
                 if !matches!(
                     self.state,
                     UpdateState::Downloading { .. } | UpdateState::Installing { .. }
@@ -2179,13 +2255,74 @@ mod tests {
                 exe: std::path::PathBuf::from("/tmp/mindvault"),
                 windows_helper: None,
             },
-            prompt_hidden: true,
+            pill_open: false,
             ..Updater::default()
         };
         assert!(updater.apply_outcome(outcome, false).is_none());
         assert!(matches!(updater.state, UpdateState::ReadyToRestart { .. }));
-        assert!(updater.prompt_hidden, "Later stays hidden until asked");
+        assert!(
+            !updater.pill_open,
+            "Later collapses the dropdown; pill stays"
+        );
         assert!(!updater.busy());
+    }
+
+    #[test]
+    fn pill_morphs_through_every_state() {
+        let current = Version::parse("0.1.0").unwrap();
+        let next = release(
+            "v0.2.0",
+            &["mindvault-v0.2.0-linux-x86_64.tar.gz", "SHA256SUMS"],
+        );
+        let outcome = evaluate(&current, Some(&next), Some(Platform::LinuxX86_64), false).unwrap();
+        let CheckOutcome::Available(update) = outcome else {
+            panic!("expected Available");
+        };
+        let mut updater = Updater::default();
+        let idle = updater.pill_label();
+        assert!(idle.text.starts_with("MindVault v"), "{}", idle.text);
+        assert_eq!(idle.tone, PillTone::Subtle);
+        assert!(!idle.expandable);
+
+        updater.state = UpdateState::Checking;
+        assert_eq!(updater.pill_label().text, "Checking for updates\u{2026}");
+
+        updater.state = UpdateState::Available(update.clone());
+        let label = updater.pill_label();
+        assert_eq!(label.text, "Update available v0.2.0");
+        assert!(label.expandable);
+
+        let mut sized = (*update).clone();
+        sized.asset.size = 100;
+        updater.state = UpdateState::Downloading {
+            update: Box::new(sized.clone()),
+            downloaded: 16,
+        };
+        let label = updater.pill_label();
+        assert_eq!(label.text, "Updating\u{2026} 16%");
+        assert_eq!(label.tone, PillTone::Progress(0.16));
+
+        updater.state = UpdateState::Installing {
+            update: Box::new(sized.clone()),
+        };
+        assert_eq!(updater.pill_label().text, "Installing v0.2.0\u{2026}");
+
+        updater.state = UpdateState::ReadyToRestart {
+            update: Box::new(sized.clone()),
+            exe: std::path::PathBuf::from("/tmp/mindvault"),
+            windows_helper: None,
+        };
+        let label = updater.pill_label();
+        assert_eq!(label.text, "Restart to update");
+        assert_eq!(label.tone, PillTone::Ready);
+
+        updater.state = UpdateState::Failed {
+            message: "boom".to_string(),
+            update: Some(Box::new(sized)),
+        };
+        let label = updater.pill_label();
+        assert_eq!(label.text, "Update failed");
+        assert_eq!(label.tone, PillTone::Danger);
     }
 
     #[test]
@@ -2200,7 +2337,7 @@ mod tests {
             dismissed: Some(Version::parse("0.2.0").unwrap()),
             ..Updater::default()
         };
-        // Auto check: dismissed version does not re-banner.
+        // Auto check: dismissed version does not re-pill.
         assert!(updater.apply_outcome(outcome.clone(), false).is_none());
         assert_eq!(updater.state, UpdateState::Idle);
         // Manual check: the user asked, so it shows again.

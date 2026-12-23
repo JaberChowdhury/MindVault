@@ -3608,7 +3608,7 @@ impl NotesApp {
         // slow enough to wonder about. Shot seeds skip it: their
         // clock is the harness's, not the app's.
         // SHOT_UPDATE_BANNER=1 seeds an available update so the
-        // banner photographs without a release or the network.
+        // pill photographs without a release or the network.
         // In-memory only; the check loop below stands down in shot
         // runs, so nothing overwrites the seed.
         if let Some(shot_update) = std::env::var_os("SHOT_UPDATE_BANNER")
@@ -3630,11 +3630,14 @@ impl NotesApp {
                 sums: None,
                 allow_local_urls: false,
             };
-            // SHOT_UPDATE_BANNER=downloading|restart seeds those
-            // prompt states; anything else seeds "available".
+            // SHOT_UPDATE_BANNER=downloading|restart|failed|checking
+            // seeds those pill states; anything else seeds
+            // "available". SHOT_UPDATE_PILL=closed photographs the
+            // pill alone; otherwise its dropdown is open.
             this.updater.state = match shot_update.to_string_lossy().as_ref() {
                 "downloading" => crate::update::UpdateState::Downloading {
-                    downloaded: 21_400_000,
+                    // 16%, like MD's Zed screenshot.
+                    downloaded: 7_712_000,
                     update: Box::new(seeded),
                 },
                 "restart" => crate::update::UpdateState::ReadyToRestart {
@@ -3642,8 +3645,14 @@ impl NotesApp {
                     windows_helper: None,
                     update: Box::new(seeded),
                 },
+                "failed" => crate::update::UpdateState::Failed {
+                    message: "Download failed: connection reset while fetching the release archive. Your current version is untouched.".to_string(),
+                    update: Some(Box::new(seeded)),
+                },
+                "checking" => crate::update::UpdateState::Checking,
                 _ => crate::update::UpdateState::Available(Box::new(seeded)),
             };
+            this.updater.pill_open = std::env::var("SHOT_UPDATE_PILL").as_deref() != Ok("closed");
             this.updater.show_notes = std::env::var_os("SHOT_UPDATE_NOTES").is_some();
         }
         // Auto-update: startup check (when the setting is on) plus
@@ -4339,10 +4348,10 @@ impl Render for NotesApp {
             frame = frame.child(backdrop);
         }
         frame = frame.child(ui::window::frame(root, window, cx));
-        // Compact Zed-style update prompt, floating bottom-right
-        // over the workspace (never a full-width banner).
-        if let Some(prompt) = self.update_prompt(&theme, window, cx) {
-            frame = frame.child(prompt);
+        // The update pill lives in the status bar; only its
+        // anchored dropdown paints here, over the workspace.
+        if let Some(dropdown) = self.update_dropdown(&theme, window, cx) {
+            frame = frame.child(dropdown);
         }
         if self.settings.open && self.settings.in_own_window {
             // Settings is up in its own window (settings_window.rs

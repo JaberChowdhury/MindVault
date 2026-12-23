@@ -1868,6 +1868,12 @@ impl NotesApp {
             self.graph_close(cx);
             return;
         }
+        if self.updater.pill_open {
+            self.updater.pill_open = false;
+            self.updater.show_notes = false;
+            cx.notify();
+            return;
+        }
         self.close_settings(cx);
     }
 }
