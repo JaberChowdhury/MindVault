@@ -398,22 +398,14 @@ impl NotesApp {
             .clone()
             .or_else(crate::platform::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
-        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = receiver.await else {
-                return;
-            };
-            let result = crate::save::atomic_write(&path, &json);
-            this.update(cx, |this, cx| {
-                this.theme_message = Some(match result {
-                    Ok(()) => format!("Exported theme to {}.", path.display()),
-                    Err(error) => format!("Export failed: {error}"),
-                });
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        self.open_save_prompt(
+            "Export theme",
+            dir,
+            suggested,
+            "json",
+            super::file_ops::SaveAction::ThemeJson { json },
+            cx,
+        );
     }
 
     /// Import a theme JSON file: saved under its name and applied.
@@ -3371,13 +3363,35 @@ impl NotesApp {
                                         .text_color(icon_color),
                                 )
                                 .child(
-                                    gpui::div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .text_color(label_color)
-                                        .child(entry.label.clone()),
+                                    match this.file_rename.as_ref().filter(|rename| {
+                                        matches!(
+                                            (rename.kind, entry.kind),
+                                            (
+                                                super::file_ops::FileRenameKind::Note(n),
+                                                TreeKind::Note(m)
+                                            ) if n == m
+                                        ) || matches!(
+                                            (rename.kind, entry.kind),
+                                            (
+                                                super::file_ops::FileRenameKind::Folder(f),
+                                                TreeKind::Folder(g)
+                                            ) if f == g
+                                        )
+                                    }) {
+                                        Some(rename) => gpui::div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(rename.field.clone())
+                                            .into_any_element(),
+                                        None => gpui::div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .text_color(label_color)
+                                            .child(entry.label.clone())
+                                            .into_any_element(),
+                                    },
                                 )
                                 .when(has_folder_note, |row| {
                                     row.child(
@@ -4261,20 +4275,56 @@ impl NotesApp {
         if self.settings.inline_title {
             any = true;
             let title = entry.title.clone();
-            col = col.child(
-                gpui::div()
-                    .id(SharedString::from(format!("inline-title-{note}")))
-                    .text_size(px(body_px * 1.802))
-                    .line_height(px(body_px * 1.802 * 1.2))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .cursor_pointer()
-                    .tooltip(|window, cx| ui::tooltip::Tooltip::text("Rename file", window, cx))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.prompt_rename_note(note, window, cx);
-                    }))
-                    .child(title),
-            );
+            if let Some(rename) = self
+                .file_rename
+                .as_ref()
+                .filter(|rename| rename.kind == super::file_ops::FileRenameKind::Title(note))
+            {
+                // Editing the title renames the file (title = file
+                // name). Enter/blur commits, Esc cancels; a
+                // collision keeps the field open with the reason.
+                col = col.child(
+                    stack::column()
+                        .gap(px(4.0))
+                        .child(
+                            gpui::div()
+                                .id(SharedString::from(format!("inline-title-edit-{note}")))
+                                .text_size(px(body_px * 1.802))
+                                .line_height(px(body_px * 1.802 * 1.2))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(rename.field.clone()),
+                        )
+                        .when_some(rename.error.clone(), |col, error| {
+                            col.child(
+                                gpui::div()
+                                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                                    .text_color(theme.danger)
+                                    .child(error),
+                            )
+                        }),
+                );
+            } else {
+                col = col.child(
+                    gpui::div()
+                        .id(SharedString::from(format!("inline-title-{note}")))
+                        .text_size(px(body_px * 1.802))
+                                .line_height(px(body_px * 1.802 * 1.2))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .cursor_text()
+                        .tooltip(|window, cx| {
+                            ui::tooltip::Tooltip::text(
+                                "Rename — the title is the file name",
+                                window,
+                                cx,
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, _window, cx| {
+                            this.start_rename_title(note, cx);
+                        }))
+                        .child(title),
+                );
+            }
         }
         match self.settings.properties_in_document {
             crate::settings::PropertiesDisplay::Hidden => {}

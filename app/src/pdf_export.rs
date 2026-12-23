@@ -140,6 +140,12 @@ pub struct PdfExportState {
     pub batch: crate::pdf_batch::BatchState,
     pub picking_body_font: bool,
     pub picking_code_font: bool,
+    /// Set by the dialog's explicit "Save as…" button: only then
+    /// does the native dialog open. Plain Export saves beside the
+    /// note in-app (MD 2026-12-23).
+    pub save_as_next: bool,
+    /// Last exported PDF, for the dialog's Reveal button.
+    pub last_path: Option<PathBuf>,
     pub system_fonts: Vec<String>,
     pub title: Entity<TextField>,
     pub author: Entity<TextField>,
@@ -209,6 +215,8 @@ impl PdfExportState {
             batch: crate::pdf_batch::BatchState::default(),
             picking_body_font: false,
             picking_code_font: false,
+            save_as_next: false,
+            last_path: None,
             system_fonts,
             title,
             author,
@@ -2136,11 +2144,25 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
     let dir = note_path
         .as_ref()
         .and_then(|p| p.parent().map(PathBuf::from))
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    let receiver = cx.prompt_for_new_path(&dir, Some(&default_name));
+        .or_else(|| app.vault_path().map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from("."));
+    // Default: save beside the note, in-app, never overwriting an
+    // earlier export. The native dialog opens only when the user
+    // pressed the dialog's explicit "Save as…" button.
+    let save_as = std::mem::take(&mut app.pdf_export_state_mut().save_as_next);
+    let receiver = if save_as {
+        Some(cx.prompt_for_new_path(&dir, Some(&default_name)))
+    } else {
+        None
+    };
+    let default_path = crate::explorer_ops::unique_save_path(&dir, &default_name, |p| p.exists());
 
     cx.spawn(async move |this, cx| {
-        let Ok(Ok(Some(path))) = receiver.await else {
+        let chosen = match receiver {
+            Some(receiver) => receiver.await.ok().and_then(|r| r.ok()).flatten(),
+            None => Some(default_path),
+        };
+        let Some(path) = chosen else {
             this.update(cx, |this, cx| {
                 let st = this.pdf_export_state_mut();
                 st.exporting = false;
@@ -2372,7 +2394,8 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
                 Ok(()) => {
                     st.error = None;
                     st.status = Some(format!("Exported PDF to {}", path_for_save.display()));
-                    st.open = false;
+                    st.last_path = Some(path_for_save.clone());
+                    this.show_notice(format!("Exported PDF to {}", path_for_save.display()), cx);
                 }
                 Err(err) => {
                     st.status = None;
@@ -3160,7 +3183,7 @@ pub fn render(
                 .child(if active_tab == PdfTab::Batch {
                     "Export a folder or the whole vault to PDF."
                 } else {
-                    "Export the active note to PDF."
+                    "Export saves the PDF beside the note. Save as\u{2026} picks another place."
                 }),
         );
     }
@@ -3216,6 +3239,57 @@ pub fn render(
                     open_export_dialog(this, window, cx);
                 })),
         )
+        .child(
+            gpui::div()
+                .id("pdf-export-save-as")
+                .w_full()
+                .px(px(14.0))
+                .py(px(9.0))
+                .rounded(px(8.0))
+                .bg(theme.surface)
+                .border_1()
+                .border_color(theme.border)
+                .text_color(theme.text)
+                .cursor_pointer()
+                .text_center()
+                .child("Save as\u{2026}")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.pdf_export_state().exporting
+                        || this.pdf_export_state().tab == PdfTab::Batch
+                    {
+                        return;
+                    }
+                    let st = this.pdf_export_state_mut();
+                    st.save_as_next = true;
+                    st.exporting = true;
+                    st.progress = 0;
+                    st.progress_label = "Choosing file\u{2026}".to_string();
+                    st.error = None;
+                    st.status = None;
+                    cx.notify();
+                    open_export_dialog(this, window, cx);
+                })),
+        )
+        .when_some(st.last_path.clone(), |col, path| {
+            col.child(
+                gpui::div()
+                    .id("pdf-export-reveal")
+                    .w_full()
+                    .px(px(14.0))
+                    .py(px(9.0))
+                    .rounded(px(8.0))
+                    .bg(theme.surface)
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_color(theme.text)
+                    .cursor_pointer()
+                    .text_center()
+                    .child("Reveal in file manager")
+                    .on_click(cx.listener(move |_this, _, _, cx| {
+                        cx.reveal_path(&path);
+                    })),
+            )
+        })
         .child(
             gpui::div()
                 .id("pdf-export-cancel")

@@ -358,28 +358,14 @@ impl NotesApp {
             .or_else(crate::platform::home_dir)
             .unwrap_or_else(|| PathBuf::from("."));
         let suggested = if png { "diagram.png" } else { "diagram.svg" };
-        let receiver = cx.prompt_for_new_path(&dir, Some(suggested));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = receiver.await else {
-                return;
-            };
-            // Atomic: re-exporting over an existing diagram must not
-            // truncate it if the write fails (data-safety guarantee).
-            let result = crate::save::atomic_write_bytes(&path, &bytes);
-            this.update(cx, |this, cx| {
-                let message = match result {
-                    Ok(()) => format!("Exported {}", path.display()),
-                    Err(error) => format!("Export failed: {error}"),
-                };
-                if let Some(editor) = &mut this.diagram_editor {
-                    editor.message = Some(message.clone());
-                }
-                this.show_notice(message, cx);
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        self.open_save_prompt(
+            "Export diagram",
+            dir,
+            suggested.to_string(),
+            if png { "png" } else { "svg" },
+            super::file_ops::SaveAction::Bytes { contents: bytes },
+            cx,
+        );
     }
 
     fn diagram_load_template(&mut self, index: usize, cx: &mut Context<Self>) {

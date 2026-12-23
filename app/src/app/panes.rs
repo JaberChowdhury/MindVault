@@ -1344,6 +1344,11 @@ impl NotesApp {
             [i] if *i == 10 + base => self.close_all_tabs(cx),
             [i] if *i == 12 + base => self.split_pane(crate::layout::SplitAxis::Right, cx),
             [i] if *i == 13 + base => self.split_pane(crate::layout::SplitAxis::Down, cx),
+            [i] if *i == 15 + base => {
+                if let Some(note) = self.note_index(id) {
+                    self.start_rename_title(note, cx);
+                }
+            }
             _ => {}
         }
     }

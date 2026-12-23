@@ -9,7 +9,7 @@
 //! GPUI canvas/divs in the graph pane's idiom, reusing Bezel theme
 //! tokens, chips and icon buttons for their chrome.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{Context, SharedString, prelude::*, px};
 use serde::{Deserialize, Serialize};
@@ -79,9 +79,9 @@ pub(crate) fn chip(
         .child(label.into())
 }
 
-/// Prompt for a destination and write `contents` there atomically,
-/// reporting the outcome in the status bar. The one export path for
-/// slides HTML/PDF and mind-map SVG/PNG.
+/// In-app save prompt (name + vault folder; "Save as…" inside it
+/// is the only OS dialog) and write `contents` there atomically.
+/// The one export path for slides HTML/PDF and mind-map SVG/PNG.
 pub(crate) fn export_file(
     app: &mut NotesApp,
     suggested: String,
@@ -93,22 +93,16 @@ pub(crate) fn export_file(
         .map(PathBuf::from)
         .or_else(crate::platform::home_dir)
         .unwrap_or_else(|| PathBuf::from("."));
-    let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
-    cx.spawn(async move |this, cx| {
-        let Ok(Ok(Some(path))) = receiver.await else {
-            return;
-        };
-        let result = crate::save::atomic_write_bytes(&path, &contents);
-        this.update(cx, |this, cx| {
-            this.show_notice(
-                match result {
-                    Ok(()) => format!("Exported to {}", path.display()),
-                    Err(error) => format!("Export failed: {error}"),
-                },
-                cx,
-            );
-        })
-        .ok();
-    })
-    .detach();
+    let extension = Path::new(&suggested)
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    app.open_save_prompt(
+        "Export",
+        dir,
+        suggested,
+        extension,
+        crate::app::file_ops::SaveAction::Bytes { contents },
+        cx,
+    );
 }

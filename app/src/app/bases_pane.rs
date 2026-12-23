@@ -52,8 +52,7 @@ impl NotesApp {
             return;
         }
         let dir = folder
-            .and_then(|folder| self.folders.get(folder))
-            .and_then(|folder| folder.path.clone())
+            .and_then(|folder| self.folder_dir(folder))
             .unwrap_or_else(|| vault.clone());
         let taken: Vec<String> = std::fs::read_dir(&dir)
             .map(|entries| {

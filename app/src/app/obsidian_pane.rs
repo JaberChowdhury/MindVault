@@ -520,33 +520,25 @@ impl NotesApp {
                     .replace(|ch: char| !ch.is_ascii_alphanumeric(), "-")
             )
         };
-        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(out_path))) = receiver.await else {
-                return;
-            };
-            let result = crate::save::atomic_write(&out_path, &text)
-                .map_err(|error| format!("could not write {}: {error}", out_path.display()));
-            this.update(cx, |this, cx| {
-                this.obsidian_import.message = Some(match result {
-                    Ok(()) if skipped.is_empty() => {
-                        format!("Exported “{}” to {}.", profile.name, out_path.display())
-                    }
-                    Ok(()) => format!(
-                        "Exported “{}” to {}. {} binding(s) have no Obsidian counterpart \
-                         and were left out: {}.",
-                        profile.name,
-                        out_path.display(),
-                        skipped.len(),
-                        skipped.join(", ")
-                    ),
-                    Err(error) => error,
-                });
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        if !skipped.is_empty() {
+            self.show_notice(
+                format!(
+                    "{} binding(s) have no Obsidian equivalent and will be skipped",
+                    skipped.len()
+                ),
+                cx,
+            );
+        }
+        self.open_save_prompt(
+            "Export hotkeys",
+            dir,
+            suggested,
+            "json",
+            super::file_ops::SaveAction::Bytes {
+                contents: text.into_bytes(),
+            },
+            cx,
+        );
     }
 
     fn import_hotkey_profile_file(&mut self, cx: &mut Context<Self>) {
@@ -604,23 +596,16 @@ impl NotesApp {
             .vault_path
             .clone()
             .unwrap_or_else(|| PathBuf::from("."));
-        let receiver = cx.prompt_for_new_path(&dir, Some("obsidian-migration-report.md"));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(out_path))) = receiver.await else {
-                return;
-            };
-            let result = crate::save::atomic_write(&out_path, &plan.report_markdown())
-                .map_err(|error| format!("could not write {}: {error}", out_path.display()));
-            this.update(cx, |this, cx| {
-                this.obsidian_import.message = Some(match result {
-                    Ok(()) => format!("Report saved to {}.", out_path.display()),
-                    Err(error) => error,
-                });
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        self.open_save_prompt(
+            "Save migration report",
+            dir,
+            "obsidian-migration-report.md".to_string(),
+            "md",
+            super::file_ops::SaveAction::Bytes {
+                contents: plan.report_markdown().into_bytes(),
+            },
+            cx,
+        );
     }
 }
 
