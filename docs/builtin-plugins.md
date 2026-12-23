@@ -30,10 +30,31 @@ adding one entry, not by wiring five surfaces.
 - Whatever it had open closes gracefully: its sidebar view falls back
   to Files/Outline, graph/canvas/drawing/statistics surfaces close
   (`close_plugin_surfaces` in `app/src/app/settings_panes.rs`).
-- Nothing is deleted. Turning it back on restores it exactly.
+- Nothing is deleted. Turning it back on restores it exactly,
+  in its saved place in the ribbon order (below) — never
+  appended at the end.
+
+## Ribbon order
+
+Movable ribbon plugins (all except the essential cluster) have
+a user order, persisted per vault as `plugin_order` in
+`.mindvault/state.json`. Drag an icon up/down in the left panel
+(insertion line shows the landing spot, Esc cancels, a plain
+click still clicks), drag the grip or use the arrows in
+Settings → Core plugins, or right-click a ribbon icon for
+Hide / Move up / Move down / Plugin settings. The Settings list
+mirrors the ribbon order and updates it live; "Reset ribbon
+order" restores the registry default (navigation, views, tools,
+workspaces). Essential plugins (vault switcher, Settings, Help)
+are pinned below the separator: not draggable, not hideable.
+A saved order naming unknown/duplicate ids is sanitised, and a
+plugin new in a later version inserts at its registry default
+position relative to its neighbours. Commander pins and
+community-plugin ribbon items sit below the built-ins, set off
+by a hairline.
 
 Choices persist **per vault** in `<vault>/.mindvault/state.json`
-(`core_disabled`, `plugin_settings`). Vaults from before per-vault
+(`core_disabled`, `plugin_settings`, `plugin_order`). Vaults from before per-vault
 plugins seed from the legacy global list on first open. Git and Page
 preview also drive their long-standing dedicated toggles, so the two
 surfaces can never disagree.
@@ -71,18 +92,21 @@ rows that do nothing.
 1. Add its command(s) to `app/src/commands.rs` and dispatch in
    `app/src/app/commands_pane.rs` (gating is automatic once the
    command is listed in the registry).
-2. Add one entry to `BUILTIN_PLUGINS` — ribbon order first, then
-   non-ribbon modules; the Settings list shows registry order.
-3. If it has a ribbon button, paint it in `ribbon()` in
-   `app/src/app/paint.rs` with the registered element id and pass its
-   command to `item(...)` so off/hidden hides it. Add the element id
-   to `every_ribbon_button_is_a_plugin` in the registry tests.
+2. Add one entry to `BUILTIN_PLUGINS` — default ribbon order
+   first, then the essential cluster, then non-ribbon modules.
+   Existing vaults get the new plugin at its default position.
+3. If it has a ribbon button, add its match arm in `ribbon()` in
+   `app/src/app/paint.rs` (keyed by plugin id, registered element
+   id, command passed to `item(...)`). Off/hidden plugins are not
+   constructed at all. Add the element id to
+   `every_ribbon_button_is_a_plugin` in the registry tests.
 4. If it owns a pane/surface, add its close case to
    `close_plugin_surfaces`.
 5. Add schema rows for its real tweaks (above).
 6. Verify: `cargo test -p markdown-editor builtin_plugins settings`,
    clippy, and screenshots — `SHOT_SETTINGS=core-plugins`,
-   `SHOT_PLUGIN_PAGE=<id>`, `SHOT_PLUGINS_OFF=<id>` (ribbon without it).
+   `SHOT_PLUGIN_PAGE=<id>`, `SHOT_PLUGINS_OFF=<id>` (ribbon without it),
+   `SHOT_PLUGIN_ORDER=<id,id,...>` (seeded ribbon order).
 
 Community (QuickJS) plugins are a separate system — see
 `docs/plugins.md` and `context/plugin-api.md`. Built-in plugins are
