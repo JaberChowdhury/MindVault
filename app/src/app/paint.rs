@@ -4597,7 +4597,9 @@ impl NotesApp {
                             .text_color(theme.text_muted)
                             .child("Advanced value \\u{2014} edit in Source mode")
                             .into_any_element(),
-                        value => gpui::div()
+                        value @ (crate::properties::PropValue::Text(_)
+                        | crate::properties::PropValue::Number(_)
+                        | crate::properties::PropValue::Date(_)) => gpui::div()
                             .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text)
                             .child(value.display())
