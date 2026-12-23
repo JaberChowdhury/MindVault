@@ -642,9 +642,11 @@ fn scrim_is_black_but_lighter_in_light_mode() {
 /// squares them off instead of going negative.
 #[test]
 fn inset_radius_is_concentric_and_floors_at_zero() {
-    // The case the whole pass came out of: `popover_card` is 12 with a 4px
-    // inset, and 8.0 was the crate's most-repeated corner value.
-    assert_eq!(Theme::inset_radius(Theme::surface_radius(), 4.0), 8.0);
+    // The case the whole pass came out of: `popover_card` is nominally
+    // 12 with a 4px inset. Under the default G2 corner curve the
+    // painted radius scales by 1.28 (12 -> 15.36), so the concentric
+    // inset lands at 11.36.
+    assert!((Theme::inset_radius(Theme::surface_radius(), 4.0) - 11.36).abs() < 1e-4);
     // The segmented track, the other pair that turned out to be derived.
     assert_eq!(Theme::inset_radius(9.0, 2.0), 7.0);
     // A dialog insets by more than it rounds; its children are square.
@@ -656,7 +658,8 @@ fn inset_radius_is_concentric_and_floors_at_zero() {
 fn layout_numbers_match_the_reference() {
     assert_eq!(Theme::HEADER_HEIGHT, 44.0); // h-11
     assert_eq!(Theme::STATUS_STRIP_HEIGHT, 24.0); // h-6
-    assert_eq!(Theme::bubble_radius(), 16.0);
+    // Nominal 16, painted through the default G2 curve (x1.28).
+    assert!((Theme::bubble_radius() - 20.48).abs() < 1e-4);
 }
 
 /// What a renderer with no backdrop blur paints in a surface's place. A tint is
