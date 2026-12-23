@@ -616,6 +616,16 @@ pub struct NotesApp {
     backlinks_doc_unlinked_collapsed: bool,
     left_width: f32,
     right_width: f32,
+    /// Sidebar slide animation (see `crate::sidebar_anim`): the
+    /// painted width is the stored width times the eased fraction.
+    /// Interior mutability because the sync runs from render paths
+    /// that hold `&self` for the paint helpers.
+    left_anim: std::cell::RefCell<crate::sidebar_anim::SidebarAnim>,
+    right_anim: std::cell::RefCell<crate::sidebar_anim::SidebarAnim>,
+    /// First render snaps the animations to the restored layout
+    /// (and applies the SHOT_SIDEBAR_ANIM seed) instead of
+    /// animating from the constructor defaults.
+    sidebar_anim_ready: bool,
     search: Entity<TextField>,
     filter: String,
     /// Ranked-search engine (BM25 + Obsidian operators, `search.rs`).
@@ -1744,6 +1754,9 @@ impl NotesApp {
             backlinks_doc_unlinked_collapsed: false,
             left_width: 342.0,
             right_width: 250.0,
+            left_anim: std::cell::RefCell::new(crate::sidebar_anim::SidebarAnim::new(true)),
+            right_anim: std::cell::RefCell::new(crate::sidebar_anim::SidebarAnim::new(true)),
+            sidebar_anim_ready: false,
             search,
             filter: String::new(),
             search_engine: std::cell::RefCell::new(crate::search::SearchEngine::default()),
@@ -3925,6 +3938,7 @@ impl Render for NotesApp {
         // Paint-time host callbacks must not read this entity while
         // it is leased for render (see wikilinks::host_leased).
         crate::wikilinks::set_host_leased(true);
+        self.sync_sidebar_anims(cx);
         // The editor's Ctrl/Cmd +/-/0 chords move the shared zoom
         // adjustment directly; adopt + persist it here so zoom
         // survives restart however it was changed.

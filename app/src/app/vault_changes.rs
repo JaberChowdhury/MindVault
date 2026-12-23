@@ -1626,6 +1626,7 @@ impl NotesApp {
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.right_open = state.right_open;
         self.right_width = state.right_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.snap_sidebar_anims();
         self.explorer_sort = crate::explorer_ops::SortMode::from_id(state.explorer_sort.as_deref());
         self.explorer_mode =
             crate::explorer_ops::ExplorerMode::from_id(state.explorer_mode.as_deref());

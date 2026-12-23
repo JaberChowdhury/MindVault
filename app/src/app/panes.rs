@@ -739,6 +739,7 @@ impl NotesApp {
         self.left_width = layout.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
         self.right_open = layout.right_open;
         self.right_width = layout.right_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.snap_sidebar_anims();
         self.left_view = match layout.left_view.as_deref() {
             Some("search") => LeftView::Search,
             Some("bookmarks") => LeftView::Bookmarks,
