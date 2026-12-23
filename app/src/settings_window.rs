@@ -157,7 +157,8 @@ pub fn open(app: Entity<NotesApp>, cx: &mut App) {
     let style = app.read(cx).settings().window_frame;
     let frame = frame_options(style, "Settings");
     let client_frame = frame.client_frame;
-    let bounds = Bounds::centered(None, size(px(1040.0), px(760.0)), cx);
+    // Same 1080x760 as the settings modal card (HIG pass).
+    let bounds = Bounds::centered(None, size(px(1080.0), px(760.0)), cx);
     cx.open_window(
         WindowOptions {
             // Same launcher identity as the main window so the
