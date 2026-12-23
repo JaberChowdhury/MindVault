@@ -34,6 +34,13 @@ enum Ink {
     Faint,
     Accent,
     Code,
+    Danger,
+    /// A callout's colour class (see [`callout_class`]): the same hues the
+    /// block renderer paints callouts in, by type.
+    Callout(u8),
+    /// A syntax-highlight kind from the installed highlighter, coloured by
+    /// the theme's syntax palette at paint.
+    Syntax(theme::HighlightKind),
 }
 
 impl Ink {
@@ -44,6 +51,9 @@ impl Ink {
             Ink::Faint => theme.text_faint,
             Ink::Accent => theme.accent,
             Ink::Code => theme.code_text,
+            Ink::Danger => theme.danger,
+            Ink::Callout(class) => callout_color(class, theme),
+            Ink::Syntax(kind) => theme.syntax.color(kind),
         }
     }
 }
@@ -55,6 +65,8 @@ enum Bg {
     None,
     Code,
     Highlight,
+    /// A tag's chip wash.
+    Tag,
 }
 
 /// How one run of shown text is set. Pure: no theme, no gpui.
@@ -87,6 +99,9 @@ impl Style {
 enum Kind {
     Body,
     Heading(u8),
+    /// Display math typeset on its first body line: a little larger than
+    /// body, as the block renderer's display math stands.
+    Math,
     Code,
     /// A fence or math delimiter with nothing to say off-cursor: painted as
     /// a sliver, so the block it opens reads as one block. Revealing the
@@ -100,7 +115,59 @@ enum Band {
     #[default]
     None,
     Code,
-    Callout,
+    /// A callout's tint, in its colour class.
+    Callout(u8),
+    /// The properties card's wash.
+    Properties,
+}
+
+/// A callout type's colour class, mirroring the block renderer's
+/// `alert_color`: 0 accent, 1 success, 2 busy, 3 warning, 4 danger,
+/// 5 muted.
+fn callout_class(kind: &str) -> u8 {
+    match kind {
+        "tip" | "hint" | "success" | "check" | "done" => 1,
+        "important" | "question" | "help" | "faq" | "example" | "abstract" | "summary" | "tldr" => {
+            2
+        }
+        "warning" | "caution" | "attention" | "todo" => 3,
+        "danger" | "error" | "failure" | "fail" | "missing" | "bug" => 4,
+        "quote" | "cite" => 5,
+        _ => 0,
+    }
+}
+
+fn callout_color(class: u8, theme: &Theme) -> Hsla {
+    match class {
+        1 => theme.success,
+        2 => theme.busy,
+        3 => theme.warning,
+        4 => theme.danger,
+        5 => theme.text_muted,
+        _ => theme.accent,
+    }
+}
+
+/// The glyph a callout type paints before its label — the text-face
+/// stand-in for the block renderer's Lucide icon, since a decorated line
+/// is one text layout.
+fn callout_glyph(kind: &str) -> &'static str {
+    match kind {
+        "abstract" | "summary" | "tldr" => "▤",
+        "info" => "ℹ",
+        "todo" => "☑",
+        "tip" | "hint" => "💡",
+        "success" | "check" | "done" => "✓",
+        "question" | "help" | "faq" => "?",
+        "warning" | "caution" | "attention" => "⚠",
+        "failure" | "fail" | "missing" => "✗",
+        "danger" | "error" => "⚡",
+        "bug" => "🐛",
+        "example" => "☰",
+        "quote" | "cite" => "❝",
+        "important" => "◆",
+        _ => "✎",
+    }
 }
 
 /// One line decorated: the text to paint, its runs, and the atoms mapping it
@@ -112,6 +179,53 @@ struct Deco {
     pairs: Vec<(Range<usize>, Range<usize>)>,
     kind: Kind,
     band: Band,
+    /// A fence body line's highlight source, resolved at paint (the
+    /// highlighter lives in the app, not in this pure layer).
+    syntax: Option<Rc<FenceInfo>>,
+}
+
+/// What a fence body line needs to be syntax-highlighted at paint: the
+/// fence's language, its whole code (the highlighter parses blocks, not
+/// lines), where this line starts in that code, and the opening line's
+/// index, which keys the span cache.
+#[derive(Debug, PartialEq, Eq)]
+struct FenceInfo {
+    lang: Option<Rc<str>>,
+    code: Rc<str>,
+    start: usize,
+    open_line: usize,
+}
+
+/// One piece of a multi-line inline mark on this line: the content range
+/// it styles. Its delimiters ride in [`LineInfo::hides`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MarkPiece {
+    range: Range<usize>,
+    style: Style,
+}
+
+/// What the document pass learned about one line that the line alone
+/// cannot say: the multi-line marks crossing it and the source ranges
+/// they (or a multi-line comment) hide on it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct LineInfo {
+    marks: Vec<MarkPiece>,
+    hides: Vec<Range<usize>>,
+}
+
+impl LineInfo {
+    fn tag(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        for piece in &self.marks {
+            piece.range.hash(&mut hasher);
+            piece.style.bold.hash(&mut hasher);
+            piece.style.italic.hash(&mut hasher);
+            piece.style.strike.hash(&mut hasher);
+            piece.style.mono.hash(&mut hasher);
+        }
+        self.hides.hash(&mut hasher);
+        hasher.finish()
+    }
 }
 
 impl Deco {
@@ -131,6 +245,11 @@ struct Builder {
     /// The caret or selection is on this line: nothing hides, syntax is
     /// shown faint, and the pairs stay empty (shown text *is* the source).
     revealed: bool,
+    /// The multi-line marks crossing this line and the ranges hidden on
+    /// it (their delimiters, a comment's span), from the document pass.
+    info: LineInfo,
+    /// The callout colour class whose body this line is, for its bar.
+    callout: Option<u8>,
 }
 
 impl Builder {
@@ -140,7 +259,49 @@ impl Builder {
             runs: Vec::new(),
             pairs: Vec::new(),
             revealed,
+            info: LineInfo::default(),
+            callout: None,
         }
+    }
+
+    /// `base` with every multi-line mark covering `at` merged in.
+    fn effective(&self, base: Style, at: usize) -> Style {
+        let mut style = base;
+        for piece in &self.info.marks {
+            if piece.range.start <= at && at < piece.range.end {
+                style.bold |= piece.style.bold;
+                style.italic |= piece.style.italic;
+                style.strike |= piece.style.strike;
+                style.mono |= piece.style.mono;
+                style.underline |= piece.style.underline;
+                if piece.style.bg != Bg::None {
+                    style.bg = piece.style.bg;
+                }
+                if piece.style.ink != Ink::Text {
+                    style.ink = piece.style.ink;
+                }
+            }
+        }
+        style
+    }
+
+    /// The hidden range starting exactly at `at`, if the document pass
+    /// put one there (a multi-line mark's delimiter, a comment's span).
+    fn hide_at(&self, at: usize) -> Option<Range<usize>> {
+        self.info
+            .hides
+            .iter()
+            .find(|range| range.start == at && !range.is_empty())
+            .cloned()
+    }
+
+    /// Whether a mark piece starts or ends at `at` — where a plain run
+    /// must split so each side wears its own style.
+    fn boundary(&self, at: usize) -> bool {
+        self.info
+            .marks
+            .iter()
+            .any(|piece| piece.range.start == at || piece.range.end == at)
     }
 
     /// Paint `piece` as shown text. Not source: the caller records the atom.
@@ -194,6 +355,7 @@ impl Builder {
             pairs: self.pairs,
             kind,
             band,
+            syntax: None,
         }
     }
 }
@@ -207,21 +369,67 @@ enum Ctx {
     /// A fence's opening line; the range is its info string's first word
     /// within the line (empty when it has none).
     FenceOpen(Range<usize>),
-    FenceBody,
+    FenceBody(Rc<FenceInfo>),
     FenceClose,
     MathOpen,
-    MathBody,
+    /// A display-math body line. The first paints the whole formula
+    /// typeset; the rest collapse (revealing any line of the block
+    /// reveals them all raw).
+    MathBody(Rc<MathInfo>),
     MathClose,
-    /// A `---` opening or closing YAML frontmatter.
-    FrontDelimiter,
+    /// The `---` opening YAML frontmatter: the properties card's head.
+    FrontOpen,
     Frontmatter,
-    /// A quote line under a callout's title: decorated as a quote, banded
-    /// as the callout it belongs to.
-    CalloutBody,
+    /// The `---`/`...` closing frontmatter.
+    FrontClose,
+    /// A quote line under a callout's title, in the callout's colour
+    /// class: decorated as a quote, banded as the callout it belongs to.
+    CalloutBody(u8),
+    /// A lazy blockquote continuation: paragraph text with no `>` of its
+    /// own, still inside the quote (or callout, by class) above it.
+    QuoteLazy(Option<u8>),
+    /// A setext heading's text line, at its level (1 for `===`, 2 `---`).
+    SetextHeading(u8),
+    /// A setext heading's underline: hidden unless the caret is on it.
+    SetextUnderline,
+    /// An indented code block line (four spaces or a tab, where a
+    /// paragraph is not being continued).
+    IndentedCode,
+    /// A line wholly inside a `%%comment%%`: collapsed unless revealed.
+    CommentBody,
+    /// A `<script>`/`<style>` line: inert, collapsed unless revealed.
+    HtmlHidden,
+    /// A footnote definition's indented continuation.
+    FootnoteBody,
     /// A table's header row, with each column's width in characters.
     TableHeader(Rc<[usize]>),
     TableDelim,
     TableRow(Rc<[usize]>),
+}
+
+/// A display-math block's TeX, joined over its body lines, and whether
+/// this line is the first of them.
+#[derive(Debug, PartialEq, Eq)]
+struct MathInfo {
+    tex: Rc<str>,
+    first: bool,
+}
+
+/// A callout's span of lines, for folding: its title line, its body
+/// lines, and its fold marker (`Some(true)` starts collapsed).
+struct CalloutSpan {
+    body: Range<usize>,
+    fold: Option<bool>,
+}
+
+/// Everything the document pass decides: each line's context and
+/// [`LineInfo`], the callouts (for folding), and the display-math blocks'
+/// line ranges (revealing one line of a formula reveals it whole).
+struct Analysis {
+    ctxs: Vec<Ctx>,
+    infos: Vec<LineInfo>,
+    callouts: Vec<CalloutSpan>,
+    math: Vec<Range<usize>>,
 }
 
 impl Ctx {
@@ -236,12 +444,20 @@ impl Ctx {
                 1u8.hash(&mut hasher);
                 lang.hash(&mut hasher);
             }
-            Ctx::FenceBody => 2u8.hash(&mut hasher),
+            Ctx::FenceBody(info) => {
+                2u8.hash(&mut hasher);
+                info.lang.hash(&mut hasher);
+                info.start.hash(&mut hasher);
+            }
             Ctx::FenceClose => 3u8.hash(&mut hasher),
             Ctx::MathOpen => 4u8.hash(&mut hasher),
-            Ctx::MathBody => 5u8.hash(&mut hasher),
+            Ctx::MathBody(info) => {
+                5u8.hash(&mut hasher);
+                info.tex.hash(&mut hasher);
+                info.first.hash(&mut hasher);
+            }
             Ctx::MathClose => 6u8.hash(&mut hasher),
-            Ctx::FrontDelimiter => 7u8.hash(&mut hasher),
+            Ctx::FrontOpen => 7u8.hash(&mut hasher),
             Ctx::Frontmatter => 8u8.hash(&mut hasher),
             Ctx::TableHeader(widths) => {
                 9u8.hash(&mut hasher);
@@ -252,7 +468,24 @@ impl Ctx {
                 11u8.hash(&mut hasher);
                 widths.hash(&mut hasher);
             }
-            Ctx::CalloutBody => 12u8.hash(&mut hasher),
+            Ctx::CalloutBody(class) => {
+                12u8.hash(&mut hasher);
+                class.hash(&mut hasher);
+            }
+            Ctx::QuoteLazy(class) => {
+                13u8.hash(&mut hasher);
+                class.hash(&mut hasher);
+            }
+            Ctx::SetextHeading(level) => {
+                14u8.hash(&mut hasher);
+                level.hash(&mut hasher);
+            }
+            Ctx::SetextUnderline => 15u8.hash(&mut hasher),
+            Ctx::IndentedCode => 16u8.hash(&mut hasher),
+            Ctx::CommentBody => 17u8.hash(&mut hasher),
+            Ctx::HtmlHidden => 18u8.hash(&mut hasher),
+            Ctx::FootnoteBody => 19u8.hash(&mut hasher),
+            Ctx::FrontClose => 20u8.hash(&mut hasher),
         }
         hasher.finish()
     }
@@ -261,63 +494,152 @@ impl Ctx {
 /// The context of every line, in one pass. Fences, display math and
 /// frontmatter are state; a table is recognised by its delimiter row and
 /// measured before its rows are assigned, so cells can pad to a column.
+#[cfg(test)]
 fn contexts(lines: &[&str]) -> Vec<Ctx> {
-    let mut out = Vec::with_capacity(lines.len());
-    let mut fence: Option<(u8, usize)> = None;
-    let mut math = false;
+    analyze(lines).ctxs
+}
+
+/// The whole document pass: contexts, multi-line marks and comments,
+/// callout spans and math blocks. See [`contexts`].
+fn analyze(lines: &[&str]) -> Analysis {
+    let mut out: Vec<Ctx> = Vec::with_capacity(lines.len());
+    let mut infos: Vec<LineInfo> = vec![LineInfo::default(); lines.len()];
+    let mut callouts: Vec<CalloutSpan> = Vec::new();
+    let mut math_blocks: Vec<Range<usize>> = Vec::new();
+    let mut fence: Option<(u8, usize, usize, Option<Rc<str>>)> = None;
+    let mut math: Option<usize> = None;
     // Frontmatter only when it closes: a document opening with a rule and
     // never closing it is a rule and prose, not properties.
     let mut frontmatter = lines.first().is_some_and(|line| line.trim_end() == "---")
         && lines[1..]
             .iter()
             .any(|line| matches!(line.trim_end(), "---" | "..."));
-    let mut callout = false;
+    // The callout being read: colour class, fold, title line.
+    let mut callout: Option<(u8, Option<bool>, usize)> = None;
+    let mut comment = false;
+    let mut html_hidden: Option<&'static str> = None;
+    // The previous line was a quote (or its lazy continuation), and the
+    // callout class it belonged to, if any.
+    let mut prev_quote: Option<Option<u8>> = None;
+    let mut prev_footnote = false;
+    // An indented line here would be code, not a paragraph continuing:
+    // after a blank, a heading, a rule, a fence, or more indented code.
+    let mut indent_is_code = true;
+    // The contiguous paragraph lines a setext underline could head.
+    let mut para: Vec<usize> = Vec::new();
     let mut ix = 0;
     while ix < lines.len() {
         let line = lines[ix];
         if frontmatter {
             if ix > 0 && matches!(line.trim_end(), "---" | "...") {
-                out.push(Ctx::FrontDelimiter);
+                out.push(Ctx::FrontClose);
                 frontmatter = false;
             } else if ix == 0 {
-                out.push(Ctx::FrontDelimiter);
+                out.push(Ctx::FrontOpen);
             } else {
                 out.push(Ctx::Frontmatter);
             }
             ix += 1;
             continue;
         }
-        if let Some((marker, count)) = fence {
-            if fence_close(line, marker, count) {
+        if let Some((marker, count, open, lang)) = &fence {
+            if fence_close(line, *marker, *count) {
+                patch_fence(&mut out, lines, *open, ix, lang.clone());
                 out.push(Ctx::FenceClose);
                 fence = None;
+                indent_is_code = true;
             } else {
-                out.push(Ctx::FenceBody);
+                out.push(Ctx::FenceBody(Rc::new(FenceInfo {
+                    lang: None,
+                    code: Rc::from(""),
+                    start: 0,
+                    open_line: *open,
+                })));
+            }
+            para.clear();
+            prev_quote = None;
+            prev_footnote = false;
+            ix += 1;
+            continue;
+        }
+        if let Some(open) = math {
+            if line.trim() == "$$" {
+                patch_math(&mut out, lines, open, ix);
+                out.push(Ctx::MathClose);
+                math_blocks.push(open..ix + 1);
+                math = None;
+                indent_is_code = true;
+            } else {
+                out.push(Ctx::MathBody(Rc::new(MathInfo {
+                    tex: Rc::from(""),
+                    first: false,
+                })));
+            }
+            para.clear();
+            prev_quote = None;
+            prev_footnote = false;
+            ix += 1;
+            continue;
+        }
+        if comment {
+            match comment_positions(line).first() {
+                Some(&close) => {
+                    infos[ix].hides.push(0..close + 2);
+                    // The rest of the line is prose again — and may open
+                    // another comment of its own.
+                    out.push(Ctx::Normal);
+                    comment = note_comment_open(line, close + 2, &mut infos[ix]);
+                    para.clear();
+                    prev_quote = None;
+                    prev_footnote = false;
+                    indent_is_code = line.trim().is_empty();
+                }
+                None => out.push(Ctx::CommentBody),
             }
             ix += 1;
             continue;
         }
-        if math {
-            if line.trim() == "$$" {
-                out.push(Ctx::MathClose);
-                math = false;
-            } else {
-                out.push(Ctx::MathBody);
+        if let Some(tag) = html_hidden {
+            let close = format!("</{tag}>");
+            match line.to_ascii_lowercase().find(&close) {
+                Some(at) if line[at + close.len()..].trim().is_empty() => {
+                    out.push(Ctx::HtmlHidden);
+                    html_hidden = None;
+                }
+                Some(at) => {
+                    infos[ix].hides.push(0..at + close.len());
+                    out.push(Ctx::Normal);
+                    html_hidden = None;
+                }
+                None => out.push(Ctx::HtmlHidden),
             }
+            para.clear();
+            prev_quote = None;
+            prev_footnote = false;
             ix += 1;
             continue;
         }
         if let Some((marker, count, lang)) = fence_open(line) {
-            callout = false;
+            end_callout(&mut callout, &mut callouts, ix);
+            let language: Option<Rc<str>> =
+                (!line[lang.clone()].is_empty()).then(|| Rc::from(&line[lang.clone()]));
             out.push(Ctx::FenceOpen(lang));
-            fence = Some((marker, count));
+            fence = Some((marker, count, ix, language));
+            para.clear();
+            prev_quote = None;
+            prev_footnote = false;
+            indent_is_code = false;
             ix += 1;
             continue;
         }
         if line.trim() == "$$" {
-            callout = false;
+            end_callout(&mut callout, &mut callouts, ix);
             out.push(Ctx::MathOpen);
-            math = true;
+            math = Some(ix);
+            para.clear();
+            prev_quote = None;
+            prev_footnote = false;
+            indent_is_code = false;
             ix += 1;
             continue;
         }
@@ -329,35 +651,521 @@ fn contexts(lines: &[&str]) -> Vec<Ctx> {
                 rows.push(next);
                 next += 1;
             }
-            callout = false;
+            end_callout(&mut callout, &mut callouts, ix);
             let widths: Rc<[usize]> = table_widths(lines, &rows).into();
             out.push(Ctx::TableHeader(widths.clone()));
             out.push(Ctx::TableDelim);
             for _ in &rows[1..] {
                 out.push(Ctx::TableRow(widths.clone()));
             }
+            para.clear();
+            prev_quote = None;
+            prev_footnote = false;
+            indent_is_code = true;
             ix = next;
             continue;
         }
-        if callout && line.trim_start_matches(' ').starts_with('>') {
-            out.push(Ctx::CalloutBody);
-        } else {
-            callout = is_callout_title(line);
+        // A script or style block opening here hides until its close.
+        if let Some(tag) = html_block_tag(line) {
+            end_callout(&mut callout, &mut callouts, ix);
+            out.push(Ctx::HtmlHidden);
+            html_hidden = Some(tag);
+            para.clear();
+            prev_quote = None;
+            prev_footnote = false;
+            ix += 1;
+            continue;
+        }
+        // A setext underline under a paragraph heads it. (The typing-side
+        // conversion lives on its own branch; this is decoration only.)
+        if let Some(level) = setext_level(line)
+            && !para.is_empty()
+        {
+            for &head in &para {
+                out[head] = Ctx::SetextHeading(level);
+            }
+            out.push(Ctx::SetextUnderline);
+            para.clear();
+            prev_quote = None;
+            prev_footnote = false;
+            indent_is_code = true;
+            ix += 1;
+            continue;
+        }
+        // Indented code, or a footnote's continuation. A list item's own
+        // indentation is the list's, which the paragraph state already
+        // excludes: `indent_is_code` is false after a list line.
+        if indented(line) && (prev_footnote || indent_is_code) {
+            out.push(if prev_footnote {
+                Ctx::FootnoteBody
+            } else {
+                Ctx::IndentedCode
+            });
+            para.clear();
+            prev_quote = None;
+            indent_is_code = true;
+            ix += 1;
+            continue;
+        }
+        let quote = quote_content(line);
+        if let Some(content) = quote {
+            if let Some((class, _, _)) = callout {
+                out.push(Ctx::CalloutBody(class));
+                prev_quote = Some(Some(class));
+            } else if let Some((kind, fold)) = callout_kind(line) {
+                let class = callout_class(&kind);
+                callout = Some((class, fold, ix));
+                out.push(Ctx::Normal);
+                prev_quote = Some(Some(class));
+            } else {
+                out.push(Ctx::Normal);
+                prev_quote = Some(None);
+            }
+            let _ = content;
+            para.clear();
+            prev_footnote = false;
+            indent_is_code = false;
+        } else if line.trim().is_empty() {
+            end_callout(&mut callout, &mut callouts, ix);
             out.push(Ctx::Normal);
+            para.clear();
+            prev_quote = None;
+            prev_footnote = false;
+            indent_is_code = true;
+        } else if let Some(class) = prev_quote.filter(|_| is_para_line(line)) {
+            // Lazy continuation: still inside the quote above.
+            out.push(Ctx::QuoteLazy(class));
+            para.clear();
+            prev_footnote = false;
+            indent_is_code = false;
+        } else {
+            end_callout(&mut callout, &mut callouts, ix);
+            out.push(Ctx::Normal);
+            prev_quote = None;
+            prev_footnote = footnote_def(line, 0..line.len()).is_some();
+            indent_is_code = heading_level(line).is_some() || is_rule(line.trim_start_matches(' '));
+            if is_para_line(line) {
+                para.push(ix);
+            } else {
+                para.clear();
+            }
+        }
+        // An unpaired %% on a prose line opens a comment over the lines
+        // below; its span on this line hides through the line info.
+        if matches!(
+            out[ix],
+            Ctx::Normal | Ctx::CalloutBody(_) | Ctx::QuoteLazy(_)
+        ) {
+            comment = note_comment_open(line, 0, &mut infos[ix]);
         }
         ix += 1;
+    }
+    if let Some((_, _, open, lang)) = fence {
+        patch_fence(&mut out, lines, open, lines.len(), lang);
+    }
+    if let Some(open) = math {
+        patch_math(&mut out, lines, open, lines.len());
+        math_blocks.push(open..lines.len());
+    }
+    end_callout(&mut callout, &mut callouts, lines.len());
+    multiline_marks(lines, &out, &mut infos);
+    Analysis {
+        ctxs: out,
+        infos,
+        callouts,
+        math: math_blocks,
+    }
+}
+
+/// Close the callout being read, if any, at line `end`.
+fn end_callout(
+    callout: &mut Option<(u8, Option<bool>, usize)>,
+    callouts: &mut Vec<CalloutSpan>,
+    end: usize,
+) {
+    if let Some((_, fold, title)) = callout.take() {
+        callouts.push(CalloutSpan {
+            body: title + 1..end,
+            fold,
+        });
+    }
+}
+
+/// Fill a fence's body contexts with the highlight source they share:
+/// the joined code and each line's offset in it.
+fn patch_fence(out: &mut [Ctx], lines: &[&str], open: usize, close: usize, lang: Option<Rc<str>>) {
+    let code: Rc<str> = Rc::from(lines[open + 1..close].join("\n").as_str());
+    let mut start = 0;
+    for body in open + 1..close {
+        out[body] = Ctx::FenceBody(Rc::new(FenceInfo {
+            lang: lang.clone(),
+            code: code.clone(),
+            start,
+            open_line: open,
+        }));
+        start += lines[body].len() + 1;
+    }
+}
+
+/// Fill a math block's body contexts with its joined TeX.
+fn patch_math(out: &mut [Ctx], lines: &[&str], open: usize, close: usize) {
+    let tex: Rc<str> = Rc::from(lines[open + 1..close].join("\n").trim());
+    for (nth, body) in (open + 1..close).enumerate() {
+        out[body] = Ctx::MathBody(Rc::new(MathInfo {
+            tex: tex.clone(),
+            first: nth == 0,
+        }));
+    }
+}
+
+/// Whether a line is indented code's shape: a tab or four spaces.
+fn indented(line: &str) -> bool {
+    line.starts_with('\t') || line.starts_with("    ")
+}
+
+/// A setext underline's level: `===` heads at 1, `---` at 2, up to three
+/// spaces in and nothing after.
+fn setext_level(line: &str) -> Option<u8> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if indent > 3 {
+        return None;
+    }
+    let rest = line[indent..].trim_end_matches([' ', '\t']);
+    if !rest.is_empty() && rest.bytes().all(|b| b == b'=') {
+        Some(1)
+    } else if !rest.is_empty() && rest.bytes().all(|b| b == b'-') {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+/// Whether a line is paragraph text a setext underline could head, or a
+/// lazy quote continuation: not blank, heading, rule, quote, list item,
+/// footnote definition or indented code.
+fn is_para_line(line: &str) -> bool {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    !line.trim().is_empty()
+        && indent < 4
+        && heading_level(line).is_none()
+        && !is_rule(line.trim_start_matches(' '))
+        && quote_content(line).is_none()
+        && list_item(line, indent..line.len()).is_none()
+        && footnote_def(line, indent..line.len()).is_none()
+        && setext_level(line).is_none()
+}
+
+/// Where a quote line's content begins, after its `>` markers, if it is
+/// one (up to three spaces in).
+fn quote_content(line: &str) -> Option<usize> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if indent > 3 || !line[indent..].starts_with('>') {
+        return None;
+    }
+    let mut pos = indent;
+    while line[pos..].starts_with('>') {
+        pos += 1;
+        if line[pos..].starts_with(' ') {
+            pos += 1;
+        }
+    }
+    Some(pos)
+}
+
+/// A callout title line's type and fold marker, if it opens one.
+fn callout_kind(line: &str) -> Option<(String, Option<bool>)> {
+    let content = quote_content(line)?;
+    let (_, _, kind, fold) = callout_label(line, content..line.len())?;
+    Some((kind, fold))
+}
+
+/// A `<script>`/`<style>` block opening on this line with no close on it:
+/// the tag whose close ends the hidden run.
+fn html_block_tag(line: &str) -> Option<&'static str> {
+    let lower = line.trim_start().to_ascii_lowercase();
+    for tag in ["script", "style"] {
+        if lower.starts_with(&format!("<{tag}"))
+            && lower[tag.len() + 1..].starts_with(['>', ' ', '\t'])
+            && !lower.contains(&format!("</{tag}>"))
+        {
+            return Some(tag);
+        }
+    }
+    None
+}
+
+/// The `%%` positions in a line, skipping escapes and code spans — a
+/// comment marker in backticks comments nothing.
+fn comment_positions(line: &str) -> Vec<usize> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'\\' => at += 2,
+            b'`' => {
+                let ticks = bytes[at..].iter().take_while(|&&c| c == b'`').count();
+                match find_ticks(line, at + ticks, line.len(), ticks) {
+                    Some(close) => at = close + ticks,
+                    None => at += ticks,
+                }
+            }
+            b'%' if bytes.get(at + 1) == Some(&b'%') => {
+                out.push(at);
+                at += 2;
+            }
+            _ => at += 1,
+        }
     }
     out
 }
 
-/// A quote line opening a callout: `> [!note]`, at any quote depth the
-/// title itself uses (one, in practice).
-fn is_callout_title(line: &str) -> bool {
-    let mut rest = line.trim_start_matches(' ');
-    while let Some(after) = rest.strip_prefix('>') {
-        rest = after.strip_prefix(' ').unwrap_or(after);
+/// Note an unpaired `%%` at or after `from` on this line: its span to
+/// the line's end hides, and the comment continues below. Answers
+/// whether a comment is now open.
+fn note_comment_open(line: &str, from: usize, info: &mut LineInfo) -> bool {
+    let positions: Vec<usize> = comment_positions(line)
+        .into_iter()
+        .filter(|at| *at >= from)
+        .collect();
+    if positions.len() % 2 == 1 {
+        let open = positions[positions.len() - 1];
+        info.hides.push(open..line.len());
+        true
+    } else {
+        false
     }
-    rest.starts_with("[!")
+}
+
+/// Multi-line inline marks: `**bold` opened on one line and closed on a
+/// later line of the same paragraph (likewise `*`, `__`, `~~`, `==` and
+/// code spans) styles every line it crosses, its delimiters hiding on
+/// the lines they sit on. The scan runs over each paragraph's lines
+/// joined, with a delimiter stack; single-line marks are left to the
+/// line's own inline pass, so only spans that cross a line boundary
+/// land in the [`LineInfo`]s. Revealing any one spanned line shows that
+/// line's syntax faint while the rest stay decorated.
+fn multiline_marks(lines: &[&str], ctxs: &[Ctx], infos: &mut [LineInfo]) {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Delim {
+        Star(u8),
+        Under(u8),
+        Strike,
+        Highlight,
+    }
+    impl Delim {
+        fn style(self) -> Style {
+            match self {
+                Delim::Star(len) | Delim::Under(len) => Style {
+                    bold: len >= 2,
+                    italic: len % 2 == 1,
+                    ..Style::default()
+                },
+                Delim::Strike => Style {
+                    strike: true,
+                    ink: Ink::Muted,
+                    ..Style::default()
+                },
+                Delim::Highlight => Style {
+                    bg: Bg::Highlight,
+                    ..Style::default()
+                },
+            }
+        }
+    }
+    let eligible = |ix: usize| -> bool {
+        let line = lines[ix];
+        match &ctxs[ix] {
+            Ctx::CalloutBody(_) | Ctx::QuoteLazy(_) => !line.trim().is_empty(),
+            Ctx::Normal => {
+                if line.trim().is_empty() || heading_level(line).is_some() {
+                    return false;
+                }
+                if let Some(content) = quote_content(line) {
+                    return !line[content..].trim().is_empty();
+                }
+                let indent = line.len() - line.trim_start_matches(' ').len();
+                is_para_line(line) || list_item(line, indent..line.len()).is_some()
+            }
+            _ => false,
+        }
+    };
+    let mut ix = 0;
+    while ix < lines.len() {
+        if !eligible(ix) {
+            ix += 1;
+            continue;
+        }
+        // One paragraph run: eligible lines until a blank or block line,
+        // breaking before each new list item (a mark does not cross
+        // from one item into the next).
+        let start = ix;
+        ix += 1;
+        while ix < lines.len() && eligible(ix) {
+            let line = lines[ix];
+            let indent = line.len() - line.trim_start_matches(' ').len();
+            if matches!(ctxs[ix], Ctx::Normal)
+                && quote_content(line).is_none()
+                && list_item(line, indent..line.len()).is_some()
+            {
+                break;
+            }
+            ix += 1;
+        }
+        let run = start..ix;
+        if run.len() < 2 {
+            continue;
+        }
+        let text = lines[run.clone()].join("\n");
+        let mut starts = Vec::with_capacity(run.len());
+        let mut at = 0;
+        for line in &lines[run.clone()] {
+            starts.push(at);
+            at += line.len() + 1;
+        }
+        let bytes = text.as_bytes();
+        // (kind, opener start, content start)
+        let mut stack: Vec<(Delim, usize, usize)> = Vec::new();
+        let mut spans: Vec<(Range<usize>, Range<usize>, Range<usize>, Style)> = Vec::new();
+        let mut pos = 0;
+        while pos < bytes.len() {
+            let byte = bytes[pos];
+            if byte == b'\\' {
+                pos += 2;
+                continue;
+            }
+            if byte == b'`' {
+                let ticks = bytes[pos..].iter().take_while(|&&c| c == b'`').count();
+                match find_ticks(&text, pos + ticks, text.len(), ticks) {
+                    Some(close) => {
+                        if text[pos..close].contains('\n') {
+                            spans.push((
+                                pos..pos + ticks,
+                                pos + ticks..close,
+                                close..close + ticks,
+                                Style {
+                                    mono: true,
+                                    ink: Ink::Code,
+                                    bg: Bg::Code,
+                                    ..Style::default()
+                                },
+                            ));
+                        }
+                        pos = close + ticks;
+                    }
+                    None => pos += ticks,
+                }
+                continue;
+            }
+            if text[pos..].starts_with("%%") {
+                // Comment content styles nothing; the comment itself is
+                // the contexts pass's business.
+                match text[pos + 2..].find("%%") {
+                    Some(close) => pos += 2 + close + 2,
+                    None => break,
+                }
+                continue;
+            }
+            if byte == b'$' {
+                // Math content is literal TeX — but currency is not
+                // math, so only skip a span that could be a formula.
+                let dollars = if text[pos..].starts_with("$$") { 2 } else { 1 };
+                let content = pos + dollars;
+                match text[content..].find('$') {
+                    Some(close)
+                        if close > 0
+                            && !text[content..content + close].starts_with(char::is_whitespace)
+                            && !text[content..content + close].ends_with(char::is_whitespace)
+                            && !text[content + close + 1..]
+                                .chars()
+                                .next()
+                                .is_some_and(|c| c.is_ascii_digit()) =>
+                    {
+                        pos = content + close + dollars;
+                    }
+                    _ => pos += dollars,
+                }
+                continue;
+            }
+            let (delim, len) = match byte {
+                b'*' | b'_' => {
+                    let run_len = bytes[pos..]
+                        .iter()
+                        .take_while(|&&c| c == byte)
+                        .count()
+                        .min(3);
+                    (
+                        if byte == b'*' {
+                            Delim::Star(run_len as u8)
+                        } else {
+                            Delim::Under(run_len as u8)
+                        },
+                        run_len,
+                    )
+                }
+                b'~' if text[pos..].starts_with("~~") => (Delim::Strike, 2),
+                b'=' if text[pos..].starts_with("==") => (Delim::Highlight, 2),
+                _ => {
+                    pos += 1;
+                    continue;
+                }
+            };
+            let before = text[..pos].chars().next_back();
+            let after = text[pos + len..].chars().next();
+            let mut can_open = after.is_some_and(|c| !c.is_whitespace());
+            let mut can_close = before.is_some_and(|c| !c.is_whitespace());
+            if matches!(delim, Delim::Under(_)) {
+                // Underscores do not open or close inside a word.
+                can_open &= !before.is_some_and(|c| c.is_alphanumeric());
+                can_close &= !after.is_some_and(|c| c.is_alphanumeric());
+            }
+            let matched = can_close
+                && stack.last().is_some_and(|(kind, open, content)| {
+                    *kind == delim
+                        && valid_content(&text, *content..pos)
+                        && !text[*open..pos].contains("\n\n")
+                });
+            if matched {
+                let (_, open, content) = stack.pop().unwrap_or((delim, pos, pos));
+                if text[open..pos].contains('\n') {
+                    spans.push((open..content, content..pos, pos..pos + len, delim.style()));
+                }
+            } else if can_open {
+                stack.push((delim, pos, pos + len));
+            }
+            pos += len;
+        }
+        // Land each span on the lines it crosses.
+        let locate = |offset: usize| -> (usize, usize) {
+            let line = starts.partition_point(|&start| start <= offset) - 1;
+            (run.start + line, offset - starts[line])
+        };
+        for (open, content, close, style) in spans {
+            let (open_line, open_at) = locate(open.start);
+            infos[open_line].hides.push(open_at..open_at + open.len());
+            let (close_line, close_at) = locate(close.start);
+            infos[close_line]
+                .hides
+                .push(close_at..close_at + close.len());
+            for (nth, &line_start) in starts.iter().enumerate() {
+                let line_end = line_start + lines[run.start + nth].len();
+                let from = content.start.max(line_start);
+                let to = content.end.min(line_end);
+                if from < to {
+                    infos[run.start + nth].marks.push(MarkPiece {
+                        range: from - line_start..to - line_start,
+                        style,
+                    });
+                }
+            }
+        }
+    }
+    for info in infos.iter_mut() {
+        info.marks
+            .sort_by_key(|piece| (piece.range.start, piece.range.end));
+        info.hides.sort_by_key(|range| (range.start, range.end));
+        info.hides.dedup();
+    }
 }
 
 /// A fence opening: up to three spaces, three or more backticks or tildes,
@@ -469,17 +1277,25 @@ fn table_widths(lines: &[&str], rows: &[usize]) -> Vec<usize> {
     widths
 }
 
-/// Decorate one line. Pure: the same line, context and reveal always give
-/// the same [`Deco`], and the pairs map every shown offset back to the
-/// source offset it stands for.
+/// Decorate one line with no document context beyond its [`Ctx`].
+#[cfg(test)]
 fn decorate(line: &str, ctx: &Ctx, revealed: bool) -> Deco {
+    decorate_with(line, ctx, &LineInfo::default(), revealed)
+}
+
+/// Decorate one line. Pure: the same line, context, info and reveal
+/// always give the same [`Deco`], and the pairs map every shown offset
+/// back to the source offset it stands for.
+fn decorate_with(line: &str, ctx: &Ctx, info: &LineInfo, revealed: bool) -> Deco {
     let mut b = Builder::new(revealed);
+    b.info = info.clone();
     let whole = 0..line.len();
     let mono = Style {
         mono: true,
         ink: Ink::Code,
         ..Style::default()
     };
+    let mut syntax = None;
     let (kind, band) = match ctx {
         Ctx::FenceOpen(lang) => {
             let language = &line[lang.clone()];
@@ -520,12 +1336,29 @@ fn decorate(line: &str, ctx: &Ctx, revealed: bool) -> Deco {
                         ..mono
                     },
                 );
-                b.hide(line, lang.end..line.len(), mono);
+                // The copy affordance the block fence paints as a button;
+                // its press is the interaction layer's to wire.
+                b.replace(
+                    line,
+                    lang.end..line.len(),
+                    "  ⧉",
+                    Style {
+                        ink: Ink::Faint,
+                        ..mono
+                    },
+                );
                 (Kind::Code, Band::Code)
             }
         }
-        Ctx::FenceBody => {
+        Ctx::FenceBody(info) => {
             b.verbatim(line, whole, mono);
+            syntax = Some(info.clone());
+            (Kind::Code, Band::Code)
+        }
+        Ctx::IndentedCode => {
+            let prefix = if line.starts_with('\t') { 1 } else { 4 };
+            b.hide(line, 0..prefix.min(line.len()), mono);
+            b.verbatim(line, prefix.min(line.len())..line.len(), mono);
             (Kind::Code, Band::Code)
         }
         Ctx::FenceClose | Ctx::MathOpen | Ctx::MathClose => {
@@ -544,38 +1377,175 @@ fn decorate(line: &str, ctx: &Ctx, revealed: bool) -> Deco {
                 (Kind::Collapsed, Band::Code)
             }
         }
-        Ctx::MathBody => {
-            b.verbatim(
-                line,
-                whole,
-                Style {
-                    italic: true,
-                    ..mono
-                },
-            );
-            (Kind::Code, Band::Code)
+        Ctx::MathBody(info) => {
+            if revealed {
+                b.verbatim(
+                    line,
+                    whole,
+                    Style {
+                        ink: Ink::Muted,
+                        ..mono
+                    },
+                );
+                (Kind::Code, Band::Code)
+            } else if !info.first {
+                // The formula typesets whole on its first line.
+                b.hide(line, whole, mono);
+                (Kind::Collapsed, Band::Code)
+            } else {
+                match crate::math::linear(&info.tex) {
+                    Ok(typeset) if !typeset.is_empty() => {
+                        b.replace(
+                            line,
+                            whole,
+                            &typeset,
+                            Style {
+                                italic: true,
+                                ..Style::default()
+                            },
+                        );
+                        (Kind::Math, Band::Code)
+                    }
+                    Ok(_) => {
+                        b.hide(line, whole, mono);
+                        (Kind::Collapsed, Band::Code)
+                    }
+                    // Broken TeX shows its source, danger-coloured, the
+                    // way the block renderer shows a failed formula.
+                    Err(_) => {
+                        b.verbatim(
+                            line,
+                            whole,
+                            Style {
+                                ink: Ink::Danger,
+                                ..mono
+                            },
+                        );
+                        (Kind::Code, Band::Code)
+                    }
+                }
+            }
         }
-        Ctx::FrontDelimiter => {
-            b.verbatim(
-                line,
-                whole,
-                Style {
-                    ink: Ink::Faint,
-                    ..mono
-                },
-            );
-            (Kind::Code, Band::None)
+        Ctx::FrontOpen => {
+            if revealed {
+                b.verbatim(
+                    line,
+                    whole,
+                    Style {
+                        ink: Ink::Faint,
+                        ..mono
+                    },
+                );
+                (Kind::Code, Band::Properties)
+            } else {
+                b.replace(
+                    line,
+                    whole,
+                    "⚙ Properties",
+                    Style {
+                        bold: true,
+                        ink: Ink::Muted,
+                        ..Style::default()
+                    },
+                );
+                (Kind::Body, Band::Properties)
+            }
         }
         Ctx::Frontmatter => {
-            b.verbatim(
+            if revealed {
+                b.verbatim(
+                    line,
+                    whole,
+                    Style {
+                        ink: Ink::Muted,
+                        ..mono
+                    },
+                );
+                (Kind::Code, Band::Properties)
+            } else {
+                properties_line(&mut b, line);
+                (Kind::Body, Band::Properties)
+            }
+        }
+        Ctx::FrontClose => {
+            if revealed {
+                b.verbatim(
+                    line,
+                    whole,
+                    Style {
+                        ink: Ink::Faint,
+                        ..mono
+                    },
+                );
+                (Kind::Code, Band::Properties)
+            } else {
+                b.hide(line, whole, mono);
+                (Kind::Collapsed, Band::Properties)
+            }
+        }
+        Ctx::SetextHeading(level) => {
+            let indent = line.len() - line.trim_start_matches(' ').len();
+            b.verbatim(line, 0..indent, Style::default());
+            inline(
+                &mut b,
                 line,
-                whole,
+                indent..line.len(),
                 Style {
-                    ink: Ink::Muted,
-                    ..mono
+                    bold: true,
+                    ..Style::default()
                 },
             );
-            (Kind::Code, Band::None)
+            (Kind::Heading(*level), Band::None)
+        }
+        Ctx::SetextUnderline => {
+            if revealed {
+                b.verbatim(
+                    line,
+                    whole,
+                    Style {
+                        ink: Ink::Faint,
+                        ..Style::default()
+                    },
+                );
+                (Kind::Body, Band::None)
+            } else {
+                b.hide(line, whole, Style::default());
+                (Kind::Collapsed, Band::None)
+            }
+        }
+        Ctx::CommentBody | Ctx::HtmlHidden => {
+            if revealed {
+                b.verbatim(
+                    line,
+                    whole,
+                    Style {
+                        ink: Ink::Muted,
+                        ..mono
+                    },
+                );
+                (Kind::Code, Band::None)
+            } else {
+                b.hide(line, whole, mono);
+                (Kind::Collapsed, Band::None)
+            }
+        }
+        Ctx::FootnoteBody => {
+            let prefix = if line.starts_with('\t') {
+                1
+            } else {
+                line.len() - line.trim_start_matches(' ').len()
+            };
+            b.hide(line, 0..prefix, Style::default());
+            inline(
+                &mut b,
+                line,
+                prefix..line.len(),
+                Style {
+                    ink: Ink::Muted,
+                    ..Style::default()
+                },
+            );
+            (Kind::Body, Band::None)
         }
         Ctx::TableDelim => {
             if revealed {
@@ -608,22 +1578,118 @@ fn decorate(line: &str, ctx: &Ctx, revealed: bool) -> Deco {
             table_line(&mut b, line, widths, false);
             (Kind::Body, Band::None)
         }
-        Ctx::Normal | Ctx::CalloutBody => {
+        Ctx::QuoteLazy(class) => {
+            b.callout = *class;
             let mut kind = Kind::Body;
-            let mut band = if matches!(ctx, Ctx::CalloutBody) {
-                Band::Callout
-            } else {
-                Band::None
+            let mut band = class.map_or(Band::None, Band::Callout);
+            // The bar the line's missing `>` stands for: an atom over no
+            // source, so clicks on it land at the line's start.
+            b.replace(
+                line,
+                0..0,
+                "▎ ",
+                Style {
+                    ink: class.map_or(Ink::Accent, Ink::Callout),
+                    ..Style::default()
+                },
+            );
+            block_line(&mut b, line, whole, Style::default(), &mut kind, &mut band);
+            (kind, band)
+        }
+        Ctx::Normal | Ctx::CalloutBody(_) => {
+            let class = match ctx {
+                Ctx::CalloutBody(class) => Some(*class),
+                _ => None,
             };
+            b.callout = class;
+            let mut kind = Kind::Body;
+            let mut band = class.map_or(Band::None, Band::Callout);
             block_line(&mut b, line, whole, Style::default(), &mut kind, &mut band);
             (kind, band)
         }
     };
-    b.finish(kind, band)
+    let mut deco = b.finish(kind, band);
+    deco.syntax = syntax;
+    // A line a comment (or a mark's delimiters) leaves empty collapses,
+    // rather than holding a blank row open.
+    if !revealed && deco.kind == Kind::Body && deco.text.trim().is_empty() && !info.hides.is_empty()
+    {
+        deco.kind = Kind::Collapsed;
+    }
+    deco
+}
+
+/// One frontmatter line as a properties-card row: the key set apart, the
+/// value read as prose (its links and tags decorated), list items as
+/// bullets. Revealed lines never come here — they show raw YAML.
+fn properties_line(b: &mut Builder, line: &str) {
+    let base = Style::default();
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let rest = &line[indent..];
+    if rest.trim().is_empty() {
+        b.verbatim(line, 0..line.len(), base);
+        return;
+    }
+    if let Some(item) = rest.strip_prefix("- ") {
+        b.verbatim(line, 0..indent, base);
+        b.replace(
+            line,
+            indent..indent + 2,
+            "• ",
+            Style {
+                ink: Ink::Muted,
+                ..base
+            },
+        );
+        inline(b, line, line.len() - item.len()..line.len(), base);
+        return;
+    }
+    // `key: value` — the key is a bare word (spaces, dashes, underscores
+    // allowed), the colon its separator.
+    if let Some(colon) = rest.find(':') {
+        let key = &rest[..colon];
+        if !key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+            && (colon + 1 == rest.len() || rest[colon + 1..].starts_with([' ', '\t']))
+        {
+            b.verbatim(line, 0..indent, base);
+            b.verbatim(
+                line,
+                indent..indent + colon,
+                Style {
+                    bold: true,
+                    ink: Ink::Muted,
+                    ..base
+                },
+            );
+            let mut value = indent + colon + 1;
+            value += line[value..].len() - line[value..].trim_start_matches([' ', '\t']).len();
+            b.verbatim(
+                line,
+                indent + colon..value,
+                Style {
+                    ink: Ink::Faint,
+                    ..base
+                },
+            );
+            inline(b, line, value..line.len(), base);
+            return;
+        }
+    }
+    b.verbatim(
+        line,
+        0..line.len(),
+        Style {
+            ink: Ink::Muted,
+            ..base
+        },
+    );
 }
 
 /// The size a line will paint at, without decorating it — what the column
-/// guesses a height from. Mirrors [`decorate`]'s choice of kind.
+/// guesses a height from. Mirrors [`decorate_with`]'s choice of kind.
 fn kind_of(line: &str, ctx: &Ctx, revealed: bool) -> Kind {
     match ctx {
         Ctx::FenceOpen(lang) => {
@@ -644,9 +1710,44 @@ fn kind_of(line: &str, ctx: &Ctx, revealed: bool) -> Kind {
                 Kind::Collapsed
             }
         }
-        Ctx::FenceBody | Ctx::MathBody | Ctx::FrontDelimiter | Ctx::Frontmatter => Kind::Code,
-        Ctx::TableHeader(_) | Ctx::TableDelim | Ctx::TableRow(_) => Kind::Body,
-        Ctx::Normal | Ctx::CalloutBody => heading_level(line).map_or(Kind::Body, Kind::Heading),
+        Ctx::MathBody(info) => {
+            if revealed {
+                Kind::Code
+            } else if info.first {
+                Kind::Math
+            } else {
+                Kind::Collapsed
+            }
+        }
+        Ctx::FenceBody(_) | Ctx::IndentedCode => Kind::Code,
+        Ctx::FrontOpen | Ctx::Frontmatter => {
+            if revealed {
+                Kind::Code
+            } else {
+                Kind::Body
+            }
+        }
+        Ctx::FrontClose | Ctx::CommentBody | Ctx::HtmlHidden => {
+            if revealed {
+                Kind::Code
+            } else {
+                Kind::Collapsed
+            }
+        }
+        Ctx::SetextHeading(level) => Kind::Heading(*level),
+        Ctx::SetextUnderline => {
+            if revealed {
+                Kind::Body
+            } else {
+                Kind::Collapsed
+            }
+        }
+        Ctx::TableHeader(_)
+        | Ctx::TableDelim
+        | Ctx::TableRow(_)
+        | Ctx::FootnoteBody
+        | Ctx::QuoteLazy(_) => Kind::Body,
+        Ctx::Normal | Ctx::CalloutBody(_) => heading_level(line).map_or(Kind::Body, Kind::Heading),
     }
 }
 
@@ -798,6 +1899,20 @@ fn block_line(
     // line of its own (a heading, a list, a paragraph).
     if indent <= 3 && rest.starts_with('>') {
         b.verbatim(src, range.start..at, base);
+        // Peek past the bars first: a callout's bars wear its colour.
+        let mut content = at;
+        while src[content..range.end].starts_with('>') {
+            content += 1;
+            if src[content..range.end].starts_with(' ') {
+                content += 1;
+            }
+        }
+        let callout = callout_label(src, content..range.end);
+        let class = callout
+            .as_ref()
+            .map(|(_, _, kind, _)| callout_class(kind))
+            .or(b.callout);
+        let bar_ink = class.map_or(Ink::Accent, Ink::Callout);
         let mut pos = at;
         while src[pos..range.end].starts_with('>') {
             let mut after = pos + 1;
@@ -809,49 +1924,84 @@ fn block_line(
                 pos..after,
                 "▎ ",
                 Style {
-                    ink: Ink::Accent,
+                    ink: bar_ink,
                     ..base
                 },
             );
             pos = after;
         }
-        if let Some((label, after)) = callout_label(src, pos..range.end) {
-            *band = Band::Callout;
-            b.replace(
-                src,
-                pos..after,
-                &label,
-                Style {
-                    bold: true,
-                    ink: Ink::Accent,
-                    ..base
-                },
-            );
-            // The title after the label, bold like the label it completes.
-            inline(b, src, after..range.end, Style { bold: true, ..base });
+        if let Some((label, after, kind, fold)) = callout {
+            let class = callout_class(&kind);
+            *band = Band::Callout(class);
+            let style = Style {
+                bold: true,
+                ink: Ink::Callout(class),
+                ..base
+            };
+            let titled = !src[after..range.end].trim().is_empty();
+            // Icon glyph and label, as the block renderer paints them:
+            // a written title stands in for the type's label, and a
+            // foldable callout carries its chevron (its press is the
+            // interaction layer's to wire; the fold itself is honoured
+            // from the source marker).
+            let display = if titled {
+                format!("{} ", callout_glyph(&kind))
+            } else {
+                match fold {
+                    Some(true) => format!("{} {} ▸", callout_glyph(&kind), label),
+                    Some(false) => format!("{} {} ▾", callout_glyph(&kind), label),
+                    None => format!("{} {}", callout_glyph(&kind), label),
+                }
+            };
+            b.replace(src, pos..after, &display, style);
+            let title_at = after
+                + (src[after..range.end].len()
+                    - src[after..range.end].trim_start_matches([' ', '\t']).len());
+            if titled {
+                b.hide(src, after..title_at, style);
+                inline(b, src, title_at..range.end, style);
+            } else {
+                inline(b, src, after..range.end, style);
+            }
+            if titled && let Some(collapsed) = fold {
+                b.replace(
+                    src,
+                    range.end..range.end,
+                    if collapsed { " ▸" } else { " ▾" },
+                    style,
+                );
+            }
         } else {
             block_line(b, src, pos..range.end, base, kind, band);
         }
         return;
     }
 
-    // A footnote definition: the label stands, the machinery hides.
+    // A footnote definition: its label as a superscript, the machinery
+    // hidden, the note itself muted.
     if let Some(label_end) = footnote_def(src, at..range.end) {
         b.verbatim(src, range.start..at, base);
-        b.hide(src, at..at + 2, base);
-        b.verbatim(
+        let label = &src[at + 2..label_end];
+        let display =
+            superscript(label).map_or_else(|| format!("{label} "), |sup| format!("{sup} "));
+        let mut content = label_end + 2;
+        content += src[content..range.end].len()
+            - src[content..range.end]
+                .trim_start_matches([' ', '\t'])
+                .len();
+        b.replace(
             src,
-            at + 2..label_end,
+            at..content,
+            &display,
             Style {
                 ink: Ink::Accent,
                 ..base
             },
         );
-        b.hide(src, label_end..label_end + 2, base);
         inline(
             b,
             src,
-            label_end + 2..range.end,
+            content..range.end,
             Style {
                 ink: Ink::Muted,
                 ..base
@@ -934,29 +2084,87 @@ fn is_rule(text: &str) -> bool {
 }
 
 /// A callout's `[!type]` (with an optional fold `+`/`-`) at the start of
-/// `range`: its display label — the type, capitalised — and where the
-/// title after it begins.
-fn callout_label(src: &str, range: Range<usize>) -> Option<(String, usize)> {
+/// `range`: its display label (the type's own, as the block renderer
+/// spells it), where the title after it begins, the lowercased type, and
+/// the fold marker (`Some(true)` starts collapsed).
+fn callout_label(src: &str, range: Range<usize>) -> Option<(String, usize, String, Option<bool>)> {
     let text = &src[range.clone()];
     let rest = text.strip_prefix("[!")?;
     let close = rest.find(']')?;
     let name = &rest[..close];
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ' ')
+    let mut chars = name.chars();
+    if !chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        || !chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
         return None;
     }
+    let kind = name.to_ascii_lowercase();
     let mut after = range.start + 2 + close + 1;
-    if src[after..range.end].starts_with(['+', '-']) {
-        after += 1;
+    let fold = match src[after..range.end].chars().next() {
+        Some('-') => {
+            after += 1;
+            Some(true)
+        }
+        Some('+') => {
+            after += 1;
+            Some(false)
+        }
+        _ => None,
+    };
+    let label = Callout::new(&kind).label();
+    Some((label, after, kind, fold))
+}
+
+/// A footnote label in superscript glyphs, where every character has
+/// one (`1` → `¹`, `a` → `ᵃ`).
+fn superscript(label: &str) -> Option<String> {
+    let mut out = String::new();
+    for c in label.chars() {
+        out.push(match c {
+            '0' => '⁰',
+            '1' => '¹',
+            '2' => '²',
+            '3' => '³',
+            '4' => '⁴',
+            '5' => '⁵',
+            '6' => '⁶',
+            '7' => '⁷',
+            '8' => '⁸',
+            '9' => '⁹',
+            '+' => '⁺',
+            '-' => '⁻',
+            '=' => '⁼',
+            '(' => '⁽',
+            ')' => '⁾',
+            'a' => 'ᵃ',
+            'b' => 'ᵇ',
+            'c' => 'ᶜ',
+            'd' => 'ᵈ',
+            'e' => 'ᵉ',
+            'f' => 'ᶠ',
+            'g' => 'ᵍ',
+            'h' => 'ʰ',
+            'i' => 'ⁱ',
+            'j' => 'ʲ',
+            'k' => 'ᵏ',
+            'l' => 'ˡ',
+            'm' => 'ᵐ',
+            'n' => 'ⁿ',
+            'o' => 'ᵒ',
+            'p' => 'ᵖ',
+            'r' => 'ʳ',
+            's' => 'ˢ',
+            't' => 'ᵗ',
+            'u' => 'ᵘ',
+            'v' => 'ᵛ',
+            'w' => 'ʷ',
+            'x' => 'ˣ',
+            'y' => 'ʸ',
+            'z' => 'ᶻ',
+            _ => return None,
+        });
     }
-    let mut label = name.trim().to_lowercase();
-    if let Some(first) = label.get_mut(..1) {
-        first.make_ascii_uppercase();
-    }
-    Some((label, after))
+    (!out.is_empty()).then_some(out)
 }
 
 /// A footnote definition's label end: `[^label]:` at the start of `range`,
@@ -1017,20 +2225,42 @@ fn list_item(src: &str, range: Range<usize>) -> Option<Item> {
 }
 
 /// Inline marks over `range`: strong, emphasis, strikethrough, highlight,
-/// code spans, links, wikilinks, images, footnote references, tags and
-/// escapes hide their syntax and style their content; everything else is
-/// verbatim. Nesting recurses — a link's label, a strong's inside.
+/// code spans, math, links, wikilinks, images, footnote references, tags,
+/// comments, inline HTML and escapes hide their syntax and style their
+/// content; everything else is verbatim. Nesting recurses — a link's
+/// label, a strong's inside. Multi-line marks from the document pass
+/// merge into every run they cover, and their delimiters (like a
+/// comment's span) hide where they sit.
 fn inline(b: &mut Builder, src: &str, range: Range<usize>, base: Style) {
     let mut at = range.start;
     let mut plain = at;
     while at < range.end {
+        if let Some(hide) = b.hide_at(at).filter(|hide| hide.end <= range.end) {
+            if plain < at {
+                let style = b.effective(base, plain);
+                b.verbatim(src, plain..at, style);
+            }
+            let style = b.effective(base, at);
+            b.hide(src, hide.clone(), style);
+            at = hide.end;
+            plain = at;
+            continue;
+        }
+        if at > plain && b.boundary(at) {
+            let style = b.effective(base, plain);
+            b.verbatim(src, plain..at, style);
+            plain = at;
+        }
         let c = src[at..range.end].chars().next().unwrap_or('\0');
         if matches!(
             c,
-            '\\' | '`' | '!' | '[' | '<' | '*' | '_' | '~' | '=' | '#'
+            '\\' | '`' | '!' | '[' | '<' | '*' | '_' | '~' | '=' | '#' | '$' | '%' | '&'
         ) {
-            b.verbatim(src, plain..at, base);
-            if let Some(after) = construct(b, src, at, range.end, base) {
+            if plain < at {
+                let style = b.effective(base, plain);
+                b.verbatim(src, plain..at, style);
+            }
+            if let Some(after) = construct(b, src, at, range.end, b.effective(base, at)) {
                 at = after;
                 plain = at;
                 continue;
@@ -1041,7 +2271,10 @@ fn inline(b: &mut Builder, src: &str, range: Range<usize>, base: Style) {
         }
         at += c.len_utf8();
     }
-    b.verbatim(src, plain..range.end, base);
+    if plain < range.end {
+        let style = b.effective(base, plain);
+        b.verbatim(src, plain..range.end, style);
+    }
 }
 
 /// One inline construct at `at`, if there is one: paints it and answers
@@ -1084,20 +2317,22 @@ fn construct(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> 
             if label.is_empty() || label.contains(char::is_whitespace) {
                 return None;
             }
-            b.hide(src, at..at + 2, base);
-            b.verbatim(
-                src,
-                at + 2..at + close,
-                Style {
-                    ink: Ink::Accent,
-                    ..base
-                },
-            );
-            b.hide(src, at + close..at + close + 1, base);
+            let style = Style {
+                ink: Ink::Accent,
+                ..base
+            };
+            if b.revealed {
+                b.hide(src, at..at + 2, style);
+                b.verbatim(src, at + 2..at + close, style);
+                b.hide(src, at + close..at + close + 1, style);
+            } else {
+                let display = superscript(label).unwrap_or_else(|| label.to_string());
+                b.replace(src, at..at + close + 1, &display, style);
+            }
             Some(at + close + 1)
         }
         b'[' => link(b, src, at, end, base),
-        b'<' => autolink(b, src, at, end, base),
+        b'<' => autolink(b, src, at, end, base).or_else(|| html(b, src, at, end, base)),
         b'*' | b'_' => emphasis(b, src, at, end, base),
         b'~' if text.starts_with("~~") => delimited(
             b,
@@ -1123,6 +2358,16 @@ fn construct(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> 
             },
         ),
         b'#' => tag(b, src, at, end, base),
+        b'$' => math_inline(b, src, at, end, base),
+        b'%' if text.starts_with("%%") => {
+            // An Obsidian comment: hidden whole, revealed faint. The
+            // multi-line form is the document pass's; this is the span
+            // that opens and closes on one line.
+            let after = text[2..].find("%%").map_or(end, |close| at + 2 + close + 2);
+            b.hide(src, at..after, base);
+            Some(after)
+        }
+        b'&' => entity(b, src, at, end, base),
         _ => None,
     }
 }
@@ -1480,10 +2725,426 @@ fn tag(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Option
         at..after,
         Style {
             ink: Ink::Accent,
+            bg: Bg::Tag,
             ..base
         },
     );
     Some(after)
+}
+
+/// Inline math: `$tex$` typeset to its linear form as one atom (a click
+/// lands on an end and reveals the line), `$$tex$$` the same on a code
+/// wash. Currency is not math: the content may not start or end in
+/// space, and a closing dollar followed by a digit (`$5 and $10`)
+/// closes nothing. Broken TeX shows its source danger-coloured, as the
+/// block renderer does; revealed, the dollars faint around the TeX.
+fn math_inline(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Option<usize> {
+    let text = &src[at..end];
+    let dollars = if text.starts_with("$$") { 2 } else { 1 };
+    let content = at + dollars;
+    if src[content..end].starts_with(char::is_whitespace) {
+        return None;
+    }
+    let mut search = content;
+    let close = loop {
+        let found = src[search..end].find('$')? + search;
+        let valid = found > content
+            && !src[content..found].ends_with(char::is_whitespace)
+            && (dollars == 1 || src[found..end].starts_with("$$"))
+            && !src[found + dollars..end]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit());
+        if valid {
+            break found;
+        }
+        search = found + 1;
+        if search >= end {
+            return None;
+        }
+    };
+    let tex = &src[content..close];
+    let after = close + dollars;
+    if b.revealed {
+        let style = Style {
+            mono: true,
+            ink: Ink::Code,
+            ..base
+        };
+        b.hide(src, at..content, style);
+        b.verbatim(src, content..close, style);
+        b.hide(src, close..after, style);
+        return Some(after);
+    }
+    match crate::math::linear(tex) {
+        Ok(typeset) if !typeset.is_empty() => {
+            b.replace(
+                src,
+                at..after,
+                &typeset,
+                Style {
+                    italic: true,
+                    bg: if dollars == 2 { Bg::Code } else { base.bg },
+                    ..base
+                },
+            );
+        }
+        _ => {
+            b.verbatim(
+                src,
+                at..after,
+                Style {
+                    mono: true,
+                    ink: Ink::Danger,
+                    ..base
+                },
+            );
+        }
+    }
+    Some(after)
+}
+
+/// An HTML entity — `&amp;`, `&#169;`, `&#x2014;` — as the character it
+/// names, one atom.
+fn entity(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Option<usize> {
+    let text = &src[at..end];
+    let semi = text.find(';')?;
+    if semi > 12 {
+        return None;
+    }
+    let name = &text[1..semi];
+    let decoded: String = if let Some(hex) = name.strip_prefix("#x").or(name.strip_prefix("#X")) {
+        char::from_u32(u32::from_str_radix(hex, 16).ok()?)?.to_string()
+    } else if let Some(decimal) = name.strip_prefix('#') {
+        char::from_u32(decimal.parse().ok()?)?.to_string()
+    } else {
+        match name {
+            "amp" => "&",
+            "lt" => "<",
+            "gt" => ">",
+            "quot" => "\"",
+            "apos" => "'",
+            "nbsp" => "\u{a0}",
+            "copy" => "©",
+            "reg" => "®",
+            "trade" => "™",
+            "hellip" => "…",
+            "mdash" => "—",
+            "ndash" => "–",
+            "lsquo" => "‘",
+            "rsquo" => "’",
+            "ldquo" => "“",
+            "rdquo" => "”",
+            "laquo" => "«",
+            "raquo" => "»",
+            "times" => "×",
+            "divide" => "÷",
+            "plusmn" => "±",
+            "deg" => "°",
+            "micro" => "µ",
+            "para" => "¶",
+            "sect" => "§",
+            "dagger" => "†",
+            "Dagger" => "‡",
+            "permil" => "‰",
+            "prime" => "′",
+            "Prime" => "″",
+            "euro" => "€",
+            "pound" => "£",
+            "yen" => "¥",
+            "cent" => "¢",
+            "middot" => "·",
+            "bull" => "•",
+            "larr" => "←",
+            "rarr" => "→",
+            "uarr" => "↑",
+            "darr" => "↓",
+            "harr" => "↔",
+            "alpha" => "α",
+            "beta" => "β",
+            "gamma" => "γ",
+            "delta" => "δ",
+            "epsilon" => "ε",
+            "lambda" => "λ",
+            "mu" => "μ",
+            "pi" => "π",
+            "sigma" => "σ",
+            "tau" => "τ",
+            "phi" => "φ",
+            "omega" => "ω",
+            "infin" => "∞",
+            "ne" => "≠",
+            "le" => "≤",
+            "ge" => "≥",
+            "approx" => "≈",
+            "minus" => "−",
+            "radic" => "√",
+            "sum" => "∑",
+            "prod" => "∏",
+            "int" => "∫",
+            "part" => "∂",
+            "nabla" => "∇",
+            "isin" => "∈",
+            "notin" => "∉",
+            "sub" => "⊂",
+            "sup" => "⊃",
+            "cap" => "∩",
+            "cup" => "∪",
+            "and" => "∧",
+            "or" => "∨",
+            "not" => "¬",
+            "rArr" => "⇒",
+            "hArr" => "⇔",
+            "forall" => "∀",
+            "exist" => "∃",
+            "empty" => "∅",
+            "check" => "✓",
+            "cross" => "✗",
+            "star" => "★",
+            "heart" => "♥",
+            _ => return None,
+        }
+        .to_string()
+    };
+    b.replace(src, at..at + semi + 1, &decoded, base);
+    Some(at + semi + 1)
+}
+
+/// One parsed HTML tag at `at`: its lowercased name, whether it closes,
+/// and where it ends.
+struct Tag {
+    name: String,
+    closing: bool,
+    after: usize,
+}
+
+fn parse_tag(src: &str, at: usize, end: usize) -> Option<Tag> {
+    let text = &src[at..end];
+    let rest = text.strip_prefix('<')?;
+    let (closing, rest) = match rest.strip_prefix('/') {
+        Some(rest) => (true, rest),
+        None => (false, rest),
+    };
+    let name_len = rest
+        .char_indices()
+        .take_while(|(ix, c)| {
+            if *ix == 0 {
+                c.is_ascii_alphabetic()
+            } else {
+                c.is_ascii_alphanumeric() || *c == '-'
+            }
+        })
+        .last()
+        .map(|(ix, c)| ix + c.len_utf8())?;
+    // Scan to the closing `>`, respecting quoted attribute values.
+    let bytes = text.as_bytes();
+    let mut quote = 0u8;
+    let mut pos = 1;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'"' | b'\'' if quote == 0 => quote = bytes[pos],
+            c if c == quote => quote = 0,
+            b'>' if quote == 0 => {
+                return Some(Tag {
+                    name: rest[..name_len].to_ascii_lowercase(),
+                    closing,
+                    after: at + pos + 1,
+                });
+            }
+            _ => {}
+        }
+        pos += 1;
+    }
+    None
+}
+
+/// An attribute's value in a tag's source, quoted or bare.
+fn attr(src: &str, tag: Range<usize>, name: &str) -> Option<String> {
+    // Search a lowercased copy for the name; slice the value from the
+    // original, so an alt text keeps its case.
+    let text = &src[tag];
+    let at = text.to_ascii_lowercase().find(&format!("{name}="))? + name.len() + 1;
+    let rest = &text[at..];
+    if let Some(quoted) = rest.strip_prefix(['"', '\'']) {
+        let quote = rest.chars().next()?;
+        let close = quoted.find(quote)?;
+        Some(quoted[..close].to_string())
+    } else {
+        let value: String = rest
+            .chars()
+            .take_while(|c| !c.is_whitespace() && *c != '>' && *c != '/')
+            .collect();
+        (!value.is_empty()).then_some(value)
+    }
+}
+
+/// Inline HTML, through the same safe subset the block renderer paints:
+/// formatting tags hide and style their content, containers hide and
+/// leave their words, `<br>` breaks, an image shows its alt, a script
+/// or style element hides whole and inert. Nothing executes; an unknown
+/// tag hides and its text stands. A tag whose close is on a later line
+/// hides alone — its content styles from the next line only where the
+/// block layer would nest it, which live preview leaves plain.
+fn html(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Option<usize> {
+    let text = &src[at..end];
+    if let Some(comment) = text.strip_prefix("<!--") {
+        let after = comment.find("-->").map_or(end, |close| at + 4 + close + 3);
+        b.hide(src, at..after, base);
+        return Some(after);
+    }
+    if text.starts_with("<!") || text.starts_with("<?") {
+        let after = text.find('>').map_or(end, |close| at + close + 1);
+        b.hide(src, at..after, base);
+        return Some(after);
+    }
+    let tag = parse_tag(src, at, end)?;
+    if tag.closing {
+        b.hide(src, at..tag.after, base);
+        return Some(tag.after);
+    }
+    match tag.name.as_str() {
+        "br" => {
+            b.replace(src, at..tag.after, "\n", base);
+            return Some(tag.after);
+        }
+        "hr" => {
+            b.replace(
+                src,
+                at..tag.after,
+                &"─".repeat(32),
+                Style {
+                    ink: Ink::Faint,
+                    ..base
+                },
+            );
+            return Some(tag.after);
+        }
+        "img" => {
+            let alt = attr(src, at..tag.after, "alt").unwrap_or_default();
+            let display = if alt.is_empty() {
+                "🖼".to_string()
+            } else {
+                format!("🖼 {alt}")
+            };
+            b.replace(
+                src,
+                at..tag.after,
+                &display,
+                Style {
+                    ink: Ink::Muted,
+                    ..base
+                },
+            );
+            return Some(tag.after);
+        }
+        "input" => {
+            let checkbox = attr(src, at..tag.after, "type")
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("checkbox"));
+            if checkbox {
+                let checked = src[at..tag.after].to_ascii_lowercase().contains("checked");
+                b.replace(
+                    src,
+                    at..tag.after,
+                    if checked { "☑" } else { "☐" },
+                    Style {
+                        ink: Ink::Accent,
+                        ..base
+                    },
+                );
+            } else {
+                b.hide(src, at..tag.after, base);
+            }
+            return Some(tag.after);
+        }
+        "script" | "style" => {
+            let after =
+                find_close_tag(src, tag.after, end, &tag.name).map_or(end, |(_, after)| after);
+            b.hide(src, at..after, base);
+            return Some(after);
+        }
+        _ => {}
+    }
+    let style = match tag.name.as_str() {
+        "b" | "strong" => Style { bold: true, ..base },
+        "i" | "em" | "cite" | "dfn" | "var" => Style {
+            italic: true,
+            ..base
+        },
+        "code" | "kbd" | "samp" | "tt" => Style {
+            mono: true,
+            ink: Ink::Code,
+            bg: Bg::Code,
+            ..base
+        },
+        "s" | "del" | "strike" => Style {
+            strike: true,
+            ink: Ink::Muted,
+            ..base
+        },
+        "u" | "ins" => Style {
+            underline: true,
+            ..base
+        },
+        "mark" => Style {
+            bg: Bg::Highlight,
+            ..base
+        },
+        "small" | "sub" | "sup" => Style {
+            ink: Ink::Muted,
+            ..base
+        },
+        "a" => Style {
+            underline: true,
+            ink: Ink::Accent,
+            ..base
+        },
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "summary" | "th" | "dt" => {
+            Style { bold: true, ..base }
+        }
+        _ => base,
+    };
+    match find_close_tag(src, tag.after, end, &tag.name) {
+        Some((close, after)) => {
+            if tag.name == "summary" {
+                b.replace(src, at..tag.after, "▾ ", style);
+            } else {
+                b.hide(src, at..tag.after, style);
+            }
+            inline(b, src, tag.after..close, style);
+            b.hide(src, close..after, style);
+            Some(after)
+        }
+        None => {
+            b.hide(src, at..tag.after, style);
+            Some(tag.after)
+        }
+    }
+}
+
+/// The matching `</name>` for an element opened before `from`, counting
+/// nested elements of the same name: where the close tag starts and ends.
+fn find_close_tag(src: &str, from: usize, end: usize, name: &str) -> Option<(usize, usize)> {
+    let mut depth = 1usize;
+    let mut pos = from;
+    while pos < end {
+        let lt = src[pos..end].find('<')? + pos;
+        match parse_tag(src, lt, end) {
+            Some(tag) if tag.name == name => {
+                if tag.closing {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((lt, tag.after));
+                    }
+                } else if !src[lt..tag.after].trim_end_matches('>').ends_with('/') {
+                    depth += 1;
+                }
+                pos = tag.after;
+            }
+            Some(tag) => pos = tag.after,
+            None => pos = lt + 1,
+        }
+    }
+    None
 }
 
 /// What paints with a decorated line: the selection and annotations under
@@ -1648,6 +3309,10 @@ impl LiveRowPaint {
 fn metrics(kind: Kind, typography: &Typography) -> (f32, f32, FontWeight) {
     let metrics = match kind {
         Kind::Body => typography.body,
+        Kind::Math => {
+            let body = typography.body;
+            return (body.size() * 1.18, body.line_height() * 1.25, body.weight);
+        }
         Kind::Heading(level) => typography.heading(level),
         Kind::Code => typography.code,
         // A collapsed delimiter: a sliver of band, no text.
@@ -1656,13 +3321,66 @@ fn metrics(kind: Kind, typography: &Typography) -> (f32, f32, FontWeight) {
     (metrics.size(), metrics.line_height(), metrics.weight)
 }
 
+/// A fence body line's runs recoloured by the highlighter's spans over
+/// the whole fence: each span clipped to this line (which starts at
+/// `start` in the code) and rebased, splitting the plain mono run the
+/// decoration made. Layout does not move — only ink changes.
+fn apply_syntax(
+    runs: &[(usize, Style)],
+    text_len: usize,
+    spans: &[Span],
+    start: usize,
+) -> Vec<(usize, Style)> {
+    let base = runs
+        .first()
+        .map_or_else(Style::default, |(_, style)| *style);
+    let mut out: Vec<(usize, Style)> = Vec::new();
+    let push = |out: &mut Vec<(usize, Style)>, len: usize, style: Style| {
+        if len == 0 {
+            return;
+        }
+        match out.last_mut() {
+            Some((held_len, held)) if *held == style => *held_len += len,
+            _ => out.push((len, style)),
+        }
+    };
+    let mut pos = 0;
+    for (range, kind) in spans {
+        let from = range.start.clamp(start, start + text_len) - start;
+        let to = range.end.clamp(start, start + text_len) - start;
+        if to <= pos || from >= text_len {
+            continue;
+        }
+        let from = from.max(pos);
+        if from > pos {
+            push(&mut out, from - pos, base);
+        }
+        push(
+            &mut out,
+            to - from,
+            Style {
+                ink: Ink::Syntax(*kind),
+                ..base
+            },
+        );
+        pos = to;
+    }
+    if pos < text_len {
+        push(&mut out, text_len - pos, base);
+    }
+    if out.is_empty() {
+        out.push((0, base));
+    }
+    out
+}
+
 /// One decorated line as an element: its shown text with runs resolved
 /// against the theme, the canvas under it recording its layout with its
 /// [`Shown`] pairs and painting the washes, the canvas over it painting the
 /// caret. `span` is the line's slice of the whole source.
 #[allow(clippy::too_many_arguments)]
 fn line_element(
-    deco: Deco,
+    mut deco: Deco,
     span: Range<usize>,
     paint: &LiveRowPaint,
     theme: &Theme,
@@ -1670,7 +3388,11 @@ fn line_element(
     highlight: crate::HighlightPaint,
     layouts: Option<&BlockLayouts>,
     opacity: f32,
+    syntax: Option<Highlights>,
 ) -> AnyElement {
+    if let (Some(info), Some(spans)) = (&deco.syntax, &syntax) {
+        deco.runs = apply_syntax(&deco.runs, deco.text.len(), &spans.spans, info.start);
+    }
     let (size, line_height, base_weight) = metrics(deco.kind, typography);
     let mut runs: Vec<TextRun> = deco
         .runs
@@ -1698,6 +3420,7 @@ fn line_element(
                     Bg::None => None,
                     Bg::Code => Some(theme.code_wash),
                     Bg::Highlight => Some(highlight(crate::HighlightColor::Yellow, theme)),
+                    Bg::Tag => Some(theme.accent.opacity(0.14)),
                 },
                 underline: style.underline.then_some(UnderlineStyle {
                     color: Some(theme.text_muted),
@@ -1765,7 +3488,8 @@ fn line_element(
     line = match deco.band {
         Band::None => line,
         Band::Code => line.bg(theme.ink(0.035)),
-        Band::Callout => line.bg(theme.accent.opacity(0.08)),
+        Band::Callout(class) => line.bg(callout_color(class, theme).opacity(0.08)),
+        Band::Properties => line.bg(theme.ink(0.05)),
     };
     line.child(text).into_any_element()
 }
@@ -1833,9 +3557,19 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         folded_root: false,
     };
     let highlight = overlay.highlight;
+    let lines: Vec<&str> = source
+        .ranges
+        .iter()
+        .map(|range| &code[range.clone()])
+        .collect();
+    let analysis = analyze(&lines);
+    let ctxs: Rc<[Ctx]> = analysis.ctxs.into();
+    let infos: Rc<[LineInfo]> = analysis.infos.into();
     // The source range the caret or selection covers, if it is this text's:
-    // the lines it touches reveal raw.
-    let reveal: Option<Range<usize>> = selection.and_then(|selection| {
+    // the lines it touches reveal raw. A display-math block reveals whole:
+    // its formula typesets on one line and collapses the rest, so editing
+    // any of it shows all of its source.
+    let mut reveal: Option<Range<usize>> = selection.and_then(|selection| {
         let (start, end) = selection.ordered();
         (start.block == 0 && start.part == Part::Code).then_some(
             start.offset..if end.block == 0 {
@@ -1845,6 +3579,18 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
             },
         )
     });
+    if let Some(range) = &mut reveal {
+        for block in &analysis.math {
+            if block.is_empty() {
+                continue;
+            }
+            let span = source.ranges[block.start].start..source.ranges[block.end - 1].end;
+            if range.start <= span.end && span.start <= range.end {
+                range.start = range.start.min(span.start);
+                range.end = range.end.max(span.end);
+            }
+        }
+    }
     let revealed = {
         let reveal = reveal.clone();
         move |span: &Range<usize>| {
@@ -1853,12 +3599,26 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
                 .is_some_and(|range| span.start <= range.end && range.start <= span.end)
         }
     };
-    let lines: Vec<&str> = source
-        .ranges
-        .iter()
-        .map(|range| &code[range.clone()])
-        .collect();
-    let ctxs: Rc<[Ctx]> = contexts(&lines).into();
+    // A callout written folded (`[!note]-`) hides its body lines, as the
+    // block renderer folds it — unless the caret or selection is inside
+    // the body, which must never hide what is being edited. Toggling the
+    // fold from its chevron is the interaction layer's hook to wire; the
+    // source marker is honoured here.
+    let mut hidden = vec![false; lines.len()];
+    for callout in &analysis.callouts {
+        if callout.fold != Some(true) || callout.body.is_empty() {
+            continue;
+        }
+        let span = source.ranges[callout.body.start].start..source.ranges[callout.body.end - 1].end;
+        let editing_body = reveal
+            .as_ref()
+            .is_some_and(|range| range.start <= span.end && span.start <= range.end);
+        if !editing_body {
+            for ix in callout.body.clone() {
+                hidden[ix] = true;
+            }
+        }
+    }
     let focus_range = focus_line.map(|line| {
         let blank: Vec<bool> = lines.iter().map(|line| line.trim().is_empty()).collect();
         focus_paragraph(&blank, line)
@@ -1874,12 +3634,36 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
     let paint = LiveRowPaint::new(&overlay, code, &theme);
 
     let Some(layouts) = layouts else {
+        // No window to cache spans in: highlight each fence once here.
+        let mut syntax: HashMap<usize, Highlights> = HashMap::new();
+        for ctx in ctxs.iter() {
+            if let Ctx::FenceBody(info) = ctx
+                && !syntax.contains_key(&info.open_line)
+                && highlight_within_budget(&info.code)
+                && let Some(spans) =
+                    crate::fence::highlight::spans(cx, info.lang.as_deref(), &info.code).or_else(
+                        || {
+                            info.lang
+                                .as_deref()
+                                .filter(|language| crate::source::is_markdown(language))
+                                .map(|_| crate::source::spans(&info.code))
+                        },
+                    )
+            {
+                syntax.insert(info.open_line, Highlights::from(spans));
+            }
+        }
         let lines = lines
             .iter()
             .enumerate()
+            .filter(|(index, _)| !hidden[*index])
             .map(|(index, line)| {
                 let span = source.ranges[index].clone();
-                let deco = decorate(line, &ctxs[index], revealed(&span));
+                let deco = decorate_with(line, &ctxs[index], &infos[index], revealed(&span));
+                let spans = deco
+                    .syntax
+                    .as_ref()
+                    .and_then(|info| syntax.get(&info.open_line).cloned());
                 line_element(
                     deco,
                     span,
@@ -1889,6 +3673,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
                     highlight,
                     None,
                     opacity(index),
+                    spans,
                 )
             })
             .collect::<Vec<_>>();
@@ -1914,6 +3699,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
             "live".hash(&mut hasher);
             source.hashes[index].hash(&mut hasher);
             ctxs[index].tag().hash(&mut hasher);
+            infos[index].tag().hash(&mut hasher);
             revealed(span).hash(&mut hasher);
             typography.body.size().to_bits().hash(&mut hasher);
             typography.code.size().to_bits().hash(&mut hasher);
@@ -1947,7 +3733,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
     let column = Column {
         layouts: layouts.clone(),
         keys,
-        hidden: Rc::from([]),
+        hidden: hidden.into(),
         gaps,
         guesses,
         keep: kept,
@@ -1956,9 +3742,20 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
             let ranges = ranges.clone();
             Rc::new(move |at| ranges.partition_point(|line| line.end < at.offset))
         },
-        build: Box::new(move |index, window, _| {
+        build: Box::new(move |index, window, cx| {
             let span = ranges[index].clone();
-            let deco = decorate(&code[span.clone()], &ctxs[index], revealed(&span));
+            let deco = decorate_with(
+                &code[span.clone()],
+                &ctxs[index],
+                &infos[index],
+                revealed(&span),
+            );
+            // The block fence's own span cache, keyed by the fence's
+            // opening line: re-found only when code, language or the
+            // installed highlighter changes.
+            let spans = deco.syntax.as_ref().and_then(|info| {
+                Highlights::fence(info.open_line, info.lang.as_deref(), &info.code, window, cx)
+            });
             line_element(
                 deco,
                 span,
@@ -1968,6 +3765,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
                 highlight,
                 Some(&sink),
                 opacity(index),
+                spans,
             )
         }),
     };
@@ -1989,6 +3787,27 @@ mod tests {
 
     fn revealed(line: &str) -> Deco {
         decorate(line, &Ctx::Normal, true)
+    }
+
+    /// Every line of a document decorated through the document pass.
+    fn doc(lines: &[&str]) -> Vec<Deco> {
+        let analysis = analyze(lines);
+        lines
+            .iter()
+            .enumerate()
+            .map(|(ix, line)| decorate_with(line, &analysis.ctxs[ix], &analysis.infos[ix], false))
+            .collect()
+    }
+
+    fn doc_revealed(lines: &[&str], at: usize) -> Vec<Deco> {
+        let analysis = analyze(lines);
+        lines
+            .iter()
+            .enumerate()
+            .map(|(ix, line)| {
+                decorate_with(line, &analysis.ctxs[ix], &analysis.infos[ix], ix == at)
+            })
+            .collect()
     }
 
     /// The invariants every decoration must keep, whatever the line: runs
@@ -2120,8 +3939,8 @@ mod tests {
         assert_eq!(paint("> quoted").text, "▎ quoted");
         assert_eq!(paint(">> deep").text, "▎ ▎ deep");
         let callout = paint("> [!warning]- Careful now");
-        assert_eq!(callout.text, "▎ Warning Careful now");
-        assert_eq!(callout.band, Band::Callout);
+        assert_eq!(callout.text, "▎ ⚠ Careful now ▸");
+        assert_eq!(callout.band, Band::Callout(3));
         assert_sound("> [!warning]- Careful now", &callout);
     }
 
@@ -2156,7 +3975,7 @@ mod tests {
     fn fences_hide_markers_and_label_the_language() {
         let lines = ["```rust", "fn main() {}", "```", "after"];
         let ctxs = contexts(&lines);
-        assert_eq!(decorate(lines[0], &ctxs[0], false).text, "rust");
+        assert_eq!(decorate(lines[0], &ctxs[0], false).text, "rust  ⧉");
         let body = decorate(lines[1], &ctxs[1], false);
         assert_eq!(body.text, "fn main() {}");
         assert_eq!(body.kind, Kind::Code);
@@ -2217,23 +4036,26 @@ mod tests {
     fn frontmatter_and_math_are_code() {
         let lines = ["---", "title: Hi", "---", "$$", "x^2", "$$", "text"];
         let ctxs = contexts(&lines);
-        assert_eq!(ctxs[0], Ctx::FrontDelimiter);
+        assert_eq!(ctxs[0], Ctx::FrontOpen);
         assert_eq!(ctxs[1], Ctx::Frontmatter);
-        assert_eq!(ctxs[2], Ctx::FrontDelimiter);
+        assert_eq!(ctxs[2], Ctx::FrontClose);
         assert_eq!(ctxs[3], Ctx::MathOpen);
         assert_eq!(decorate(lines[3], &ctxs[3], false).kind, Kind::Collapsed);
         assert_eq!(ctxs[6], Ctx::Normal);
-        // A `---` that is not at the top is a rule.
+        // A `---` under a paragraph is a setext underline; after a
+        // blank it is a rule.
         let lines = ["text", "---"];
-        assert_eq!(contexts(&lines)[1], Ctx::Normal);
+        assert_eq!(contexts(&lines)[1], Ctx::SetextUnderline);
+        let lines = ["text", "", "---"];
+        assert_eq!(contexts(&lines)[2], Ctx::Normal);
     }
 
     #[test]
     fn callout_bodies_are_banded() {
         let lines = ["> [!note] Title", "> body", "", "after"];
         let ctxs = contexts(&lines);
-        assert_eq!(ctxs[1], Ctx::CalloutBody);
-        assert_eq!(decorate(lines[1], &ctxs[1], false).band, Band::Callout);
+        assert_eq!(ctxs[1], Ctx::CalloutBody(0));
+        assert_eq!(decorate(lines[1], &ctxs[1], false).band, Band::Callout(0));
         assert_eq!(ctxs[3], Ctx::Normal);
     }
 
@@ -2249,8 +4071,377 @@ mod tests {
                 .iter()
                 .any(|(_, style)| style.ink == Ink::Accent)
         );
-        assert_eq!(paint("claim[^1] here").text, "claim1 here");
-        assert_eq!(paint("[^1]: the note").text, "1 the note");
+        assert_eq!(paint("claim[^1] here").text, "claim¹ here");
+        assert_eq!(paint("[^1]: the note").text, "¹ the note");
+        assert!(
+            tagged.runs.iter().any(|(_, style)| style.bg == Bg::Tag),
+            "a tag wears its chip wash"
+        );
+    }
+
+    #[test]
+    fn multiline_marks_style_every_line_they_cross() {
+        let lines = [
+            "a **bold start",
+            "middle *nested",
+            "end* still bold** done",
+            "plain",
+        ];
+        let decos = doc(&lines);
+        assert_eq!(decos[0].text, "a bold start");
+        assert_eq!(decos[1].text, "middle nested");
+        assert_eq!(decos[2].text, "end still bold done");
+        assert!(decos[0].runs.iter().any(|(_, style)| style.bold));
+        assert!(
+            decos[1]
+                .runs
+                .iter()
+                .any(|(_, style)| style.bold && style.italic),
+            "the nested italic crosses lines inside the bold"
+        );
+        assert!(decos[2].runs.iter().any(|(_, style)| style.bold));
+        assert!(!decos[3].runs.iter().any(|(_, style)| style.bold));
+        for (line, deco) in lines.iter().zip(&decos) {
+            assert_sound(line, deco);
+        }
+        // The caret on a spanned line reveals that line's syntax; the
+        // other spanned lines stay decorated.
+        let revealed = doc_revealed(&lines, 1);
+        assert_eq!(revealed[1].text, lines[1]);
+        assert!(revealed[1].pairs.is_empty());
+        assert_eq!(revealed[0].text, "a bold start");
+        assert_eq!(revealed[2].text, "end still bold done");
+    }
+
+    #[test]
+    fn multiline_strike_highlight_code_and_unmatched() {
+        let lines = ["~~gone", "still~~ ==lit", "more== `code", "span` end"];
+        let decos = doc(&lines);
+        assert_eq!(decos[0].text, "gone");
+        assert_eq!(decos[1].text, "still lit");
+        assert_eq!(decos[2].text, "more code");
+        assert_eq!(decos[3].text, "span end");
+        assert!(decos[0].runs.iter().all(|(_, style)| style.strike));
+        assert!(
+            decos[2]
+                .runs
+                .iter()
+                .any(|(_, style)| style.bg == Bg::Highlight)
+        );
+        assert!(
+            decos[3]
+                .runs
+                .iter()
+                .any(|(_, style)| style.mono && style.bg == Bg::Code)
+        );
+        for (line, deco) in lines.iter().zip(&decos) {
+            assert_sound(line, deco);
+        }
+        // Unmatched across a blank line: no mark, syntax stands.
+        let decos = doc(&["**open", "", "close**"]);
+        assert_eq!(decos[0].text, "**open");
+        assert_eq!(decos[2].text, "close**");
+        // Underscores inside words do not open across lines either.
+        let decos = doc(&["snake_case", "more_case here"]);
+        assert_eq!(decos[0].text, "snake_case");
+        assert_eq!(decos[1].text, "more_case here");
+    }
+
+    #[test]
+    fn setext_headings_hide_their_underline() {
+        let lines = ["Big Title", "===", "", "Sub Title", "---", "", "after"];
+        let decos = doc(&lines);
+        assert_eq!(decos[0].text, "Big Title");
+        assert_eq!(decos[0].kind, Kind::Heading(1));
+        assert_eq!(decos[1].text, "");
+        assert_eq!(decos[1].kind, Kind::Collapsed);
+        assert_eq!(decos[3].kind, Kind::Heading(2));
+        assert_eq!(decos[4].kind, Kind::Collapsed);
+        assert_eq!(decos[6].kind, Kind::Body);
+        for (line, deco) in lines.iter().zip(&decos) {
+            assert_sound(line, deco);
+        }
+        // The caret on the underline reveals it raw at body size.
+        let revealed = doc_revealed(&lines, 4);
+        assert_eq!(revealed[4].text, "---");
+        assert_eq!(revealed[4].kind, Kind::Body);
+        // A rule after a blank or a list is still a rule, and a
+        // multi-line title heads at one level.
+        let decos = doc(&["text", "", "---"]);
+        assert!(decos[2].text.chars().all(|c| c == '─'));
+        let decos = doc(&["- item", "---"]);
+        assert!(decos[1].text.chars().all(|c| c == '─'));
+        let decos = doc(&["Long", "Title", "==="]);
+        assert_eq!(decos[0].kind, Kind::Heading(1));
+        assert_eq!(decos[1].kind, Kind::Heading(1));
+    }
+
+    #[test]
+    fn inline_and_block_math_typeset() {
+        let deco = paint("energy $E = mc^2$ here");
+        assert_eq!(deco.text, "energy E = mc² here");
+        assert_sound("energy $E = mc^2$ here", &deco);
+        // Currency is not math.
+        assert_eq!(
+            paint("price $5 and $10 total").text,
+            "price $5 and $10 total"
+        );
+        // Revealed, the TeX stands between faint dollars.
+        assert_eq!(revealed("a $x^2$ b").text, "a $x^2$ b");
+        // Display math among words typesets on a wash.
+        let deco = paint("see $$x^2$$ now");
+        assert_eq!(deco.text, "see x² now");
+        assert!(deco.runs.iter().any(|(_, style)| style.bg == Bg::Code));
+        // A block: the first body line typesets the whole formula, the
+        // rest collapse, the delimiters collapse.
+        let lines = ["$$", "\\frac{a}{b}", "+ c", "$$", "after"];
+        let decos = doc(&lines);
+        assert_eq!(decos[0].kind, Kind::Collapsed);
+        assert_eq!(decos[1].kind, Kind::Math);
+        assert!(decos[1].text.contains('a') && decos[1].text.contains('c'));
+        assert_eq!(decos[2].kind, Kind::Collapsed);
+        assert_eq!(decos[3].kind, Kind::Collapsed);
+        for (line, deco) in lines.iter().zip(&decos) {
+            assert_sound(line, deco);
+        }
+    }
+
+    #[test]
+    fn inline_html_styles_and_hides_safely() {
+        assert_eq!(paint("a <b>bold</b> c").text, "a bold c");
+        assert!(
+            paint("a <b>bold</b> c")
+                .runs
+                .iter()
+                .any(|(_, style)| style.bold)
+        );
+        assert_eq!(paint("<em>it</em> <code>x</code>").text, "it x");
+        assert_eq!(
+            paint(r#"<a href="https://example.com">label</a>"#).text,
+            "label"
+        );
+        assert_eq!(paint("one<br>two").text, "one\ntwo");
+        assert_eq!(paint(r#"<img alt="a cat" src="cat.png">"#).text, "🖼 a cat");
+        assert_eq!(paint("a <script>alert(1)</script> b").text, "a  b");
+        assert_eq!(
+            paint("<div>words</div> <unknown>kept</unknown>").text,
+            "words kept"
+        );
+        assert_eq!(
+            paint("fish &amp; chips &#8212; ok").text,
+            "fish & chips — ok"
+        );
+        assert_eq!(
+            paint("<details><summary>More</summary>body</details>").text,
+            "▾ Morebody"
+        );
+        for line in [
+            "a <b>bold</b> c",
+            "one<br>two",
+            "a <script>alert(1)</script> b",
+        ] {
+            assert_sound(line, &paint(line));
+            assert_eq!(revealed(line).text, line);
+        }
+        // A script block hides whole until its close.
+        let lines = ["<script>", "alert(1)", "</script>", "after"];
+        let decos = doc(&lines);
+        assert_eq!(decos[0].kind, Kind::Collapsed);
+        assert_eq!(decos[1].kind, Kind::Collapsed);
+        assert_eq!(decos[2].kind, Kind::Collapsed);
+        assert_eq!(decos[3].text, "after");
+    }
+
+    #[test]
+    fn indented_code_is_a_mono_band() {
+        let lines = ["para", "", "    let x = 1;", "    let y = 2;", "", "after"];
+        let decos = doc(&lines);
+        assert_eq!(decos[2].text, "let x = 1;");
+        assert_eq!(decos[2].kind, Kind::Code);
+        assert_eq!(decos[2].band, Band::Code);
+        assert_eq!(decos[3].text, "let y = 2;");
+        for (line, deco) in lines.iter().zip(&decos) {
+            assert_sound(line, deco);
+        }
+        // Indented under a paragraph it is the paragraph continuing; a
+        // nested list item is a list item.
+        let decos = doc(&["para", "    continuation"]);
+        assert_eq!(decos[1].kind, Kind::Body);
+        let decos = doc(&["- outer", "    - inner"]);
+        assert_eq!(decos[1].text, "    • inner");
+    }
+
+    #[test]
+    fn footnotes_superscript_and_continue() {
+        let lines = [
+            "claim[^note] here",
+            "",
+            "[^note]: the note",
+            "    continued",
+        ];
+        let decos = doc(&lines);
+        assert_eq!(decos[0].text, "claimⁿᵒᵗᵉ here");
+        assert_eq!(decos[2].text, "ⁿᵒᵗᵉ the note");
+        assert_eq!(decos[3].text, "continued");
+        assert!(
+            decos[3]
+                .runs
+                .iter()
+                .all(|(_, style)| style.ink == Ink::Muted)
+        );
+        for (line, deco) in lines.iter().zip(&decos) {
+            assert_sound(line, deco);
+        }
+    }
+
+    #[test]
+    fn callouts_carry_icon_colour_and_fold() {
+        let lines = [
+            "> [!tip] Try this",
+            "> body",
+            "",
+            "> [!danger]-",
+            "> hidden body",
+            "",
+            "> plain quote",
+            "lazy line",
+        ];
+        let analysis = analyze(&lines);
+        let decos = doc(&lines);
+        assert_eq!(decos[0].text, "▎ 💡 Try this");
+        assert_eq!(decos[0].band, Band::Callout(1));
+        assert_eq!(decos[1].band, Band::Callout(1));
+        assert_eq!(decos[3].text, "▎ ⚡ Danger ▸");
+        assert_eq!(decos[3].band, Band::Callout(4));
+        assert_eq!(decos[4].band, Band::Callout(4));
+        // The folded callout's span is what the renderer hides.
+        assert_eq!(analysis.callouts.len(), 2);
+        assert_eq!(analysis.callouts[1].fold, Some(true));
+        assert_eq!(analysis.callouts[1].body, 4..5);
+        // A lazy continuation keeps its bar and band.
+        assert_eq!(decos[7].text, "▎ lazy line");
+        for (line, deco) in lines.iter().zip(&decos) {
+            assert_sound(line, deco);
+        }
+        // Nested quotes keep both bars.
+        assert_eq!(paint(">> deep").text, "▎ ▎ deep");
+    }
+
+    #[test]
+    fn comments_hide_inline_and_across_lines() {
+        assert_eq!(paint("a %%secret%% b").text, "a  b");
+        assert_eq!(revealed("a %%secret%% b").text, "a %%secret%% b");
+        let lines = ["before %%hidden", "still hidden", "end %% after", "plain"];
+        let decos = doc(&lines);
+        assert_eq!(decos[0].text, "before ");
+        assert_eq!(decos[1].text, "");
+        assert_eq!(decos[1].kind, Kind::Collapsed);
+        assert_eq!(decos[2].text, " after");
+        assert_eq!(decos[3].text, "plain");
+        for (line, deco) in lines.iter().zip(&decos) {
+            assert_sound(line, deco);
+        }
+        // A comment marker in a code span comments nothing.
+        assert_eq!(paint("`%%` literal").text, "%% literal");
+    }
+
+    #[test]
+    fn frontmatter_is_a_properties_card() {
+        let lines = [
+            "---",
+            "title: My Note",
+            "tags:",
+            "  - alpha",
+            "  - beta",
+            "---",
+            "body",
+        ];
+        let decos = doc(&lines);
+        assert_eq!(decos[0].text, "⚙ Properties");
+        assert_eq!(decos[0].band, Band::Properties);
+        assert_eq!(decos[1].text, "title: My Note");
+        assert!(
+            decos[1]
+                .runs
+                .iter()
+                .any(|(_, style)| style.bold && style.ink == Ink::Muted)
+        );
+        assert_eq!(decos[3].text, "  • alpha");
+        assert_eq!(decos[5].kind, Kind::Collapsed);
+        assert_eq!(decos[6].text, "body");
+        for (line, deco) in lines.iter().zip(&decos) {
+            assert_sound(line, deco);
+        }
+        // Revealed, a properties row is its raw YAML.
+        let revealed = doc_revealed(&lines, 1);
+        assert_eq!(revealed[1].text, "title: My Note");
+        assert_eq!(revealed[1].kind, Kind::Code);
+    }
+
+    #[test]
+    fn fence_body_carries_its_highlight_source() {
+        let lines = ["```rust", "fn main() {}", "let x = 1;", "```"];
+        let decos = doc(&lines);
+        let info = decos[1].syntax.as_ref().expect("fence body syntax");
+        assert_eq!(info.lang.as_deref(), Some("rust"));
+        assert_eq!(&*info.code, "fn main() {}\nlet x = 1;");
+        assert_eq!(info.start, 0);
+        assert_eq!(decos[2].syntax.as_ref().expect("syntax").start, 13);
+        // Spans over the fence recolour the line's runs in place.
+        let runs = apply_syntax(
+            &decos[1].runs,
+            decos[1].text.len(),
+            &[
+                (0..2, theme::HighlightKind::Keyword),
+                (3..7, theme::HighlightKind::Function),
+            ],
+            0,
+        );
+        assert_eq!(runs.iter().map(|(len, _)| len).sum::<usize>(), 12);
+        assert!(
+            runs.iter()
+                .any(|(_, style)| style.ink == Ink::Syntax(theme::HighlightKind::Keyword))
+        );
+        assert!(runs.iter().all(|(_, style)| style.mono));
+    }
+
+    #[test]
+    fn a_showcase_document_decorates_soundly() {
+        let lines = [
+            "---",
+            "title: Showcase",
+            "---",
+            "Setext Title",
+            "============",
+            "",
+            "A **bold start",
+            "still bold** and $x^2$ and #tag",
+            "",
+            "> [!warning]- Careful",
+            "> folded body",
+            "",
+            "```rust",
+            "fn main() {}",
+            "```",
+            "",
+            "    indented code",
+            "",
+            "claim[^1] %%hidden%% <b>html</b>",
+            "",
+            "[^1]: note",
+            "",
+            "$$",
+            "E = mc^2",
+            "$$",
+        ];
+        for (ix, deco) in doc(&lines).iter().enumerate() {
+            assert_sound(lines[ix], deco);
+        }
+        for at in 0..lines.len() {
+            let deco = &doc_revealed(&lines, at)[at];
+            assert_eq!(deco.text, lines[at], "revealed line {at} is raw");
+            assert_sound(lines[at], deco);
+        }
     }
 
     #[test]
