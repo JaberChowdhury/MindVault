@@ -1587,6 +1587,11 @@ impl NotesApp {
     pub(super) fn close_mermaid_viewer(&mut self, cx: &mut Context<Self>) {
         if self.mermaid_viewer.take().is_some() {
             self.mermaid_viewer_zoom = 1.0;
+            self.mermaid_viewer_fit = true;
+            self.mermaid_viewer_prepared = None;
+            if let Some((_, _, image)) = self.mermaid_viewer_raster.take() {
+                cx.drop_image(image, None);
+            }
             self.mermaid_viewer_pan = gpui::Point::default();
             self.mermaid_viewer_drag = None;
             cx.notify();

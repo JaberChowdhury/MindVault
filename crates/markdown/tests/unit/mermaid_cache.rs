@@ -74,4 +74,50 @@ fn pan_is_clamped_to_the_diagram_edges() {
         frame,
     );
     assert_eq!((f32::from(p.x), f32::from(p.y)), (-600.0, 0.0));
+fn raster_scale_supersamples_quantizes_and_caps() {
+    use crate::fence::mermaid::raster_scale;
+    let natural = (400.0, 760.0);
+    // 100% on a 1x display: 2x supersample.
+    assert_eq!(raster_scale(1.0, 1.0, natural), 2.0);
+    // App zoom 169% at 100% viewer zoom still supersamples past device px.
+    assert!(raster_scale(1.69, 1.0, natural) >= 1.69 * 2.0);
+    // 300% viewer zoom on a 2x display: raster >= displayed device pixels.
+    assert!(raster_scale(3.0, 2.0, natural) >= 3.0 * 2.0);
+    // Quantized to half-steps: nearby zooms share a bucket (no re-raster
+    // per scroll tick), and the bucket never undershoots the need.
+    assert_eq!(
+        raster_scale(1.01, 1.0, natural),
+        raster_scale(1.1, 1.0, natural)
+    );
+    // Raster bounded by total pixels (16M) and longest side (8192).
+    let capped = raster_scale(6.0, 2.0, (2000.0, 2000.0));
+    assert!(
+        (2000.0 * capped).powi(2) <= 16_777_216.0 * 1.01,
+        "capped scale {capped}"
+    );
+    assert!(2000.0 * capped <= 8192.0);
+}
+
+#[test]
+fn background_modes_round_trip_and_palettes_contrast() {
+    use crate::fence::mermaid::{DiagramBackground, contrast, palette};
+    for mode in DiagramBackground::ALL {
+        assert_eq!(DiagramBackground::from_str(mode.as_str()), mode);
+    }
+    assert_eq!(
+        DiagramBackground::from_str("bogus"),
+        DiagramBackground::Theme
+    );
+    let theme = theme::Theme::default();
+    for mode in [DiagramBackground::White, DiagramBackground::Dark] {
+        let colors = palette(&theme, mode);
+        // Message labels (muted) and body text (fg) must read on the backdrop.
+        assert!(contrast(colors.fg, colors.bg) >= 7.0, "{mode:?} fg");
+        assert!(contrast(colors.muted, colors.bg) >= 4.5, "{mode:?} muted");
+        assert!(contrast(colors.line, colors.bg) >= 3.0, "{mode:?} line");
+    }
+    // Transparent keeps the theme palette with a clear backdrop.
+    let clear = palette(&theme, DiagramBackground::Transparent);
+    assert_eq!(clear.bg[3], 0);
+    assert_eq!(clear.fg, palette(&theme, DiagramBackground::Theme).fg);
 }

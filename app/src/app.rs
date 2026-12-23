@@ -754,6 +754,16 @@ pub struct NotesApp {
     publish_dialog: crate::publish::PublishDialogState,
     mermaid_viewer: Option<String>,
     mermaid_viewer_zoom: f32,
+    /// Expanded viewer opens fitted to the window; zooming leaves fit.
+    mermaid_viewer_fit: bool,
+    /// Persisted background choice for the expanded viewer.
+    mermaid_viewer_bg: markdown::fence::mermaid::DiagramBackground,
+    /// Drawn diagram (markdown fence renderer) + its cache key
+    /// (source/background/theme), and the last raster + its scale.
+    /// Reused across frames; re-rasterized only when the quantized
+    /// scale bucket changes.
+    mermaid_viewer_prepared: Option<(u64, markdown::fence::mermaid::PreparedDiagram)>,
+    mermaid_viewer_raster: Option<(u64, f32, std::sync::Arc<gpui::RenderImage>)>,
     mermaid_viewer_pan: gpui::Point<gpui::Pixels>,
     mermaid_viewer_drag: Option<(gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>)>,
     /// Import wizard overlay state (Wave 10; see `app/import_pane.rs`).
@@ -1812,6 +1822,10 @@ impl NotesApp {
             publish_dialog: crate::publish::PublishDialogState::default(),
             mermaid_viewer: None,
             mermaid_viewer_zoom: 1.0,
+            mermaid_viewer_fit: true,
+            mermaid_viewer_bg: markdown::fence::mermaid::DiagramBackground::Theme,
+            mermaid_viewer_prepared: None,
+            mermaid_viewer_raster: None,
             mermaid_viewer_pan: gpui::Point::default(),
             mermaid_viewer_drag: None,
             import_wizard: None,
@@ -2008,6 +2022,7 @@ impl NotesApp {
                     // editor's own Ctrl/Cmd+E (inline code) only
                     // while the document itself holds focus.
                     let consumed = this.capture_keystroke(&event.keystroke, cx)
+                        || this.mermaid_viewer_keystroke(&event.keystroke, cx)
                         || this.reading_keystroke(&event.keystroke, window, cx);
                     (consumed, this.vim_modal_open())
                 });
@@ -2395,6 +2410,23 @@ impl NotesApp {
         if std::env::var_os("SHOT_MERMAID_EDITOR").is_some() {
             this.open_diagram_editor(crate::mermaid_editor::TEMPLATES[0].source, cx);
             this.seed_diagram_gallery(cx);
+        }
+        // SHOT_MERMAID_VIEWER=theme|white|dark|transparent[:zoom]: expanded
+        // viewer on a sequence diagram, for background/crispness shots.
+        if let Ok(spec) = std::env::var("SHOT_MERMAID_VIEWER") {
+            let (mode, zoom) = match spec.split_once(':') {
+                Some((mode, zoom)) => (mode, zoom.parse::<f32>().ok()),
+                None => (spec.as_str(), None),
+            };
+            this.mermaid_viewer_bg = markdown::fence::mermaid::DiagramBackground::from_str(mode);
+            this.mermaid_viewer = Some(
+                "sequenceDiagram\n    actor User\n    participant Auth\n    participant DB\n    User->>Auth: Login(user, pass)\n    alt Valid credentials\n        Auth->>DB: Fetch profile\n        DB-->>Auth: Profile data\n        Auth-->>User: 200 OK (JWT)\n    else Invalid credentials\n        Auth-->>User: 401 Unauthorized\n    end\n    loop Every 5m\n        User->>Auth: Refresh token\n    end\n    opt MFA enabled\n        Auth-->>User: Send OTP\n    end\n    par Audit\n        Auth->>DB: Log event\n    and Metrics\n        Auth->>DB: Increment counter\n    end"
+                    .to_string(),
+            );
+            this.mermaid_viewer_fit = zoom.is_none();
+            if let Some(zoom) = zoom {
+                this.mermaid_viewer_zoom = zoom;
+            }
         }
         // SHOT_PROPERTIES=1 / SHOT_REPORTS=1 / SHOT_VAULT_STATS=1:
         // the Wave 9 organisation panes (properties view, reports,
