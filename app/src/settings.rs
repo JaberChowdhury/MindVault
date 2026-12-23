@@ -382,6 +382,15 @@ pub struct SettingsState {
     /// MCP write capability for the open vault; only takes effect
     /// while `mcp_enabled` is on.
     pub mcp_allow_write: bool,
+    /// MCP destructive tier (delete/rename/git commit) for the open vault.
+    pub mcp_allow_destructive: bool,
+    /// MCP admin tier (settings write, command execution, update check).
+    pub mcp_allow_admin: bool,
+    /// SHA-256 of the optional MCP access token (plaintext shown once
+    /// on generate, never stored).
+    pub mcp_token_hash: Option<String>,
+    /// Transient: freshly generated token to display once in Settings.
+    pub mcp_token_shown: Option<String>,
     /// Search panel: snippet context under results (global,
     /// write-through; see `search.rs`).
     pub search_show_context: bool,
@@ -573,6 +582,10 @@ impl Default for SettingsState {
             sync: crate::sync::SyncSettings::default(),
             mcp_enabled: false,
             mcp_allow_write: false,
+            mcp_allow_destructive: false,
+            mcp_allow_admin: false,
+            mcp_token_hash: None,
+            mcp_token_shown: None,
             search_show_context: true,
             search_sort_title: false,
             local_ai_enabled: true,
@@ -2793,13 +2806,89 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 cx.listener(|this, _, _, cx| this.toggle_mcp_allow_write(cx)),
             ),
         ))
+        .child(setting_row(
+            theme,
+            "Allow destructive MCP actions",
+            "Additionally let MCP clients delete notes/files (to the OS trash), rename/move notes with link rewriting, delete todo cards, and git-commit. Leave off unless the agent should be able to remove things.",
+            toggle_switch(
+                theme,
+                app.settings().mcp_allow_destructive,
+                "mcp-allow-destructive-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_mcp_allow_destructive(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Allow MCP admin control",
+            "Full app control: write any setting (theme, editor, plugins, zoom\u{2026}), execute any app command in this window, and check for updates. MCP capability toggles themselves can never be changed over MCP.",
+            toggle_switch(
+                theme,
+                app.settings().mcp_allow_admin,
+                "mcp-allow-admin-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_mcp_allow_admin(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "MCP activity log",
+            "Live structured log of every MCP tool call for this vault \u{2014} time, tool, client, duration, status, arguments and result.",
+            action_button(
+                theme,
+                "mcp-view-log",
+                "View log\u{2026}",
+                cx.listener(|this, _, _, cx| this.open_mcp_log(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Access token",
+            if app.settings().mcp_token_hash.is_some() {
+                "A token is required: clients must set MINDVAULT_MCP_TOKEN in their server config. Generate a new one to rotate it (shown once, copied to clipboard), or clear it to stop requiring one."
+            } else {
+                "Optional: require clients to present a token (MINDVAULT_MCP_TOKEN in their server config). Only the token's hash is stored."
+            },
+            action_button(
+                theme,
+                "mcp-generate-token",
+                if app.settings().mcp_token_hash.is_some() {
+                    "Rotate token"
+                } else {
+                    "Generate token"
+                },
+                cx.listener(|this, _, _, cx| this.generate_mcp_token(cx)),
+            ),
+        ))
+        .when(app.settings().mcp_token_hash.is_some(), |col| {
+            col.child(setting_row(
+                theme,
+                "Remove token requirement",
+                "Clients will no longer need MINDVAULT_MCP_TOKEN for this vault.",
+                action_button(
+                    theme,
+                    "mcp-clear-token",
+                    "Clear token",
+                    cx.listener(|this, _, _, cx| this.clear_mcp_token(cx)),
+                ),
+            ))
+        })
+        .when_some(app.settings().mcp_token_shown.clone(), |col, token| {
+            col.child(
+                gpui::div()
+                    .py(px(8.0))
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                    .text_color(theme.text)
+                    .child(format!(
+                        "Token (shown once, copied): {token} \u{2014} put it in your client config as MINDVAULT_MCP_TOKEN."
+                    )),
+            )
+        })
         .child(
             gpui::div()
                 .py(px(8.0))
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(format!(
-                    "Client setup: point your MCP client at the mindvault-mcp binary with this vault as its argument — {{\"command\": \"mindvault-mcp\", \"args\": [\"{vault_path}\"]}} — see docs/mcp.md for Claude Desktop/Code examples."
+                    "Client setup: point your MCP client at the mindvault-mcp binary with this vault as its argument — {{\"command\": \"mindvault-mcp\", \"args\": [\"{vault_path}\"]}} — see docs/mcp.md for Claude Desktop/Code examples, the full tool list, resources and prompts."
                 )),
         )
         .child(group_title_scoped(theme, "Recent vaults", Scope::Global))

@@ -2084,6 +2084,28 @@ impl NotesApp {
                 .w(px(22.0))
                 .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
             )
+            .when(self.settings.mcp_enabled, |bar| {
+                bar.child(
+                    shell::item(theme, "status-mcp")
+                        .tooltip(|window, cx| {
+                            Tooltip::text(
+                                "MCP server enabled for this vault — click for the live log",
+                                window,
+                                cx,
+                            )
+                        })
+                        .gap(px(5.0))
+                        .px(px(6.0))
+                        .child(
+                            theme
+                                .icon(glyph::Plug)
+                                .size(crate::ui_tokens::ICON_12)
+                                .text_color(theme.success),
+                        )
+                        .child(gpui::div().child("MCP"))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_mcp_log(cx))),
+                )
+            })
             .children(self.commander.statusbar.iter().filter_map(|pinned| {
                 let command = crate::commands::command(pinned)?;
                 let id = command.id;

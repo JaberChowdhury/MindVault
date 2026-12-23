@@ -250,9 +250,62 @@ impl NotesApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        use crate::single_instance::OpenRequest;
+        if matches!(request, OpenRequest::Ping) {
+            return;
+        }
         window.activate_window();
-        if let crate::single_instance::OpenRequest::Uri { uri } = request {
-            self.route_uri(&uri, window, cx);
+        match request {
+            OpenRequest::Focus | OpenRequest::Ping => {}
+            OpenRequest::Uri { uri } => self.route_uri(&uri, window, cx),
+            OpenRequest::Command { id } => self.run_command(&id, window, cx),
+            OpenRequest::OpenNote {
+                vault,
+                path,
+                new_tab,
+                split,
+                mode,
+                heading,
+            } => {
+                if self.vault_path.as_deref() != Some(std::path::Path::new(&vault)) {
+                    self.load_vault_from_path(PathBuf::from(&vault), cx);
+                }
+                match self.resolve_uri_note(&path) {
+                    Some(note) => {
+                        if let Some(split) = split.as_deref() {
+                            let axis = if split == "down" {
+                                crate::layout::SplitAxis::Down
+                            } else {
+                                crate::layout::SplitAxis::Right
+                            };
+                            self.split_pane(axis, cx);
+                            self.show(note, cx);
+                        } else if new_tab {
+                            self.open_note_new_tab(note, cx);
+                        } else {
+                            self.show(note, cx);
+                        }
+                        if let Some(mode) = mode.as_deref() {
+                            // "block" is the block editor, which this
+                            // build paints as live preview until the
+                            // block-mode branch lands; the other three
+                            // map exactly.
+                            let mode = match mode {
+                                "reading" => crate::reading::ViewMode::Reading,
+                                "source" => crate::reading::ViewMode::Source,
+                                _ => crate::reading::ViewMode::LivePreview,
+                            };
+                            self.set_view_mode(mode, cx);
+                        }
+                        if let Some(heading) = heading.as_deref() {
+                            self.jump_to_heading(note, heading, window, cx);
+                        }
+                    }
+                    None => {
+                        self.show_notice(format!("MCP: no note \u{201c}{path}\u{201d} in this vault"), cx)
+                    }
+                }
+            }
         }
         cx.notify();
     }

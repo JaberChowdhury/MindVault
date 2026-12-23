@@ -722,22 +722,44 @@ pub(crate) struct PersistedPdfState {
 /// switched on. Per-vault on purpose — enabling one vault never
 /// exposes another, and the server process only ever sees the vault
 /// folder it was launched with.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct McpSettings {
     /// Master switch: `mindvault-mcp` refuses to serve this vault
-    /// while this is off.
+    /// while this is off. This is the *read* tier.
     #[serde(default)]
     pub(crate) enabled: bool,
-    /// Write capability (`create_note`, `update_note`, daily-note
-    /// creation). Only meaningful together with `enabled`.
+    /// Write tier: create/update notes, tasks, todo cards, exports,
+    /// open notes in the GUI. Only meaningful with `enabled`.
     #[serde(default)]
     pub(crate) allow_write: bool,
+    /// Destructive tier: delete (to trash), rename/move, git commit.
+    /// Separate from write so an agent that may edit cannot delete.
+    #[serde(default)]
+    pub(crate) allow_destructive: bool,
+    /// Admin tier: settings write, executing any app command in the
+    /// running GUI, update check. The "control the entire app" tier.
+    #[serde(default)]
+    pub(crate) allow_admin: bool,
+    /// SHA-256 hex of the optional access token. When set, the client
+    /// must present the token via the `MINDVAULT_MCP_TOKEN`
+    /// environment variable in its server config; the plaintext is
+    /// shown once in Settings when generated and never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) token_hash: Option<String>,
 }
 
 impl McpSettings {
     /// Whether write tools may run right now.
-    pub(crate) fn can_write(self) -> bool {
+    pub(crate) fn can_write(&self) -> bool {
         self.enabled && self.allow_write
+    }
+
+    pub(crate) fn can_destructive(&self) -> bool {
+        self.enabled && self.allow_destructive
+    }
+
+    pub(crate) fn can_admin(&self) -> bool {
+        self.enabled && self.allow_admin
     }
 }
 

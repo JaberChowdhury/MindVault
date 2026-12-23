@@ -1840,6 +1840,10 @@ impl NotesApp {
             self.close_help(cx);
             return;
         }
+        if self.mcp_log.is_some() {
+            self.close_mcp_log(cx);
+            return;
+        }
         if self.diagram_editor.is_some() {
             self.close_diagram_editor(cx);
             return;

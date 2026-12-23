@@ -145,6 +145,7 @@ actions!(
         CmdOpenSettings,
         CmdOpenHotkeys,
         CmdOpenHelp,
+        CmdOpenMcpLog,
         CmdCheckForUpdates,
         CmdToggleAutosave,
         CmdToggleGit,
@@ -1913,6 +1914,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         Some("f1"),
         glyph::CircleQuestionMark,
         CmdOpenHelp
+    ),
+    command!(
+        "open-mcp-log",
+        "Open MCP log",
+        "App",
+        "Live log of MCP client tool calls for this vault",
+        "mcp agent claude log activity",
+        None,
+        glyph::Plug,
+        CmdOpenMcpLog
     ),
     command!(
         "check-for-updates",
@@ -3862,6 +3873,7 @@ where
     let root = on!(root, CmdOpenSettings, "open-settings");
     let root = on!(root, CmdOpenHotkeys, "open-hotkeys");
     let root = on!(root, CmdOpenHelp, "open-help");
+    let root = on!(root, CmdOpenMcpLog, "open-mcp-log");
     let root = on!(root, CmdCheckForUpdates, "check-for-updates");
     let root = on!(root, CmdToggleAutosave, "toggle-autosave");
     let root = on!(root, CmdToggleGit, "toggle-git-integration");
