@@ -317,6 +317,13 @@ pub(crate) struct GlobalState {
     pub(crate) ai_endpoint: String,
     #[serde(default = "default_ai_model")]
     pub(crate) ai_model: String,
+    /// Expanded mermaid viewer background: theme|transparent|white|dark.
+    #[serde(default = "default_mermaid_background")]
+    pub(crate) mermaid_background: String,
+}
+
+fn default_mermaid_background() -> String {
+    "theme".to_string()
 }
 
 impl Default for GlobalState {
@@ -406,6 +413,7 @@ impl Default for GlobalState {
             ai_enabled: false,
             ai_endpoint: default_ai_endpoint(),
             ai_model: default_ai_model(),
+            mermaid_background: default_mermaid_background(),
         }
     }
 }
@@ -1610,6 +1618,7 @@ mod tests {
             ai_enabled: true,
             ai_endpoint: "http://localhost:11434/v1".to_string(),
             ai_model: "llama3.1".to_string(),
+            mermaid_background: "dark".to_string(),
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
@@ -1617,6 +1626,7 @@ mod tests {
         assert_eq!(loaded.glass_opacity, 42);
         assert_eq!(loaded.corner_curve, "g3");
         assert!(loaded.readable_line_length);
+        assert_eq!(loaded.mermaid_background, "dark");
         assert!(loaded.focus_mode);
         assert!(!loaded.line_numbers);
         assert!(!loaded.render_math);

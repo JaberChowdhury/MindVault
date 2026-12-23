@@ -34,8 +34,14 @@ pub(super) struct DiagramEditor {
     source_field: Entity<TextField>,
     gallery_open: bool,
     message: Option<String>,
-    /// Preview cache: `(source, theme name, png bytes)`.
-    cached_png: Option<(String, String, Option<Vec<u8>>)>,
+    /// Preview cache: `(source, theme name, raster, natural size)`.
+    /// Same fence renderer as inline/expanded — no white-flattened PNG.
+    cached_png: Option<(
+        String,
+        String,
+        Option<std::sync::Arc<gpui::RenderImage>>,
+        (f32, f32),
+    )>,
     focus_next: bool,
 }
 
@@ -332,10 +338,12 @@ impl NotesApp {
             return;
         }
         let theme = Theme::of(cx).clone();
-        let bytes: Option<Vec<u8>> = if png {
-            markdown::fence::mermaid::png(&source, 14.0, &theme, 2.5)
-        } else {
-            markdown::fence::mermaid::svg(&source, 14.0, &theme).map(|(svg, _, _)| svg.into_bytes())
+        let background = self.mermaid_viewer_bg;
+        let prepared = markdown::fence::mermaid::prepare(&source, 14.0, &theme, background);
+        let bytes: Option<Vec<u8>> = match (png, prepared) {
+            (true, Some(prepared)) => prepared.png(2.5),
+            (false, Some(prepared)) => Some(prepared.svg_text().into_bytes()),
+            _ => None,
         };
         let Some(bytes) = bytes else {
             if let Some(editor) = &mut self.diagram_editor {
@@ -889,54 +897,62 @@ impl NotesApp {
         };
 
         // Live preview, cached per source+theme (rendering is ms-scale
-        // but paint runs every frame).
+        // but paint runs every frame). Supersampled raster from the
+        // markdown fence renderer, theme background — the old preview
+        // flattened a dark palette onto white.
         let theme_key = self.theme_name.to_string();
         let cached = match &self.diagram_editor {
             Some(editor) => match &editor.cached_png {
-                Some((cached_source, cached_theme, png))
+                Some((cached_source, cached_theme, image, natural))
                     if cached_source == &source && cached_theme == &theme_key =>
                 {
-                    Some(png.clone())
+                    Some((image.clone(), *natural))
                 }
                 _ => None,
             },
             None => None,
         };
-        let png = match cached {
-            Some(png) => png,
+        let (image, natural) = match cached {
+            Some(hit) => hit,
             None => {
-                let png = if validation.is_ok() {
-                    markdown::fence::mermaid::png(&source, 14.0, theme, 2.0)
+                let drawn = if validation.is_ok() {
+                    markdown::fence::mermaid::prepare(
+                        &source,
+                        14.0,
+                        theme,
+                        markdown::fence::mermaid::DiagramBackground::Theme,
+                    )
+                    .and_then(|prepared| {
+                        let natural = prepared.natural();
+                        prepared
+                            .raster(1.0, window.scale_factor())
+                            .map(|raster| (raster.image, natural))
+                    })
                 } else {
                     None
                 };
+                let (image, natural) = match drawn {
+                    Some((image, natural)) => (Some(image), natural),
+                    None => (None, (0.0, 0.0)),
+                };
                 if let Some(editor) = &mut self.diagram_editor {
-                    editor.cached_png = Some((source.clone(), theme_key, png.clone()));
+                    editor.cached_png = Some((source.clone(), theme_key, image.clone(), natural));
                 }
-                png
+                (image, natural)
             }
         };
-        let preview: AnyElement = match png {
-            Some(bytes) => match image::load_from_memory(&bytes) {
-                Ok(decoded) => {
-                    let rgba = decoded.to_rgba8();
-                    let (w, h) = rgba.dimensions();
-                    let frame = image::Frame::new(rgba);
-                    let render = std::sync::Arc::new(gpui::RenderImage::new(vec![frame]));
-                    gpui::div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size_full()
-                        .child(
-                            gpui::img(gpui::ImageSource::Render(render))
-                                .max_w(px((w as f32 / 2.0).max(1.0)))
-                                .max_h(px((h as f32 / 2.0).max(1.0))),
-                        )
-                        .into_any_element()
-                }
-                Err(_) => preview_placeholder(theme, "Could not render diagram."),
-            },
+        let preview: AnyElement = match image {
+            Some(render) => gpui::div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size_full()
+                .child(
+                    gpui::img(gpui::ImageSource::Render(render))
+                        .max_w(px(natural.0.max(1.0)))
+                        .max_h(px(natural.1.max(1.0))),
+                )
+                .into_any_element(),
             None => preview_placeholder(
                 theme,
                 if validation.is_ok() {
