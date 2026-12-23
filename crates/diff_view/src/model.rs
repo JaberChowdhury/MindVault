@@ -257,8 +257,25 @@ pub fn display_rows(rows: &[DiffRow], mode: DiffViewMode) -> Vec<DiffDisplayRow>
             tone: DiffNoticeTone::Info,
         }];
     }
+    // Added/deleted file (or any one-sided change): split would
+    // waste half the pane on an empty column, so render full-width
+    // unified rows instead — the note text gets the whole width.
+    let one_sided = {
+        let (mut add, mut del) = (false, false);
+        for row in rows {
+            if let DiffRow::Line { kind, .. } = row {
+                match kind {
+                    DiffLineKind::Add => add = true,
+                    DiffLineKind::Del => del = true,
+                    DiffLineKind::Context => {}
+                }
+            }
+        }
+        add ^ del
+    };
     match mode {
         DiffViewMode::Unified => unified_rows(rows),
+        DiffViewMode::Split if one_sided => unified_rows(rows),
         DiffViewMode::Split => split_rows(rows),
     }
 }
@@ -730,6 +747,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn added_file_split_is_full_width_unified() {
+        let (rows, _, _) = parse_unified_diff(
+            "new file mode 100644\n@@ -0,0 +1,2 @@\n+## Data Link (\u{09a1}\u{09c7}\u{099f}\u{09be})\n+long Bengali line that must wrap, never truncate\n",
+        );
+        let display = display_rows(&rows, DiffViewMode::Split);
+        assert!(
+            display.iter().all(|r| !matches!(
+                r,
+                DiffDisplayRow::Split { .. } | DiffDisplayRow::SplitBlock { .. }
+            )),
+            "no half-empty split rows for an added file: {display:?}"
+        );
+        assert!(display.iter().any(|r| matches!(
+            r,
+            DiffDisplayRow::Unified {
+                kind: DiffLineKind::Add,
+                ..
+            }
+        )));
     }
 
     #[test]

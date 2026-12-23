@@ -634,7 +634,7 @@ impl NotesApp {
         let list = ui::list::virtual_list(
             "vh-commits",
             state.commits.len(),
-            px(56.0),
+            px(64.0),
             &state.commit_scroll,
             move |range, _window, cx| {
                 let Some(view) = view.upgrade() else {
@@ -660,7 +660,7 @@ impl NotesApp {
                                     .aria_selected(selected)
                                     .mx(px(8.0))
                                     .my(px(2.0))
-                                    .h(px(52.0))
+                                    .h(px(60.0))
                                     .rounded(px(theme::corner::radius(8.0)))
                                     .px(px(10.0))
                                     .py(px(8.0))
@@ -676,8 +676,34 @@ impl NotesApp {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.select_version_history_commit(i, cx)
                                     }))
+                                    .flex()
+                                    .gap(px(10.0))
                                     .child(
                                         stack::column()
+                                            .items_center()
+                                            .pt(px(4.0))
+                                            .child(
+                                                gpui::div()
+                                                    .w(px(9.0))
+                                                    .h(px(9.0))
+                                                    .rounded_full()
+                                                    .bg(if selected {
+                                                        theme.accent
+                                                    } else {
+                                                        theme.text_faint
+                                                    }),
+                                            )
+                                            .child(
+                                                gpui::div()
+                                                    .w(px(2.0))
+                                                    .flex_1()
+                                                    .bg(theme.border_faint),
+                                            ),
+                                    )
+                                    .child(
+                                        stack::column()
+                                            .flex_1()
+                                            .min_w_0()
                                             .gap(px(3.0))
                                             .child(
                                                 gpui::div()
@@ -876,6 +902,7 @@ impl NotesApp {
                     target.label(),
                     match target {
                         HistoryPane::Diff => "Per-commit diff",
+                        HistoryPane::Preview => "Rendered note at this commit",
                         HistoryPane::TimeMachine => {
                             "Scrub through this note's history (read-only preview)"
                         }
@@ -896,8 +923,8 @@ impl NotesApp {
             .flex_row()
             .items_center()
             .gap(px(10.0))
-            .px(px(14.0))
-            .py(px(10.0))
+            .px(px(20.0))
+            .py(px(14.0))
             .border_b_1()
             .border_color(theme.border_faint)
             .bg(theme.content_bg())
@@ -930,6 +957,7 @@ impl NotesApp {
                                         "{} \u{2014} {title}",
                                         match pane {
                                             HistoryPane::Diff => "Version history",
+                                            HistoryPane::Preview => "Preview",
                                             HistoryPane::TimeMachine => "Time machine",
                                             HistoryPane::Blame => "Blame",
                                         }
@@ -981,6 +1009,7 @@ impl NotesApp {
                     .items_center()
                     .gap(px(6.0))
                     .child(pane_chip(HistoryPane::Diff, cx))
+                    .child(pane_chip(HistoryPane::Preview, cx))
                     .child(pane_chip(HistoryPane::TimeMachine, cx))
                     .child(pane_chip(HistoryPane::Blame, cx)),
             )
@@ -1006,7 +1035,7 @@ impl NotesApp {
         let diff_content = diff_view::render_rows_search(
             theme,
             &state.display,
-            self.settings.diff_wrap,
+            true, // history always soft-wraps: notes are prose, not code
             Some(&query),
             current,
         );
@@ -1047,16 +1076,22 @@ impl NotesApp {
                                 gpui::div()
                                     .text_size(crate::ui_tokens::TEXT_LABEL)
                                     .text_color(theme.text_muted)
-                                    .child(match mode {
-                                        DiffViewMode::Split => "Split diff",
-                                        DiffViewMode::Unified => "Unified diff",
+                                    .child(match selected_commit {
+                                        Some(commit) => format!(
+                                            "{} \u{b7} compared with its parent \u{b7} +{additions} \u{2212}{deletions}",
+                                            commit.short_hash
+                                        ),
+                                        None => "Select a commit".to_string(),
                                     }),
                             )
                             .child(
                                 gpui::div()
                                     .text_size(crate::ui_tokens::TEXT_LABEL)
                                     .text_color(theme.text_faint)
-                                    .child(format!("{} rows", state.display.len())),
+                                    .child(match mode {
+                                        DiffViewMode::Split => "Split",
+                                        DiffViewMode::Unified => "Unified",
+                                    }),
                             ),
                     )
                     .child(toolbar)
@@ -1092,6 +1127,7 @@ impl NotesApp {
         }
         body = body.child(match pane {
             HistoryPane::Diff => diff_pane.into_any_element(),
+            HistoryPane::Preview => self.render_history_preview_pane(theme, state, _window, cx),
             HistoryPane::TimeMachine => self.render_time_machine_pane(theme, state, cx),
             HistoryPane::Blame => self.render_blame_pane(theme, state, cx),
         });
@@ -1109,6 +1145,61 @@ impl NotesApp {
             .bg(theme.content_bg())
             .child(header)
             .child(body)
+            .into_any_element()
+    }
+
+    /// Rendered preview: the note at the selected commit, painted
+    /// as markdown (headings/lists/Bengali prose readable), not raw
+    /// diff lines. Read-only; Restore in the header.
+    fn render_history_preview_pane(
+        &self,
+        theme: &Theme,
+        state: &VersionHistoryState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let body: AnyElement = if state.preview_loading && state.preview.is_none() {
+            gpui::div()
+                .px(px(24.0))
+                .py(px(20.0))
+                .text_color(theme.text_muted)
+                .child("Loading this version\u{2026}")
+                .into_any_element()
+        } else if let Some(text) = &state.preview {
+            let doc = markdown::parse(text);
+            gpui::div()
+                .px(px(32.0))
+                .py(px(24.0))
+                .child(markdown::render_with(
+                    &doc,
+                    markdown::Editing {
+                        caption: markdown::Caption::Hidden,
+                        copy: markdown::CopyButton::Hidden,
+                        text_color: Some(theme.text),
+                        ..markdown::Editing::default()
+                    },
+                    window,
+                    cx,
+                ))
+                .into_any_element()
+        } else {
+            gpui::div()
+                .px(px(24.0))
+                .py(px(20.0))
+                .text_color(theme.text_muted)
+                .child("Select a commit to preview the note as it was.")
+                .into_any_element()
+        };
+        gpui::div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .child(
+                scroll::pane("vh-preview-scroll", Axes::Vertical)
+                    .size_full()
+                    .child(gpui::div().max_w(px(820.0)).mx_auto().child(body)),
+            )
             .into_any_element()
     }
 
@@ -2097,3 +2188,4 @@ impl NotesApp {
         self.close_settings(cx);
     }
 }
+
