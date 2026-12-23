@@ -65,6 +65,13 @@ fn viewer(cx: &App) -> Option<Viewer> {
 /// Completed drawings retained beyond the fences displaying them.
 const CACHED: usize = 64;
 
+/// Byte budget for retained drawings (Wave 16), estimated as
+/// natural width × height × 16 (RGBA at a 2× device scale; the
+/// painted raster is fit-to-frame, so this overestimates wide
+/// diagrams and is the right order for typical ones). The count
+/// cap alone let 64 large rasters — several MiB each — accumulate.
+const CACHED_BYTES: usize = 64 * 1024 * 1024;
+
 /// How far the corner buttons zoom a diagram. `cx.set_mermaid_zoom(zoom)`
 /// installs it for the app; [`Zoom::default`] stands before that. A diagram
 /// larger than its box zooms out past [`Self::min`] to the scale at which it
@@ -142,7 +149,9 @@ type Waiters = HashMap<EntityId, WeakEntity<Fence>>;
 
 #[derive(Default)]
 struct Cache {
-    completed: VecDeque<(u64, Drawing)>,
+    /// (key, drawing, estimated retained bytes), oldest first.
+    completed: VecDeque<(u64, Drawing, usize)>,
+    bytes: usize,
     pending: HashMap<u64, Waiters>,
 }
 
@@ -150,18 +159,26 @@ impl Global for Cache {}
 
 impl Cache {
     fn get(&mut self, key: u64) -> Option<Drawing> {
-        let index = self.completed.iter().position(|(id, _)| *id == key)?;
+        let index = self.completed.iter().position(|(id, _, _)| *id == key)?;
         let entry = self.completed.remove(index)?;
         let drawing = entry.1.clone();
         self.completed.push_back(entry);
         Some(drawing)
     }
 
-    fn finish(&mut self, key: u64, drawing: Drawing) -> Waiters {
-        if self.completed.len() == CACHED {
-            self.completed.pop_front();
+    fn finish(&mut self, key: u64, drawing: Drawing, est_bytes: usize) -> Waiters {
+        // A drawing bigger than the whole budget is shown by its
+        // fence but not retained for other fences.
+        if est_bytes <= CACHED_BYTES {
+            while self.completed.len() >= CACHED || self.bytes + est_bytes > CACHED_BYTES {
+                match self.completed.pop_front() {
+                    Some((_, _, bytes)) => self.bytes -= bytes,
+                    None => break,
+                }
+            }
+            self.bytes += est_bytes;
+            self.completed.push_back((key, drawing, est_bytes));
         }
-        self.completed.push_back((key, drawing));
         self.pending.remove(&key).unwrap_or_default()
     }
 }
@@ -465,7 +482,18 @@ fn drawn(
                     }
                 })
             });
-            let waiting = cx.default_global::<Cache>().finish(key, drawing.clone());
+            let est_bytes = match &drawing {
+                Ok(diagram) => {
+                    let (width, height) = diagram.read(cx).natural;
+                    (width.max(0.0) as usize)
+                        .saturating_mul(height.max(0.0) as usize)
+                        .saturating_mul(16)
+                }
+                Err(_) => 256,
+            };
+            let waiting = cx
+                .default_global::<Cache>()
+                .finish(key, drawing.clone(), est_bytes);
             for fence in waiting.into_values() {
                 let _ = fence.update(cx, |fence, cx| {
                     if fence.key == Some(key) {

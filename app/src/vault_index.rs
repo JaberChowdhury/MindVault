@@ -24,6 +24,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::frontmatter;
 use crate::watcher;
@@ -66,8 +67,11 @@ pub(crate) struct IndexedNote {
     /// File stem, as shown in the explorer.
     pub(crate) title: String,
     /// Markdown body with frontmatter split off (possibly truncated, see
-    /// [`MAX_INDEXED_BODY_BYTES`]).
-    pub(crate) body: String,
+    /// [`MAX_INDEXED_BODY_BYTES`]). Shared (`Arc`) so the semantic
+    /// index, dataview pages and multi-window index clones reference
+    /// the same allocation instead of copying the vault's text again
+    /// (Wave 16 memory); exact-sized, no capacity slack.
+    pub(crate) body: Arc<str>,
     /// Raw frontmatter block (fences included), indexed for search.
     pub(crate) frontmatter: Option<String>,
     /// Frontmatter `aliases:` / `alias:` values.
@@ -124,18 +128,29 @@ impl IndexedNote {
                 tags.push(tag);
             }
         }
-        Self {
+        let mut entry = Self {
             path,
             title,
             headings: extract_headings(&prose),
             block_ids: extract_block_ids(&prose),
             links: extract_links(&prose),
-            body,
+            body: Arc::from(body.as_str()),
             frontmatter,
             aliases,
             tags,
             truncated,
+        };
+        // Push-grown Vecs carry up to 2x capacity slack; at vault
+        // scale that is real retained bytes per note.
+        entry.aliases.shrink_to_fit();
+        entry.tags.shrink_to_fit();
+        entry.headings.shrink_to_fit();
+        entry.block_ids.shrink_to_fit();
+        entry.links.shrink_to_fit();
+        if let Some(frontmatter) = &mut entry.frontmatter {
+            frontmatter.shrink_to_fit();
         }
+        entry
     }
 
     /// Search rank for an already-lowercased needle: lower is better,
@@ -331,7 +346,52 @@ impl VaultIndex {
             }
             stack.extend(subdirs.into_iter().rev());
         }
+        index.entries.shrink_to_fit();
         index
+    }
+
+    /// Approximate bytes retained by the index (bodies, parsed
+    /// metadata, map capacity): the Wave 16 memory audit yardstick.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        let entries: usize = self
+            .entries
+            .iter()
+            .map(|(path, note)| {
+                path.as_os_str().len()
+                    + note.path.as_os_str().len()
+                    + note.title.capacity()
+                    + note.body.len()
+                    + note.frontmatter.as_ref().map_or(0, |raw| raw.capacity())
+                    + note
+                        .aliases
+                        .iter()
+                        .map(|s| s.capacity() + 24)
+                        .sum::<usize>()
+                    + note.tags.iter().map(|s| s.capacity() + 24).sum::<usize>()
+                    + note
+                        .headings
+                        .iter()
+                        .map(|(_, s)| s.capacity() + 32)
+                        .sum::<usize>()
+                    + note
+                        .block_ids
+                        .iter()
+                        .map(|s| s.capacity() + 24)
+                        .sum::<usize>()
+                    + note
+                        .links
+                        .iter()
+                        .map(|link| {
+                            link.target.capacity()
+                                + link.alias.as_ref().map_or(0, |s| s.capacity())
+                                + link.fragment.as_ref().map_or(0, |s| s.capacity())
+                                + 96
+                        })
+                        .sum::<usize>()
+                    + 128
+            })
+            .sum();
+        entries + self.entries.capacity() * 64
     }
 
     /// Whether `path` is excluded by this vault's patterns.
@@ -1450,7 +1510,7 @@ mod tests {
             "Note".into(),
             "---\nstatus: quixotic\ntags: [alpha]\n---\nBody text.\n",
         );
-        assert_eq!(entry.body, "Body text.\n");
+        assert_eq!(&*entry.body, "Body text.\n");
         assert_eq!(entry.tags, ["alpha"]);
         assert_eq!(entry.search_rank("quixotic"), Some(2));
         assert_eq!(entry.search_rank("alpha"), Some(1));

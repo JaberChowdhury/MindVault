@@ -44,6 +44,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::vault_index::{IndexedNote, cmp_lower, contains_lower, find_lower};
 
@@ -809,32 +810,61 @@ fn fuzzy_match(haystack: &str, needle_lower: &str) -> bool {
 
 // ---- engine: BM25 index + persistence ------------------------------------
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+/// Per-document BM25 statistics, in memory. Terms are interned ids
+/// into [`SearchEngine::vocab`], not strings: a `HashMap<String, f32>`
+/// per document re-allocated every vocabulary word once per document
+/// containing it (~80 B per (document, term) pair with hash-table and
+/// allocator overhead, vs 8 B for a `(u32, f32)` pair here). At
+/// 2,032 notes that was the search engine's dominant retention.
+#[derive(Clone, Default)]
 struct DocStats {
-    rel_path: String,
     hash: u64,
     /// Field-weighted token count (BM25 document length).
     len: f32,
-    /// Term → field-weighted frequency.
-    terms: HashMap<String, f32>,
+    /// (term id, field-weighted frequency), sorted by term id.
+    terms: Vec<(u32, f32)>,
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone)]
 struct PdfCacheEntry {
+    file_len: u64,
+    modified_secs: i64,
+    text: String,
+}
+
+/// On-disk form (`.mindvault/search-index.json`): the vocabulary is
+/// stored once and documents reference it by id, so the file shrinks
+/// with the in-memory form. It is a cache — a version mismatch just
+/// re-tokenises once.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct PersistedIndex {
+    version: u32,
+    vocab: Vec<String>,
+    docs: Vec<PersistedDoc>,
+    pdfs: Vec<PersistedPdf>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PersistedDoc {
+    rel_path: String,
+    hash: u64,
+    len: f32,
+    terms: Vec<(u32, f32)>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct PersistedPdf {
     rel_path: String,
     file_len: u64,
     modified_secs: i64,
     text: String,
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-struct PersistedIndex {
-    version: u32,
-    docs: Vec<DocStats>,
-    pdfs: Vec<PdfCacheEntry>,
-}
-
-const INDEX_VERSION: u32 = 1;
+const INDEX_VERSION: u32 = 2;
+/// Refuse to load a persisted index larger than this: it is our own
+/// cache file, but a corrupt/huge one must not pin RAM at startup
+/// (a 20k-note vault's index is tens of MiB, not hundreds).
+const MAX_PERSISTED_INDEX_BYTES: u64 = 256 * 1024 * 1024;
 const INDEX_FILE: &str = "search-index.json";
 
 /// One search result, ready to paint.
@@ -875,18 +905,25 @@ pub(crate) struct SearchEngine {
     /// Caller-supplied sync key (index revision + overlay hash); a
     /// repeat sync with the same key is a no-op.
     sync_key: Option<u64>,
-    stats: HashMap<String, DocStats>,
-    /// Inverted index: term → (stats slot, weighted tf). Rebuilt when
-    /// any document changes; slots index `slots`.
-    slots: Vec<String>,
-    /// Rel path → slot, so scoring never clones path strings.
-    slot_of: HashMap<String, usize>,
-    postings: HashMap<String, Vec<(usize, f32)>>,
-    /// Postings vocabulary, sorted, for prefix-range lookup instead
+    /// Document rel paths, sorted; `docs[i]` is `slots[i]`'s
+    /// statistics. Sorted so a rel path resolves to its slot by
+    /// binary search — the old layout kept the path four times over
+    /// (stats key, `DocStats::rel_path`, `slots`, `slot_of` key).
+    slots: Vec<Box<str>>,
+    docs: Vec<DocStats>,
+    /// Interned vocabulary: term id → term. `term_ids` shares the
+    /// same allocation via `Arc`, so each distinct term is stored
+    /// once however many documents use it.
+    vocab: Vec<Arc<str>>,
+    term_ids: HashMap<Arc<str>, u32>,
+    /// Term ids sorted by term text, for prefix-range lookup instead
     /// of scanning every term per query term.
-    vocab: Vec<String>,
+    vocab_sorted: Vec<u32>,
+    /// Inverted index by term id: (slot, weighted tf) pairs.
+    /// Rebuilt when any document changes.
+    postings: Vec<Vec<(u32, f32)>>,
     avg_len: f32,
-    pdf_texts: HashMap<String, PdfCacheEntry>,
+    pdf_texts: HashMap<Box<str>, PdfCacheEntry>,
     loaded_persisted: bool,
     /// Persisting serialises the whole index (megabytes at 10k
     /// notes); it is a best-effort cache, so writes are debounced
@@ -931,7 +968,12 @@ impl SearchEngine {
         }
         if self.root.as_deref() != root {
             self.root = root.map(Path::to_path_buf);
-            self.stats.clear();
+            self.slots.clear();
+            self.docs.clear();
+            self.vocab.clear();
+            self.term_ids.clear();
+            self.vocab_sorted.clear();
+            self.postings.clear();
             self.pdf_texts.clear();
             self.loaded_persisted = false;
         }
@@ -941,8 +983,19 @@ impl SearchEngine {
                 self.load_persisted(root);
             }
         }
+        // Previous statistics, taken out so unchanged documents move
+        // (not clone) into the new layout. `old_slots` stays sorted,
+        // so each incoming document finds its predecessor by binary
+        // search.
+        let old_slots = std::mem::take(&mut self.slots);
+        let mut old_docs: Vec<Option<DocStats>> = std::mem::take(&mut self.docs)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let old_count = old_slots.len();
         let mut changed = false;
         let mut seen: HashSet<&str> = HashSet::with_capacity(docs.len());
+        let mut entries: Vec<(Box<str>, DocStats)> = Vec::with_capacity(docs.len());
         for doc in docs {
             seen.insert(doc.rel_path);
             // Notes borrow their body; only PDFs materialise text.
@@ -956,21 +1009,42 @@ impl SearchEngine {
                 &pdf_body
             };
             let hash = doc_hash(doc, body);
-            let fresh = self
-                .stats
-                .get(doc.rel_path)
-                .is_some_and(|stats| stats.hash == hash);
-            if !fresh {
-                let stats = tokenize_doc(doc, body, hash);
-                self.stats.insert(doc.rel_path.to_string(), stats);
-                changed = true;
-            }
+            let reused = old_slots
+                .binary_search_by(|rel| rel.as_ref().cmp(doc.rel_path))
+                .ok()
+                .and_then(|slot| {
+                    let stats = old_docs.get_mut(slot)?.take()?;
+                    (stats.hash == hash).then_some(stats)
+                });
+            let stats = match reused {
+                Some(stats) => stats,
+                None => {
+                    changed = true;
+                    tokenize_doc(doc, body, hash, &mut self.vocab, &mut self.term_ids)
+                }
+            };
+            entries.push((doc.rel_path.into(), stats));
         }
-        let before = self.stats.len();
-        self.stats.retain(|rel, _| seen.contains(rel.as_str()));
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        // Duplicate rel paths in the input collapse to the last one,
+        // as the old HashMap-keyed layout did.
+        entries.dedup_by(|later, earlier| {
+            if later.0 == earlier.0 {
+                *earlier = std::mem::replace(later, (Box::from(""), DocStats::default()));
+                true
+            } else {
+                false
+            }
+        });
+        if entries.len() != old_count {
+            changed = true;
+        }
+        let (slots, docs_stats): (Vec<Box<str>>, Vec<DocStats>) = entries.into_iter().unzip();
+        self.slots = slots;
+        self.docs = docs_stats;
         let pdfs_before = self.pdf_texts.len();
-        self.pdf_texts.retain(|rel, _| seen.contains(rel.as_str()));
-        if self.stats.len() != before || self.pdf_texts.len() != pdfs_before {
+        self.pdf_texts.retain(|rel, _| seen.contains(rel.as_ref()));
+        if self.pdf_texts.len() != pdfs_before {
             changed = true;
         }
         if changed {
@@ -986,7 +1060,7 @@ impl SearchEngine {
                     self.persist(root);
                 }
             }
-        } else if self.postings.is_empty() && !self.stats.is_empty() {
+        } else if self.postings.is_empty() && !self.docs.is_empty() {
             self.rebuild_postings();
         }
         self.sync_key = Some(key);
@@ -1016,9 +1090,8 @@ impl SearchEngine {
         }
         let text = crate::pdf_text::extract(doc.path).unwrap_or_default();
         self.pdf_texts.insert(
-            doc.rel_path.to_string(),
+            doc.rel_path.into(),
             PdfCacheEntry {
-                rel_path: doc.rel_path.to_string(),
                 file_len,
                 modified_secs,
                 text: text.clone(),
@@ -1032,6 +1105,9 @@ impl SearchEngine {
         let path = root
             .join(crate::vault_config::CONFIG_DIR_NAME)
             .join(INDEX_FILE);
+        if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > MAX_PERSISTED_INDEX_BYTES) {
+            return;
+        }
         let Ok(raw) = std::fs::read_to_string(&path) else {
             return;
         };
@@ -1041,11 +1117,52 @@ impl SearchEngine {
         if persisted.version != INDEX_VERSION {
             return;
         }
-        for stats in persisted.docs {
-            self.stats.insert(stats.rel_path.clone(), stats);
-        }
+        self.vocab = persisted
+            .vocab
+            .into_iter()
+            .map(|term| Arc::from(term.as_str()))
+            .collect();
+        self.term_ids = self
+            .vocab
+            .iter()
+            .enumerate()
+            .map(|(id, term)| (term.clone(), id as u32))
+            .collect();
+        let vocab_len = self.vocab.len() as u32;
+        let mut entries: Vec<(Box<str>, DocStats)> = persisted
+            .docs
+            .into_iter()
+            .map(|doc| {
+                (
+                    doc.rel_path.into_boxed_str(),
+                    DocStats {
+                        hash: doc.hash,
+                        len: doc.len,
+                        // A hand-edited/corrupt cache must not index
+                        // past the vocabulary.
+                        terms: doc
+                            .terms
+                            .into_iter()
+                            .filter(|(id, _)| *id < vocab_len)
+                            .collect(),
+                    },
+                )
+            })
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries.dedup_by(|later, _earlier| later.0 == _earlier.0);
+        let (slots, docs): (Vec<Box<str>>, Vec<DocStats>) = entries.into_iter().unzip();
+        self.slots = slots;
+        self.docs = docs;
         for entry in persisted.pdfs {
-            self.pdf_texts.insert(entry.rel_path.clone(), entry);
+            self.pdf_texts.insert(
+                entry.rel_path.into_boxed_str(),
+                PdfCacheEntry {
+                    file_len: entry.file_len,
+                    modified_secs: entry.modified_secs,
+                    text: entry.text,
+                },
+            );
         }
     }
 
@@ -1059,8 +1176,28 @@ impl SearchEngine {
         }
         let persisted = PersistedIndex {
             version: INDEX_VERSION,
-            docs: self.stats.values().cloned().collect(),
-            pdfs: self.pdf_texts.values().cloned().collect(),
+            vocab: self.vocab.iter().map(|term| term.to_string()).collect(),
+            docs: self
+                .slots
+                .iter()
+                .zip(&self.docs)
+                .map(|(rel, stats)| PersistedDoc {
+                    rel_path: rel.to_string(),
+                    hash: stats.hash,
+                    len: stats.len,
+                    terms: stats.terms.clone(),
+                })
+                .collect(),
+            pdfs: self
+                .pdf_texts
+                .iter()
+                .map(|(rel, entry)| PersistedPdf {
+                    rel_path: rel.to_string(),
+                    file_len: entry.file_len,
+                    modified_secs: entry.modified_secs,
+                    text: entry.text.clone(),
+                })
+                .collect(),
         };
         if let Ok(raw) = serde_json::to_string(&persisted) {
             // Best-effort cache: a failed write costs a re-tokenise
@@ -1070,38 +1207,108 @@ impl SearchEngine {
     }
 
     fn rebuild_postings(&mut self) {
-        self.slots = self.stats.keys().cloned().collect();
-        self.slots.sort();
-        self.slot_of = self
-            .slots
-            .iter()
-            .enumerate()
-            .map(|(slot, rel)| (rel.clone(), slot))
-            .collect();
-        self.postings.clear();
+        self.postings = vec![Vec::new(); self.vocab.len()];
         let mut total_len = 0f32;
-        for (slot, rel) in self.slots.iter().enumerate() {
-            if let Some(stats) = self.stats.get(rel) {
-                total_len += stats.len;
-                for (term, tf) in &stats.terms {
-                    // Clone the term only when it is new to the
-                    // vocabulary, not once per (document, term) pair.
-                    match self.postings.get_mut(term) {
-                        Some(posting) => posting.push((slot, *tf)),
-                        None => {
-                            self.postings.insert(term.clone(), vec![(slot, *tf)]);
-                        }
+        for (slot, stats) in self.docs.iter().enumerate() {
+            total_len += stats.len;
+            for &(term, tf) in &stats.terms {
+                if let Some(posting) = self.postings.get_mut(term as usize) {
+                    posting.push((slot as u32, tf));
+                }
+            }
+        }
+        // Interning is append-only between compactions, so terms of
+        // deleted/edited notes linger. Once stale terms dominate,
+        // remap the vocabulary down to the live set; the threshold
+        // keeps this off the per-save path.
+        let live = self.postings.iter().filter(|p| !p.is_empty()).count();
+        if self.vocab.len() > live * 2 + 1024 {
+            self.compact_vocab();
+            self.postings = vec![Vec::new(); self.vocab.len()];
+            for (slot, stats) in self.docs.iter().enumerate() {
+                for &(term, tf) in &stats.terms {
+                    if let Some(posting) = self.postings.get_mut(term as usize) {
+                        posting.push((slot as u32, tf));
                     }
                 }
             }
         }
-        self.vocab = self.postings.keys().cloned().collect();
-        self.vocab.sort();
+        for posting in &mut self.postings {
+            posting.shrink_to_fit();
+        }
+        self.vocab_sorted = (0..self.vocab.len() as u32).collect();
+        let vocab = &self.vocab;
+        self.vocab_sorted
+            .sort_by(|a, b| vocab[*a as usize].cmp(&vocab[*b as usize]));
         self.avg_len = if self.slots.is_empty() {
             1.0
         } else {
             (total_len / self.slots.len() as f32).max(1.0)
         };
+    }
+
+    /// Drop vocabulary terms no document uses, remapping term ids in
+    /// every document's statistics.
+    fn compact_vocab(&mut self) {
+        let mut remap = vec![u32::MAX; self.vocab.len()];
+        let mut vocab: Vec<Arc<str>> = Vec::new();
+        for stats in &self.docs {
+            for &(term, _) in &stats.terms {
+                if remap[term as usize] == u32::MAX {
+                    remap[term as usize] = vocab.len() as u32;
+                    vocab.push(self.vocab[term as usize].clone());
+                }
+            }
+        }
+        for stats in &mut self.docs {
+            for (term, _) in &mut stats.terms {
+                *term = remap[*term as usize];
+            }
+            stats.terms.sort_by_key(|(term, _)| *term);
+        }
+        self.term_ids = vocab
+            .iter()
+            .enumerate()
+            .map(|(id, term)| (term.clone(), id as u32))
+            .collect();
+        self.vocab = vocab;
+    }
+
+    /// Slot of a rel path, by binary search over the sorted slots.
+    fn slot_of(&self, rel_path: &str) -> Option<usize> {
+        self.slots
+            .binary_search_by(|rel| rel.as_ref().cmp(rel_path))
+            .ok()
+    }
+
+    /// Approximate bytes this engine retains (capacities, not just
+    /// lengths): the Wave 16 memory audit's yardstick, and a guard
+    /// against the per-document string duplication creeping back.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        let slots: usize = self.slots.capacity() * size_of::<Box<str>>()
+            + self.slots.iter().map(|rel| rel.len()).sum::<usize>();
+        let docs: usize = self.docs.capacity() * size_of::<DocStats>()
+            + self
+                .docs
+                .iter()
+                .map(|stats| stats.terms.capacity() * size_of::<(u32, f32)>())
+                .sum::<usize>();
+        let vocab: usize = self.vocab.capacity() * size_of::<Arc<str>>()
+            + self.vocab.iter().map(|term| term.len() + 16).sum::<usize>()
+            + self.term_ids.capacity() * 32
+            + self.vocab_sorted.capacity() * size_of::<u32>();
+        let postings: usize = self.postings.capacity() * size_of::<Vec<(u32, f32)>>()
+            + self
+                .postings
+                .iter()
+                .map(|posting| posting.capacity() * size_of::<(u32, f32)>())
+                .sum::<usize>();
+        let pdfs: usize = self
+            .pdf_texts
+            .iter()
+            .map(|(rel, entry)| rel.len() + entry.text.capacity() + 64)
+            .sum();
+        slots + docs + vocab + postings + pdfs
     }
 
     /// Extracted text cached for a PDF (after [`SearchEngine::sync`]),
@@ -1151,9 +1358,8 @@ impl SearchEngine {
                 continue;
             }
             let mut score = self
-                .slot_of
-                .get(doc.rel_path)
-                .and_then(|slot| bm25.get(*slot))
+                .slot_of(doc.rel_path)
+                .and_then(|slot| bm25.get(slot))
                 .copied()
                 .unwrap_or(0.0)
                 + 1.0;
@@ -1219,11 +1425,12 @@ impl SearchEngine {
             // The sorted vocabulary turns prefix expansion into a
             // range scan; scanning every term per query term was
             // O(vocabulary) per keystroke.
-            let mut per_doc: HashMap<usize, f32> = HashMap::new();
+            let mut per_doc: HashMap<u32, f32> = HashMap::new();
             let start = self
-                .vocab
-                .partition_point(|token| token.as_str() < term.as_str());
-            for token in &self.vocab[start..] {
+                .vocab_sorted
+                .partition_point(|id| self.vocab[*id as usize].as_ref() < term.as_str());
+            for &id in &self.vocab_sorted[start..] {
+                let token: &str = &self.vocab[id as usize];
                 let weight = if token == term {
                     1.0
                 } else if term.len() >= 2 && token.starts_with(term.as_str()) {
@@ -1231,7 +1438,7 @@ impl SearchEngine {
                 } else {
                     break;
                 };
-                if let Some(posting) = self.postings.get(token) {
+                if let Some(posting) = self.postings.get(id as usize) {
                     for &(slot, tf) in posting {
                         *per_doc.entry(slot).or_default() += tf * weight;
                     }
@@ -1243,12 +1450,11 @@ impl SearchEngine {
             let df = per_doc.len() as f32;
             let idf = (1.0 + (doc_count - df + 0.5) / (df + 0.5)).ln().max(0.05);
             for (slot, tf) in per_doc {
-                let Some(rel) = self.slots.get(slot) else {
+                let Some(stats) = self.docs.get(slot as usize) else {
                     continue;
                 };
-                let len = self.stats.get(rel).map(|s| s.len).unwrap_or(self.avg_len);
-                let norm = 1.0 - B + B * (len / self.avg_len);
-                scores[slot] += idf * (tf * (K1 + 1.0)) / (tf + K1 * norm);
+                let norm = 1.0 - B + B * (stats.len / self.avg_len);
+                scores[slot as usize] += idf * (tf * (K1 + 1.0)) / (tf + K1 * norm);
             }
         }
         scores
@@ -1323,55 +1529,78 @@ fn doc_hash(doc: &DocRef<'_>, body: &str) -> u64 {
 
 /// Field-weighted term frequencies: title 6, alias/tag 4, heading 3,
 /// path 2, frontmatter/body 1.
-fn tokenize_doc(doc: &DocRef<'_>, body: &str, hash: u64) -> DocStats {
-    let mut terms: HashMap<String, f32> = HashMap::new();
+fn tokenize_doc(
+    doc: &DocRef<'_>,
+    body: &str,
+    hash: u64,
+    vocab: &mut Vec<Arc<str>>,
+    term_ids: &mut HashMap<Arc<str>, u32>,
+) -> DocStats {
+    // Transient per-document counts keyed by interned id; the
+    // retained form is the sorted Vec below.
+    let mut terms: HashMap<u32, f32> = HashMap::new();
     let mut len = 0f32;
     // One reusable token buffer: a String per token occurrence was
     // ~1.2M allocations tokenising a cold 10k-note vault.
     let mut token = String::new();
-    let mut add = |text: &str, weight: f32, terms: &mut HashMap<String, f32>, len: &mut f32| {
+    let mut add = |text: &str,
+                   weight: f32,
+                   terms: &mut HashMap<u32, f32>,
+                   len: &mut f32,
+                   vocab: &mut Vec<Arc<str>>,
+                   term_ids: &mut HashMap<Arc<str>, u32>| {
+        let mut flush = |token: &mut String,
+                         terms: &mut HashMap<u32, f32>,
+                         vocab: &mut Vec<Arc<str>>,
+                         term_ids: &mut HashMap<Arc<str>, u32>| {
+            if token.is_empty() {
+                return;
+            }
+            let id = match term_ids.get(token.as_str()) {
+                Some(id) => *id,
+                None => {
+                    let term: Arc<str> = Arc::from(token.as_str());
+                    let id = vocab.len() as u32;
+                    vocab.push(term.clone());
+                    term_ids.insert(term, id);
+                    id
+                }
+            };
+            *terms.entry(id).or_insert(0.0) += weight;
+            token.clear();
+        };
         for c in text.chars() {
             if c.is_alphanumeric() {
                 token.extend(c.to_lowercase());
             } else if !token.is_empty() {
-                match terms.get_mut(token.as_str()) {
-                    Some(tf) => *tf += weight,
-                    None => {
-                        terms.insert(token.clone(), weight);
-                    }
-                }
+                flush(&mut token, terms, vocab, term_ids);
                 *len += weight;
-                token.clear();
             }
         }
         if !token.is_empty() {
-            match terms.get_mut(token.as_str()) {
-                Some(tf) => *tf += weight,
-                None => {
-                    terms.insert(token.clone(), weight);
-                }
-            }
+            flush(&mut token, terms, vocab, term_ids);
             *len += weight;
-            token.clear();
         }
     };
-    add(doc.title, 6.0, &mut terms, &mut len);
+    add(doc.title, 6.0, &mut terms, &mut len, vocab, term_ids);
     for alias in doc.aliases {
-        add(alias, 4.0, &mut terms, &mut len);
+        add(alias, 4.0, &mut terms, &mut len, vocab, term_ids);
     }
     for tag in doc.tags {
-        add(tag, 4.0, &mut terms, &mut len);
+        add(tag, 4.0, &mut terms, &mut len, vocab, term_ids);
     }
     for (_, heading) in doc.headings {
-        add(heading, 3.0, &mut terms, &mut len);
+        add(heading, 3.0, &mut terms, &mut len, vocab, term_ids);
     }
-    add(doc.rel_path, 2.0, &mut terms, &mut len);
+    add(doc.rel_path, 2.0, &mut terms, &mut len, vocab, term_ids);
     if let Some(frontmatter) = doc.frontmatter {
-        add(frontmatter, 1.0, &mut terms, &mut len);
+        add(frontmatter, 1.0, &mut terms, &mut len, vocab, term_ids);
     }
-    add(body, 1.0, &mut terms, &mut len);
+    add(body, 1.0, &mut terms, &mut len, vocab, term_ids);
+    let mut terms: Vec<(u32, f32)> = terms.into_iter().collect();
+    terms.sort_by_key(|(id, _)| *id);
+    terms.shrink_to_fit();
     DocStats {
-        rel_path: doc.rel_path.to_string(),
         hash,
         len: len.max(1.0),
         terms,
@@ -1791,14 +2020,15 @@ mod tests {
         let mut engine = SearchEngine::default();
         engine.sync(1, None, &docs, false);
         let before: std::collections::HashMap<String, u64> = engine
-            .stats
+            .slots
             .iter()
-            .map(|(rel, stats)| (rel.clone(), stats.hash))
+            .zip(&engine.docs)
+            .map(|(rel, stats)| (rel.to_string(), stats.hash))
             .collect();
         drop(docs);
 
         // Edit Ideas.md, delete Journal/Daily.md from the doc set.
-        f.notes[1].body.push_str("\nzzincremental marker\n");
+        f.notes[1].body = format!("{}\nzzincremental marker\n", f.notes[1].body).into();
         let kept: Vec<usize> = vec![0, 1, 2];
         let docs: Vec<DocRef<'_>> = kept
             .iter()
@@ -1808,18 +2038,20 @@ mod tests {
 
         for rel in ["Projects/Release plan.md", "Projects/Notes.md"] {
             assert_eq!(
-                engine.stats.get(rel).map(|stats| stats.hash),
+                engine.slot_of(rel).map(|slot| engine.docs[slot].hash),
                 before.get(rel).copied(),
                 "unchanged note {rel} must keep its statistics"
             );
         }
         assert_ne!(
-            engine.stats.get("Ideas.md").map(|stats| stats.hash),
+            engine
+                .slot_of("Ideas.md")
+                .map(|slot| engine.docs[slot].hash),
             before.get("Ideas.md").copied(),
             "edited note must be re-tokenised"
         );
         assert!(
-            !engine.stats.contains_key("Journal/Daily.md"),
+            engine.slot_of("Journal/Daily.md").is_none(),
             "vanished note must be dropped from the index"
         );
         let query = parse_query("zzincremental").expect("parse");
@@ -1883,6 +2115,96 @@ mod tests {
             engine
                 .search(&query, &remaining, SortMode::Relevance, 100)
                 .is_empty()
+        );
+    }
+    /// Wave 16 memory: terms are interned once per vocabulary, not
+    /// once per (document, term) pair, and retained bytes stay near
+    /// the packed (u32, f32) floor. 200 documents sharing a 50-word
+    /// vocabulary: the old per-document HashMap<String, f32> layout
+    /// retained roughly 200 * 50 * 80 B = 800 KiB for the term maps
+    /// alone; the interned layout must stay well under half that.
+    #[test]
+    fn interned_terms_bound_retained_bytes() {
+        let words: Vec<String> = (0..50).map(|i| format!("term{i:02}")).collect();
+        let body = words.join(" ");
+        let notes: Vec<IndexedNote> = (0..200)
+            .map(|i| {
+                IndexedNote::parse(
+                    PathBuf::from(format!("/vault/Note{i}.md")),
+                    format!("Note{i}"),
+                    &body,
+                )
+            })
+            .collect();
+        let rels: Vec<String> = (0..200).map(|i| format!("Note{i}.md")).collect();
+        let docs: Vec<DocRef<'_>> = notes
+            .iter()
+            .zip(&rels)
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        let mut engine = SearchEngine::default();
+        engine.sync(1, None, &docs, false);
+        // 50 body terms + title/path tokens (note0..note199, md):
+        // vocabulary is shared, so it grows with distinct words,
+        // not with documents * words.
+        assert!(
+            engine.vocab.len() < 300,
+            "vocab {} should be shared across documents",
+            engine.vocab.len()
+        );
+        let retained = engine.retained_bytes();
+        assert!(
+            retained < 400 * 1024,
+            "retained {retained} B for 200 docs over a 50-word vocabulary"
+        );
+        // Search still ranks through the interned postings.
+        let query = parse_query("term07 term42").expect("parse");
+        assert_eq!(
+            engine.search(&query, &docs, SortMode::Relevance, 500).len(),
+            200
+        );
+    }
+
+    /// Stale vocabulary from deleted documents is compacted away
+    /// once it dominates, instead of growing for the session.
+    #[test]
+    fn stale_vocabulary_compacts_after_mass_delete() {
+        let notes: Vec<IndexedNote> = (0..40)
+            .map(|i| {
+                let body = (0..80)
+                    .map(|j| format!("unique{i}x{j}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                IndexedNote::parse(
+                    PathBuf::from(format!("/vault/Note{i}.md")),
+                    format!("Note{i}"),
+                    &body,
+                )
+            })
+            .collect();
+        let rels: Vec<String> = (0..40).map(|i| format!("Note{i}.md")).collect();
+        let docs: Vec<DocRef<'_>> = notes
+            .iter()
+            .zip(&rels)
+            .map(|(note, rel)| DocRef::from_indexed(note, rel))
+            .collect();
+        let mut engine = SearchEngine::default();
+        engine.sync(1, None, &docs, false);
+        let before = engine.vocab.len();
+        assert!(before > 3_000, "vocab {before}");
+        // Keep one note: >2x + 1024 stale terms must compact.
+        engine.sync(2, None, &docs[..1], false);
+        assert!(
+            engine.vocab.len() < 200,
+            "vocab {} after deleting 39/40 notes (was {before})",
+            engine.vocab.len()
+        );
+        let query = parse_query("unique0x7").expect("parse");
+        assert_eq!(
+            engine
+                .search(&query, &docs[..1], SortMode::Relevance, 10)
+                .len(),
+            1
         );
     }
 }

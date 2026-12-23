@@ -23,6 +23,28 @@ fn coalesced_edits_drop_redo_and_limits_keep_the_nearest_steps() {
 }
 
 #[test]
+fn weight_cap_drops_oldest_steps_but_keeps_the_newest() {
+    // Snapshots weighted by size: five 40-unit steps under a
+    // 100-unit cap keep only the two newest.
+    let mut history = SnapshotHistory::new(100);
+    for step in 0..5 {
+        history.record(Some(step));
+        history.trim_undo_to_weight(100, |_| 40);
+    }
+    assert_eq!(history.undo_len(), 2);
+    assert_eq!(history.undo(|| 99), Some(4));
+    assert_eq!(history.undo(|| 4), Some(3));
+    assert_eq!(history.undo(|| 3), None);
+
+    // One step heavier than the cap is still kept.
+    let mut history = SnapshotHistory::new(100);
+    history.record(Some(7));
+    history.trim_undo_to_weight(10, |_| 1_000);
+    assert_eq!(history.undo_len(), 1);
+    assert_eq!(history.undo(|| 8), Some(7));
+}
+
+#[test]
 fn zero_limit_and_empty_history_never_restore_or_capture() {
     let mut history = SnapshotHistory::new(0);
     history.record(Some(0));
