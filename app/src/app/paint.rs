@@ -1418,7 +1418,8 @@ impl NotesApp {
             // statistics tab is the one note-less tab that paints.
             let note = self.note_index(id);
             let is_stats = self.is_stats_tab(id);
-            if note.is_none() && !is_stats {
+            let is_todo = self.is_todo_tab(id);
+            if note.is_none() && !is_stats && !is_todo {
                 continue;
             }
             let key = SharedString::from(format!("note-{pane}-{id}"));
@@ -1431,6 +1432,8 @@ impl NotesApp {
             let group = pane_state.group_of(id).cloned();
             let title = if is_stats {
                 "Vault statistics".to_string()
+            } else if is_todo {
+                self.todo_tab_title(id)
             } else if let Some(note) = note
                 && (self.conflicts.contains(&note) || self.missing.contains(&note))
             {
@@ -1442,6 +1445,9 @@ impl NotesApp {
             let mut label = Label::new(title.clone());
             if is_stats {
                 label = label.with_icon(glyph::ChartColumn);
+            }
+            if is_todo {
+                label = label.with_icon(glyph::ListTodo);
             }
             if pinned {
                 // Pin indicator, and no close button: a pinned tab
@@ -1473,6 +1479,8 @@ impl NotesApp {
                     this.focus_pane(visual_second, cx);
                     if is_stats {
                         this.close_stats_tab(cx);
+                    } else if is_todo {
+                        this.close_todo_tab(id, cx);
                     } else if let Some(note) = note {
                         this.close(note, cx);
                     }
@@ -1493,6 +1501,8 @@ impl NotesApp {
                     this.focus_pane(visual_second, cx);
                     if is_stats {
                         this.open_stats_tab(cx);
+                    } else if is_todo {
+                        this.open_todo_tab(id, cx);
                     } else if let Some(note) = note {
                         this.show(note, cx);
                     }
@@ -2280,6 +2290,9 @@ impl NotesApp {
                 }
             }
             titles.insert(self.stats_tab_id, "Vault statistics".to_string());
+            for (id, _) in &self.todo_tabs {
+                titles.insert(*id, self.todo_tab_title(*id));
+            }
         }
         // Drag-a-tab-between-panes: the editor area is a docking
         // surface; each pane inside it is a drop target (see
@@ -3086,6 +3099,10 @@ impl NotesApp {
                                                         .base_pane
                                                         .as_ref()
                                                         .is_some_and(|pane| pane.path == a.path)
+                                                    || this
+                                                        .todo_pane
+                                                        .as_ref()
+                                                        .is_some_and(|pane| pane.path == a.path)
                                             })
                                         }
                                         TreeKind::Folder(_) => false,
@@ -3157,6 +3174,7 @@ impl NotesApp {
                                         match this.attachments.get(index).map(|a| a.kind) {
                                             Some(Kind::Canvas) => glyph::SquareDashed,
                                             Some(Kind::Base) => glyph::Table,
+                                            Some(Kind::Todo) => glyph::ListTodo,
                                             Some(Kind::Image) => glyph::FileImage,
                                             Some(Kind::Pdf) => glyph::FileType,
                                             Some(Kind::Audio) => glyph::FileMusic,
@@ -4221,6 +4239,12 @@ impl NotesApp {
         if self.base_pane.is_some() {
             return crate::bases::render(self, theme, window, cx);
         }
+        if self.split.is_none()
+            && self.tabs.active().is_some_and(|id| self.is_todo_tab(*id))
+            && self.todo_pane.is_some()
+        {
+            return crate::todo_board::render(self, theme, window, cx);
+        }
         if self.graph.is_some() {
             return crate::graph_view::render(self, theme, window, cx);
         }
@@ -4374,6 +4398,9 @@ impl NotesApp {
         let note = strip.active().copied().and_then(|id| self.note_index(id));
         let stats_active = strip.active() == Some(&self.stats_tab_id)
             && !self.tab_state_for(visual_second).stacked;
+        let todo_active = strip.active().is_some_and(|id| self.is_todo_tab(*id))
+            && self.todo_pane.is_some()
+            && !self.tab_state_for(visual_second).stacked;
         let banner = if focused && !stats_active {
             note.and_then(|note| self.conflict_banner(theme, note, cx))
         } else {
@@ -4390,7 +4417,7 @@ impl NotesApp {
                 body.on_click(cx.listener(move |this, _, _, cx| this.focus_pane(visual_second, cx)))
             })
             .when(
-                focused && self.settings.show_tab_title_bar && !stats_active,
+                focused && self.settings.show_tab_title_bar && !stats_active && !todo_active,
                 |body| {
                     body.child(self.editor_nav(theme, window, cx))
                         .when_some(self.formatting_bar(theme, cx), |body, bar| body.child(bar))
@@ -4401,6 +4428,8 @@ impl NotesApp {
                 self.stacked_area(theme, window, cx, strip, focused, visual_second)
             } else if stats_active {
                 self.stats_tab_panel(theme, cx)
+            } else if todo_active {
+                crate::todo_board::render(self, theme, window, cx)
             } else {
                 self.document(theme, window, note, !focused, cx)
             });
@@ -4745,11 +4774,14 @@ impl NotesApp {
             let id = *id;
             let note = self.note_index(id);
             let is_stats = self.is_stats_tab(id);
-            if note.is_none() && !is_stats {
+            let is_todo = self.is_todo_tab(id);
+            if note.is_none() && !is_stats && !is_todo {
                 continue;
             }
             let tab_title = if is_stats {
                 "Vault statistics".to_string()
+            } else if is_todo {
+                self.todo_tab_title(id)
             } else {
                 note.map(|note| self.notes[note].title.clone())
                     .unwrap_or_default()
@@ -4788,6 +4820,8 @@ impl NotesApp {
                     this.focus_pane(visual_second, cx);
                     if is_stats {
                         this.open_stats_tab(cx);
+                    } else if is_todo {
+                        this.open_todo_tab(id, cx);
                     } else if let Some(note) = note {
                         this.show(note, cx);
                     }
@@ -4886,6 +4920,8 @@ impl NotesApp {
                         this.focus_pane(visual_second, cx);
                         if is_stats {
                             this.close_stats_tab(cx);
+                        } else if is_todo {
+                            this.close_todo_tab(id, cx);
                         } else if let Some(note) = note {
                             this.close(note, cx);
                         }
@@ -4909,6 +4945,17 @@ impl NotesApp {
                         .child(header)
                         .child(if is_stats {
                             self.stats_tab_panel(theme, cx)
+                        } else if is_todo
+                            && self.todo_pane.as_ref().is_some_and(|pane| {
+                                self.todo_tab_path(id).as_ref() == Some(&pane.path)
+                            })
+                        {
+                            crate::todo_board::render(self, theme, window, cx)
+                        } else if is_todo {
+                            // One board's state is held at a time;
+                            // other board columns load on click.
+                            shell::hint(theme, "Click this column to load the board.")
+                                .into_any_element()
                         } else {
                             self.document_keyed(
                                 theme,

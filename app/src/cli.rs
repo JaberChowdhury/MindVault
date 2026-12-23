@@ -37,6 +37,7 @@ use crate::periodic::{self, Period};
 use crate::quick_capture::{self, CapturePosition};
 use crate::save;
 use crate::templates;
+use crate::todo_format::TodoBoard;
 use crate::vault_config::{self, VaultState};
 use crate::vault_index::{IndexedNote, VaultIndex};
 
@@ -307,6 +308,7 @@ const COMMANDS: &[&str] = &[
     "tags",
     "backlinks",
     "stats",
+    "todo",
     "mobile",
     "publish",
     "uri",
@@ -395,6 +397,7 @@ fn dispatch(
         "capture" => (&["heading", "note"], &["prepend"]),
         "export" => (&["format", "output"], &["force"]),
         "list" => (&["tag"], &[]),
+        "todo" => (&["output"], &["md", "force"]),
         "mobile" => (&["port", "bind", "token"], &[]),
         "publish" => (
             &["output", "folder", "theme", "title", "port"],
@@ -419,6 +422,10 @@ fn dispatch(
     }
     if command == "open" {
         return cmd_open(context, &parsed, out);
+    }
+    // `todo` names its board file by path; no vault required.
+    if command == "todo" {
+        return cmd_todo(context, &parsed, out, err);
     }
     let vault = resolve_vault(context, parsed.vault.as_deref())?;
     match command.as_str() {
@@ -2096,6 +2103,397 @@ fn escape_attr(text: &str) -> String {
     escape_html(text).replace('"', "&quot;")
 }
 
+// ---- todo boards ---------------------------------------------------------------
+
+/// `mindvault todo …` — inspect and edit a `.todo` board file (see
+/// `crate::todo_format` / `docs/todo-format.md`). The file is named
+/// by path (relative to the cwd, else to the resolved vault), so no
+/// vault is required; every write is atomic.
+fn cmd_todo(
+    context: &Context,
+    parsed: &Parsed,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> CliResult<i32> {
+    let Some(action) = parsed.positional.first().map(String::as_str) else {
+        return Err(usage(
+            "todo needs a subcommand: list, add, move, done, export or new".to_string(),
+        ));
+    };
+    let rest = &parsed.positional[1..];
+    match action {
+        "list" => {
+            let file = todo_file_arg(rest, "list <file>")?;
+            let (path, board) = load_todo(context, parsed, file)?;
+            for warning in board.validate() {
+                let _ = writeln!(err, "mindvault: warning: {warning}");
+            }
+            if parsed.json {
+                let _ = write!(out, "{}", board.to_json_pretty());
+            } else {
+                let title = if board.title.trim().is_empty() {
+                    "Untitled board"
+                } else {
+                    board.title.trim()
+                };
+                let _ = writeln!(out, "{title} ({})", path.display());
+                for column in &board.columns {
+                    let cards: Vec<_> = board
+                        .cards_in(&column.id)
+                        .into_iter()
+                        .filter(|card| !card.archived)
+                        .collect();
+                    let _ = writeln!(out, "\n{} ({})", column.title, cards.len());
+                    for card in cards {
+                        let mut meta = String::new();
+                        if !card.priority.is_none() {
+                            meta.push_str(&format!(" !{}", card.priority.as_str()));
+                        }
+                        if let Some(due) = &card.due {
+                            meta.push_str(&format!(" due {due}"));
+                        }
+                        for label in &card.labels {
+                            meta.push_str(&format!(" #{label}"));
+                        }
+                        let _ = writeln!(out, "  [{}] {}{meta}", card.id, card.title);
+                    }
+                }
+                let archived = board.cards.iter().filter(|card| card.archived).count();
+                if archived > 0 {
+                    let _ = writeln!(out, "\nArchived ({archived})");
+                }
+            }
+            Ok(EXIT_OK)
+        }
+        "new" => {
+            let file = todo_file_arg(rest, "new <file> [title...]")?;
+            let path = if Path::new(file).is_absolute() {
+                PathBuf::from(file)
+            } else {
+                context.cwd.join(file)
+            };
+            if path.exists() {
+                return Err(fail(format!(
+                    "todo board already exists: {}",
+                    path.display()
+                )));
+            }
+            let title = if rest.len() > 1 {
+                rest[1..].join(" ")
+            } else {
+                path.file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Untitled".to_string())
+            };
+            let board = TodoBoard::new(&title);
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    fail(format!("could not create {}: {error}", parent.display()))
+                })?;
+            }
+            save_todo(&path, &board)?;
+            if parsed.json {
+                print_json(
+                    out,
+                    &serde_json::json!({"file": path.display().to_string(), "title": title, "created": true}),
+                );
+            } else {
+                let _ = writeln!(out, "Created {} ({title})", path.display());
+            }
+            Ok(EXIT_OK)
+        }
+        "add" => {
+            if rest.len() < 3 {
+                return Err(usage(
+                    "todo add needs <file> <column> <title...>".to_string(),
+                ));
+            }
+            let (path, mut board) = load_todo(context, parsed, &rest[0])?;
+            let column_id = resolve_todo_column(&board, &rest[1])?;
+            let title = rest[2..].join(" ");
+            let now = todo_now(context);
+            let Some(card_id) = board.add_card(&column_id, &title, &now) else {
+                return Err(fail(format!("column not found: {}", rest[1])));
+            };
+            save_todo(&path, &board)?;
+            let column_title = board
+                .column(&column_id)
+                .map(|column| column.title.clone())
+                .unwrap_or_default();
+            if parsed.json {
+                print_json(
+                    out,
+                    &serde_json::json!({"file": path.display().to_string(), "id": card_id, "title": title, "column_id": column_id, "column": column_title}),
+                );
+            } else {
+                let _ = writeln!(out, "Added [{card_id}] {title} to {column_title}");
+            }
+            Ok(EXIT_OK)
+        }
+        "move" => {
+            if rest.len() < 3 {
+                return Err(usage(
+                    "todo move needs <file> <card-id-or-title...> <column>".to_string(),
+                ));
+            }
+            let (path, mut board) = load_todo(context, parsed, &rest[0])?;
+            let card_ref = rest[1..rest.len() - 1].join(" ");
+            let card_id = resolve_todo_card(&board, &card_ref)?;
+            let column_id = resolve_todo_column(&board, &rest[rest.len() - 1])?;
+            let now = todo_now(context);
+            if !board.move_card(&card_id, &column_id, None, &now) {
+                return Err(fail(format!("could not move card {card_ref}")));
+            }
+            save_todo(&path, &board)?;
+            print_todo_card(out, parsed, &path, &board, &card_id, "Moved");
+            Ok(EXIT_OK)
+        }
+        "done" => {
+            if rest.len() < 2 {
+                return Err(usage(
+                    "todo done needs <file> <card-id-or-title...>".to_string(),
+                ));
+            }
+            let (path, mut board) = load_todo(context, parsed, &rest[0])?;
+            let card_ref = rest[1..].join(" ");
+            let card_id = resolve_todo_card(&board, &card_ref)?;
+            let Some(done_column) = board
+                .columns
+                .iter()
+                .find(|column| column.done)
+                .map(|column| column.id.clone())
+            else {
+                return Err(fail(
+                    "board has no done column (mark a column \"done\": true)".to_string(),
+                ));
+            };
+            let already = board
+                .card(&card_id)
+                .is_some_and(|card| card.column_id == done_column);
+            if !already {
+                let now = todo_now(context);
+                if !board.move_card(&card_id, &done_column, None, &now) {
+                    return Err(fail(format!("could not complete card {card_ref}")));
+                }
+                save_todo(&path, &board)?;
+            }
+            print_todo_card(
+                out,
+                parsed,
+                &path,
+                &board,
+                &card_id,
+                if already { "Already done:" } else { "Done:" },
+            );
+            Ok(EXIT_OK)
+        }
+        "export" => {
+            let file = todo_file_arg(rest, "export <file> [--md] [--output <file>]")?;
+            let (_path, board) = load_todo(context, parsed, file)?;
+            let markdown = parsed.has("md");
+            let contents = if markdown {
+                board.to_markdown()
+            } else {
+                board.to_json_pretty()
+            };
+            match parsed.value("output") {
+                None | Some("-") => {
+                    let _ = write!(out, "{contents}");
+                    if !contents.ends_with('\n') {
+                        let _ = writeln!(out);
+                    }
+                }
+                Some(output) => {
+                    let output_path = if Path::new(output).is_absolute() {
+                        PathBuf::from(output)
+                    } else {
+                        context.cwd.join(output)
+                    };
+                    if output_path.exists() && !parsed.has("force") {
+                        return Err(fail(format!(
+                            "output already exists: {} (use --force to overwrite)",
+                            output_path.display()
+                        )));
+                    }
+                    save::atomic_write(&output_path, &contents).map_err(|error| {
+                        fail(format!(
+                            "could not write {}: {error}",
+                            output_path.display()
+                        ))
+                    })?;
+                    if parsed.json {
+                        print_json(
+                            out,
+                            &serde_json::json!({"path": output_path.display().to_string(), "format": if markdown { "md" } else { "json" }}),
+                        );
+                    } else {
+                        let _ = writeln!(out, "Wrote {}", output_path.display());
+                    }
+                }
+            }
+            Ok(EXIT_OK)
+        }
+        other => Err(usage(format!(
+            "unknown todo subcommand '{other}' (list, add, move, done, export, new)"
+        ))),
+    }
+}
+
+/// The `<file>` positional: exactly one for `list`/`export`, the
+/// first of several for `new` (the rest is the title).
+fn todo_file_arg<'a>(rest: &'a [String], usage_text: &str) -> CliResult<&'a str> {
+    match rest {
+        [] => Err(usage(format!(
+            "todo {usage_text}: a .todo file is required"
+        ))),
+        [file] => Ok(file),
+        [file, ..] if usage_text.starts_with("new") => Ok(file),
+        _ => Err(usage(format!("todo {usage_text}"))),
+    }
+}
+
+/// RFC 3339 "now" from the injected clock (local offset appended).
+fn todo_now(context: &Context) -> String {
+    format!(
+        "{}{}",
+        context.now.format("%Y-%m-%dT%H:%M:%S"),
+        chrono::Local::now().format("%:z")
+    )
+}
+
+/// Resolve a `.todo` path (cwd first, then the vault), read and
+/// parse it. Corruption is a runtime error naming the file.
+fn load_todo(context: &Context, parsed: &Parsed, file: &str) -> CliResult<(PathBuf, TodoBoard)> {
+    let candidate = if Path::new(file).is_absolute() {
+        PathBuf::from(file)
+    } else {
+        context.cwd.join(file)
+    };
+    let path = if candidate.is_file() {
+        candidate
+    } else if let Ok(Some(vault)) = optional_vault(context, parsed.vault.as_deref())
+        && vault.join(file).is_file()
+    {
+        vault.join(file)
+    } else {
+        candidate
+    };
+    let bytes = std::fs::read(&path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            fail(format!("todo board not found: {}", path.display()))
+        } else {
+            fail(format!("could not read {}: {error}", path.display()))
+        }
+    })?;
+    let board =
+        TodoBoard::parse(&bytes).map_err(|error| fail(format!("{}: {error}", path.display())))?;
+    Ok((path, board))
+}
+
+fn save_todo(path: &Path, board: &TodoBoard) -> CliResult<()> {
+    save::atomic_write_bytes(path, &board.to_bytes())
+        .map_err(|error| fail(format!("could not write {}: {error}", path.display())))
+}
+
+/// Column by exact id, exact title (any case), or unique substring.
+fn resolve_todo_column(board: &TodoBoard, reference: &str) -> CliResult<String> {
+    if let Some(column) = board.column(reference) {
+        return Ok(column.id.clone());
+    }
+    let needle = reference.to_lowercase();
+    let exact: Vec<_> = board
+        .columns
+        .iter()
+        .filter(|column| column.title.to_lowercase() == needle)
+        .collect();
+    let matches = if exact.is_empty() {
+        board
+            .columns
+            .iter()
+            .filter(|column| column.title.to_lowercase().contains(&needle))
+            .collect()
+    } else {
+        exact
+    };
+    match matches.as_slice() {
+        [column] => Ok(column.id.clone()),
+        [] => Err(fail(format!(
+            "column not found: {reference} (columns: {})",
+            board
+                .columns
+                .iter()
+                .map(|column| column.title.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+        many => Err(fail(format!(
+            "column {reference:?} is ambiguous: {}",
+            many.iter()
+                .map(|column| column.title.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+/// Card by exact id, exact title (any case), or unique substring.
+/// Archived cards match by id only.
+fn resolve_todo_card(board: &TodoBoard, reference: &str) -> CliResult<String> {
+    if let Some(card) = board.card(reference) {
+        return Ok(card.id.clone());
+    }
+    let needle = reference.to_lowercase();
+    let live = board.cards.iter().filter(|card| !card.archived);
+    let exact: Vec<_> = live
+        .clone()
+        .filter(|card| card.title.to_lowercase() == needle)
+        .collect();
+    let matches = if exact.is_empty() {
+        live.filter(|card| card.title.to_lowercase().contains(&needle))
+            .collect()
+    } else {
+        exact
+    };
+    match matches.as_slice() {
+        [card] => Ok(card.id.clone()),
+        [] => Err(fail(format!("card not found: {reference}"))),
+        many => Err(fail(format!(
+            "card {reference:?} is ambiguous: {}",
+            many.iter()
+                .map(|card| format!("[{}] {}", card.id, card.title))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+fn print_todo_card(
+    out: &mut dyn Write,
+    parsed: &Parsed,
+    path: &Path,
+    board: &TodoBoard,
+    card_id: &str,
+    verb: &str,
+) {
+    let Some(card) = board.card(card_id) else {
+        return;
+    };
+    let column_title = board
+        .column(&card.column_id)
+        .map(|column| column.title.clone())
+        .unwrap_or_default();
+    if parsed.json {
+        print_json(
+            out,
+            &serde_json::json!({"file": path.display().to_string(), "id": card.id, "title": card.title, "column_id": card.column_id, "column": column_title, "completed": card.completed}),
+        );
+    } else {
+        let _ = writeln!(out, "{verb} [{}] {} → {column_title}", card.id, card.title);
+    }
+}
+
 // ---- help ----------------------------------------------------------------------
 
 // ---- publish / uri -----------------------------------------------------------
@@ -2363,6 +2761,8 @@ COMMANDS:
     tags                 List tags with note counts
     backlinks <note>     List notes linking to a note
     stats                Vault totals (notes, tags, links, words)
+    todo <sub> <file>    Inspect/edit a .todo board (list/add/move/
+                         done/export/new; see 'mindvault todo --help')
     mobile               Serve the mobile PWA companion on your LAN
     publish [notes...]   Publish a static site (folder/selection/all)
     uri <mindvault://…>  Parse a URI; --register installs the Linux handler
@@ -2393,6 +2793,9 @@ EXAMPLES:
     mindvault daily --json
     mindvault export \"Release plan\" --format html --output plan.html
     mindvault list --tag project --json | jq -r '.[].path'
+    mindvault todo list Board.todo
+    mindvault todo add Board.todo Todo \"Write the release notes\"
+    mindvault todo done Board.todo \"Write the release notes\"
 ";
 
 fn command_help(command: &str) -> &'static str {
@@ -2643,6 +3046,34 @@ result on 127.0.0.1 and blocks until interrupted.
     --port <n>        Preview port (default: any free port)
     --json            {output, pages, edges, skipped, unresolved_links}
     --vault <path>    Vault directory
+"
+        }
+        "todo" => {
+            "\\
+mindvault todo — inspect and edit a .todo board file
+
+USAGE:
+    mindvault todo list <file> [--json]
+    mindvault todo new <file> [title...] [--json]
+    mindvault todo add <file> <column> <title...> [--json]
+    mindvault todo move <file> <card-id-or-title...> <column> [--json]
+    mindvault todo done <file> <card-id-or-title...> [--json]
+    mindvault todo export <file> [--md] [--output <file>] [--force]
+
+The file is a path relative to the current directory (else to the
+resolved vault). Columns and cards are named by id, exact title,
+or unique substring; quote multi-word column names. 'done' moves
+the card to the board's done column (Finished by default) and
+stamps its completion time. 'export' prints the board as JSON
+(the file format itself), or as markdown with --md. Writes are
+atomic; unknown fields in the file are preserved.
+
+OPTIONS:
+    --md           Export as markdown instead of JSON
+    --output <f>   Export to a file ('-' = stdout, the default)
+    --force        Overwrite an existing --output file
+    --json         Machine-readable result (list: the board JSON)
+    --vault <path> Vault directory (fallback for relative files)
 "
         }
         "uri" => {
@@ -3309,5 +3740,117 @@ mod tests {
         let plain = rewrite_wikilinks(source, WikilinkStyle::PlainText);
         assert!(plain.contains("See alias, Note, Local"), "{plain}");
         assert!(plain.contains("![img.png](img.png)"), "{plain}");
+    }
+
+    #[test]
+    fn todo_board_commands() {
+        let dir = TempDir::new("todo");
+        let ctx = context(&dir.0);
+        // Help + usage errors.
+        let (code, out, _) = run_cli(&ctx, &["todo", "--help"]);
+        assert_eq!(code, EXIT_OK);
+        assert!(out.contains("todo add"), "{out}");
+        assert_eq!(run_cli(&ctx, &["todo"]).0, EXIT_USAGE);
+        assert_eq!(run_cli(&ctx, &["todo", "bogus", "x.todo"]).0, EXIT_USAGE);
+        assert_eq!(
+            run_cli(&ctx, &["todo", "list", "missing.todo"]).0,
+            EXIT_ERROR
+        );
+
+        // new -> add -> list -> move -> done -> export, end to end.
+        let (code, out, _) = run_cli(&ctx, &["todo", "new", "Board.todo", "My", "board"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        assert_eq!(run_cli(&ctx, &["todo", "new", "Board.todo"]).0, EXIT_ERROR);
+        let (code, out, _) = run_cli(
+            &ctx,
+            &[
+                "todo",
+                "add",
+                "Board.todo",
+                "Todo",
+                "Write",
+                "release",
+                "notes",
+                "--json",
+            ],
+        );
+        assert_eq!(code, EXIT_OK, "{out}");
+        let added: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(added["title"], "Write release notes");
+        assert_eq!(added["column"], "Todo");
+        let card_id = added["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            run_cli(&ctx, &["todo", "add", "Board.todo", "Nope", "X"]).0,
+            EXIT_ERROR
+        );
+
+        let (code, out, _) = run_cli(&ctx, &["todo", "list", "Board.todo"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        assert!(out.contains("My board"), "{out}");
+        assert!(out.contains("Write release notes"), "{out}");
+        let (code, out, _) = run_cli(&ctx, &["todo", "list", "Board.todo", "--json"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        let board: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(board["version"], 1);
+        assert_eq!(board["cards"][0]["id"], card_id);
+
+        // Move by (substring) title to a multi-word column, then done by id.
+        let (code, out, _) = run_cli(
+            &ctx,
+            &["todo", "move", "Board.todo", "release", "In Progress"],
+        );
+        assert_eq!(code, EXIT_OK, "{out}");
+        assert!(out.contains("In Progress"), "{out}");
+        let (code, out, _) = run_cli(&ctx, &["todo", "done", "Board.todo", &card_id, "--json"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        let done: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(done["column"], "Finished");
+        assert!(done["completed"].is_string(), "{done}");
+        // Done again is a no-op success.
+        assert_eq!(
+            run_cli(&ctx, &["todo", "done", "Board.todo", &card_id]).0,
+            EXIT_OK
+        );
+        assert_eq!(
+            run_cli(&ctx, &["todo", "done", "Board.todo", "ghost"]).0,
+            EXIT_ERROR
+        );
+
+        // Export JSON (default) and markdown; --output refuses clobber.
+        let (code, out, _) = run_cli(&ctx, &["todo", "export", "Board.todo"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        assert!(out.contains("\"version\": 1"), "{out}");
+        let (code, out, _) = run_cli(&ctx, &["todo", "export", "Board.todo", "--md"]);
+        assert_eq!(code, EXIT_OK, "{out}");
+        assert!(out.contains("# My board"), "{out}");
+        assert!(out.contains("- [x] Write release notes"), "{out}");
+        let (code, _, _) = run_cli(
+            &ctx,
+            &[
+                "todo",
+                "export",
+                "Board.todo",
+                "--md",
+                "--output",
+                "board.md",
+            ],
+        );
+        assert_eq!(code, EXIT_OK);
+        assert!(dir.read("board.md").contains("Write release notes"));
+        assert_eq!(
+            run_cli(
+                &ctx,
+                &["todo", "export", "Board.todo", "--output", "board.md"]
+            )
+            .0,
+            EXIT_ERROR
+        );
+
+        // Corrupt board: clear runtime error, file untouched.
+        dir.write("Broken.todo", "{not json");
+        let (code, _, err) = run_cli(&ctx, &["todo", "list", "Broken.todo"]);
+        assert_eq!(code, EXIT_ERROR);
+        assert!(err.contains("invalid JSON"), "{err}");
+        assert_eq!(dir.read("Broken.todo"), "{not json");
     }
 }

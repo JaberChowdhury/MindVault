@@ -598,7 +598,7 @@ pub struct NotesApp {
     /// happens from `&self` render paths.
     note_id_index: std::cell::RefCell<HashMap<NoteId, usize>>,
     pub(crate) left_open: bool,
-    right_open: bool,
+    pub(crate) right_open: bool,
     pub(crate) left_view: LeftView,
     right_tab: RightTab,
     /// Outline pane (Wave 9): its search field, and the headings
@@ -923,6 +923,17 @@ pub struct NotesApp {
     /// Replaces the editor area, like the canvas. View edits write
     /// through to the file at once, so it holds no dirty state.
     base_pane: Option<crate::bases::BasePane>,
+    /// The todo board pane, when a `.todo` board is loaded (see
+    /// `todo_board.rs`). Unlike the base it owns a synthetic tab
+    /// (below); the pane is the loaded board's state, kept while
+    /// other tabs are in front and rendered only when its tab is
+    /// active in a strip. Edits write through at once.
+    pub(crate) todo_pane: Option<crate::todo_board::TodoPane>,
+    /// Synthetic tab id -> board path for every board tab opened
+    /// this session (the Vault-statistics tab pattern, one per
+    /// board). Session-only: layout persistence does not know
+    /// these ids yet, so board tabs do not survive a restart.
+    pub(crate) todo_tabs: Vec<(NoteId, PathBuf)>,
     /// The drawing pane, when a `.excalidraw.md` file is open (see
     /// `excalidraw.rs`). Replaces the editor area, like the canvas.
     drawing_pane: Option<crate::excalidraw::DrawingPane>,
@@ -1877,6 +1888,8 @@ impl NotesApp {
             spellcheck_ignored: Vec::new(),
             lint_suppressed: HashSet::new(),
             base_pane: None,
+            todo_pane: None,
+            todo_tabs: Vec::new(),
             canvas_pane: None,
             web_pane: None,
             web_previews: std::cell::RefCell::new(web_pane::PreviewStore::default()),
@@ -2415,6 +2428,13 @@ impl NotesApp {
         }
         if std::env::var_os("SHOT_VAULT_STATS").is_some() {
             this.open_stats_tab(cx);
+        }
+        // SHOT_TODO=board|modal|empty|light|narrow|custom: a rich
+        // seeded `.todo` board (temp file, real parse/open path).
+        // `light` pairs with SHOT_APPEARANCE=light, `narrow` with
+        // SHOT_WIDTH — same board, photographed under those.
+        if let Ok(mode) = std::env::var("SHOT_TODO") {
+            this.seed_todo_shot(&mode, cx);
         }
         // SHOT_WEB_VIEWER=1 / SHOT_LINK_CARD=1: Wave 10 reader pane
         // and enriched bookmark card, seeded from fixture HTML
@@ -3726,6 +3746,16 @@ impl NotesApp {
                 crate::kanban::CancelKanbanEdit,
                 Some(crate::kanban::KANBAN_CONTEXT),
             ),
+            KeyBinding::new(
+                "enter",
+                crate::todo_board::CommitTodoEdit,
+                Some(crate::todo_board::TODO_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                crate::todo_board::CancelTodoEdit,
+                Some(crate::todo_board::TODO_CONTEXT),
+            ),
             KeyBinding::new("escape", CloseSettings, None),
             KeyBinding::new("tab", ModalFocusNext, Some(SETTINGS_CONTEXT)),
             KeyBinding::new("shift-tab", ModalFocusPrev, Some(SETTINGS_CONTEXT)),
@@ -4380,6 +4410,9 @@ impl Render for NotesApp {
         }
         if self.task_dialog.is_some() {
             frame = frame.child(crate::tasks::render_dialog(self, &theme, cx));
+        }
+        if self.todo_pane().is_some_and(|pane| pane.has_modal()) {
+            frame = frame.child(crate::todo_board::render_modal(self, &theme, window, cx));
         }
         if self.workspace_switcher_open {
             frame = frame.child(self.render_workspace_switcher(&theme, cx));
