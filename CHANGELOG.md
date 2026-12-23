@@ -12,6 +12,20 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-24
+
+### Bug fixes
+
+- **release:** v0.0.4 manifest notes from changelog (`6754661`)
+- **release:** changelog previous-tag excludes annotated release tag (`b32a607`)
+- **appearance:** icons no longer scale with Ctrl +/- zoom (`35a1d20`)
+- **editor:** default editing mode applies to new tabs and leaving reading (`233bab4`)
+
+### Chores
+
+- **release:** update.json for v0.0.4 (`6377842`)
+- **release:** update.json for v0.0.4 (`b238ab9`)
+
 ## [0.0.4] - 2026-12-24
 
 ### Features
