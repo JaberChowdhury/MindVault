@@ -748,7 +748,7 @@ impl NotesApp {
                 } else {
                     glyph::Check
                 })
-                .size(crate::ui_tokens::ICON_12)
+                .size(crate::ui_tokens::icon_12())
                 .text_color(fg),
         );
         pill = pill.child(gpui::div().flex_none().child(label.text));
@@ -756,7 +756,7 @@ impl NotesApp {
             pill = pill.child(
                 theme
                     .icon(glyph::ChevronDown)
-                    .size(crate::ui_tokens::ICON_11)
+                    .size(crate::ui_tokens::icon_11())
                     .text_color(fg),
             );
         }
@@ -987,7 +987,7 @@ impl NotesApp {
                     .gap(px(8.0))
                     .child(
                         ui::icons::icon(glyph::RefreshCw)
-                            .size(crate::ui_tokens::ICON_16)
+                            .size(crate::ui_tokens::icon_16())
                             .text_color(theme.accent),
                     )
                     .child(

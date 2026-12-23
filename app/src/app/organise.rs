@@ -304,7 +304,7 @@ impl NotesApp {
                             .child(
                                 theme
                                     .icon(Self::prop_kind_glyph(kind))
-                                    .size(crate::ui_tokens::ICON_14)
+                                    .size(crate::ui_tokens::icon_14())
                                     .text_color(theme.text_muted),
                             )
                             .child(row_label(theme, summary.key.clone()))

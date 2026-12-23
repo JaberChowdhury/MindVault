@@ -1233,7 +1233,7 @@ impl NotesApp {
             .child(
                 theme
                     .icon(icon)
-                    .size(crate::ui_tokens::ICON_14)
+                    .size(crate::ui_tokens::icon_14())
                     .text_color(theme.text_muted),
             )
             .child(shell::text(TextStyle::Caption2, theme.text_muted, label))
@@ -1526,7 +1526,7 @@ impl NotesApp {
                             .child(
                                 theme
                                     .icon(kind.map_or(glyph::Code, Self::prop_kind_glyph))
-                                    .size(crate::ui_tokens::ICON_14)
+                                    .size(crate::ui_tokens::icon_14())
                                     .text_color(theme.text_muted),
                             )
                             .child(
@@ -1609,7 +1609,7 @@ impl NotesApp {
                         .child(
                             theme
                                 .icon(Self::prop_kind_glyph(sugg_kind))
-                                .size(crate::ui_tokens::ICON_14)
+                                .size(crate::ui_tokens::icon_14())
                                 .text_color(theme.text_muted),
                         )
                         .child(
