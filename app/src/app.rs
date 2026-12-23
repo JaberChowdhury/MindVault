@@ -3294,6 +3294,103 @@ impl NotesApp {
                 });
             }
         }
+        // SHOT_LP_SPACING=<zoom points> seeds live preview's spacing
+        // rhythm: headings, paragraphs, lists, a quote, a table, a
+        // mermaid and a chart widget and a code fence, caret at the
+        // end so every widget stands, at that zoom (0 = 100%; the
+        // effective size clamps, so large values shot the 300% end
+        // until zoom-to-500 lands). In-memory only.
+        if let Ok(zoom) = std::env::var("SHOT_LP_SPACING") {
+            // Deterministic type for the shot, whatever the host
+            // config carries: Obsidian's 16px body, default faces.
+            this.fonts.zoom = zoom.parse().unwrap_or(0.0);
+            this.fonts.reading_size = 16.0;
+            this.fonts.editor_size = 16.0;
+            this.fonts.mono_size = 14.0;
+            this.fonts.reading_family = None;
+            this.fonts.editor_family = None;
+            this.fonts.mono_family = None;
+            let source = concat!(
+                "# Spacing rhythm\n\n",
+                "A first paragraph, set at the body size with Obsidian's ",
+                "line height, wrapping over the readable column so the ",
+                "leading can be judged against the reference.\n\n",
+                "A second paragraph after a blank line: the blank row ",
+                "keeps its height and the block gap rides above it.\n\n",
+                "## A section heading\n\n",
+                "The paragraph under a heading, then a list:\n\n",
+                "- First item\n",
+                "- Second item, a little longer so it wraps over the ",
+                "column and its continuation leading shows\n",
+                "  - A nested item\n",
+                "- [ ] A task item\n",
+                "- [x] A done task\n\n",
+                "> A quote stands as one block,\n",
+                "> over two lines.\n\n",
+                "| Block | Gap |\n",
+                "| --- | --- |\n",
+                "| Heading | heading_top |\n",
+                "| Paragraph | block_gap |\n\n",
+                "```mermaid\n",
+                "graph LR\n",
+                "  Source --> LivePreview\n",
+                "  LivePreview --> Diagram\n",
+                "  LivePreview --> Picture\n",
+                "```\n\n",
+                "```chart\n",
+                "type: bar\n",
+                "title: Spacing\n",
+                "labels: [Heading, Para, List, Widget]\n",
+                "series:\n",
+                "  - title: Gap\n",
+                "    data: [3, 5, 4, 6]\n",
+                "```\n\n",
+                "### Third level\n\n",
+                "#### Fourth level\n\n",
+                "##### Fifth level\n\n",
+                "###### Sixth level\n\n",
+                "Closing paragraph.\n",
+            )
+            .to_string();
+            // Caret in the first paragraph: the shot opens at the
+            // top, widgets below still stand.
+            let caret = source.find("reference.").unwrap_or(0);
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source,
+                title: "Live preview spacing".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.left_open = false;
+            this.right_open = false;
+            this.readable_line_length = true;
+            this.settings.line_numbers = true;
+            this.ensure_open(note, cx);
+            this.set_view_mode_for(note, crate::reading::ViewMode::LivePreview, cx);
+            this.apply_editor_view_settings(cx);
+            this.pending_focus = this.note_id(note);
+            this.apply_fonts(cx);
+            if let Some(open) = this.open.get(&note) {
+                let editor = open.editor.clone();
+                editor.update(cx, |editor, cx| {
+                    editor.select(
+                        markdown::Selection::at(markdown::Cursor::new(
+                            0,
+                            markdown::Part::Code,
+                            caret,
+                        )),
+                        cx,
+                    );
+                });
+            }
+        }
         // SHOT_RTL=1 seeds one in-memory note exercising RTL and
         // complex scripts (Wave 8): Arabic and Hebrew paragraphs
         // with numbers and embedded Latin, a mixed LTR paragraph,

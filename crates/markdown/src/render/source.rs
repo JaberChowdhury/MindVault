@@ -538,8 +538,14 @@ impl Gutter {
         if !self.shown {
             return line;
         }
+        // Full width, explicitly: as a column item the row otherwise
+        // shrink-wraps its content in the column's measured layout,
+        // which left a widget's panel at its diagram's natural width
+        // instead of the column's.
         div()
             .flex()
+            .w_full()
+            .min_w_0()
             .items_start()
             .child(
                 div()

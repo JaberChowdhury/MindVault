@@ -712,6 +712,7 @@ pub(crate) fn render_full(
             Some(shown) => shown.diagram,
             None => {
                 return Ok(fence_panel(&theme)
+                    .w_full()
                     .when_some(height, |el, height| el.h(px(height as f32)))
                     .child(
                         fence_band(&theme)
@@ -747,7 +748,11 @@ pub(crate) fn render_full(
     let viewport = div()
         .debug_selector(|| LANGUAGE.into())
         .relative()
+        .flex()
+        .flex_col()
+        .items_center()
         .w_full()
+        .min_w_0()
         .when(height.is_some(), |el| el.h_full())
         .child(match height {
             Some(_) => div()
@@ -769,6 +774,7 @@ pub(crate) fn render_full(
         });
     let expand = expand_button(code, key as usize, &theme, window, cx);
     Ok(fence_panel(&theme)
+        .w_full()
         .when_some(height, |el, height| {
             el.h(px(height as f32)).flex().flex_col()
         })
