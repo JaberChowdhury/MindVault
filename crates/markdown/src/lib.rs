@@ -97,7 +97,8 @@ pub use render::{
     Annotation, BlockLayouts, Caption, CopyButton, Editing, FOCUS_DIM_OPACITY, FenceHost,
     ImageOverlay, ImageOverlayCorner, LeaveBlock, OnImage, OnImageMenu, OnJump, OnLeave, OnResize,
     OnRewrite, OnToggle, PAINTED_CONTEXT, RevealMode, SourceText, SpanJob, Spans, Toggle,
-    focus_opacity, focus_paragraph, image_source, markdown, render, render_source, render_with,
+    focus_opacity, focus_paragraph, image_source, markdown, render, render_live_preview,
+    render_source, render_with,
 };
 pub use select::{Affinity, Cursor, Selection};
 pub use serialize::{
