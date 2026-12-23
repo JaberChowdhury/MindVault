@@ -163,6 +163,12 @@ impl Render for Editor {
                     this.over_text = over_text;
                     cx.notify();
                 }
+                let over_live = this.mode == Mode::LivePreview
+                    && this.layouts.live_over_actionable(event.position);
+                if over_live != this.over_live {
+                    this.over_live = over_live;
+                    cx.notify();
+                }
                 // A drag in flight is followed by the window-wide listener
                 // `render` registers; otherwise the pointer only decides which
                 // block wears the handle.
@@ -180,6 +186,17 @@ impl Render for Editor {
                     cx.notify();
                 }
                 let hovered = this.layouts.block_at(event.position);
+                let hovered_line = if this.blocks() {
+                    None
+                } else {
+                    this.layouts
+                        .hit(event.position)
+                        .map(|(at, _)| super::folding::line_of(this.source_text(), at.offset))
+                };
+                if hovered_line != this.hovered_line {
+                    this.hovered_line = hovered_line;
+                    cx.notify();
+                }
                 let cell = this.layouts.cell_at(event.position).or_else(|| {
                     // Keep the target while crossing its control lanes.
                     this.hovered_cell.filter(|(block, _)| {
@@ -202,6 +219,7 @@ impl Render for Editor {
                 cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
                     this.drag_table_to(event.position, cx);
                     this.dragging = None;
+                    this.live_link_press = None;
                     this.extra_drag = None;
                     this.extra_drag = None;
                     // A block released outside the editor stays where it
@@ -221,6 +239,39 @@ impl Render for Editor {
                 cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
                     this.drag_table_to(event.position, cx);
                     this.dragging = None;
+                    // A live-preview link press released where it
+                    // landed is a click: follow it, as a block link
+                    // click follows. A drag that started on the link
+                    // selected text instead and follows nothing; a
+                    // Shift press follows however far the selection
+                    // reached, as in blocks.
+                    if let Some((url, at, shift)) = this.live_link_press.take() {
+                        let moved = (event.position.x - at.x).abs() > gpui::px(4.0)
+                            || (event.position.y - at.y).abs() > gpui::px(4.0);
+                        if shift || !moved {
+                            // Deferred: following may move this
+                            // editor's caret or open a note over it,
+                            // and this handler is inside its update.
+                            let source = this.source_text().to_string();
+                            let base = this.base.clone();
+                            let editor = cx.entity().downgrade();
+                            window.defer(cx, move |window, cx| {
+                                markdown::follow_live_link(
+                                    &url,
+                                    &source,
+                                    base.as_deref(),
+                                    Rc::new(move |offset, _, cx| {
+                                        let at = Selection::at(Cursor::new(0, Part::Code, offset));
+                                        editor
+                                            .update(cx, |this, cx| this.select_to_top(at, cx))
+                                            .ok();
+                                    }),
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }
+                    }
                     if this.drop_table_drag(cx) {
                         return;
                     }
@@ -440,7 +491,7 @@ impl Render for Editor {
             // overriding the page with an arrow of its own. Over an actionable
             // anchor it is a hand: a press there does what the app says.
             .map(|el| {
-                if self.dragging.is_none() && self.over_actionable() {
+                if self.dragging.is_none() && (self.over_actionable() || self.over_live) {
                     el.cursor(CursorStyle::PointingHand)
                 } else if self.over_text || self.dragging.is_some() {
                     el.cursor(CursorStyle::IBeam)
@@ -492,6 +543,8 @@ impl Render for Editor {
                                 typography: Some(self.resolved_typography(cx)),
                                 text_color: self.text_color,
                                 focus_line: self.focus_mode.then_some(reveal_line),
+                                folded: &self.folded_lines,
+                                fold_options: self.fold_settings.options,
                                 line_numbers: Some(self.line_numbers),
                                 font_body: self.font_family.clone(),
                                 ..Default::default()
@@ -528,6 +581,8 @@ impl Render for Editor {
                                 line_numbers: Some(false),
                                 font_body: self.font_family.clone(),
                                 base: self.base.as_deref(),
+                                folded: &self.folded_lines,
+                                fold_options: self.fold_settings.options,
                                 ..Default::default()
                             },
                             cx,
