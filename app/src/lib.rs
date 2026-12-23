@@ -8,6 +8,7 @@ mod attachments;
 mod autosave;
 mod bases;
 mod bookmarks;
+mod byte_cache;
 mod calendar_view;
 mod canvas_pane;
 mod chart;
