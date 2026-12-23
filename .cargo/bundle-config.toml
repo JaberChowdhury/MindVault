@@ -1,0 +1,74 @@
+# Release-bundle size config, modelled on Zed's .cargo/bundle-config.toml
+# (zed-industries/zed#65168 "Reduce release binary sizes", #65169 Linux ICF).
+# Applied ONLY by .github/workflows/release.yml via
+#   cargo --config .cargo/bundle-config.toml build --release ...
+# Plain `cargo build --release` is unaffected (root Cargo.toml profile:
+# lto=fat, codegen-units=1, strip=symbols).
+#
+# Idea: workspace crates default to opt-level="z" (size), while every
+# non-workspace dependency ("*" = deps only, never workspace members)
+# and the per-frame / per-keystroke workspace crates stay at opt-level=3.
+# That includes bezel-gpui / bezel-gpui-platform (published crates, so
+# covered by "*"): the renderer, text shaping and layout engine keep
+# full speed optimisation.
+#
+# Cold (opt-z, the default below): markdown-editor (the app shell: most
+# of its code is panels/menus/export/settings glue calling into the hot
+# crates), bezel-mermaid (diagram layout runs on demand and is cached),
+# bezel-canvas (shape geometry; pan/zoom is transform math in gpui),
+# bezel-terminal (PTY parsing is alacritty_terminal, a dep at opt-3),
+# bezel-agent, bezel-icons (static glyph tables), bezel (facade).
+# opt-z is still fully optimised code (no inlining/vectorisation
+# heroics); expected FPS impact is negligible because frame time is
+# dominated by gpui + editor + markdown + ui, all opt-3.
+[profile.release]
+opt-level = "z"
+debug = false
+# NOTE: `strip` set here via --config does NOT strip the final binary
+# (measured 2026-12-23: bundle CLI kept a 2.9 MiB .symtab/.strtab that
+# the plain --release build strips via root Cargo.toml). Stripping is
+# therefore done with explicit linker flags per-OS below
+# (Zed #63429: strip local symbols, ~-25% installed size).
+
+[profile.release.package]
+"*" = { opt-level = 3 }
+# Hot path: typing, scrolling, markdown render, animation.
+bezel-editor = { opt-level = 3 }
+bezel-markdown = { opt-level = 3 }
+bezel-ui = { opt-level = 3 }
+bezel-motion = { opt-level = 3 }
+bezel-syntax = { opt-level = 3 }
+diff-view = { opt-level = 3 }
+# The app binary crate itself is the biggest single codegen unit;
+# keep it single-unit (as Zed does for `zed`) for best LTO/size.
+markdown-editor = { codegen-units = 1 }
+
+# Linux: safe identical-code folding (Zed #65169, -23.5% for them on
+# top of #65168; most of theirs was also stripping retained symbols,
+# which strip=symbols above already does for us, so expect less).
+# --icf is an lld feature: force lld (release.yml installs it) instead
+# of silently depending on the runner's default linker.
+[target.'cfg(target_os = "linux")']
+rustflags = [
+    "-C", "link-arg=-fuse-ld=lld",
+    "-C", "link-arg=-Wl,--icf=safe",
+    "-C", "link-arg=-Wl,--strip-all",
+]
+
+# macOS: hide Rust-mangled exports from the dynamic symbol table
+# (Zed #65168, part of their -33% macOS reduction). Applies to all
+# three binaries; none of them is a library other code links against.
+[target.'cfg(target_os = "macos")']
+rustflags = [
+    "-C", "link-arg=-Wl,-unexported_symbol,__R*",
+    "-C", "link-arg=-Wl,-x",
+]
+
+# Windows (MSVC): identical COMDAT folding + unreferenced-data
+# elimination. rustc already passes /OPT:REF,ICF for release MSVC
+# builds; stating it keeps the bundle config self-describing and
+# guards against a future rustc default change.
+[target.'cfg(target_os = "windows")']
+rustflags = [
+    "-C", "link-arg=/OPT:REF,ICF",
+]

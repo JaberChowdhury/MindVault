@@ -24,8 +24,7 @@
 //! open that note (an unresolved node creates the note, a tag node
 //! jumps to the tags pane). Animate replays a hub-first reveal.
 
-use std::cell::Cell;
-use std::collections::HashSet;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -41,8 +40,9 @@ use ui::widgets::{Content as _, Controls as _};
 
 use crate::app::NotesApp;
 use crate::graph::{
-    Graph, GraphNode, GraphSettings, GroupBy, HoverEmphasis, NodeKind, Simulation, WORLD,
-    arrow_head, color_groups, group_key, hover_emphasis, label_alpha, label_text, middle_truncate,
+    ColorGroup, Graph, GraphNode, GraphSettings, GroupBy, HoverEmphasis, NodeKind, Simulation,
+    WORLD, arrow_head, color_groups, group_key, hover_emphasis, label_alpha, label_text,
+    middle_truncate,
 };
 use crate::shell;
 
@@ -106,6 +106,11 @@ pub(crate) struct GraphState {
     /// Screenshot seed only: keep hover parked on the biggest hub
     /// across rebuilds (the index-build rebuild would clear it).
     pub(crate) shot_hover_hub: bool,
+    /// Colour groups cached by (generation, group-by): recomputing
+    /// them per frame allocated a key String per node plus an
+    /// O(nodes x groups) scan, twice (canvas + legend) — pure waste
+    /// at 120fps, since neither input changes between rebuilds.
+    groups_cache: RefCell<Option<(u64, GroupBy, Rc<Vec<ColorGroup>>)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -141,15 +146,37 @@ impl GraphState {
             fit_pending: false,
             menu: None,
             shot_hover_hub: false,
+            groups_cache: RefCell::new(None),
         }
     }
 
+    /// Colour groups for the current graph + grouping, cached
+    /// across frames (see `groups_cache`).
+    fn groups(&self) -> Rc<Vec<ColorGroup>> {
+        let key = (self.generation, self.settings.group_by);
+        if let Some((generation, by, groups)) = self.groups_cache.borrow().as_ref()
+            && (*generation, *by) == key
+        {
+            return groups.clone();
+        }
+        let groups = Rc::new(color_groups(&self.graph, self.settings.group_by));
+        *self.groups_cache.borrow_mut() = Some((key.0, key.1, groups.clone()));
+        groups
+    }
+
     /// Nodes currently revealed by the animate playback (`None` =
-    /// everything, the resting state).
-    fn revealed(&self) -> Option<HashSet<usize>> {
+    /// everything, the resting state). A bool per node, not a
+    /// HashSet: this is built per frame while the reveal plays.
+    fn revealed(&self) -> Option<Vec<bool>> {
         let fraction = self.reveal?;
         let count = (fraction.clamp(0.0, 1.0) * self.reveal_order.len() as f32).ceil() as usize;
-        Some(self.reveal_order.iter().copied().take(count).collect())
+        let mut revealed = vec![false; self.graph.nodes.len()];
+        for &index in self.reveal_order.iter().take(count) {
+            if let Some(slot) = revealed.get_mut(index) {
+                *slot = true;
+            }
+        }
+        Some(revealed)
     }
 
     /// Screen position of a layout point within `bounds`.
@@ -214,7 +241,10 @@ impl GraphState {
         let (px_, py_) = (f32::from(position.x), f32::from(position.y));
         let mut best: Option<(usize, f32)> = None;
         for (i, node) in self.graph.nodes.iter().enumerate() {
-            if revealed.as_ref().is_some_and(|set| !set.contains(&i)) {
+            if revealed
+                .as_ref()
+                .is_some_and(|set| !set.get(i).copied().unwrap_or(false))
+            {
                 continue;
             }
             let Some(&pos) = self.sim.positions().get(i) else {
@@ -678,12 +708,17 @@ fn render_canvas(
     } else {
         None
     };
-    let neighbours: HashSet<usize> = hovered
-        .map(|i| graph.neighbours(i).iter().copied().collect())
-        .unwrap_or_default();
+    // Neighbourhood as the adjacency slice itself: degrees are
+    // small, so `contains` on the slice beats building a HashSet
+    // per frame.
+    let neighbours: &[usize] = hovered.map_or(&[], |i| graph.neighbours(i));
     let revealed = state.revealed();
-    let is_revealed = |i: usize| revealed.as_ref().is_none_or(|set| set.contains(&i));
-    let groups = color_groups(graph, settings.group_by);
+    let is_revealed = |i: usize| {
+        revealed
+            .as_ref()
+            .is_none_or(|set| set.get(i).copied().unwrap_or(false))
+    };
+    let groups = state.groups();
     let group_hue = |node: &GraphNode| -> Option<f32> {
         let key = group_key(node, settings.group_by)?;
         groups.iter().find(|g| g.key == key).map(|g| g.hue)
@@ -1237,11 +1272,11 @@ fn render_controls(
         );
     }
     col = col.child(group_row);
-    for group in color_groups(&state.graph, settings.group_by) {
+    for group in state.groups().iter() {
         col = col.child(legend_row(
             theme,
             gpui::hsla(group.hue, 0.38, 0.60, 1.0),
-            group.key,
+            group.key.clone(),
             group.count,
         ));
     }
