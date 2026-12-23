@@ -1961,6 +1961,7 @@ fn column_menu(
                 false,
             )
             .on_click(cx.listener({
+                let id = id.clone();
                 move |this, _, _, cx| {
                     this.todo_begin_inline(Inline::RenameColumn(id.clone()), &title, cx)
                 }
@@ -1974,6 +1975,7 @@ fn column_menu(
                 false,
             )
             .on_click(cx.listener({
+                let id = id.clone();
                 move |this, _, _, cx| {
                     if index > 0
                         && let Some(pane) = &mut this.todo_pane
@@ -1994,6 +1996,7 @@ fn column_menu(
                 false,
             )
             .on_click(cx.listener({
+                let id = id.clone();
                 move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(board) = &mut pane.board
@@ -2013,6 +2016,7 @@ fn column_menu(
                 false,
             )
             .on_click(cx.listener({
+                let id = id.clone();
                 move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(board) = &mut pane.board
@@ -2037,6 +2041,7 @@ fn column_menu(
                 false,
             )
             .on_click(cx.listener({
+                let id = id.clone();
                 move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(board) = &mut pane.board
@@ -2150,6 +2155,7 @@ fn column_menu(
                 name,
             )
             .on_click(cx.listener({
+                let id = id.clone();
                 move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(board) = &mut pane.board
@@ -2215,6 +2221,7 @@ fn delete_column_prompt(
                 false,
             )
             .on_click(cx.listener({
+                let id = id.clone();
                 move |this, _, _, cx| {
                     if let Some(pane) = &mut this.todo_pane
                         && let Some(board) = &mut pane.board
