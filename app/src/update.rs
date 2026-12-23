@@ -1180,6 +1180,17 @@ pub(crate) enum UpdateState {
     Installing {
         update: Box<AvailableUpdate>,
     },
+    /// Downloaded, verified and installed (or, on Windows, staged
+    /// with its swap helper). The app never restarts itself: this
+    /// state waits for the user to click "Restart now" (Zed-style),
+    /// however long that takes. `exe` is what to relaunch;
+    /// `windows_helper`, when present, must run first and performs
+    /// the swap + relaunch after this process exits.
+    ReadyToRestart {
+        update: Box<AvailableUpdate>,
+        exe: std::path::PathBuf,
+        windows_helper: Option<std::path::PathBuf>,
+    },
     /// The last attempt failed; the update is kept for a retry
     /// click when there is one.
     Failed {
@@ -1195,8 +1206,12 @@ pub(crate) enum UpdateState {
 pub(crate) struct Updater {
     pub(crate) state: UpdateState,
     pub(crate) dismissed: Option<Version>,
-    /// Banner "What's new" expansion (release notes panel).
+    /// Prompt "What's new" expansion (release notes panel).
     pub(crate) show_notes: bool,
+    /// The compact prompt was dismissed with "Later" while an
+    /// update is ready to restart into. The state (and the
+    /// installed update) is kept; a manual check re-shows it.
+    pub(crate) prompt_hidden: bool,
 }
 
 impl Default for Updater {
@@ -1205,6 +1220,7 @@ impl Default for Updater {
             state: UpdateState::Idle,
             dismissed: None,
             show_notes: false,
+            prompt_hidden: false,
         }
     }
 }
@@ -1214,6 +1230,16 @@ impl Updater {
     /// manual check (`None` for silent auto checks and for the
     /// banner case, which speaks for itself).
     pub(crate) fn apply_outcome(&mut self, outcome: CheckOutcome, manual: bool) -> Option<String> {
+        // A download/install/ready-to-restart is never replaced by
+        // a (periodic) re-check finding the same or a newer release.
+        if matches!(
+            self.state,
+            UpdateState::Downloading { .. }
+                | UpdateState::Installing { .. }
+                | UpdateState::ReadyToRestart { .. }
+        ) {
+            return None;
+        }
         match outcome {
             CheckOutcome::Available(update) => {
                 if !manual && self.dismissed.as_ref() == Some(&update.version) {
@@ -1612,6 +1638,34 @@ mod tests {
             ]
         );
         assert!(notes_lines("").is_empty());
+    }
+
+    #[test]
+    fn ready_to_restart_is_never_replaced_by_a_recheck() {
+        // After install the app asks before restarting; a periodic
+        // re-check must not clobber that state (or auto-restart).
+        let current = Version::parse("0.1.0").unwrap();
+        let next = release(
+            "v0.2.0",
+            &["mindvault-v0.2.0-linux-x86_64.tar.gz", "SHA256SUMS"],
+        );
+        let outcome = evaluate(&current, Some(&next), Some(Platform::LinuxX86_64), false).unwrap();
+        let CheckOutcome::Available(update) = outcome.clone() else {
+            panic!("expected Available");
+        };
+        let mut updater = Updater {
+            state: UpdateState::ReadyToRestart {
+                update,
+                exe: std::path::PathBuf::from("/tmp/mindvault"),
+                windows_helper: None,
+            },
+            prompt_hidden: true,
+            ..Updater::default()
+        };
+        assert!(updater.apply_outcome(outcome, false).is_none());
+        assert!(matches!(updater.state, UpdateState::ReadyToRestart { .. }));
+        assert!(updater.prompt_hidden, "Later stays hidden until asked");
+        assert!(!updater.busy());
     }
 
     #[test]

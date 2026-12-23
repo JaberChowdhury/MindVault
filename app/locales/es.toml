@@ -63,6 +63,7 @@ about.update_idle = "Sin actualizaciones pendientes. Las comprobaciones automát
 about.update_available = "Actualización disponible: v{version}. Usa el aviso superior para descargarla e instalarla."
 about.update_downloading = "Descargando v{version}… {percent}%"
 about.update_installing = "Instalando v{version}…"
+about.update_ready = "v{version} está instalado y listo. Reinicia MindVault cuando quieras; no se reiniciará solo."
 about.update_failed = "La actualización falló: {message}"
 about.changelog = "Registro de cambios"
 about.changelog.desc = "Qué cambió en cada versión de MindVault, desde el registro incluido en esta compilación."

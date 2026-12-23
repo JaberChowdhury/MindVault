@@ -3589,27 +3589,40 @@ impl NotesApp {
         // banner photographs without a release or the network.
         // In-memory only; the check loop below stands down in shot
         // runs, so nothing overwrites the seed.
-        if std::env::var_os("SHOT_UPDATE_BANNER").is_some()
+        if let Some(shot_update) = std::env::var_os("SHOT_UPDATE_BANNER")
             && let Ok(version) = crate::update::Version::parse("0.2.0")
         {
             let platform =
                 crate::update::Platform::current().unwrap_or(crate::update::Platform::LinuxX86_64);
-            this.updater.state =
-                crate::update::UpdateState::Available(Box::new(crate::update::AvailableUpdate {
-                    version: version.clone(),
-                    tag: format!("v{version}"),
-                    release_name: format!("MindVault v{version}"),
-                    html_url: "https://github.com/JaberChowdhury/MindVault/releases".to_string(),
-                    notes: "## What's new in v0.2.0\n\nAll changes since v0.0.1.\n\n### \u{2728} Features\n\n- **cli:** `mindvault open` launches the GUI\n- **wave14:** i18n framework + locales\n\n### \u{1f41b} Bug fixes\n\n- **icon:** dock icon groups with running dot\n- **modal:** unified modal shell, topbar close X\n- **panel:** left/right panel text contrast\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.1...v0.2.0".to_string(),
-                    asset: crate::update::Asset {
-                        name: platform.asset_name(&version),
-                        url: "https://example.invalid/update".to_string(),
-                        size: 48_200_000,
-                    },
-                    sums: None,
-                    allow_local_urls: false,
-                }));
-            this.updater.show_notes = true;
+            let seeded = crate::update::AvailableUpdate {
+                version: version.clone(),
+                tag: format!("v{version}"),
+                release_name: format!("MindVault v{version}"),
+                html_url: "https://github.com/JaberChowdhury/MindVault/releases".to_string(),
+                notes: "## What's new in v0.2.0\n\nAll changes since v0.0.1.\n\n### \u{2728} Features\n\n- **cli:** `mindvault open` launches the GUI\n- **wave14:** i18n framework + locales\n\n### \u{1f41b} Bug fixes\n\n- **icon:** dock icon groups with running dot\n- **modal:** unified modal shell, topbar close X\n- **panel:** left/right panel text contrast\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.1...v0.2.0".to_string(),
+                asset: crate::update::Asset {
+                    name: platform.asset_name(&version),
+                    url: "https://example.invalid/update".to_string(),
+                    size: 48_200_000,
+                },
+                sums: None,
+                allow_local_urls: false,
+            };
+            // SHOT_UPDATE_BANNER=downloading|restart seeds those
+            // prompt states; anything else seeds "available".
+            this.updater.state = match shot_update.to_string_lossy().as_ref() {
+                "downloading" => crate::update::UpdateState::Downloading {
+                    downloaded: 21_400_000,
+                    update: Box::new(seeded),
+                },
+                "restart" => crate::update::UpdateState::ReadyToRestart {
+                    exe: std::path::PathBuf::from("/tmp/mindvault"),
+                    windows_helper: None,
+                    update: Box::new(seeded),
+                },
+                _ => crate::update::UpdateState::Available(Box::new(seeded)),
+            };
+            this.updater.show_notes = std::env::var_os("SHOT_UPDATE_NOTES").is_some();
         }
         // Auto-update: startup check (when the setting is on) plus
         // the 6-hour re-check loop. Never installs without a click.
@@ -4254,9 +4267,6 @@ impl Render for NotesApp {
                 .on_action(cx.listener(Self::on_vault_replace_confirm))
                 .on_action(cx.listener(Self::on_vault_replace_dismiss))
                 .child(self.title_bar(&theme, window, cx))
-                .when_some(self.update_banner(&theme, cx), |column, banner| {
-                    column.child(banner)
-                })
                 .child(
                     stack::row()
                         .flex_1()
@@ -4306,6 +4316,11 @@ impl Render for NotesApp {
             frame = frame.child(backdrop);
         }
         frame = frame.child(ui::window::frame(root, window, cx));
+        // Compact Zed-style update prompt, floating bottom-right
+        // over the workspace (never a full-width banner).
+        if let Some(prompt) = self.update_prompt(&theme, cx) {
+            frame = frame.child(prompt);
+        }
         if self.settings.open && self.settings.in_own_window {
             // Settings is up in its own window (settings_window.rs
             // renders this same entity there); never also paint
