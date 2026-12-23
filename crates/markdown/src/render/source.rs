@@ -11,9 +11,9 @@ use super::*;
 /// on any thread, for [`SourceText::set_spans`]. [`SourceText::rehighlight`]
 /// answers one when the installed highlighter has changed.
 pub struct SourceText {
-    code: Arc<str>,
-    ranges: Rc<[Range<usize>]>,
-    hashes: Rc<[u64]>,
+    pub(super) code: Arc<str>,
+    pub(super) ranges: Rc<[Range<usize>]>,
+    pub(super) hashes: Rc<[u64]>,
     spans: Option<Highlights>,
     /// Moved by every edit and rehighlight. A [`SpanJob`] carries the one it
     /// was taken at.
