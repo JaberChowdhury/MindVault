@@ -39,14 +39,39 @@ impl PropKind {
         }
     }
 
-    pub(crate) fn next(self) -> Self {
+    pub(crate) const ALL: [PropKind; 6] = [
+        PropKind::Text,
+        PropKind::Number,
+        PropKind::Checkbox,
+        PropKind::Date,
+        PropKind::List,
+        PropKind::Tags,
+    ];
+
+    pub(crate) fn from_label(label: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.label() == label)
+    }
+
+    /// Plain-language explanation shown under the type picker.
+    pub(crate) fn hint(self) -> &'static str {
         match self {
-            PropKind::Text => PropKind::Number,
-            PropKind::Number => PropKind::Checkbox,
-            PropKind::Checkbox => PropKind::Date,
-            PropKind::Date => PropKind::List,
-            PropKind::List => PropKind::Tags,
-            PropKind::Tags => PropKind::Text,
+            PropKind::Text => "A short piece of text, like a course or status.",
+            PropKind::Number => "A number you can sort and compare, like marks.",
+            PropKind::Checkbox => "Yes or no, like done or pinned.",
+            PropKind::Date => "A calendar date, like an exam day.",
+            PropKind::List => "Several values, separated by commas.",
+            PropKind::Tags => "Labels for finding related notes, like #exam.",
+        }
+    }
+
+    pub(crate) fn example(self) -> &'static str {
+        match self {
+            PropKind::Text => "e.g. CSE 301",
+            PropKind::Number => "e.g. 85",
+            PropKind::Checkbox => "Yes / No",
+            PropKind::Date => "e.g. 2026-12-25",
+            PropKind::List => "e.g. Ali, Sara",
+            PropKind::Tags => "e.g. exam, chapter-3",
         }
     }
 }
@@ -235,6 +260,51 @@ pub(crate) fn remove_at(block: Option<&str>, index: usize) -> Result<Option<Stri
     } else {
         Ok(Some(parsed.render()))
     }
+}
+
+/// Rename the property at `index`, preserving its value lines (and any
+/// trailing comment) byte-for-byte: only the key token on the first
+/// line changes. Refuses a name another property already uses.
+pub(crate) fn rename_at(
+    block: Option<&str>,
+    index: usize,
+    new_key: &str,
+) -> Result<Option<String>, String> {
+    let new_key = validate_key(new_key)?;
+    let mut parsed = editable_block(block)?;
+    let mut seen = 0;
+    let mut target = None;
+    for (position, segment) in parsed.segments.iter().enumerate() {
+        if let Segment::Entry { key, .. } = segment {
+            if seen == index {
+                target = Some(position);
+            } else if key.eq_ignore_ascii_case(&new_key) {
+                return Err(format!("'{new_key}' already exists on this note"));
+            }
+            seen += 1;
+        }
+    }
+    let Some(position) = target else {
+        return Err("That property no longer exists".to_string());
+    };
+    if let Segment::Entry { key, lines } = &mut parsed.segments[position] {
+        if let Some(first) = lines.first_mut() {
+            // Keep everything from the colon onward exactly as written.
+            let colon = if first.starts_with(['"', '\'']) {
+                let quote = first.chars().next().unwrap_or('"');
+                first[quote.len_utf8()..]
+                    .find(quote)
+                    .map(|end| end + quote.len_utf8() + 1)
+            } else {
+                first.find(':')
+            };
+            if let Some(colon) = colon {
+                *first = format!("{}{}", serialize_key(&new_key), &first[colon..]);
+            }
+        }
+        *key = new_key;
+    }
+    Ok(Some(parsed.render()))
 }
 
 /// Add a new property, creating the frontmatter block when the note has
@@ -1083,6 +1153,20 @@ mod tests {
             PropValue::from_edit(PropKind::Tags, "#a, b/c, ,").ok(),
             Some(PropValue::Tags(vec!["a".into(), "b/c".into()]))
         );
+    }
+
+    #[test]
+    fn rename_preserves_value_comment_and_other_keys() {
+        let block = "---\n# keep\ncourse: CSE 301 # main\ntags: [a]\n---\n";
+        let renamed = rename_at(Some(block), 0, "subject");
+        assert_eq!(
+            renamed.ok().flatten().as_deref(),
+            Some("---\n# keep\nsubject: CSE 301 # main\ntags: [a]\n---\n")
+        );
+        assert!(rename_at(Some(block), 0, "tags").is_err());
+        assert!(rename_at(Some(block), 9, "x").is_err());
+        assert_eq!(PropKind::from_label("Date"), Some(PropKind::Date));
+        assert_eq!(PropKind::from_label("Nope"), None);
     }
 
     #[test]
