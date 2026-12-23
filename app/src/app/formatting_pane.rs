@@ -194,7 +194,10 @@ impl NotesApp {
             }
             for tool in group {
                 let tip = if source {
-                    format!("{} — formatting applies in live preview", tool.label)
+                    format!(
+                        "{} — formatting applies in the block editor and live preview",
+                        tool.label
+                    )
                 } else {
                     match tool.chord {
                         Some(chord) => format!("{} ({primary}+{chord})", tool.label),
@@ -228,7 +231,7 @@ impl NotesApp {
                     .pl(px(8.0))
                     .text_size(crate::ui_tokens::TEXT_LABEL)
                     .text_color(theme.text_faint)
-                    .child("Source mode — switch to live preview to format"),
+                    .child("Source mode — switch to the block editor or live preview to format"),
             );
         }
         bar = bar.child(shell::spacer()).child(

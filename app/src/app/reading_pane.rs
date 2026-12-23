@@ -9,7 +9,8 @@
 //! document. Links still follow (the renderer's own click
 //! handling, routed to the vault by `wikilinks::VaultLinks`),
 //! embeds transclude, and tables/callouts/math/mermaid paint
-//! exactly as live preview paints them, minus editing controls.
+//! exactly as the rendered editing faces paint them, minus
+//! editing controls.
 
 use super::*;
 use crate::reading::{TabView, ViewMode};
@@ -17,7 +18,7 @@ use markdown::render::selectable::{self, Pointer};
 use std::rc::Rc;
 
 impl NotesApp {
-    /// The active tab's view mode (live preview when no note is
+    /// The active tab's view mode (block editor when no note is
     /// open, matching a fresh tab).
     pub(crate) fn active_view_mode(&self) -> ViewMode {
         self.active_open()
@@ -101,14 +102,24 @@ impl NotesApp {
         }
     }
 
-    /// The live-preview/source toggle (Ctrl/Cmd+Shift+E, the code
-    /// icon). From reading it lands in source.
+    /// The source toggle (Ctrl/Cmd+Shift+E, the code icon):
+    /// source <-> the rendered face the tab came from (block
+    /// editor or live preview). From reading it lands in source.
     pub(super) fn toggle_source(&mut self, cx: &mut Context<Self>) {
-        let next = self.active_view_mode().toggled_source();
-        self.set_view_mode(next, cx);
+        let Some(note) = self.active_note() else {
+            return;
+        };
+        let next = self
+            .open
+            .get(&note)
+            .map(|open| open.view.mode.toggled_source(open.view.pre_source_mode));
+        if let Some(next) = next {
+            self.set_view_mode(next, cx);
+        }
     }
 
-    /// Cycle reading -> live preview -> source (status-bar chip).
+    /// Cycle block editor -> live preview -> source -> reading
+    /// (status-bar chip).
     pub(super) fn cycle_view_mode(&mut self, cx: &mut Context<Self>) {
         let next = self.active_view_mode().cycled();
         self.set_view_mode(next, cx);
