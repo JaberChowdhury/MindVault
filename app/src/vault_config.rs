@@ -56,7 +56,8 @@ pub(crate) struct GlobalState {
     /// Recently opened vaults, most recent first.
     #[serde(default)]
     pub(crate) recent_vaults: Vec<String>,
-    #[serde(default)]
+    /// Obsidian defaults readable line length on.
+    #[serde(default = "default_true")]
     pub(crate) readable_line_length: bool,
     /// Typewriter/focus mode: centred caret line, dim unfocused
     /// paragraphs. Off by default; written through on toggle.
@@ -323,7 +324,7 @@ impl Default for GlobalState {
         Self {
             vault_path: None,
             recent_vaults: Vec::new(),
-            readable_line_length: false,
+            readable_line_length: true,
             focus_mode: false,
             line_numbers: true,
             render_math: true,

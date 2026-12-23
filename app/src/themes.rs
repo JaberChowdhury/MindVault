@@ -432,7 +432,7 @@ pub mod range {
 pub const DEFAULT_RADIUS: f32 = Theme::BASE_RADIUS;
 /// Bezel's body size on desktop; the base every type role scales from.
 pub const DEFAULT_FONT_SIZE: f32 = 13.0;
-pub const DEFAULT_LINE_WIDTH: f32 = 730.0;
+pub const DEFAULT_LINE_WIDTH: f32 = 700.0;
 
 /// One exact-colour override slot in the editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
