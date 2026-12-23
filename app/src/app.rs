@@ -2517,6 +2517,17 @@ impl NotesApp {
         if std::env::var_os("SHOT_FONTS").is_some() {
             this.seed_fonts_shot(cx);
         }
+        // SHOT_EDITOR_ALIGN=left|centered: editor column alignment
+        // for the left-default screenshot pair (MD 2026-12-23).
+        // In-memory only; line numbers stay at their default (off).
+        if let Ok(align) = std::env::var("SHOT_EDITOR_ALIGN") {
+            this.readable_line_length = true;
+            this.settings.editor_alignment = match align.as_str() {
+                "centered" => crate::settings::EditorAlignment::Centered,
+                _ => crate::settings::EditorAlignment::Left,
+            };
+            this.settings.line_numbers = false;
+        }
         // SHOT_STATS=1 shows the developer overlay (collapsed) for its
         // screenshot without flipping the persisted toggle;
         // SHOT_STATS=expanded seeds demo history + the expanded card.
@@ -2955,6 +2966,7 @@ impl NotesApp {
             }
             this.tab_state.stacked = true;
             this.readable_line_length = true;
+            this.settings.editor_alignment = crate::settings::EditorAlignment::Centered;
             this.right_open = false;
             this.ensure_stacked_open(cx);
             this.pending_focus = this.note_id(note);
