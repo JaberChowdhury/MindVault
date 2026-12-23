@@ -1,100 +1,65 @@
-//! Chrome icon scaling: the user's icon-size setting composed with
-//! the document zoom (`Ctrl/Cmd +/-/0`).
+//! Chrome icon scaling: the user's icon-size setting only.
 //!
-//! Before this, zoom moved document text only and every glyph in
-//! the ribbon, explorer, tabs, menus and panels stayed at its
-//! nominal size, so at 150% zoom the chrome icons read as tiny
-//! beside the text (MD, 2026-12-23). Now every app-chrome glyph
-//! routes its nominal size through [`size`], which multiplies by
-//! the composed scale:
+//! Every app-chrome glyph routes its nominal size through
+//! [`size`], which multiplies by the user factor:
 //!
 //! ```text
-//! scale = clamp(user × clamp(zoom_factor), 0.60, 1.90)
+//! scale = clamp(user, 0.75, 1.50)
 //! ```
 //!
 //! * `user` is Settings → Appearance → Icon size (75–150%,
 //!   default 100%), persisted with the font settings.
-//! * `zoom_factor` is the document zoom as a ratio (effective
-//!   reading size ÷ configured reading size), clamped to
-//!   0.75–1.50 for icons: the full zoom range (−8…+20pt) would
-//!   shrink glyphs to half or blow them past their hit boxes,
-//!   and chrome must stay usable at the extremes. Within the
-//!   clamp icons track zoom proportionally, Obsidian-style.
+//! * Document zoom (`Ctrl/Cmd +/-/0`) deliberately does NOT
+//!   move icons: zoom is for the note, and chrome glyphs
+//!   ballooning with it read as ugly (MD, 2026-12-24, reversing
+//!   the 2026-12-23 compose-with-zoom behaviour).
 //!
 //! Document content is deliberately NOT scaled here: mermaid /
 //! canvas / excalidraw drawings and callout glyphs inside a note
 //! belong to the document, which already scales with its own
 //! font size and zoom. File-type icons in the explorer are
-//! chrome and do scale.
+//! chrome and follow the user setting.
 //!
-//! Process-wide mirrors, like the base-radius / corner-curve
+//! Process-wide mirror, like the base-radius / corner-curve
 //! mirrors: element builders that size a glyph are free functions
 //! with no `cx` in scope, and the scale is one choice for the
-//! whole app. The app stamps both factors whenever fonts or zoom
-//! change (`NotesApp::apply_zoom`).
+//! whole app. The app stamps the factor whenever fonts change
+//! (`FontSettings::apply_icon_scale`).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Settings slider range for the user's icon size, as a factor.
 pub const USER_RANGE: (f32, f32) = (0.75, 1.50);
-/// How far document zoom may move icons, as a factor.
-pub const ZOOM_RANGE: (f32, f32) = (0.25, 5.0);
-/// The composed scale's hard limits, whatever the inputs.
-pub const TOTAL_RANGE: (f32, f32) = (0.18, 7.50);
 
 static USER: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
-static ZOOM: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
-
-fn load(slot: &AtomicU32) -> f32 {
-    f32::from_bits(slot.load(Ordering::Relaxed))
-}
-
-fn store(slot: &AtomicU32, value: f32, range: (f32, f32)) {
-    let value = if value.is_finite() {
-        value.clamp(range.0, range.1)
-    } else {
-        1.0
-    };
-    slot.store(value.to_bits(), Ordering::Relaxed);
-}
 
 /// Stamp the user's icon-size factor (Settings → Appearance).
 pub fn set_user_scale(factor: f32) {
-    store(&USER, factor, USER_RANGE);
-}
-
-/// Stamp the document-zoom factor (effective ÷ configured size).
-pub fn set_zoom_scale(factor: f32) {
-    store(&ZOOM, factor, ZOOM_RANGE);
+    let value = if factor.is_finite() {
+        factor.clamp(USER_RANGE.0, USER_RANGE.1)
+    } else {
+        1.0
+    };
+    USER.store(value.to_bits(), Ordering::Relaxed);
 }
 
 pub fn user_scale() -> f32 {
-    load(&USER)
+    f32::from_bits(USER.load(Ordering::Relaxed))
 }
 
-pub fn zoom_scale() -> f32 {
-    load(&ZOOM)
-}
-
-/// Compose a user factor and a zoom factor into the scale glyphs
-/// paint at. Pure, so the clamping is testable without the globals.
-pub fn compose(user: f32, zoom: f32) -> f32 {
-    let user = if user.is_finite() {
+/// Clamp a user factor into range. Pure, so the clamping is
+/// testable without the global.
+pub fn clamp_user(user: f32) -> f32 {
+    if user.is_finite() {
         user.clamp(USER_RANGE.0, USER_RANGE.1)
     } else {
         1.0
-    };
-    let zoom = if zoom.is_finite() {
-        zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1)
-    } else {
-        1.0
-    };
-    (user * zoom).clamp(TOTAL_RANGE.0, TOTAL_RANGE.1)
+    }
 }
 
 /// The scale chrome glyphs currently paint at.
 pub fn scale() -> f32 {
-    compose(user_scale(), zoom_scale())
+    user_scale()
 }
 
 /// A nominal glyph size at the current scale. Every chrome icon
@@ -109,40 +74,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compose_defaults_and_multiplies() {
-        assert_eq!(compose(1.0, 1.0), 1.0);
-        assert!((compose(1.25, 1.2) - 1.5).abs() < 1e-6);
-        assert!((compose(0.8, 1.0) - 0.8).abs() < 1e-6);
-        // Zoom alone moves icons (the Ctrl +/- ask).
-        assert!(compose(1.0, 1.375) > 1.37);
-        assert!(compose(1.0, 0.875) < 0.88);
-    }
-
-    #[test]
-    fn compose_clamps_extremes() {
-        // Icons follow zoom all the way to 500% (MD 2026-12-23).
-        assert_eq!(compose(1.0, 5.0), 5.0);
-        assert_eq!(compose(1.0, 0.25), 0.25);
-        // User max x zoom max composes fully.
-        assert_eq!(compose(1.5, 5.0), TOTAL_RANGE.1);
-        assert_eq!(compose(0.75, 0.75), TOTAL_RANGE.0.max(0.75 * 0.75));
-        assert_eq!(compose(f32::NAN, f32::INFINITY), 1.0);
-        assert_eq!(compose(99.0, 1.0), USER_RANGE.1);
+    fn clamp_user_defaults_and_clamps() {
+        assert_eq!(clamp_user(1.0), 1.0);
+        assert_eq!(clamp_user(1.25), 1.25);
+        assert_eq!(clamp_user(0.8), 0.8);
+        assert_eq!(clamp_user(99.0), USER_RANGE.1);
+        assert_eq!(clamp_user(0.1), USER_RANGE.0);
+        assert_eq!(clamp_user(f32::NAN), 1.0);
+        assert_eq!(clamp_user(f32::INFINITY), 1.0);
     }
 
     #[test]
     fn globals_round_trip_and_size_scales() {
         set_user_scale(1.25);
-        set_zoom_scale(1.2);
         assert_eq!(user_scale(), 1.25);
-        assert_eq!(zoom_scale(), 1.2);
-        assert!((scale() - 1.5).abs() < 1e-6);
-        assert!((size(14.0) - 21.0).abs() < 1e-6);
+        assert_eq!(scale(), 1.25);
+        assert!((size(14.0) - 17.5).abs() < 1e-6);
         set_user_scale(f32::NAN);
         assert_eq!(user_scale(), 1.0);
         // Restore defaults for any other test in this process.
         set_user_scale(1.0);
-        set_zoom_scale(1.0);
         assert_eq!(size(14.0), 14.0);
     }
 }
