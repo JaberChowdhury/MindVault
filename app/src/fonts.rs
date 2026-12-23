@@ -350,12 +350,6 @@ impl FontSettings {
         (self.zoom_factor() * 100.0).round() as i32
     }
 
-    /// The scale chrome icons paint at: the user's icon size,
-    /// clamped. Zoom never enters into it.
-    pub(crate) fn effective_icon_scale(&self) -> f32 {
-        theme::icon_scale::clamp_user(self.icon_scale)
-    }
-
     /// Stamp the icon scale into the theme mirror every chrome
     /// glyph reads. Called wherever fonts are applied, so the
     /// Settings slider and restore land; zoom changes leave it.
@@ -570,22 +564,22 @@ mod tests {
         let legacy: FontSettings = serde_json::from_str(r#"{"zoom":2}"#).unwrap();
         assert_eq!(legacy.icon_scale, 1.0);
         let mut settings = FontSettings::default();
-        assert_eq!(settings.effective_icon_scale(), 1.0);
+        assert_eq!(theme::icon_scale::clamp_user(settings.icon_scale), 1.0);
         // Ctrl+ (zoom) alone must NOT move icons (MD 2026-12-24).
         settings.zoom = 4.0; // 20/16 = 1.25x text
         assert!((settings.zoom_factor() - 1.25).abs() < 1e-6);
-        assert_eq!(settings.effective_icon_scale(), 1.0);
+        assert_eq!(theme::icon_scale::clamp_user(settings.icon_scale), 1.0);
         // Only the setting sizes icons, at any zoom incl. 500%.
         settings.icon_scale = 1.2;
-        assert!((settings.effective_icon_scale() - 1.2).abs() < 1e-6);
+        assert!((theme::icon_scale::clamp_user(settings.icon_scale) - 1.2).abs() < 1e-6);
         settings.set_zoom_factor(ZOOM_FACTOR_RANGE.1);
         assert_eq!(settings.zoom_factor(), 5.0);
-        assert!((settings.effective_icon_scale() - 1.2).abs() < 1e-6);
+        assert!((theme::icon_scale::clamp_user(settings.icon_scale) - 1.2).abs() < 1e-6);
         settings.icon_scale = ICON_SCALE_RANGE.1;
-        assert_eq!(settings.effective_icon_scale(), ICON_SCALE_RANGE.1);
+        assert_eq!(theme::icon_scale::clamp_user(settings.icon_scale), ICON_SCALE_RANGE.1);
         // Ctrl+0 likewise leaves icons at the user's chosen size.
         assert!(settings.reset_zoom());
-        assert_eq!(settings.effective_icon_scale(), ICON_SCALE_RANGE.1);
+        assert_eq!(theme::icon_scale::clamp_user(settings.icon_scale), ICON_SCALE_RANGE.1);
         // Sanitize steps to 5% and drops non-finite.
         settings.icon_scale = 1.13;
         settings.sanitize();
