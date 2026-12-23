@@ -478,7 +478,7 @@ impl NotesApp {
             }
             "rename-note" => {
                 if let Some(note) = self.active_note() {
-                    self.prompt_rename_note(note, window, cx);
+                    self.start_rename_title(note, cx);
                 } else {
                     self.show_notice("Open a note first", cx);
                 }

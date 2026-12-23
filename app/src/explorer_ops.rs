@@ -570,6 +570,105 @@ pub(crate) fn validate_folder_name(raw: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
+/// Validate a note title typed inline (explorer rename / inline
+/// title). The title *is* the file stem, so a trailing `.md` the
+/// user typed is dropped and anything that cannot be one file-name
+/// component is rejected with a reason the field can show.
+pub(crate) fn validate_note_name(raw: &str) -> Result<String, String> {
+    let mut name = raw.trim();
+    if name.len() >= 3 && name[name.len() - 3..].eq_ignore_ascii_case(".md") {
+        name = name[..name.len() - 3].trim_end();
+    }
+    if name.is_empty() {
+        return Err("Name cannot be empty".into());
+    }
+    if name == "." || name == ".." {
+        return Err(format!("\u{201c}{name}\u{201d} is not a note name"));
+    }
+    if name.contains(['/', '\\', '\0', '<', '>', ':', '"', '|', '?', '*']) {
+        return Err("Name cannot contain / \\ < > : \" | ? *".into());
+    }
+    if name.ends_with('.') {
+        return Err("Name cannot end with a dot".into());
+    }
+    Ok(name.to_string())
+}
+
+/// The path an in-app save prompt writes: `raw` as a single file
+/// name inside `dir`, with `extension` appended when the user did
+/// not type one. Separators are rejected, never honoured — the
+/// prompt saves beside the note, "Save as…" is the escape hatch.
+pub(crate) fn save_prompt_path(dir: &Path, raw: &str, extension: &str) -> Result<PathBuf, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("File name cannot be empty".into());
+    }
+    if name.contains(['/', '\\', '\0']) || name == "." || name == ".." {
+        return Err("File name cannot contain path separators".into());
+    }
+    let mut path = dir.join(name);
+    if path.extension().is_none() && !extension.is_empty() {
+        path.set_extension(extension);
+    }
+    Ok(path)
+}
+
+/// First free `name`, `name 1`, `name 2`, … in `dir` (the export
+/// default: never silently overwrite an earlier export).
+pub(crate) fn unique_save_path(
+    dir: &Path,
+    file_name: &str,
+    exists: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    let candidate = dir.join(file_name);
+    if !exists(&candidate) {
+        return candidate;
+    }
+    let path = Path::new(file_name);
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| file_name.to_string());
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    for n in 1..1000 {
+        let candidate = dir.join(format!("{stem} {n}{ext}"));
+        if !exists(&candidate) {
+            return candidate;
+        }
+    }
+    candidate
+}
+
+/// Directory a folder entry names on disk, from its leaf-to-root
+/// chain of `(name, path)`. A real path anywhere in the chain
+/// anchors the virtual names below it; otherwise the chain hangs
+/// under the vault. This is what keeps "New note" inside a
+/// right-clicked virtual folder instead of the vault root.
+pub(crate) fn folder_chain_dir(
+    vault: Option<&Path>,
+    chain: &[(String, Option<PathBuf>)],
+) -> Option<PathBuf> {
+    let mut parts: Vec<&str> = Vec::new();
+    for (name, path) in chain {
+        if let Some(path) = path {
+            let mut dir = path.clone();
+            for part in parts.iter().rev() {
+                dir.push(part);
+            }
+            return Some(dir);
+        }
+        parts.push(name);
+    }
+    let mut dir = vault?.to_path_buf();
+    for part in parts.iter().rev() {
+        dir.push(part);
+    }
+    Some(dir)
+}
+
 /// Plan renaming folder `old` to sibling `new_name`. Collision (a
 /// different entry already there, case-insensitively on the caller's
 /// `exists` check) is an error, never an overwrite. Renaming to the
@@ -927,5 +1026,79 @@ mod tests {
         assert_eq!(plan.destination, PathBuf::from("/vault/New"));
         assert!(plan_folder_rename(old, "Old", |_| true).is_err());
         assert!(plan_folder_rename(old, "Taken", |p| p.ends_with("Taken")).is_err());
+    }
+
+    #[test]
+    fn note_name_validation() {
+        assert_eq!(validate_note_name("  My note  ").unwrap(), "My note");
+        assert_eq!(validate_note_name("My note.md").unwrap(), "My note");
+        assert_eq!(validate_note_name("My note.MD").unwrap(), "My note");
+        assert!(validate_note_name("").is_err());
+        assert!(validate_note_name(".md").is_err());
+        assert!(validate_note_name("a/b").is_err());
+        assert!(validate_note_name("a\\b").is_err());
+        assert!(validate_note_name("..").is_err());
+        assert!(validate_note_name("trailing.").is_err());
+        assert!(validate_note_name("what?").is_err());
+    }
+
+    #[test]
+    fn save_prompt_path_stays_in_dir() {
+        let dir = Path::new("/vault/Academic");
+        assert_eq!(
+            save_prompt_path(dir, "notes", "html").unwrap(),
+            PathBuf::from("/vault/Academic/notes.html")
+        );
+        assert_eq!(
+            save_prompt_path(dir, "notes.htm", "html").unwrap(),
+            PathBuf::from("/vault/Academic/notes.htm")
+        );
+        assert!(save_prompt_path(dir, "../escape", "html").is_err());
+        assert!(save_prompt_path(dir, "sub/notes", "html").is_err());
+        assert!(save_prompt_path(dir, "  ", "html").is_err());
+    }
+
+    #[test]
+    fn folder_chain_dir_resolves_virtual_folders() {
+        let vault = Path::new("/vault");
+        // Real folder.
+        assert_eq!(
+            folder_chain_dir(
+                Some(vault),
+                &[("Academic".into(), Some(PathBuf::from("/vault/Academic")))]
+            ),
+            Some(PathBuf::from("/vault/Academic"))
+        );
+        // Virtual child of a real folder.
+        assert_eq!(
+            folder_chain_dir(
+                Some(vault),
+                &[
+                    ("final".into(), None),
+                    ("Academic".into(), Some(PathBuf::from("/vault/Academic"))),
+                ]
+            ),
+            Some(PathBuf::from("/vault/Academic/final"))
+        );
+        // Fully virtual nested chain under the vault.
+        assert_eq!(
+            folder_chain_dir(Some(vault), &[("b".into(), None), ("a".into(), None)]),
+            Some(PathBuf::from("/vault/a/b"))
+        );
+        assert_eq!(folder_chain_dir(None, &[("a".into(), None)]), None);
+    }
+
+    #[test]
+    fn unique_save_path_never_overwrites() {
+        let dir = Path::new("/vault");
+        let taken = ["/vault/note.pdf", "/vault/note 1.pdf"];
+        assert_eq!(
+            unique_save_path(dir, "note.pdf", |p| taken.iter().any(|t| Path::new(t) == p)),
+            PathBuf::from("/vault/note 2.pdf")
+        );
+        assert_eq!(
+            unique_save_path(dir, "free.pdf", |_| false),
+            PathBuf::from("/vault/free.pdf")
+        );
     }
 }
