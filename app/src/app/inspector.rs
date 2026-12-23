@@ -2752,6 +2752,9 @@ impl NotesApp {
                         .on_click(cx.listener(|this, _, _, cx| this.cycle_view_mode(cx))),
                 )
             })
+            // The single update pill: always present, morphs
+            // through available -> updating % -> restart.
+            .child(self.update_pill(theme, cx))
             .into_any_element()
     }
 }

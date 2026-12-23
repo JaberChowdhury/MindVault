@@ -290,6 +290,22 @@ pub(crate) struct GlobalState {
     /// General). On by default; installing always needs a click.
     #[serde(default = "default_true")]
     pub(crate) auto_update_check: bool,
+    /// Update source/frequency/custom feed + last check
+    /// (Settings -> Updates). Global, write-through.
+    #[serde(default = "default_update_source")]
+    pub(crate) update_source: String,
+    #[serde(default)]
+    pub(crate) update_custom_url: String,
+    #[serde(default = "default_update_frequency")]
+    pub(crate) update_frequency: String,
+    #[serde(default)]
+    pub(crate) update_last_checked: i64,
+    #[serde(default)]
+    pub(crate) update_last_result: String,
+    #[serde(default)]
+    pub(crate) update_etag: String,
+    #[serde(default)]
+    pub(crate) update_cached_feed: String,
     /// Opt-in local crash log (Settings -> General -> Advanced).
     /// Off by default; local file only, never uploaded.
     #[serde(default)]
@@ -404,6 +420,13 @@ impl Default for GlobalState {
             link_path_style: default_link_path_style(),
             notify_slow_startup: true,
             auto_update_check: true,
+            update_source: default_update_source(),
+            update_custom_url: String::new(),
+            update_frequency: default_update_frequency(),
+            update_last_checked: 0,
+            update_last_result: String::new(),
+            update_etag: String::new(),
+            update_cached_feed: String::new(),
             crash_reporting: false,
             locale: default_locale(),
             core_disabled: Vec::new(),
@@ -782,6 +805,14 @@ fn default_diff_view_mode() -> String {
 }
 fn default_locale() -> String {
     "system".to_string()
+}
+
+fn default_update_source() -> String {
+    "github".to_string()
+}
+
+fn default_update_frequency() -> String {
+    "6h".to_string()
 }
 
 fn default_window_frame() -> String {
@@ -1625,6 +1656,13 @@ mod tests {
             link_path_style: "relative".to_string(),
             notify_slow_startup: false,
             auto_update_check: false,
+            update_source: "custom".to_string(),
+            update_custom_url: "https://example.com/releases/latest.json".to_string(),
+            update_frequency: "daily".to_string(),
+            update_last_checked: 1_700_000_000,
+            update_last_result: "MindVault is up to date (v0.0.3).".to_string(),
+            update_etag: "W/\"abc\"".to_string(),
+            update_cached_feed: "{\"version\":\"0.0.3\"}".to_string(),
             crash_reporting: true,
             locale: "bn".to_string(),
             core_disabled: vec!["graph".to_string(), "canvas".to_string()],
@@ -1676,6 +1714,14 @@ mod tests {
         assert_eq!(loaded.commander.macros[0].name, "Save + daily");
         assert!(!loaded.formatting_toolbar);
         assert!(!loaded.auto_update_check);
+        assert_eq!(loaded.update_source, "custom");
+        assert_eq!(
+            loaded.update_custom_url,
+            "https://example.com/releases/latest.json"
+        );
+        assert_eq!(loaded.update_frequency, "daily");
+        assert_eq!(loaded.update_last_checked, 1_700_000_000);
+        assert!(loaded.update_last_result.contains("up to date"));
         assert!(loaded.crash_reporting);
         assert_eq!(loaded.locale, "bn");
         assert_eq!(loaded.recent_vaults, vec!["/vaults/notes".to_string()]);

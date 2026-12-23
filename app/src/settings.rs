@@ -25,11 +25,12 @@ pub enum SettingsTab {
     Linter,
     Ai,
     Plugins,
+    Updates,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::General,
         Self::Appearance,
         Self::Editor,
@@ -42,6 +43,7 @@ impl SettingsTab {
         Self::Linter,
         Self::Ai,
         Self::Plugins,
+        Self::Updates,
         Self::About,
     ];
 
@@ -57,6 +59,7 @@ impl SettingsTab {
                 Self::FilesLinks,
                 Self::Hotkeys,
                 Self::Migration,
+                Self::Updates,
                 Self::About,
             ],
         ),
@@ -88,6 +91,7 @@ impl SettingsTab {
             Self::Linter => "linter",
             Self::Ai => "ai",
             Self::Plugins => "plugins",
+            Self::Updates => "updates",
             Self::About => "about",
         }
     }
@@ -110,6 +114,7 @@ impl SettingsTab {
             Self::Linter => "Linter",
             Self::Ai => "AI",
             Self::Plugins => "Community plugins",
+            Self::Updates => "Updates",
             Self::About => "About",
         }
     }
@@ -128,6 +133,7 @@ impl SettingsTab {
             Self::Linter => glyph::Sparkles,
             Self::Ai => glyph::Sparkles,
             Self::Plugins => glyph::Gem,
+            Self::Updates => glyph::RefreshCw,
             Self::About => glyph::Info,
         }
     }
@@ -157,6 +163,7 @@ impl SettingsTab {
                 "Semantic search is local and offline. AI chat is optional, bring-your-own-key, and off until you enable it."
             }
             Self::Plugins => "Sandboxed JavaScript plugins for this vault, capability-gated.",
+            Self::Updates => "Version, update source, automatic checks and release notes.",
             Self::About => "Version, config locations and app information.",
         }
     }
@@ -180,6 +187,7 @@ impl SettingsTab {
                 Self::Linter => "settings.tab.linter",
                 Self::Ai => "settings.tab.ai",
                 Self::Plugins => "settings.tab.plugins",
+                Self::Updates => "settings.tab.updates",
                 Self::About => "settings.tab.about",
             },
         )
@@ -202,6 +210,7 @@ impl SettingsTab {
                 Self::Linter => "settings.tab.linter.desc",
                 Self::Ai => "settings.tab.ai.desc",
                 Self::Plugins => "settings.tab.plugins.desc",
+                Self::Updates => "settings.tab.updates.desc",
                 Self::About => "settings.tab.about.desc",
             },
         )
@@ -265,6 +274,61 @@ macro_rules! choice_enum {
             }
         }
     };
+}
+
+choice_enum!(
+    UpdateSource,
+    (GitHub, "github", "GitHub (default)"),
+    (Custom, "custom", "Custom URL"),
+);
+
+/// Background update-check frequency (Settings -> Updates).
+/// Manual order so the 6-hour default is not first in the chips.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UpdateFrequency {
+    Hourly,
+    #[default]
+    Every6Hours,
+    Daily,
+    Weekly,
+}
+
+impl UpdateFrequency {
+    pub fn interval(self) -> std::time::Duration {
+        match self {
+            Self::Hourly => std::time::Duration::from_secs(60 * 60),
+            Self::Every6Hours => crate::update::CHECK_INTERVAL,
+            Self::Daily => std::time::Duration::from_secs(24 * 60 * 60),
+            Self::Weekly => std::time::Duration::from_secs(7 * 24 * 60 * 60),
+        }
+    }
+}
+
+impl Choice for UpdateFrequency {
+    const ALL: &'static [Self] = &[Self::Hourly, Self::Every6Hours, Self::Daily, Self::Weekly];
+    fn id(self) -> &'static str {
+        match self {
+            Self::Hourly => "hourly",
+            Self::Every6Hours => "6h",
+            Self::Daily => "daily",
+            Self::Weekly => "weekly",
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Hourly => "Every hour",
+            Self::Every6Hours => "Every 6 hours",
+            Self::Daily => "Daily",
+            Self::Weekly => "Weekly",
+        }
+    }
+    fn from_id(id: &str) -> Self {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|choice| choice.id() == id)
+            .unwrap_or_default()
+    }
 }
 
 choice_enum!(
@@ -550,6 +614,21 @@ pub struct SettingsState {
     /// Checking never installs: the banner asks first (see
     /// `update.rs`).
     pub auto_update_check: bool,
+    /// Update feed source (Settings -> Updates, global).
+    pub update_source: UpdateSource,
+    /// Custom feed URL, used when `update_source` is Custom.
+    /// Validated https-only before any check uses it.
+    pub update_custom_url: String,
+    /// Background check frequency (Settings -> Updates, global).
+    pub update_frequency: UpdateFrequency,
+    /// Last completed check, unix seconds (0 = never), and its
+    /// one-line result. Persisted so Updates can report honestly
+    /// across restarts.
+    pub update_last_checked: i64,
+    pub update_last_result: String,
+    /// ETag + cached body of the last feed fetch (revalidation).
+    pub update_etag: String,
+    pub update_cached_feed: String,
     /// AI panel (global, write-through; see `ai.rs`). Endpoint/model
     /// only — the API key lives in the OS keychain, never here.
     pub ai: crate::ai::AiSettings,
@@ -654,6 +733,13 @@ impl Default for SettingsState {
             hotkey_filter: crate::commands::HotkeyFilter::default(),
             startup_ms: 0,
             auto_update_check: true,
+            update_source: UpdateSource::GitHub,
+            update_custom_url: String::new(),
+            update_frequency: UpdateFrequency::default(),
+            update_last_checked: 0,
+            update_last_result: String::new(),
+            update_etag: String::new(),
+            update_cached_feed: String::new(),
             ai: crate::ai::AiSettings::default(),
             crash_reporting: false,
             locale: Locale::System,
@@ -1115,7 +1201,7 @@ fn content_body(
     app: &NotesApp,
     theme: &Theme,
     tab: SettingsTab,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let body = match tab {
@@ -1131,7 +1217,8 @@ fn content_body(
         SettingsTab::Plugins => plugins_tab(app, theme, cx),
         SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
         SettingsTab::Migration => crate::app::render_migration(app, theme, cx),
-        SettingsTab::About => about_tab(app, theme, cx),
+        SettingsTab::Updates => updates_tab(app, theme, window, cx),
+        SettingsTab::About => about_tab(app, theme, window, cx),
     };
     centred_content(body)
 }
@@ -4215,7 +4302,247 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
     col.into_any_element()
 }
 
-fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+/// Settings -> Updates: version/channel/platform, check now,
+/// automatic-check toggle + frequency, last check + result,
+/// download/restart state, What's new, release notes, update
+/// source (GitHub default or a validated custom https feed),
+/// test connection / reset, and diagnostics copy.
+fn updates_tab(
+    app: &NotesApp,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let settings = app.settings();
+    let version = format!("v{}", crate::update::current_version());
+    let last_checked = if settings.update_last_checked > 0 {
+        chrono::DateTime::from_timestamp(settings.update_last_checked, 0)
+            .map(|when| {
+                when.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M")
+                    .to_string()
+            })
+            .unwrap_or_else(|| "Unknown".to_string())
+    } else {
+        "Never".to_string()
+    };
+    let last_result = if settings.update_last_result.trim().is_empty() {
+        "No check has completed yet.".to_string()
+    } else {
+        settings.update_last_result.clone()
+    };
+    let custom = settings.update_source == UpdateSource::Custom;
+    let custom_error = custom
+        .then(|| crate::update::validate_custom_feed_url(&settings.update_custom_url).err())
+        .flatten();
+    let (testing, test_result) = app.update_feed_test();
+    let show_changelog = settings.show_changelog;
+
+    let mut column = stack::column()
+        .gap(px(6.0))
+        .child(group_title_scoped(theme, "Updates", Scope::Global))
+        .child(info_row(
+            theme,
+            "Current version",
+            "The version running now. Updates install only after your click and are verified against SHA256SUMS.",
+            &version,
+        ))
+        .child(info_row(
+            theme,
+            "Channel",
+            "Stable releases only; prereleases are never offered. Development builds do not update.",
+            crate::update::channel(),
+        ))
+        .child(info_row(
+            theme,
+            "Platform",
+            "Release archive this install updates from.",
+            &crate::update::platform_label(),
+        ))
+        .child(setting_row(
+            theme,
+            "Update status",
+            &app.update_status_text(),
+            action_button(
+                theme,
+                "updates-check-now",
+                if app.update_busy() {
+                    "Checking\u{2026}"
+                } else {
+                    "Check now"
+                },
+                cx.listener(|this, _, _, cx| this.check_for_updates(cx)),
+            ),
+        ))
+        .child(info_row(theme, "Last checked", &last_result, &last_checked));
+
+    if let Some(action) = app.update_primary_action_label() {
+        column = column.child(setting_row(
+            theme,
+            "Pending update",
+            "Download installs after verification and then asks before restarting; MindVault never restarts on its own.",
+            action_button(
+                theme,
+                "updates-primary-action",
+                action,
+                cx.listener(|this, _, _, cx| this.update_primary_action(cx)),
+            ),
+        ));
+    }
+
+    column = column.child(setting_row(
+        theme,
+        "What's new",
+        "Release notes for the pending update, or the changelog bundled with this build.",
+        stack::row()
+            .items_center()
+            .gap(px(8.0))
+            .child(action_button(
+                theme,
+                "updates-toggle-whats-new",
+                if show_changelog { "Hide" } else { "Show" },
+                cx.listener(|this, _, _, cx| this.toggle_changelog(cx)),
+            ))
+            .child(action_button(
+                theme,
+                "updates-release-notes",
+                "Release notes \u{2197}",
+                cx.listener(|this, _, _, cx| this.open_update_release_notes(cx)),
+            ))
+            .into_any_element(),
+    ));
+    if show_changelog {
+        let notes = app.update_pending_notes();
+        if notes.trim().is_empty() {
+            column = column.child(changelog_section(app, theme, window, cx));
+        } else {
+            let panel = stack::column()
+                .id("updates-notes-panel")
+                .max_h(px(320.0))
+                .overflow_y_scroll()
+                .p(px(12.0))
+                .rounded(px(10.0))
+                .bg(theme.surface_raised)
+                .border_1()
+                .border_color(theme.border_faint)
+                .child(crate::app::render_notes_markdown(&notes, window, cx));
+            column = column.child(panel);
+        }
+    }
+
+    column = column
+        .child(group_title_scoped(theme, "Automatic checks", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Check for updates automatically",
+            "Check on startup and at the frequency below. Checking never downloads or installs anything.",
+            toggle_switch(
+                theme,
+                settings.auto_update_check,
+                "updates-auto-check-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_auto_update_check(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Check frequency",
+            "How often the background check repeats while MindVault stays open. A change applies from the next cycle.",
+            choice_control(
+                theme,
+                "update-frequency",
+                settings.update_frequency,
+                cx,
+                |this, choice, cx| this.set_update_frequency(choice, cx),
+            ),
+        ))
+        .child(group_title_scoped(theme, "Update source", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Source",
+            "GitHub Releases is the default. A custom source must serve the same release JSON shape over https; downloads from it are https-only and still checksum-verified.",
+            choice_control(
+                theme,
+                "update-source",
+                settings.update_source,
+                cx,
+                |this, choice, cx| this.set_update_source(choice, cx),
+            ),
+        ));
+
+    if custom {
+        let hint = match (&custom_error, &test_result) {
+            (Some(error), _) => error.clone(),
+            (None, Some(result)) => result.clone(),
+            (None, None) => {
+                "Example: https://example.com/mindvault/releases/latest.json".to_string()
+            }
+        };
+        column = column
+            .child(setting_row(
+                theme,
+                "Custom update URL",
+                &hint,
+                gpui::div()
+                    .w(px(340.0))
+                    .child(app.update_custom_url_field())
+                    .into_any_element(),
+            ))
+            .child(setting_row(
+                theme,
+                "Custom source actions",
+                "Serve the same static manifest format as update.json (docs/release.md). Test fetches and parses it without installing anything. Reset returns to GitHub and clears the custom URL.",
+                stack::row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(action_button(
+                        theme,
+                        "updates-test-connection",
+                        if testing {
+                            "Testing\u{2026}"
+                        } else {
+                            "Test connection"
+                        },
+                        cx.listener(|this, _, _, cx| this.test_update_feed(cx)),
+                    ))
+                    .child(action_button(
+                        theme,
+                        "updates-reset-source",
+                        "Reset to GitHub",
+                        cx.listener(|this, _, _, cx| this.reset_update_source(cx)),
+                    ))
+                    .into_any_element(),
+            ));
+    } else {
+        column = column.child(info_row(
+            theme,
+            "Feed",
+            "Static update manifest on GitHub (no API, ETag-cached; falls back to the releases/latest redirect).",
+            crate::update::DEFAULT_FEED,
+        ));
+    }
+
+    column
+        .child(group_title(theme, "Diagnostics"))
+        .child(setting_row(
+            theme,
+            "Copy diagnostics",
+            "Version, platform, log locations and recent log lines \u{2014} no note names or contents. For bug reports you choose to file.",
+            action_button(
+                theme,
+                "updates-copy-diagnostics",
+                "Copy diagnostics",
+                cx.listener(|this, _, _, cx| this.copy_diagnostics(cx)),
+            ),
+        ))
+        .into_any_element()
+}
+
+fn about_tab(
+    app: &NotesApp,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
     let locale = app.settings().locale;
     let t = |key: &'static str| i18n::t(locale, key);
     let global_path = crate::vault_config::global_state_file()
@@ -4312,7 +4639,7 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
         ),
         ]));
     if show_changelog {
-        column = column.child(changelog_section(app, theme));
+        column = column.child(changelog_section(app, theme, window, cx));
     }
     column
         .child(data_safety_section(app, theme))
@@ -4419,83 +4746,30 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
 /// `about.rs`), newest first, dates in the interface language.
 /// Capped at the three newest releases so About stays a summary;
 /// the full history ships in the repo file.
-fn changelog_section(app: &NotesApp, theme: &Theme) -> AnyElement {
-    let locale = app.settings().locale;
-    let mut column = stack::column()
-        .gap(px(10.0))
-        .py(px(12.0))
-        .px(px(16.0))
-        .rounded(px(12.0))
+fn changelog_section(
+    _app: &NotesApp,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    // Bundled CHANGELOG.md rendered as markdown (newest three
+    // releases), same renderer + sanitiser as What's new.
+    stack::column()
+        .id("changelog-panel")
+        .max_h(px(420.0))
+        .overflow_y_scroll()
+        .py(px(8.0))
+        .px(px(14.0))
+        .rounded(px(10.0))
         .bg(theme.surface_raised)
         .border_1()
-        .border_color(theme.border_faint);
-    for release in crate::about::releases().into_iter().take(3) {
-        let heading = if release.version == "Unreleased" {
-            i18n::t(locale, "about.changelog.unreleased").to_string()
-        } else {
-            format!("v{}", release.version)
-        };
-        let date = release.date.as_deref().map(|date| {
-            crate::about::iso_date_parts(date)
-                .map(|(year, month, day)| i18n::format_date(locale, year, month, day))
-                .unwrap_or_else(|| date.to_string())
-        });
-        let mut block = stack::column().gap(px(4.0)).child(
-            stack::row()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    gpui::div()
-                        .text_size(px(14.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text)
-                        .child(heading),
-                )
-                .when_some(date, |row, date| {
-                    row.child(
-                        gpui::div()
-                            .text_size(px(12.0))
-                            .text_color(theme.text_faint)
-                            .child(date),
-                    )
-                }),
-        );
-        for (section, bullets) in &release.sections {
-            if !section.is_empty() {
-                block = block.child(
-                    gpui::div()
-                        .pt(px(6.0))
-                        .text_size(crate::ui_tokens::TEXT_SMALL)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.text_muted)
-                        .child(section.clone()),
-                );
-            }
-            for bullet in bullets {
-                block = block.child(
-                    stack::row()
-                        .items_start()
-                        .gap(px(8.0))
-                        .child(
-                            gpui::div()
-                                .text_size(px(13.0))
-                                .text_color(theme.text_faint)
-                                .child("\u{2022}"),
-                        )
-                        .child(
-                            gpui::div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(13.0))
-                                .text_color(theme.text_muted)
-                                .child(bullet.clone()),
-                        ),
-                );
-            }
-        }
-        column = column.child(block);
-    }
-    column.into_any_element()
+        .border_color(theme.border_faint)
+        .child(crate::app::render_notes_markdown(
+            &crate::about::changelog_markdown(3),
+            window,
+            cx,
+        ))
+        .into_any_element()
 }
 
 /// Settings -> About -> Data safety: the guarantees from
@@ -6682,6 +6956,25 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Semantic search",
         "Semantic search",
         "semantic search embeddings related offline local",
+    ),
+    // Updates
+    entry(
+        SettingsTab::Updates,
+        "Updates",
+        "Check for updates",
+        "update upgrade version release download restart whats new changelog",
+    ),
+    entry(
+        SettingsTab::Updates,
+        "Automatic checks",
+        "Check for updates automatically",
+        "update automatic frequency hourly daily weekly schedule",
+    ),
+    entry(
+        SettingsTab::Updates,
+        "Update source",
+        "Custom update URL",
+        "update source custom url feed github mirror test connection reset",
     ),
     // General
     entry(
