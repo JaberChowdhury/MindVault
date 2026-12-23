@@ -1115,7 +1115,6 @@ impl NotesApp {
                 stack::row()
                     .flex_none()
                     .w(px(left_width))
-                    .overflow_hidden()
                     .h_full()
                     .gap(px(4.0))
                     .px(px(6.0))
