@@ -2871,7 +2871,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .child(setting_row(
             theme,
             "Explorer mode",
-            "Tree is the classic nested file tree. Navigator shows the folder tree above the selected folder's notes with previews. Per vault; the explorer header switch and the Toggle navigator explorer command change the same setting.",
+            "Tree is the classic nested file tree. Navigator shows the folder tree above the selected folder's notes with previews. Per vault (default Tree); the Toggle navigator explorer command changes the same setting.",
             explorer_mode_picker(app, theme, cx),
         ))
         .child(setting_row(
@@ -6061,6 +6061,12 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Local AI",
         "Related notes (on-device)",
         "ai embeddings related semantic offline local",
+    ),
+    entry(
+        SettingsTab::General,
+        "File explorer",
+        "Explorer mode",
+        "explorer mode tree navigator presentation layout",
     ),
     entry(
         SettingsTab::General,
