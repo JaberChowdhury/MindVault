@@ -28,5 +28,14 @@
     <keyword>notes</keyword>
     <keyword>vault</keyword>
   </keywords>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/JaberChowdhury/MindVault/main/assets/mindvault.webp</image>
+      <caption>MindVault editor with vault sidebar</caption>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.0.4" date="2026-12-23" />
+  </releases>
   <content_rating type="oars-1.1" />
 </component>
