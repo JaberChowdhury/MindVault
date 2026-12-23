@@ -133,3 +133,41 @@ fn without_a_source_the_text_menu_is_the_plain_edit_menu(cx: &mut TestAppContext
     assert!(cx.debug_bounds("text-menu/the").is_none(), "no suggestions");
     assert!(cx.debug_bounds("text-menu/Copy").is_some(), "edit rows");
 }
+
+/// The same path in live preview: washes are source offsets in the
+/// text buffer, the squiggle paints under the shown word, and the
+/// suggestions menu replaces the word in the source.
+#[gpui::test]
+fn live_preview_misspelling_offers_suggestions_and_replaces(cx: &mut TestAppContext) {
+    let (editor, mut cx) = open(cx, true);
+    cx.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_mode(editor::Mode::LivePreview, cx);
+            editor.set_washes(
+                vec![(
+                    Selection::new(Cursor::new(0, Part::Code, 0), Cursor::new(0, Part::Code, 3)),
+                    Annotation::Misspelled,
+                )],
+                cx,
+            );
+        })
+    });
+    cx.run_until_parked();
+    let (point, line_height) = cx.update(|_, cx| {
+        editor
+            .read(cx)
+            .layouts()
+            .position(
+                Cursor::new(0, Part::Code, 1),
+                markdown::Affinity::Downstream,
+            )
+            .expect("the word painted in live preview")
+    });
+    let at = point + gpui::point(px(1.0), line_height / 2.0);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("text-menu/the").is_some(), "suggestion row");
+    click_row(&mut cx, "the");
+    assert_eq!(source(&editor, &mut cx), "the cat sat");
+}

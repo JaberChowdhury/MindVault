@@ -218,10 +218,27 @@ enum Ctx {
     /// A quote line under a callout's title: decorated as a quote, banded
     /// as the callout it belongs to.
     CalloutBody,
-    /// A table's header row, with each column's width in characters.
-    TableHeader(Rc<[usize]>),
+    /// A table's header row, with the table's shape.
+    TableHeader(Rc<TableShape>),
     TableDelim,
-    TableRow(Rc<[usize]>),
+    /// A table body row: the shape, and the row's index among body rows
+    /// (what zebra striping reads).
+    TableRow(Rc<TableShape>, usize),
+}
+
+/// A table's columns as live preview paints them: each column's widest
+/// shown cell in characters (marks hidden, so `**bold**` measures four)
+/// and the alignment its delimiter cell declared.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TableShape {
+    widths: Vec<usize>,
+    aligns: Vec<Align>,
+}
+
+impl TableShape {
+    fn align(&self, column: usize) -> Align {
+        self.aligns.get(column).copied().unwrap_or_default()
+    }
 }
 
 impl Ctx {
@@ -243,14 +260,19 @@ impl Ctx {
             Ctx::MathClose => 6u8.hash(&mut hasher),
             Ctx::FrontDelimiter => 7u8.hash(&mut hasher),
             Ctx::Frontmatter => 8u8.hash(&mut hasher),
-            Ctx::TableHeader(widths) => {
+            Ctx::TableHeader(shape) => {
                 9u8.hash(&mut hasher);
-                widths.hash(&mut hasher);
+                shape.widths.hash(&mut hasher);
+                shape.aligns.hash(&mut hasher);
             }
             Ctx::TableDelim => 10u8.hash(&mut hasher),
-            Ctx::TableRow(widths) => {
+            Ctx::TableRow(shape, row) => {
                 11u8.hash(&mut hasher);
-                widths.hash(&mut hasher);
+                shape.widths.hash(&mut hasher);
+                shape.aligns.hash(&mut hasher);
+                // Zebra parity is paint, not height, but it is part of
+                // what distinguishes one row's element from another's.
+                (row % 2).hash(&mut hasher);
             }
             Ctx::CalloutBody => 12u8.hash(&mut hasher),
         }
@@ -330,11 +352,14 @@ fn contexts(lines: &[&str]) -> Vec<Ctx> {
                 next += 1;
             }
             callout = false;
-            let widths: Rc<[usize]> = table_widths(lines, &rows).into();
-            out.push(Ctx::TableHeader(widths.clone()));
+            let shape = Rc::new(TableShape {
+                widths: table_widths(lines, &rows),
+                aligns: table_aligns(lines[ix + 1]),
+            });
+            out.push(Ctx::TableHeader(shape.clone()));
             out.push(Ctx::TableDelim);
-            for _ in &rows[1..] {
-                out.push(Ctx::TableRow(widths.clone()));
+            for row in 0..rows.len() - 1 {
+                out.push(Ctx::TableRow(shape.clone(), row));
             }
             ix = next;
             continue;
@@ -451,15 +476,40 @@ fn table_cells(line: &str) -> Vec<Range<usize>> {
     cells
 }
 
-/// Each column's width over `rows`, in characters of trimmed source, capped
-/// so one long cell cannot push the rest of the table off the page. The
-/// shown text is usually a little shorter (its marks are hidden), so the
-/// padding a row adds is an approximation — alignment is best effort.
+/// The alignments a delimiter row declares, one per cell: `:---` left,
+/// `---:` right, `:---:` centre, `---` the default (left).
+fn table_aligns(delim: &str) -> Vec<Align> {
+    table_cells(delim)
+        .iter()
+        .map(|cell| {
+            let cell = delim[cell.clone()].trim();
+            match (cell.starts_with(':'), cell.ends_with(':')) {
+                (true, true) => Align::Center,
+                (false, true) => Align::Right,
+                _ => Align::Left,
+            }
+        })
+        .collect()
+}
+
+/// How wide a cell paints, in characters of its shown text — its marks
+/// hidden, so `**bold**` and `[label](url)` measure what is read, not
+/// what is written.
+fn shown_cell_width(line: &str, cell: Range<usize>) -> usize {
+    let mut scratch = Builder::new(false);
+    inline(&mut scratch, line, cell, Style::default());
+    scratch.text.chars().count()
+}
+
+/// Each column's width over `rows`, in characters of shown cell text,
+/// capped so one long cell cannot push the rest of the table off the
+/// page; a wider cell wraps inside its column instead.
 fn table_widths(lines: &[&str], rows: &[usize]) -> Vec<usize> {
     let mut widths: Vec<usize> = Vec::new();
     for &row in rows {
         for (col, cell) in table_cells(lines[row]).iter().enumerate() {
-            let width = lines[row][cell.clone()].trim().chars().count().min(40);
+            let trimmed = trim_range(lines[row], cell.clone());
+            let width = shown_cell_width(lines[row], trimmed).min(48);
             match widths.get_mut(col) {
                 Some(held) => *held = (*held).max(width),
                 None => widths.push(width),
@@ -600,12 +650,12 @@ fn decorate(line: &str, ctx: &Ctx, revealed: bool) -> Deco {
             }
             (Kind::Body, Band::None)
         }
-        Ctx::TableHeader(widths) => {
-            table_line(&mut b, line, widths, true);
+        Ctx::TableHeader(shape) => {
+            table_line(&mut b, line, shape, true);
             (Kind::Body, Band::None)
         }
-        Ctx::TableRow(widths) => {
-            table_line(&mut b, line, widths, false);
+        Ctx::TableRow(shape, _) => {
+            table_line(&mut b, line, shape, false);
             (Kind::Body, Band::None)
         }
         Ctx::Normal | Ctx::CalloutBody => {
@@ -645,7 +695,7 @@ fn kind_of(line: &str, ctx: &Ctx, revealed: bool) -> Kind {
             }
         }
         Ctx::FenceBody | Ctx::MathBody | Ctx::FrontDelimiter | Ctx::Frontmatter => Kind::Code,
-        Ctx::TableHeader(_) | Ctx::TableDelim | Ctx::TableRow(_) => Kind::Body,
+        Ctx::TableHeader(_) | Ctx::TableDelim | Ctx::TableRow(..) => Kind::Body,
         Ctx::Normal | Ctx::CalloutBody => heading_level(line).map_or(Kind::Body, Kind::Heading),
     }
 }
@@ -664,53 +714,306 @@ fn heading_level(line: &str) -> Option<u8> {
         .map(|_| hashes as u8)
 }
 
-/// One table row: cells inline-decorated, pipes shown as a spaced bar with
-/// padding that lines the columns up as far as the widths allow. Revealed,
-/// the pipes and spaces show faint and nothing pads.
-fn table_line(b: &mut Builder, line: &str, widths: &[usize], header: bool) {
+/// One table row as a single decorated line: cells inline-decorated,
+/// pipes shown as spaced bars, each cell padded to its column width on
+/// the side its alignment asks for. The grid element paints rows this
+/// way only where a single line must stand for the row (the prose scan,
+/// tests); the frame paints real cells. Revealed, the pipes and spaces
+/// show faint and nothing pads — the raw row, editable as written.
+fn table_line(b: &mut Builder, line: &str, shape: &TableShape, header: bool) {
     let base = Style {
         bold: header,
         ..Style::default()
     };
+    let bar = Style {
+        ink: Ink::Faint,
+        ..Style::default()
+    };
     let cells = table_cells(line);
+    // Each cell's shown width, measured before painting so the padding
+    // before a right- or centre-aligned cell is known when its bar is.
+    let shown: Vec<usize> = cells
+        .iter()
+        .map(|cell| shown_cell_width(line, trim_range(line, cell.clone())))
+        .collect();
+    let pads = |col: usize| -> (usize, usize) {
+        let room = shape
+            .widths
+            .get(col)
+            .map_or(0, |width| width.saturating_sub(shown[col]))
+            .min(48);
+        match shape.align(col) {
+            Align::Left => (0, room),
+            Align::Right => (room, 0),
+            Align::Center => (room / 2, room - room / 2),
+        }
+    };
     let mut at = 0;
-    // The shown width of the cell just painted, for the padding that lines
-    // the next bar up under the other rows'.
-    let mut cell_shown = 0usize;
     for (col, cell) in cells.iter().enumerate() {
         if cell.start > at {
             // The pipe before this cell (and a leading pipe's empty
-            // segment, which `table_cells` dropped): between cells it
-            // becomes the bar, at the row's edge it hides.
+            // segment, which `table_cells` dropped): it becomes the bar,
+            // carrying the previous cell's trailing pad and this one's
+            // leading pad, so the bars line up down the table.
             let pipe = at..cell.start;
-            if col == 0 {
-                b.hide(line, pipe, base);
+            let display = if col == 0 {
+                format!("│ {}", " ".repeat(pads(0).0))
             } else {
-                let pad = widths
-                    .get(col - 1)
-                    .map_or(0, |width| width.saturating_sub(cell_shown))
-                    .min(32);
-                b.replace(
-                    line,
-                    pipe,
-                    &format!("{} │ ", " ".repeat(pad)),
-                    Style {
-                        ink: Ink::Faint,
-                        ..Style::default()
-                    },
-                );
-            }
+                format!(
+                    "{} │ {}{}",
+                    " ".repeat(pads(col - 1).1),
+                    " ".repeat(pads(col).0),
+                    ""
+                )
+            };
+            b.replace(line, pipe, &display, bar);
         }
         let trimmed = trim_range(line, cell.clone());
         b.hide(line, cell.start..trimmed.start, base);
-        let before = b.text.chars().count();
         inline(b, line, trimmed.clone(), base);
-        cell_shown = b.text.chars().count() - before;
         b.hide(line, trimmed.end..cell.end, base);
         at = cell.end;
     }
     if at < line.len() {
-        b.hide(line, at..line.len(), base);
+        // A trailing pipe closes the row: last cell's pad, then the bar.
+        let last = cells.len().saturating_sub(1);
+        let display = format!("{} │", " ".repeat(pads(last).1));
+        b.replace(line, at..line.len(), &display, bar);
+    }
+}
+
+/// Decorations kept between frames, by line text, context and reveal.
+/// A frame rebuilds only the lines the column shows, but it rebuilds
+/// them every frame — scrolling, the caret blink, a keystroke elsewhere
+/// — and decoration is the expensive half of a line element. Keyed by
+/// content, so typing in one line redecorates that line (and any table
+/// row whose column widths moved) and nothing else. Bounded: cleared
+/// wholesale when full, like the spellcheck word cache.
+const DECO_CACHE_MAX: usize = 16_384;
+
+thread_local! {
+    static DECO_CACHE: RefCell<HashMap<(u64, u64, bool), Deco>> =
+        RefCell::new(HashMap::new());
+    /// Cache hits/misses, for the perf harness and its test.
+    static DECO_STATS: RefCell<(usize, usize)> = const { RefCell::new((0, 0)) };
+}
+
+/// [`decorate`], through the cache.
+fn decorate_cached(line: &str, ctx: &Ctx, revealed: bool) -> Deco {
+    let mut hasher = DefaultHasher::new();
+    line.hash(&mut hasher);
+    let key = (hasher.finish(), ctx.tag(), revealed);
+    if let Some(deco) = DECO_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+        DECO_STATS.with(|stats| stats.borrow_mut().0 += 1);
+        return deco;
+    }
+    DECO_STATS.with(|stats| stats.borrow_mut().1 += 1);
+    let deco = decorate(line, ctx, revealed);
+    DECO_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= DECO_CACHE_MAX {
+            cache.clear();
+        }
+        cache.insert(key, deco.clone());
+    });
+    deco
+}
+
+/// The source ranges of `source` that are prose a spellchecker may
+/// read, in document order: paragraphs, headings, lists, quotes and
+/// table cells, with their inline marks' syntax cut out. Never prose:
+/// fences and their info strings, frontmatter, display math, table
+/// delimiter rows, code spans, link/image destinations and alt text,
+/// wikilink and embed targets, tags, footnote labels and callout
+/// labels. Derived from the same decoration the frame paints — a word
+/// is checked exactly where it is shown as prose — so the two cannot
+/// drift. Ranges are byte offsets into `source`, the live-preview
+/// caret's own coordinates.
+pub fn live_prose_ranges(source: &str) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    let lines: Vec<&str> = source.split('\n').collect();
+    let ctxs = contexts(&lines);
+    for (line, ctx) in lines.iter().zip(&ctxs) {
+        let span = at..at + line.len();
+        at = span.end + 1;
+        if !matches!(
+            ctx,
+            Ctx::Normal | Ctx::CalloutBody | Ctx::TableHeader(_) | Ctx::TableRow(..)
+        ) {
+            continue;
+        }
+        let deco = decorate_cached(line, ctx, false);
+        out.extend(
+            prose_segments(&deco)
+                .into_iter()
+                .map(|range| span.start + range.start..span.start + range.end),
+        );
+    }
+    out
+}
+
+/// The prose segments of one decorated line, in source offsets: shown
+/// text that is verbatim source (not a replaced glyph), set in neither
+/// mono (a code span) nor the accent (a wikilink, tag or label).
+fn prose_segments(deco: &Deco) -> Vec<Range<usize>> {
+    // Shown ranges that are not prose: every atom — replaced glyphs
+    // are not prose, and hidden syntax splits the prose around it so
+    // a segment never spans the stars of `**teh**` — plus excluded
+    // runs.
+    let mut excluded: Vec<Range<usize>> =
+        deco.pairs.iter().map(|(_, shown)| shown.clone()).collect();
+    let mut offset = 0usize;
+    for (len, style) in &deco.runs {
+        if style.mono || style.ink == Ink::Accent {
+            excluded.push(offset..offset + len);
+        }
+        offset += len;
+    }
+    excluded.sort_by_key(|range| range.start);
+    // Complement of the excluded ranges over the shown text, mapped
+    // back to source. A segment's start counts an atom ending exactly
+    // there (the word after `**` starts after the stars); its end does
+    // not count a hidden atom starting there (the word before `**`
+    // ends before them).
+    let map = |shown: usize, start: bool| {
+        let mut shift = 0isize;
+        for (source, painted) in &deco.pairs {
+            let counted = if start {
+                painted.end <= shown
+            } else {
+                painted.end < shown || (painted.end == shown && !painted.is_empty())
+            };
+            if !counted {
+                break;
+            }
+            shift = source.end as isize - painted.end as isize;
+        }
+        shown.saturating_add_signed(shift)
+    };
+    let mut out = Vec::new();
+    let mut from = 0usize;
+    for range in excluded
+        .iter()
+        .chain(std::iter::once(&(deco.text.len()..deco.text.len())))
+    {
+        if from < range.start {
+            let segment = map(from, true)..map(range.start, false);
+            if segment.start < segment.end {
+                out.push(segment);
+            }
+        }
+        from = from.max(range.end);
+    }
+    out
+}
+
+/// Where Tab (or Shift-Tab) in a live-preview table takes the caret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveTableStep {
+    /// Into the cell whose trimmed content starts at this source
+    /// offset (its end, for a filled cell, is where Obsidian lands —
+    /// the caller selects the content; see `range`).
+    Cell(Range<usize>),
+    /// Past the last cell: append `text` at `at` (the last row's end)
+    /// and put the caret in the new row's first cell, `caret` bytes
+    /// into the appended text.
+    AddRow {
+        at: usize,
+        text: String,
+        caret: usize,
+    },
+}
+
+/// Tab / Shift-Tab navigation over the table `offset` stands in, in
+/// source coordinates: header cells, then body cells row by row, the
+/// delimiter row skipped (Tab there enters the first body cell,
+/// Shift-Tab the last header cell). `None` when the caret is not in a
+/// table — Tab keeps its ordinary meaning. Ragged rows step over the
+/// cells they have.
+pub fn live_table_step(source: &str, offset: usize, forward: bool) -> Option<LiveTableStep> {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let ctxs = contexts(&lines);
+    // Line spans and the table group (header..=last row) holding offset.
+    let mut spans = Vec::with_capacity(lines.len());
+    let mut at = 0usize;
+    for line in &lines {
+        spans.push(at..at + line.len());
+        at += line.len() + 1;
+    }
+    let here = spans
+        .iter()
+        .position(|span| span.start <= offset && offset <= span.end)?;
+    if !matches!(
+        ctxs[here],
+        Ctx::TableHeader(_) | Ctx::TableDelim | Ctx::TableRow(..)
+    ) {
+        return None;
+    }
+    let mut first = here;
+    while first > 0 && matches!(ctxs[first - 1], Ctx::TableHeader(_) | Ctx::TableRow(..)) {
+        first -= 1;
+    }
+    if matches!(ctxs[first], Ctx::TableRow(..)) {
+        first -= 1; // the delimiter above the first body row
+    }
+    if matches!(ctxs[first], Ctx::TableDelim) {
+        first -= 1; // the header
+    }
+    let mut last = here;
+    while last + 1 < lines.len() && matches!(ctxs[last + 1], Ctx::TableDelim | Ctx::TableRow(..)) {
+        last += 1;
+    }
+    // Every navigable cell in order, as trimmed source ranges, with
+    // the line each sits on.
+    let mut cells: Vec<(usize, Range<usize>)> = Vec::new();
+    for ix in first..=last {
+        if matches!(ctxs[ix], Ctx::TableDelim) {
+            continue;
+        }
+        for cell in table_cells(lines[ix]) {
+            let trimmed = trim_range(lines[ix], cell);
+            cells.push((
+                ix,
+                spans[ix].start + trimmed.start..spans[ix].start + trimmed.end,
+            ));
+        }
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    // The cell the caret is in: the last cell starting at or before it
+    // on its line, else the line's first cell.
+    let current = cells
+        .iter()
+        .rposition(|(ix, range)| *ix == here && range.start <= offset)
+        .or_else(|| cells.iter().position(|(ix, _)| *ix == here));
+    match (forward, current) {
+        (true, Some(ix)) if ix + 1 < cells.len() => {
+            Some(LiveTableStep::Cell(cells[ix + 1].1.clone()))
+        }
+        (true, Some(_)) => {
+            // Past the last cell: a new row under the table, as many
+            // cells as the header has, caret in the first.
+            let columns = table_cells(lines[first]).len().max(1);
+            let text = format!("\n|{}", "  |".repeat(columns));
+            Some(LiveTableStep::AddRow {
+                at: spans[last].end,
+                caret: 3,
+                text,
+            })
+        }
+        (true, None) => cells
+            .iter()
+            .find(|(ix, _)| *ix > here)
+            .map(|(_, range)| LiveTableStep::Cell(range.clone())),
+        (false, Some(ix)) if ix > 0 => Some(LiveTableStep::Cell(cells[ix - 1].1.clone())),
+        (false, Some(_)) => None,
+        (false, None) => cells
+            .iter()
+            .rev()
+            .find(|(ix, _)| *ix < here)
+            .map(|(_, range)| LiveTableStep::Cell(range.clone())),
     }
 }
 
@@ -1486,6 +1789,22 @@ fn tag(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Option
     Some(after)
 }
 
+/// The slice of `items` (sorted by range start) whose ranges can
+/// overlap `span`: binary-searched at both ends, backing up over any
+/// range that starts before the span but reaches into it.
+fn overlapping<'a, T>(
+    items: &'a [T],
+    span: &Range<usize>,
+    range_of: impl Fn(&T) -> &Range<usize>,
+) -> &'a [T] {
+    let end = items.partition_point(|item| range_of(item).start < span.end);
+    let mut start = items.partition_point(|item| range_of(item).start < span.start);
+    while start > 0 && range_of(&items[start - 1]).end > span.start {
+        start -= 1;
+    }
+    &items[start.min(end)..end]
+}
+
 /// What paints with a decorated line: the selection and annotations under
 /// it, the caret and the text they leave unreadable over it. The ranges it
 /// holds are source offsets over the whole text, as [`RowPaint`]'s are; each
@@ -1503,7 +1822,10 @@ struct LiveRowPaint {
     hollow: bool,
     font: SharedString,
     /// Washes over the whole text, in the order given.
-    washes: Vec<(Range<usize>, Hsla)>,
+    washes: Rc<[(Range<usize>, Hsla)]>,
+    /// Wavy (misspelling) and straight (composition) underlines over
+    /// the whole text, in source offsets like the washes.
+    underlines: Rc<[(Range<usize>, Hsla, bool)]>,
     selection: Option<(Range<usize>, Hsla)>,
     caret_color: Hsla,
     /// What the text is painted on.
@@ -1513,6 +1835,26 @@ struct LiveRowPaint {
 impl LiveRowPaint {
     fn new(overlay: &Overlay, code: &str, theme: &Theme) -> Self {
         let caret = overlay.caret_painted();
+        // One pass over the annotations, split by paint kind and
+        // sorted by start so each line binary-searches its slice
+        // instead of scanning every wash in the document (a note can
+        // carry thousands of misspellings). Misspellings underline
+        // here as they do in blocks: the ranges arrive in source
+        // offsets over prose the caller checked (see
+        // `live_prose_ranges`), and each line maps its slice through
+        // its Shown pairs, so the squiggle sits under the word as
+        // shown, marks hidden or revealed.
+        let mut washes: Vec<(Range<usize>, Hsla)> = Vec::new();
+        let mut underlines: Vec<(Range<usize>, Hsla, bool)> = Vec::new();
+        for (range, paint) in overlay.annotated(code.len(), theme) {
+            match paint {
+                AnnotationPaint::Wash(color) => washes.push((range, color)),
+                AnnotationPaint::Misspelled(color) => underlines.push((range, color, true)),
+                AnnotationPaint::Composing(color) => underlines.push((range, color, false)),
+            }
+        }
+        washes.sort_by_key(|(range, _)| range.start);
+        underlines.sort_by_key(|(range, _, _)| range.start);
         Self {
             caret,
             glyph: caret.and_then(|offset| overlay.covered(code, offset)),
@@ -1521,17 +1863,8 @@ impl LiveRowPaint {
             height: overlay.caret_height,
             hollow: overlay.caret_hollow(),
             font: theme.font_body.clone(),
-            washes: overlay
-                .annotated(code.len(), theme)
-                .into_iter()
-                .filter_map(|(range, paint)| match paint {
-                    // Misspellings paint no wash here either: a decorated
-                    // line's hidden syntax is not prose to spell-check, and
-                    // the revealed line is the source view's shape.
-                    AnnotationPaint::Wash(color) => Some((range, color)),
-                    _ => None,
-                })
-                .collect(),
+            washes: washes.into(),
+            underlines: underlines.into(),
             selection: overlay
                 .selected(code.len())
                 .map(|range| (range, theme.selection)),
@@ -1557,7 +1890,7 @@ impl LiveRowPaint {
             (from < to).then(|| shown.range(&(from - span.start..to - span.start)))
         };
         let mut layers = Layers::new();
-        for (range, color) in &self.washes {
+        for (range, color) in overlapping(&self.washes, span, |(range, _)| range) {
             if let Some(range) = clip(range) {
                 layers = layers.wash(range, *color, ());
             }
@@ -1570,15 +1903,37 @@ impl LiveRowPaint {
         layers
     }
 
+    /// The underlines over one line, in its shown offsets.
+    fn underlines_for(
+        &self,
+        span: &Range<usize>,
+        shown: &Shown,
+    ) -> Vec<(Range<usize>, Hsla, bool)> {
+        overlapping(&self.underlines, span, |(range, _, _)| range)
+            .iter()
+            .filter_map(|(range, color, wavy)| {
+                let (from, to) = (range.start.max(span.start), range.end.min(span.end));
+                (from < to).then(|| {
+                    (
+                        shown.range(&(from - span.start..to - span.start)),
+                        *color,
+                        *wavy,
+                    )
+                })
+            })
+            .collect()
+    }
+
     fn paint_under(
         &self,
         span: &Range<usize>,
         shown: &Shown,
         layout: &TextLayout,
+        align: TextAlign,
         window: &mut Window,
     ) {
         for (range, color, ()) in self.layers(span, shown).painted() {
-            for rect in range_rects(layout, range, 0.0, 0.0, TextAlign::Left) {
+            for rect in range_rects(layout, range, 0.0, 0.0, align) {
                 window.paint_quad(quad(
                     rect,
                     px(2.0),
@@ -1593,6 +1948,7 @@ impl LiveRowPaint {
 
     /// `runs` are the line's shown runs, `span` its slice of the whole text,
     /// `size` the size it is set at (a heading's caret is a heading's).
+    #[allow(clippy::too_many_arguments)]
     fn paint_over(
         &self,
         span: &Range<usize>,
@@ -1600,13 +1956,14 @@ impl LiveRowPaint {
         layout: &TextLayout,
         runs: &[TextRun],
         size: f32,
+        align: TextAlign,
         window: &mut Window,
     ) {
         let layers = self.layers(span, shown);
         // The overdraw walks logical offsets as visual ones; over an RTL
         // string it would re-ink glyphs in the wrong places. The underlay's
         // rects still paint. (The same guard `RowPaint` keeps.)
-        if !crate::bidi::contains_rtl(&layout.text()) {
+        if align == TextAlign::Left && !crate::bidi::contains_rtl(&layout.text()) {
             ui::input::overdraw::paint(
                 layout.line_layouts().iter().map(|line| &**line),
                 layout.bounds().origin,
@@ -1627,7 +1984,7 @@ impl LiveRowPaint {
                 layout,
                 at,
                 self.affinity,
-                TextAlign::Left,
+                align,
                 glyph.as_ref(),
                 CaretPaint {
                     shape: self.shape,
@@ -1656,22 +2013,16 @@ fn metrics(kind: Kind, typography: &Typography) -> (f32, f32, FontWeight) {
     (metrics.size(), metrics.line_height(), metrics.weight)
 }
 
-/// One decorated line as an element: its shown text with runs resolved
-/// against the theme, the canvas under it recording its layout with its
-/// [`Shown`] pairs and painting the washes, the canvas over it painting the
-/// caret. `span` is the line's slice of the whole source.
-#[allow(clippy::too_many_arguments)]
-fn line_element(
-    deco: Deco,
-    span: Range<usize>,
-    paint: &LiveRowPaint,
+/// A decoration's runs resolved against the theme, cut at the
+/// spellcheck/composition underlines so gpui paints their squiggles
+/// with the glyphs (the block renderer's `with_underlines`).
+fn runs_for(
+    deco: &Deco,
     theme: &Theme,
-    typography: &Typography,
+    base_weight: FontWeight,
     highlight: crate::HighlightPaint,
-    layouts: Option<&BlockLayouts>,
-    opacity: f32,
-) -> AnyElement {
-    let (size, line_height, base_weight) = metrics(deco.kind, typography);
+    underlines: &[(Range<usize>, Hsla, bool)],
+) -> Vec<TextRun> {
     let mut runs: Vec<TextRun> = deco
         .runs
         .iter()
@@ -1689,11 +2040,10 @@ fn line_element(
             if style.italic {
                 face.style = FontStyle::Italic;
             }
-            let color = style.ink.color(theme);
             TextRun {
                 len: *len,
                 font: face,
-                color,
+                color: style.ink.color(theme),
                 background_color: match style.bg {
                     Bg::None => None,
                     Bg::Code => Some(theme.code_wash),
@@ -1723,7 +2073,57 @@ fn line_element(
             strikethrough: None,
         });
     }
+    with_underlines(runs, underlines)
+}
+
+/// One decorated line as an element: its shown text with runs resolved
+/// against the theme, the canvas under it recording its layout with its
+/// [`Shown`] pairs and painting the washes, the canvas over it painting the
+/// caret. `span` is the line's slice of the whole source.
+#[allow(clippy::too_many_arguments)]
+fn line_element(
+    deco: Deco,
+    span: Range<usize>,
+    paint: &LiveRowPaint,
+    theme: &Theme,
+    typography: &Typography,
+    highlight: crate::HighlightPaint,
+    layouts: Option<&BlockLayouts>,
+    opacity: f32,
+) -> AnyElement {
+    aligned_element(
+        deco,
+        span,
+        paint,
+        theme,
+        typography,
+        highlight,
+        layouts,
+        opacity,
+        TextAlign::Left,
+        true,
+    )
+}
+
+/// [`line_element`] at an alignment and without the line's own side
+/// padding — a table cell, whose container pads and aligns it.
+#[allow(clippy::too_many_arguments)]
+fn aligned_element(
+    deco: Deco,
+    span: Range<usize>,
+    paint: &LiveRowPaint,
+    theme: &Theme,
+    typography: &Typography,
+    highlight: crate::HighlightPaint,
+    layouts: Option<&BlockLayouts>,
+    opacity: f32,
+    align: TextAlign,
+    pad: bool,
+) -> AnyElement {
+    let (size, line_height, base_weight) = metrics(deco.kind, typography);
     let shown = deco.shown();
+    let underlines = paint.underlines_for(&span, &shown);
+    let runs = runs_for(&deco, theme, base_weight, highlight, &underlines);
     let styled = StyledText::new(SharedString::from(deco.text)).with_runs(runs.clone());
     let layout = styled.layout().clone();
     let over = {
@@ -1731,7 +2131,9 @@ fn line_element(
             (span.clone(), shown.clone(), layout.clone(), paint.clone());
         canvas(
             |_, _, _| (),
-            move |_, _, window, _| paint.paint_over(&span, &shown, &layout, &runs, size, window),
+            move |_, _, window, _| {
+                paint.paint_over(&span, &shown, &layout, &runs, size, align, window)
+            },
         )
         .absolute()
         .size_full()
@@ -1748,20 +2150,25 @@ fn line_element(
                     span.clone(),
                     layout.clone(),
                     shown.clone(),
-                    TextAlign::Left,
+                    align,
                 );
             }
-            paint.paint_under(&span, &shown, &layout, window);
+            paint.paint_under(&span, &shown, &layout, align, window);
         },
     )
     .absolute()
     .size_full();
     let text = div().relative().child(underlay).child(styled).child(over);
     let mut line = div()
-        .px(px(CODE_PADDING_X))
+        .when(pad, |el| el.px(px(CODE_PADDING_X)))
         .opacity(opacity)
         .text_size(px(size))
         .line_height(px(line_height));
+    line = match align {
+        TextAlign::Left => line,
+        TextAlign::Center => line.text_center(),
+        TextAlign::Right => line.text_right(),
+    };
     line = match deco.band {
         Band::None => line,
         Band::Code => line.bg(theme.ink(0.035)),
@@ -1770,18 +2177,411 @@ fn line_element(
     line.child(text).into_any_element()
 }
 
+/// One table in the document: its lines (header, delimiter, body rows)
+/// and its shape. Painted as one grid element at the header's column
+/// item, the other lines hidden from the column — the grid records
+/// each cell's layout against its own source range, so clicks and the
+/// caret resolve cell by cell exactly as they do line by line.
+#[derive(Clone)]
+struct TableGroup {
+    lines: Range<usize>,
+    shape: Rc<TableShape>,
+}
+
+/// Live preview's per-frame tables over one [`SourceText`], cached on
+/// it: line contexts and table groups depend only on the text, height
+/// keys and guesses also on the reveal and the type size. A frame
+/// that changes none of those — scrolling, the caret blink, typing
+/// within the revealed line — reuses the lot instead of rescanning
+/// the document; a keystroke rebuilds the context pass (one linear
+/// scan) but redecorates only the lines whose text or context moved,
+/// through [`decorate_cached`].
+#[derive(Clone)]
+pub(super) struct LiveFrame {
+    generation: u64,
+    typo_key: u64,
+    gutter_bits: u32,
+    ctxs: Rc<[Ctx]>,
+    groups: Rc<[TableGroup]>,
+    /// The table group each line belongs to, if any.
+    group_of: Rc<[Option<usize>]>,
+    reveal_lines: Option<Range<usize>>,
+    keys: Rc<[u64]>,
+    guesses: Rc<[Guess]>,
+    gaps: Rc<[Pixels]>,
+    hidden: Rc<[bool]>,
+}
+
+fn typo_key(typography: &Typography) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    typography.body.size().to_bits().hash(&mut hasher);
+    typography.body.line_height().to_bits().hash(&mut hasher);
+    typography.code.size().to_bits().hash(&mut hasher);
+    typography.code.line_height().to_bits().hash(&mut hasher);
+    for level in 1..=6 {
+        typography
+            .heading(level)
+            .line_height()
+            .to_bits()
+            .hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// The frame tables for `source` as it stands, from its cache where
+/// the text, type size, gutter and revealed lines are unchanged.
+fn live_frame(
+    source: &SourceText,
+    reveal: &Option<Range<usize>>,
+    typography: &Typography,
+    gutter_width: f32,
+) -> LiveFrame {
+    let code: &str = &source.code;
+    let reveal_lines = reveal
+        .as_ref()
+        .map(|range| source.line_of(range.start)..source.line_of(range.end) + 1);
+    let typo = typo_key(typography);
+    {
+        let held = source.live.borrow();
+        if let Some(frame) = held.as_ref()
+            && frame.generation == source.generation()
+            && frame.typo_key == typo
+            && frame.gutter_bits == gutter_width.to_bits()
+            && frame.reveal_lines == reveal_lines
+        {
+            return frame.clone();
+        }
+    }
+    let lines: Vec<&str> = source
+        .ranges
+        .iter()
+        .map(|range| &code[range.clone()])
+        .collect();
+    // Contexts and groups survive a reveal-only change.
+    let (ctxs, groups, group_of) = {
+        let held = source.live.borrow();
+        match held.as_ref() {
+            Some(frame) if frame.generation == source.generation() => (
+                frame.ctxs.clone(),
+                frame.groups.clone(),
+                frame.group_of.clone(),
+            ),
+            _ => {
+                let ctxs: Rc<[Ctx]> = contexts(&lines).into();
+                let mut groups: Vec<TableGroup> = Vec::new();
+                let mut group_of: Vec<Option<usize>> = vec![None; lines.len()];
+                let mut ix = 0;
+                while ix < lines.len() {
+                    if let Ctx::TableHeader(shape) = &ctxs[ix] {
+                        let start = ix;
+                        ix += 1;
+                        while ix < lines.len()
+                            && matches!(ctxs[ix], Ctx::TableDelim | Ctx::TableRow(..))
+                        {
+                            ix += 1;
+                        }
+                        let group = groups.len();
+                        for slot in &mut group_of[start..ix] {
+                            *slot = Some(group);
+                        }
+                        groups.push(TableGroup {
+                            lines: start..ix,
+                            shape: shape.clone(),
+                        });
+                    } else {
+                        ix += 1;
+                    }
+                }
+                (ctxs, groups.into(), group_of.into())
+            }
+        }
+    };
+    let revealed = |index: usize| {
+        reveal_lines
+            .as_ref()
+            .is_some_and(|range| range.contains(&index))
+    };
+    let hidden: Rc<[bool]> = (0..lines.len())
+        .map(|index| group_of[index].is_some_and(|group| groups[group].lines.start != index))
+        .collect();
+    let keys: Rc<[u64]> = source
+        .ranges
+        .iter()
+        .enumerate()
+        .map(|(index, _span)| {
+            let mut hasher = DefaultHasher::new();
+            "live".hash(&mut hasher);
+            // A table paints at its header's item: its height key
+            // carries every row, so editing any cell remeasures.
+            match group_of[index] {
+                Some(group) if groups[group].lines.start == index => {
+                    for line in groups[group].lines.clone() {
+                        source.hashes[line].hash(&mut hasher);
+                        revealed(line).hash(&mut hasher);
+                    }
+                }
+                _ => {
+                    source.hashes[index].hash(&mut hasher);
+                    revealed(index).hash(&mut hasher);
+                }
+            }
+            ctxs[index].tag().hash(&mut hasher);
+            typo.hash(&mut hasher);
+            hasher.finish()
+        })
+        .collect();
+    let body_line = typography.body.line_height();
+    let guesses: Rc<[Guess]> = source
+        .ranges
+        .iter()
+        .enumerate()
+        .map(|(index, span)| match group_of[index] {
+            Some(group) if groups[group].lines.start == index => {
+                let rows = groups[group]
+                    .lines
+                    .clone()
+                    .filter(|line| !matches!(ctxs[*line], Ctx::TableDelim) || revealed(*line))
+                    .count();
+                Guess {
+                    chars: 0,
+                    line: px(body_line),
+                    rows,
+                    // Cell padding above and below each row, plus the
+                    // header divider.
+                    extra: px(rows as f32 * 2.0 * TABLE_CELL_PAD_Y + 2.0),
+                    indent: px(gutter_width + 2.0 * CODE_PADDING_X),
+                }
+            }
+            _ => {
+                let kind = kind_of(&lines[index], &ctxs[index], revealed(index));
+                Guess {
+                    chars: span.len(),
+                    line: px(metrics(kind, typography).1),
+                    rows: 0,
+                    extra: px(0.0),
+                    indent: px(gutter_width + 2.0 * CODE_PADDING_X),
+                }
+            }
+        })
+        .collect();
+    let frame = LiveFrame {
+        generation: source.generation(),
+        typo_key: typo,
+        gutter_bits: gutter_width.to_bits(),
+        ctxs,
+        groups,
+        group_of,
+        reveal_lines,
+        keys,
+        guesses,
+        gaps: vec![px(0.0); lines.len()].into(),
+        hidden,
+    };
+    *source.live.borrow_mut() = Some(frame.clone());
+    frame
+}
+
+/// Vertical cell padding in the live-preview grid; the horizontal is
+/// [`CODE_PADDING_X`], so the first column's text starts where prose
+/// starts.
+const TABLE_CELL_PAD_Y: f32 = 6.0;
+
+/// One table as a grid: header band, zebra body rows, hairline
+/// dividers, columns sized by their widest shown cell and aligned as
+/// the delimiter declared, scrolling sideways when the columns'
+/// floors no longer fit (the block table's behaviour). The row the
+/// caret or selection touches paints as its raw source line inside
+/// the grid — Obsidian reveals the caret's row — so what is edited
+/// is the markdown as written, pipes and all, while the rows around
+/// it stay a table. Every cell records its layout against its own
+/// trimmed source range with its [`Shown`] pairs, so a click in a
+/// cell lands on the source offset it stands for and reveals that
+/// row; Tab then steps cell to cell (`live_table_step`).
+#[allow(clippy::too_many_arguments)]
+fn table_element(
+    group: &TableGroup,
+    code: &str,
+    ranges: &[Range<usize>],
+    ctxs: &[Ctx],
+    revealed: &dyn Fn(&Range<usize>) -> bool,
+    paint: &LiveRowPaint,
+    theme: &Theme,
+    typography: &Typography,
+    highlight: crate::HighlightPaint,
+    layouts: Option<&BlockLayouts>,
+    opacity: f32,
+    gutter: Option<&Gutter>,
+) -> AnyElement {
+    let columns = group.shape.widths.len().max(1);
+    let body = typography.body;
+    // Column weights from shown widths, at roughly a proportional
+    // face's average advance; floors keep a short column readable and
+    // decide when the grid scrolls instead of crushing.
+    let weights: Vec<f32> = (0..columns)
+        .map(|col| {
+            let chars = group.shape.widths.get(col).copied().unwrap_or(0) as f32;
+            (chars * body.size() * 0.52 + 2.0 * CODE_PADDING_X).max(64.0)
+        })
+        .collect();
+    let minimums: Vec<f32> = weights.iter().map(|weight| weight.min(96.0)).collect();
+
+    let mut rows: Vec<AnyElement> = Vec::new();
+    let mut numbers: Vec<(usize, f32)> = Vec::new();
+    for index in group.lines.clone() {
+        let span = ranges[index].clone();
+        let line = &code[span.clone()];
+        match &ctxs[index] {
+            Ctx::TableDelim if !revealed(&span) => {
+                numbers.push((index, 2.0));
+                rows.push(
+                    div()
+                        .flex_none()
+                        .h(px(2.0))
+                        .w_full()
+                        .bg(theme.text_faint)
+                        .into_any_element(),
+                );
+            }
+            _ if revealed(&span) => {
+                numbers.push((index, body.line_height()));
+                let deco = decorate_cached(line, &ctxs[index], true);
+                rows.push(
+                    div()
+                        .bg(theme.accent.opacity(0.04))
+                        .child(line_element(
+                            deco, span, paint, theme, typography, highlight, layouts, 1.0,
+                        ))
+                        .into_any_element(),
+                );
+            }
+            Ctx::TableHeader(_) | Ctx::TableRow(..) => {
+                let header = matches!(ctxs[index], Ctx::TableHeader(_));
+                let zebra = matches!(ctxs[index], Ctx::TableRow(_, row) if row % 2 == 1);
+                numbers.push((index, body.line_height() + 2.0 * TABLE_CELL_PAD_Y));
+                let cells = table_cells(line);
+                let mut row = div().flex().flex_row().w_full();
+                if header {
+                    row = row.bg(theme.surface_raised);
+                } else if zebra {
+                    row = row.bg(theme.ink(0.025));
+                }
+                if index + 1 < group.lines.end && !matches!(ctxs[index + 1], Ctx::TableDelim) {
+                    row = row.border_b(px(1.0)).border_color(theme.border_faint);
+                }
+                for col in 0..columns {
+                    let mut cell_el = div()
+                        .flex_grow(weights[col])
+                        .flex_shrink(weights[col])
+                        .flex_basis(px(0.0))
+                        .min_w(px(minimums[col]))
+                        .px(px(CODE_PADDING_X))
+                        .py(px(TABLE_CELL_PAD_Y))
+                        .text_size(px(body.size()))
+                        .line_height(px(body.line_height()));
+                    if col > 0 {
+                        cell_el = cell_el.border_l(px(1.0)).border_color(theme.border_faint);
+                    }
+                    if let Some(cell) = cells.get(col) {
+                        let trimmed = trim_range(line, cell.clone());
+                        let deco = cell_deco(line, trimmed.clone(), header);
+                        let align = match group.shape.align(col) {
+                            Align::Center => TextAlign::Center,
+                            Align::Right => TextAlign::Right,
+                            Align::Left => TextAlign::Left,
+                        };
+                        cell_el = cell_el.child(aligned_element(
+                            deco,
+                            span.start + trimmed.start..span.start + trimmed.end,
+                            paint,
+                            theme,
+                            typography,
+                            highlight,
+                            layouts,
+                            1.0,
+                            align,
+                            false,
+                        ));
+                    }
+                    row = row.child(cell_el);
+                }
+                rows.push(row.into_any_element());
+            }
+            _ => {}
+        }
+    }
+
+    let grid = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .min_w(px(minimums.iter().sum::<f32>()))
+        .border_1()
+        .border_color(theme.border_faint)
+        .rounded(px(6.0))
+        .children(rows);
+    let scrolled = ui::scroll::Viewport::new(
+        format!("lp-table-scroll-{}", ranges[group.lines.start].start),
+        div()
+            .id(ElementId::named_usize(
+                "lp-table",
+                ranges[group.lines.start].start,
+            ))
+            .w_full()
+            .child(grid),
+        gpui::Axis::Horizontal,
+    )
+    .into_any_element();
+    let inner = match gutter {
+        Some(gutter) if gutter.shown() => div()
+            .flex()
+            .items_start()
+            .child(gutter.numbers(&numbers))
+            .child(div().flex_1().min_w_0().child(scrolled))
+            .into_any_element(),
+        _ => scrolled,
+    };
+    div().opacity(opacity).child(inner).into_any_element()
+}
+
+/// One cell decorated on its own: its inline marks hidden and styled,
+/// pairs rebased to the cell's trimmed range so the cell's layout
+/// maps shown offsets to source offsets within the cell.
+fn cell_deco(line: &str, trimmed: Range<usize>, header: bool) -> Deco {
+    let mut b = Builder::new(false);
+    inline(
+        &mut b,
+        line,
+        trimmed.clone(),
+        Style {
+            bold: header,
+            ..Style::default()
+        },
+    );
+    let mut deco = b.finish(Kind::Body, Band::None);
+    for (source, _) in &mut deco.pairs {
+        source.start -= trimmed.start;
+        source.end -= trimmed.start;
+    }
+    deco
+}
+
 /// Paint a document's markdown source as live preview: decorated in place,
 /// syntax hidden except on the lines the caret or selection touches, which
 /// reveal raw. The caret is a [`Cursor`] at block 0 in [`Part::Code`], as
 /// [`render_source`] holds it, and every line records its layout with the
 /// [`Shown`] pairs that map its shown text back to the source, so clicks,
-/// caret geometry and selection rects resolve in source offsets.
+/// caret geometry and selection rects resolve in source offsets. A table
+/// paints as one grid at its header line (see `table_element`), its other
+/// lines hidden from the column; the caret's row reveals raw inside it.
 ///
 /// Set at [`Typography::body`]'s size and leading in [`Theme::font_body`],
-/// headings and code at their own metrics. Line numbers are the source
-/// view's furniture and are not painted here, whatever
-/// [`Editing::line_numbers`] says; typewriter dimming
-/// ([`Editing::focus_line`]) is honoured as in the source view.
+/// headings and code at their own metrics — the same typography the block
+/// and source views take, so zoom and font settings move live preview
+/// with them. Line numbers follow [`Editing::line_numbers`] (falling back
+/// to the installed [`crate::SourceStyle`]), in the source view's gutter;
+/// typewriter dimming ([`Editing::focus_line`]) is honoured as there.
+/// Readable line length is the host's column cap around this element,
+/// exactly as it wraps the block view, so the centred column is the same.
 pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) -> AnyElement {
     let code: &str = &source.code;
     let theme = editing.theme(cx);
@@ -1795,6 +2595,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         keep,
         scroll,
         focus_line,
+        line_numbers,
         ..
     } = editing;
     let typography = typography.unwrap_or_else(|| cx.typography());
@@ -1853,14 +2654,18 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
                 .is_some_and(|range| span.start <= range.end && range.start <= span.end)
         }
     };
-    let lines: Vec<&str> = source
-        .ranges
-        .iter()
-        .map(|range| &code[range.clone()])
-        .collect();
-    let ctxs: Rc<[Ctx]> = contexts(&lines).into();
+    let mut style = cx.source_style();
+    if let Some(line_numbers) = line_numbers {
+        style.line_numbers = line_numbers;
+    }
+    let gutter = Gutter::new(&style, source.ranges.len(), &typography, &theme);
+    let frame = live_frame(source, &reveal, &typography, gutter.width());
     let focus_range = focus_line.map(|line| {
-        let blank: Vec<bool> = lines.iter().map(|line| line.trim().is_empty()).collect();
+        let blank: Vec<bool> = source
+            .ranges
+            .iter()
+            .map(|range| code[range.clone()].trim().is_empty())
+            .collect();
         focus_paragraph(&blank, line)
     });
     let opacity = {
@@ -1872,102 +2677,119 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         }
     };
     let paint = LiveRowPaint::new(&overlay, code, &theme);
+    let ranges = source.ranges.clone();
+    let ctxs = frame.ctxs.clone();
+    let groups = frame.groups.clone();
+    let group_of = frame.group_of.clone();
 
-    let Some(layouts) = layouts else {
-        let lines = lines
-            .iter()
-            .enumerate()
-            .map(|(index, line)| {
-                let span = source.ranges[index].clone();
-                let deco = decorate(line, &ctxs[index], revealed(&span));
-                line_element(
-                    deco,
-                    span,
-                    &paint,
-                    &theme,
+    // One column item: a table grid at its header line, else the line.
+    let build_item = {
+        let ranges = ranges.clone();
+        let ctxs = ctxs.clone();
+        let groups = groups.clone();
+        let group_of = group_of.clone();
+        let revealed = revealed.clone();
+        let opacity = opacity.clone();
+        move |index: usize,
+              code: &str,
+              paint: &LiveRowPaint,
+              theme: &Theme,
+              layouts: Option<&BlockLayouts>,
+              gutter: &Gutter|
+              -> AnyElement {
+            if let Some(group) = group_of[index]
+                && groups[group].lines.start == index
+            {
+                return table_element(
+                    &groups[group],
+                    code,
+                    &ranges,
+                    &ctxs,
+                    &revealed,
+                    paint,
+                    theme,
                     &typography,
                     highlight,
-                    None,
+                    layouts,
                     opacity(index),
-                )
-            })
+                    Some(gutter),
+                );
+            }
+            let span = ranges[index].clone();
+            let deco = decorate_cached(&code[span.clone()], &ctxs[index], revealed(&span));
+            let line = line_element(
+                deco,
+                span,
+                paint,
+                theme,
+                &typography,
+                highlight,
+                layouts,
+                opacity(index),
+            );
+            gutter.row(index, line)
+        }
+    };
+
+    let Some(layouts) = layouts else {
+        let items = (0..ranges.len())
+            .filter(|index| !frame.hidden[*index])
+            .map(|index| build_item(index, code, &paint, &theme, None, &gutter))
             .collect::<Vec<_>>();
         return div()
             .flex()
             .flex_col()
             .py(px(CODE_PADDING_Y))
-            .children(lines)
+            .text_size(px(typography.body.size()))
+            .line_height(px(typography.body.line_height()))
+            .children(items)
             .into_any_element();
     };
 
-    // Built a line at a time by the same column the source view uses. A
-    // line's height key carries its context and reveal as well as its text:
-    // a heading decorated, a heading revealed and a `#` inside a fence are
-    // three heights for one line of source.
-    let ranges = source.ranges.clone();
-    let keys: Rc<[u64]> = source
-        .ranges
+    // Built a line at a time by the same column the source view uses —
+    // only the lines showing (plus half a screen either way) are ever
+    // decorated or shaped, however long the note. A table's other
+    // lines are hidden items: the grid at the header carries them.
+    let mut kept: Vec<usize> = keep
         .iter()
-        .enumerate()
-        .map(|(index, span)| {
-            let mut hasher = DefaultHasher::new();
-            "live".hash(&mut hasher);
-            source.hashes[index].hash(&mut hasher);
-            ctxs[index].tag().hash(&mut hasher);
-            revealed(span).hash(&mut hasher);
-            typography.body.size().to_bits().hash(&mut hasher);
-            typography.code.size().to_bits().hash(&mut hasher);
-            hasher.finish()
-        })
+        .map(|index| item_of_line(&frame, *index))
         .collect();
-    let guesses: Rc<[Guess]> = source
-        .ranges
-        .iter()
-        .enumerate()
-        .map(|(index, span)| {
-            let kind = kind_of(&lines[index], &ctxs[index], revealed(span));
-            Guess {
-                chars: span.len(),
-                line: px(metrics(kind, &typography).1),
-                rows: 0,
-                extra: px(0.0),
-                indent: px(2.0 * CODE_PADDING_X),
-            }
-        })
-        .collect();
-    let gaps: Rc<[Pixels]> = vec![px(0.0); ranges.len()].into();
-    let mut kept: Vec<usize> = keep.to_vec();
     if let Some(selection) = selection {
-        kept.push(source.line_of(selection.head.offset));
-        kept.push(source.line_of(selection.anchor.offset));
+        kept.push(item_of_line(&frame, source.line_of(selection.head.offset)));
+        kept.push(item_of_line(
+            &frame,
+            source.line_of(selection.anchor.offset),
+        ));
     }
-    layouts.prune(&keys);
+    layouts.prune(&frame.keys);
     let code = source.code.clone();
     let sink = layouts.clone();
     let column = Column {
         layouts: layouts.clone(),
-        keys,
-        hidden: Rc::from([]),
-        gaps,
-        guesses,
+        keys: frame.keys.clone(),
+        hidden: frame.hidden.clone(),
+        gaps: frame.gaps.clone(),
+        guesses: frame.guesses.clone(),
         keep: kept,
         scroll: scroll.cloned(),
         item_of: {
             let ranges = ranges.clone();
-            Rc::new(move |at| ranges.partition_point(|line| line.end < at.offset))
+            let frame = frame.clone();
+            Rc::new(move |at| {
+                let line = ranges
+                    .partition_point(|line| line.end < at.offset)
+                    .min(ranges.len() - 1);
+                item_of_line(&frame, line)
+            })
         },
         build: Box::new(move |index, window, _| {
-            let span = ranges[index].clone();
-            let deco = decorate(&code[span.clone()], &ctxs[index], revealed(&span));
-            line_element(
-                deco,
-                span,
+            build_item(
+                index,
+                &code,
                 &paint.hollow(!window.is_window_active()),
                 &theme,
-                &typography,
-                highlight,
                 Some(&sink),
-                opacity(index),
+                &gutter,
             )
         }),
     };
@@ -1975,8 +2797,18 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         .flex()
         .flex_col()
         .py(px(CODE_PADDING_Y))
+        .text_size(px(typography.body.size()))
+        .line_height(px(typography.body.line_height()))
         .child(column)
         .into_any_element()
+}
+
+/// The column item painting `line`: its table's header, or itself.
+fn item_of_line(frame: &LiveFrame, line: usize) -> usize {
+    match frame.group_of.get(line).copied().flatten() {
+        Some(group) => frame.groups[group].lines.start,
+        None => line,
+    }
 }
 
 #[cfg(test)]
@@ -2193,7 +3025,7 @@ mod tests {
         ];
         let ctxs = contexts(&lines);
         let header = decorate(lines[0], &ctxs[0], false);
-        assert_eq!(header.text, "Name      │ Age");
+        assert_eq!(header.text, "│ Name      │ Age │");
         assert!(
             header
                 .runs
@@ -2203,8 +3035,11 @@ mod tests {
         let delim = decorate(lines[1], &ctxs[1], false);
         assert!(delim.text.chars().all(|c| c == '─'));
         let row = decorate(lines[2], &ctxs[2], false);
-        assert_eq!(row.text, "Bo        │ 7");
-        assert_eq!(decorate(lines[3], &ctxs[3], false).text, "Alexander │ 42");
+        assert_eq!(row.text, "│ Bo        │   7 │");
+        assert_eq!(
+            decorate(lines[3], &ctxs[3], false).text,
+            "│ Alexander │  42 │"
+        );
         for (line, ctx) in lines.iter().zip(&ctxs) {
             assert_sound(line, &decorate(line, ctx, false));
             let raw = decorate(line, ctx, true);
@@ -2268,5 +3103,198 @@ mod tests {
             assert!(deco.pairs.is_empty(), "{line:?} hides nothing");
             assert_sound(line, &deco);
         }
+    }
+
+    #[test]
+    fn tables_align_centre_and_measure_shown_cells() {
+        let lines = [
+            "| Left | Center | Right |",
+            "| :--- | :----: | ----: |",
+            "| **bold** | x | 7 |",
+            "| a | longer | 42 |",
+        ];
+        let ctxs = contexts(&lines);
+        // `**bold**` measures four shown characters, so the first
+        // column is four wide, not eight.
+        let row = decorate(lines[2], &ctxs[2], false);
+        assert_eq!(row.text, "│ bold │   x    │     7 │", "{:?}", row.text);
+        assert!(
+            row.runs.iter().any(|(_, style)| style.bold),
+            "inline marks style inside cells"
+        );
+        let header = decorate(lines[0], &ctxs[0], false);
+        assert_eq!(header.text, "│ Left │ Center │ Right │");
+        for (line, ctx) in lines.iter().zip(&ctxs) {
+            assert_sound(line, &decorate(line, ctx, false));
+        }
+        // A cell decorated on its own maps shown offsets to the cell's
+        // own source: the bold word's shown start is past its stars.
+        let line = lines[2];
+        let cells = table_cells(line);
+        let trimmed = trim_range(line, cells[0].clone());
+        let deco = cell_deco(line, trimmed.clone(), false);
+        assert_eq!(deco.text, "bold");
+        assert_eq!(deco.shown().at(2), 0, "source `**` collapses");
+        assert_eq!(deco.shown().range(&(2..6)), 0..4);
+    }
+
+    #[test]
+    fn prose_ranges_skip_code_links_and_frontmatter() {
+        let source = "---\nteh: frontmatter\n---\n# Teh title\n\n\
+            A **teh** word, `teh` code, [teh label](https://x/teh), \
+            [[Teh Note]], #teh-tag and teh plain.\n\n\
+            ```rust\nlet teh = 1;\n```\n\n\
+            | teh cell | ok |\n| --- | --- |\n| fine | teh |\n";
+        let prose: Vec<&str> = live_prose_ranges(source)
+            .iter()
+            .map(|range| &source[range.clone()])
+            .collect();
+        let joined = prose.join("|");
+        assert!(joined.contains("Teh title"), "{joined}");
+        assert!(joined.contains("teh"), "{joined}");
+        assert!(joined.contains("teh label"), "{joined}");
+        assert!(joined.contains("teh plain"), "{joined}");
+        assert!(joined.contains("teh cell"), "{joined}");
+        assert!(!joined.contains("frontmatter"), "{joined}");
+        assert!(!joined.contains("let teh"), "{joined}");
+        assert!(!joined.contains("https"), "{joined}");
+        assert!(!joined.contains("Teh Note"), "{joined}");
+        assert!(!joined.contains("teh-tag"), "{joined}");
+        // Every range is exact source, in order, non-overlapping.
+        let ranges = live_prose_ranges(source);
+        for pair in ranges.windows(2) {
+            assert!(pair[0].end <= pair[1].start, "{ranges:?}");
+        }
+        // The bold word's segment is the word itself, stars excluded,
+        // so a replacement lands on the word and keeps the marks.
+        let bold = source.find("**teh**").unwrap();
+        assert!(
+            ranges.contains(&(bold + 2..bold + 5)),
+            "bold segment in {ranges:?}"
+        );
+    }
+
+    #[test]
+    fn table_tab_steps_cells_and_adds_a_row() {
+        let source = "before\n\n| A | B |\n| --- | ---: |\n| 1 | 2 |\n| 3 | 4 |\n\nafter";
+        let at = |needle: &str| source.find(needle).unwrap();
+        // Header A -> header B -> first body cell.
+        assert_eq!(
+            live_table_step(source, at("A"), true),
+            Some(LiveTableStep::Cell(at("B")..at("B") + 1))
+        );
+        assert_eq!(
+            live_table_step(source, at("B"), true),
+            Some(LiveTableStep::Cell(at("1")..at("1") + 1))
+        );
+        // Delimiter row: Tab enters the body, Shift-Tab the header.
+        let delim = at("---");
+        assert_eq!(
+            live_table_step(source, delim, true),
+            Some(LiveTableStep::Cell(at("1")..at("1") + 1))
+        );
+        assert_eq!(
+            live_table_step(source, delim, false),
+            Some(LiveTableStep::Cell(at("B")..at("B") + 1))
+        );
+        // Last cell: Tab adds a row under the table.
+        match live_table_step(source, at("4"), true) {
+            Some(LiveTableStep::AddRow {
+                at: insert,
+                text,
+                caret,
+            }) => {
+                assert_eq!(&source[insert - 5..insert], "| 4 |");
+                assert_eq!(text, "\n|  |  |");
+                assert_eq!(caret, 3);
+            }
+            other => panic!("expected AddRow, got {other:?}"),
+        }
+        // Shift-Tab from the first cell and Tab outside a table: none.
+        assert_eq!(live_table_step(source, at("A"), false), None);
+        assert_eq!(live_table_step(source, at("before"), true), None);
+        assert_eq!(live_table_step(source, at("after"), true), None);
+    }
+
+    #[test]
+    fn decoration_cache_hits_unchanged_lines() {
+        let line = "a **bold** line only this test uses";
+        let before = DECO_STATS.with(|stats| *stats.borrow());
+        let first = decorate_cached(line, &Ctx::Normal, false);
+        let second = decorate_cached(line, &Ctx::Normal, false);
+        assert_eq!(first.text, second.text);
+        let after = DECO_STATS.with(|stats| *stats.borrow());
+        assert_eq!(after.1, before.1 + 1, "one miss");
+        assert_eq!(after.0, before.0 + 1, "one hit");
+        // A different reveal is a different decoration.
+        assert_eq!(decorate_cached(line, &Ctx::Normal, true).text, line);
+    }
+
+    /// Perf harness (not a gate): `LP_BENCH_FILE=<showcase.md> cargo test
+    /// -p markdown --lib live_bench -- --ignored --nocapture`. Measures
+    /// what a live-preview frame/keystroke pays on a large note: the
+    /// whole-document context pass, decorating every line, and
+    /// decorating one screenful (what the column actually builds).
+    #[test]
+    #[ignore = "perf harness; set LP_BENCH_FILE"]
+    #[allow(clippy::print_stdout)]
+    fn live_bench() {
+        let path = std::env::var("LP_BENCH_FILE").expect("LP_BENCH_FILE");
+        let text = std::fs::read_to_string(&path).expect("read bench file");
+        let lines: Vec<&str> = text.split('\n').collect();
+        let best = |label: &str, runs: usize, f: &mut dyn FnMut() -> usize| {
+            let mut best = f64::INFINITY;
+            let mut out = 0usize;
+            for _ in 0..runs {
+                let start = std::time::Instant::now();
+                out = f();
+                best = best.min(start.elapsed().as_secs_f64() * 1000.0);
+            }
+            println!("{label:<40} {best:>9.3} ms  (result {out})");
+        };
+        println!(
+            "bench file: {path} ({} lines, {} bytes)",
+            lines.len(),
+            text.len()
+        );
+        best("contexts (whole doc)", 50, &mut || contexts(&lines).len());
+        let ctxs = contexts(&lines);
+        best("decorate all lines", 20, &mut || {
+            lines
+                .iter()
+                .zip(&ctxs)
+                .map(|(line, ctx)| decorate(line, ctx, false).text.len())
+                .sum()
+        });
+        best("decorate 60 visible lines", 200, &mut || {
+            lines[..60]
+                .iter()
+                .zip(&ctxs)
+                .map(|(line, ctx)| decorate(line, ctx, false).text.len())
+                .sum()
+        });
+        // A keystroke in one line: contexts again plus that line.
+        best("keystroke: contexts + 1 line", 50, &mut || {
+            let ctxs = contexts(&lines);
+            decorate(lines[700], &ctxs[700], true).text.len()
+        });
+        // Cached: a frame that only scrolls/blinks redecorates the
+        // visible lines through the cache, and a keystroke elsewhere
+        // leaves them hits.
+        for (line, ctx) in lines[..60].iter().zip(&ctxs) {
+            decorate_cached(line, ctx, false);
+        }
+        best("decorate 60 visible (cached)", 200, &mut || {
+            lines[..60]
+                .iter()
+                .zip(&ctxs)
+                .map(|(line, ctx)| decorate_cached(line, ctx, false).text.len())
+                .sum()
+        });
+        let prose = live_prose_ranges(&text);
+        best("prose ranges (spellcheck, cached)", 50, &mut || {
+            live_prose_ranges(&text).len()
+        });
+        println!("prose segments: {}", prose.len());
     }
 }
