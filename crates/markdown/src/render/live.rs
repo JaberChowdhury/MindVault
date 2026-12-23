@@ -200,7 +200,7 @@ struct Deco {
 /// lines), where this line starts in that code, and the opening line's
 /// index, which keys the span cache.
 #[derive(Debug, PartialEq, Eq)]
-struct FenceInfo {
+pub(super) struct FenceInfo {
     lang: Option<Rc<str>>,
     code: Rc<str>,
     start: usize,
@@ -259,8 +259,6 @@ impl LineInfo {
         self.hides.hash(&mut hasher);
         hasher.finish()
     }
-}
-
 }
 
 /// A clickable thing live preview paints: a task's checkbox or a link.
@@ -498,7 +496,7 @@ pub(super) enum Ctx {
 /// shown cell in characters (marks hidden, so `**bold**` measures four)
 /// and the alignment its delimiter cell declared.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct TableShape {
+pub(super) struct TableShape {
     widths: Vec<usize>,
     aligns: Vec<Align>,
 }
@@ -512,7 +510,7 @@ impl TableShape {
 /// A display-math block's TeX, joined over its body lines, and whether
 /// this line is the first of them.
 #[derive(Debug, PartialEq, Eq)]
-struct MathInfo {
+pub(super) struct MathInfo {
     tex: Rc<str>,
     first: bool,
 }
@@ -4175,29 +4173,6 @@ impl LiveRowPaint {
                 &ui::input::overdraw::overdraws(runs, self.page, &layers),
                 window,
             );
-        }
-        // The composition's straight underline, in the last two pixels
-        // of the line box where gpui puts its own (see `paint_underline`
-        // in the block text paint).
-        for (range, color) in &self.composing {
-            let (from, to) = (range.start.max(span.start), range.end.min(span.end));
-            if from >= to {
-                continue;
-            }
-            let shown = shown.range(&(from - span.start..to - span.start));
-            for rect in range_rects(layout, &shown, 0.0, 0.0, TextAlign::Left) {
-                window.paint_quad(quad(
-                    Bounds::new(
-                        point(rect.left(), rect.bottom() - px(2.0)),
-                        gpui::size(rect.size.width, px(1.0)),
-                    ),
-                    px(0.0),
-                    *color,
-                    px(0.0),
-                    gpui::transparent_black(),
-                    BorderStyle::default(),
-                ));
-            }
         }
         if let Some(offset) = self.caret.filter(|at| span.contains(at) || *at == span.end) {
             let at = shown.at(offset - span.start);
