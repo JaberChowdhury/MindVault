@@ -1310,8 +1310,8 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
         ))
         .child(setting_row(
             theme,
-            "Show tab title bar",
-            "The header row above a note: back/forward, the note title and the more-options menu.",
+            "Show breadcrumb bar",
+            "The header row above each pane: back/forward arrows, the folder path to the current note, and view controls (Obsidian's view header).",
             toggle_switch(
                 theme,
                 app.settings().show_tab_title_bar,
@@ -6401,8 +6401,8 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
     entry(
         SettingsTab::Appearance,
         "Interface",
-        "Show tab title bar",
-        "title bar header note",
+        "Show breadcrumb bar",
+        "breadcrumb title bar header note path view header back forward",
     ),
     // Editor
     entry(
