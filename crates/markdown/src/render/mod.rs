@@ -43,6 +43,8 @@ mod caps;
 mod code;
 mod column;
 mod layouts;
+mod live;
+mod live_widgets;
 pub(crate) mod math;
 mod media;
 pub use media::{Bookmark, hover_bookmark};
@@ -55,6 +57,11 @@ use caps::*;
 use code::*;
 use column::*;
 pub use layouts::*;
+pub use live::{
+    LiveHit, LiveHitKind, LiveTableStep, follow_live_link, live_all_foldable, live_enclosing,
+    live_fold_range, live_foldable, live_hits, live_line_is_code, live_prose_ranges,
+    live_table_step, render_live_preview,
+};
 use media::*;
 pub use source::*;
 use table::*;
@@ -71,6 +78,7 @@ fn ordered_marker_width(number: u64, body_size: f32, base: f32) -> f32 {
     let digits = number.to_string().len() as f32;
     base.max(body_size * (0.72 * digits + 0.38))
 }
+
 /// What a fence with no info string calls itself, in its header and in a
 /// picker — one spelling, so the label and the menu row cannot disagree.
 pub const PLAIN_LANGUAGE: &str = "Plain";

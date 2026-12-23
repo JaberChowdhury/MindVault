@@ -835,7 +835,11 @@ fn default_default_view() -> String {
     "editing".to_string()
 }
 fn default_default_editing_mode() -> String {
-    "live-preview".to_string()
+    // The block editor. A stored legacy "live-preview" (the
+    // pre-split name of this face) is read back as Blocks by
+    // `DefaultEditingMode::from_id` and rewritten as "blocks" on
+    // the next persist; true Live preview stores as "live".
+    "blocks".to_string()
 }
 fn default_properties_display() -> String {
     "visible".to_string()

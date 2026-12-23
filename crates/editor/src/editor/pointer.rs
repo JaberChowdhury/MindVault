@@ -205,7 +205,7 @@ impl Editor {
         self.focus_handle.clone().focus(window, cx);
         // Alt adds a caret instead of moving the one there is;
         // Alt+Shift starts a column of them. See `multi`.
-        if modifiers.alt && self.blocks() {
+        if modifiers.alt {
             return self.alt_pressed(position, modifiers.shift, cx);
         }
         if !modifiers.shift {
@@ -218,6 +218,23 @@ impl Editor {
             self.toggle_task(ix, cx);
             return;
         }
+        // Live preview's checkbox glyph, the same press: the box is a
+        // control, and the caret behind it does not move.
+        if self.mode == Mode::LivePreview
+            && let Some(mark) = self.layouts.live_checkbox_at(position)
+        {
+            self.toggle_live_checkbox(mark, cx);
+            return;
+        }
+        // A press on a live-preview link: remember it for the release
+        // to follow, and let the press place the caret as usual.
+        self.live_link_press = if self.mode == Mode::LivePreview {
+            self.layouts
+                .live_link_at(position)
+                .map(|url| (url, position, modifiers.shift))
+        } else {
+            None
+        };
         if self.tail_click(position, cx) {
             return;
         }

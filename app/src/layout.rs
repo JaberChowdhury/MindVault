@@ -62,10 +62,14 @@ pub(crate) struct PaneLayout {
     /// Tab path -> group id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) group_assignments: std::collections::BTreeMap<String, String>,
-    /// Tab path -> view mode (`reading` / `source`; live preview
-    /// is the default and is not stored). Per-tab mode memory,
-    /// Obsidian-style: a tab left in reading view reopens in
-    /// reading view. Absent in state files from before Wave 10.
+    /// Tab path -> view mode (`blocks` / `live` / `source` /
+    /// `reading`), stored for every tab so an explicit block
+    /// editor tab survives a live-preview/source default. Per-tab
+    /// mode memory, Obsidian-style: a tab left in reading view
+    /// reopens in reading view. Absent in state files from before
+    /// Wave 10; a legacy `live-preview` value (the pre-split name
+    /// of the block editor) is normalized to `blocks` by
+    /// [`PaneLayout::sanitized`].
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) modes: std::collections::BTreeMap<String, String>,
 }
@@ -129,10 +133,17 @@ impl PaneLayout {
             .retain(|tab, group_id| self.tabs.contains(tab) && group_seen.contains(group_id));
         let used: Vec<String> = self.group_assignments.values().cloned().collect();
         self.groups.retain(|group| used.contains(&group.id));
-        // View modes only for surviving tabs, and only the two
-        // non-default spellings worth storing.
+        // View modes only for surviving tabs, and only spellings
+        // that name a face. The legacy `live-preview` (the
+        // block editor's pre-split name) normalizes to `blocks`
+        // so the next write is unambiguous; true live preview
+        // stores as `live`.
+        let tabs = &self.tabs;
         self.modes.retain(|tab, mode| {
-            self.tabs.contains(tab) && matches!(mode.as_str(), "reading" | "source")
+            if mode == "live-preview" {
+                *mode = "blocks".to_string();
+            }
+            tabs.contains(tab) && matches!(mode.as_str(), "blocks" | "live" | "source" | "reading")
         });
         self
     }
@@ -423,33 +434,68 @@ mod tests {
 
     #[test]
     fn tab_view_modes_round_trip_and_sanitize() {
+        // All four faces persist, including the default block
+        // editor: an explicit blocks tab must survive a
+        // live-preview/source default editing mode. The legacy
+        // `live-preview` spelling normalizes to `blocks` (it was
+        // the block editor's pre-split name), true live preview
+        // stores as `live`, and unknown spellings / modes for
+        // gone tabs drop out.
         let pane = PaneLayout {
-            tabs: vec!["a.md".into(), "b.md".into(), "c.md".into()],
+            tabs: vec![
+                "a.md".into(),
+                "b.md".into(),
+                "c.md".into(),
+                "d.md".into(),
+                "e.md".into(),
+                "f.md".into(),
+            ],
             active: Some("a.md".into()),
             modes: [
-                ("a.md".to_string(), "reading".to_string()),
-                ("b.md".to_string(), "source".to_string()),
-                // Live preview is the default: not stored.
-                ("c.md".to_string(), "live-preview".to_string()),
+                ("a.md".to_string(), "blocks".to_string()),
+                ("b.md".to_string(), "live".to_string()),
+                ("c.md".to_string(), "source".to_string()),
+                ("d.md".to_string(), "reading".to_string()),
+                ("e.md".to_string(), "live-preview".to_string()),
+                ("f.md".to_string(), "bogus".to_string()),
                 ("gone.md".to_string(), "reading".to_string()),
-                ("b.md".to_string(), "source".to_string()),
             ]
             .into_iter()
             .collect(),
             ..PaneLayout::default()
         }
         .sanitized();
-        assert_eq!(pane.modes.len(), 2);
-        assert_eq!(pane.modes.get("a.md").map(String::as_str), Some("reading"));
-        assert_eq!(pane.modes.get("b.md").map(String::as_str), Some("source"));
+        assert_eq!(pane.modes.len(), 5);
+        assert_eq!(pane.modes.get("a.md").map(String::as_str), Some("blocks"));
+        assert_eq!(pane.modes.get("b.md").map(String::as_str), Some("live"));
+        assert_eq!(pane.modes.get("c.md").map(String::as_str), Some("source"));
+        assert_eq!(pane.modes.get("d.md").map(String::as_str), Some("reading"));
+        assert_eq!(pane.modes.get("e.md").map(String::as_str), Some("blocks"));
+        assert!(!pane.modes.contains_key("f.md"));
+        // Every stored spelling parses back to its face.
+        for (path, face) in [
+            ("a.md", crate::reading::ViewMode::Blocks),
+            ("b.md", crate::reading::ViewMode::LivePreview),
+            ("c.md", crate::reading::ViewMode::Source),
+            ("d.md", crate::reading::ViewMode::Reading),
+            ("e.md", crate::reading::ViewMode::Blocks),
+        ] {
+            assert_eq!(
+                crate::reading::ViewMode::parse(&pane.modes[path]),
+                face,
+                "{path}"
+            );
+        }
         let json = serde_json::to_string(&pane).unwrap();
+        assert!(!json.contains("live-preview"), "{json}");
         let restored: PaneLayout = serde_json::from_str(&json).unwrap();
         assert_eq!(restored, pane);
-        // Legacy pane JSON (no modes field) still loads, all live preview.
+        // Legacy pane JSON (no modes field) still loads; tabs
+        // take the default editing face on restore.
         let legacy: PaneLayout =
             serde_json::from_str(r#"{"tabs":["a.md"],"active":"a.md"}"#).unwrap();
         assert!(legacy.modes.is_empty());
-        // A pane with no non-default modes writes no modes key.
+        // A pane with no modes writes no modes key.
         let plain = serde_json::to_string(&PaneLayout {
             tabs: vec!["a.md".into()],
             ..PaneLayout::default()
@@ -457,7 +503,6 @@ mod tests {
         .unwrap();
         assert!(!plain.contains("modes"), "{plain}");
     }
-
     #[test]
     fn same_note_may_live_in_both_panes() {
         let layout = Layout {

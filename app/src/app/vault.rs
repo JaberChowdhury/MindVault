@@ -187,7 +187,7 @@ impl NotesApp {
         // Source mode is not spellchecked; switching forms
         // repaints (or clears) the underlines. The font slot
         // follows the form too: source takes the editor font,
-        // live preview the reading font.
+        // the rendered faces the reading font.
         cx.subscribe(&editor, |this, editor, event: &editor::EditorEvent, cx| {
             if matches!(event, editor::EditorEvent::ModeChanged(_)) {
                 this.refresh_spellcheck_editor(&editor, cx);
@@ -202,18 +202,29 @@ impl NotesApp {
         // this, so restored sessions keep theirs.
         let mut view = crate::reading::TabView::new(cx);
         let edit_mode = match self.settings.default_editing_mode {
+            crate::settings::DefaultEditingMode::Blocks => crate::reading::ViewMode::Blocks,
             crate::settings::DefaultEditingMode::LivePreview => {
                 crate::reading::ViewMode::LivePreview
             }
             crate::settings::DefaultEditingMode::Source => crate::reading::ViewMode::Source,
         };
         view.edit_mode = edit_mode;
+        if matches!(
+            edit_mode,
+            crate::reading::ViewMode::Blocks | crate::reading::ViewMode::LivePreview
+        ) {
+            view.pre_source_mode = edit_mode;
+        }
         view.mode = match self.settings.default_view {
             crate::settings::DefaultView::Editing => edit_mode,
             crate::settings::DefaultView::Reading => crate::reading::ViewMode::Reading,
         };
-        if view.mode == crate::reading::ViewMode::Source {
-            editor.update(cx, |editor, cx| editor.set_mode(Mode::Source, cx));
+        // A fresh editor is in blocks form; put it in the form
+        // the opening face needs (live preview or source; reading
+        // keeps blocks under the read-only render).
+        let editor_mode = view.mode.editor_mode();
+        if editor_mode != Mode::Blocks {
+            editor.update(cx, |editor, cx| editor.set_mode(editor_mode, cx));
         }
         self.open.insert(
             note,

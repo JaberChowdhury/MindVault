@@ -1439,6 +1439,71 @@ pub(crate) fn sentinel(ix: usize) -> Option<char> {
         .flatten()
 }
 
+/// Put position `ix`'s sentinel into `text` at `offset`.
+///
+/// A caret at a mark's first character stands *inside* the mark, the
+/// way a caret at its last character does (the left-sticky rule
+/// [`Text::insert`] already gives the end): the sentinel is folded
+/// into every mark starting there, so it is written after the opening
+/// delimiter — `**‸bold**`, `[‸label](url)` — and a selection over
+/// the marked words crosses to the source as exactly those words, not
+/// `**bold`. Marks emitted whole from something other than their text
+/// are the exception: a wikilink's destination, a footnote's label, a
+/// mention's URL and a bare URL link would each be respelled (or the
+/// sentinel lost) if it joined their text, so their caret stays
+/// before the construct, where it always stood.
+pub(crate) fn insert_sentinel(text: &mut Text, offset: usize, ix: usize) -> bool {
+    let Some(mark) = sentinel(ix) else {
+        return false;
+    };
+    let offset = offset.min(text.text.len());
+    if !text.text.is_char_boundary(offset) {
+        return false;
+    }
+    let starting: Vec<bool> = text
+        .marks
+        .iter()
+        .map(|span| {
+            span.range.start == offset
+                && !span.range.is_empty()
+                && !matches!(
+                    span.mark,
+                    Mark::FootnoteRef(_) | Mark::Mention { .. } | Mark::Html(_)
+                )
+                // A piped wikilink's alias is its text, written after
+                // the pipe, so a sentinel folds into it like a label;
+                // an unpiped one's text is its destination, respelled
+                // whole, and the caret stays before the construct.
+                && !matches!(&span.mark, Mark::Wikilink(link) if !link.piped)
+                && !matches!(&span.mark, Mark::Link(target)
+                    if target.reference.is_none()
+                        && target.title.is_none()
+                        && text.text.get(span.range.clone()) == Some(target.url.as_str())
+                        && crate::parse::is_url(&target.url))
+        })
+        .collect();
+    // The alias's end too: `Text::insert` grows a wikilink only for a
+    // word character typed into it, and a sentinel is not one, so
+    // without this the end sentinel would land after the `]]`.
+    let ending: Vec<bool> = text
+        .marks
+        .iter()
+        .map(|span| {
+            span.range.end == offset && matches!(&span.mark, Mark::Wikilink(link) if link.piped)
+        })
+        .collect();
+    text.insert(offset, mark.encode_utf8(&mut [0; 4]));
+    for (span, (fold, grow)) in text.marks.iter_mut().zip(starting.into_iter().zip(ending)) {
+        if fold {
+            span.range.start = offset;
+        }
+        if grow {
+            span.range.end += mark.len_utf8();
+        }
+    }
+    true
+}
+
 /// Which position a sentinel stands for.
 pub(crate) fn sentinel_index(c: char) -> Option<usize> {
     SENTINELS
@@ -1502,7 +1567,6 @@ pub fn serialize_at_many_with_options(
         let mut order: Vec<usize> = (0..at.len()).collect();
         order.sort_by_key(|&ix| std::cmp::Reverse(at[ix]));
         for ix in order {
-            let Some(mark) = sentinel(ix) else { continue };
             let Some(text) = doc
                 .blocks
                 .get_mut(at[ix].block)
@@ -1510,11 +1574,7 @@ pub fn serialize_at_many_with_options(
             else {
                 continue;
             };
-            let offset = at[ix].offset.min(text.text.len());
-            if text.text.is_char_boundary(offset) {
-                text.insert(offset, mark.encode_utf8(&mut [0; 4]));
-                placed[ix] = true;
-            }
+            placed[ix] = insert_sentinel(text, at[ix].offset, ix);
         }
     }
     // Normalized *after* the sentinels go in, so the string this returns is

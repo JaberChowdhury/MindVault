@@ -92,12 +92,16 @@ fn document_column(readable_line_length: bool, mode: crate::reading::ViewMode) -
         // Outer 12px + the source renderer's own 12px row padding
         // puts the gutter 24px from the pane edge, like Zed/VS Code.
         crate::reading::ViewMode::Source => DocumentColumn::FullWidth(12.0),
-        crate::reading::ViewMode::LivePreview | crate::reading::ViewMode::Reading
+        crate::reading::ViewMode::Blocks
+        | crate::reading::ViewMode::LivePreview
+        | crate::reading::ViewMode::Reading
             if readable_line_length =>
         {
             DocumentColumn::CenteredReadable
         }
-        crate::reading::ViewMode::LivePreview | crate::reading::ViewMode::Reading => {
+        crate::reading::ViewMode::Blocks
+        | crate::reading::ViewMode::LivePreview
+        | crate::reading::ViewMode::Reading => {
             DocumentColumn::FullWidth(24.0)
         }
     }
@@ -4513,7 +4517,7 @@ impl NotesApp {
                     gpui::div()
                         .id(SharedString::from(format!("inline-title-{note}")))
                         .text_size(px(body_px * 1.802))
-                                .line_height(px(body_px * 1.802 * 1.2))
+                        .line_height(px(body_px * 1.802 * 1.2))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .cursor_text()
@@ -6350,7 +6354,7 @@ mod editor_layout_tests {
 
     #[test]
     fn reading_faces_keep_the_centred_readable_column() {
-        for mode in [ViewMode::LivePreview, ViewMode::Reading] {
+        for mode in [ViewMode::Blocks, ViewMode::LivePreview, ViewMode::Reading] {
             assert_eq!(
                 document_column(true, mode),
                 DocumentColumn::CenteredReadable

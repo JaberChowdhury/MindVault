@@ -134,6 +134,7 @@ actions!(
         CmdToggleSource,
         CmdToggleReading,
         CmdReadingView,
+        CmdBlockEditor,
         CmdLivePreview,
         CmdSourceMode,
         CmdToggleReadableLength,
@@ -1749,7 +1750,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "toggle-reading-view",
         "Toggle reading view",
         "Editor",
-        "Switch between reading view and editing (live preview or source)",
+        "Switch between reading view and editing (block editor, live preview or source)",
         "reading read preview edit view mode",
         Some("primary-e"),
         glyph::BookOpen,
@@ -1766,10 +1767,20 @@ pub(crate) const COMMANDS: &[Command] = &[
         CmdReadingView
     ),
     command!(
+        "block-editor",
+        "Block editor",
+        "Editor",
+        "Edit this tab as rendered blocks",
+        "block editor blocks wysiwyg edit view mode",
+        None,
+        glyph::LayoutGrid,
+        CmdBlockEditor
+    ),
+    command!(
         "live-preview",
         "Live preview",
         "Editor",
-        "Edit this tab rendered, as it reads",
+        "Edit this tab rendered in place, markdown syntax revealed at the caret",
         "live preview edit view mode",
         None,
         glyph::SquarePen,
@@ -1789,7 +1800,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "toggle-source-mode",
         "Toggle source mode",
         "Editor",
-        "Switch between live preview and source mode",
+        "Switch between source mode and the rendered editing face (block editor or live preview)",
         "markdown raw edit",
         Some("primary-shift-e"),
         glyph::Code,
@@ -3858,6 +3869,7 @@ where
     let root = on!(root, CmdToggleRightSidebar, "toggle-right-sidebar");
     let root = on!(root, CmdToggleReading, "toggle-reading-view");
     let root = on!(root, CmdReadingView, "reading-view");
+    let root = on!(root, CmdBlockEditor, "block-editor");
     let root = on!(root, CmdLivePreview, "live-preview");
     let root = on!(root, CmdSourceMode, "source-mode");
     let root = on!(root, CmdToggleSource, "toggle-source-mode");

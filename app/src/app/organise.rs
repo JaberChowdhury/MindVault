@@ -1256,7 +1256,7 @@ impl NotesApp {
         let mode = editor.read(cx).mode();
         let selection = editor.read(cx).selection();
         let (source, start, end) = match mode {
-            Mode::Source => (
+            Mode::Source | Mode::LivePreview => (
                 document.read(cx).source(),
                 selection.anchor.offset,
                 selection.head.offset,

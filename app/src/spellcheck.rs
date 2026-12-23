@@ -22,9 +22,12 @@
 //!   URLs, emails, paths, tags, HTML tags, `%%comments%%`,
 //!   `$$math$$`, words with digits, and frontmatter (split off
 //!   before the document ever sees the note, so it cannot be
-//!   checked or rewritten here). Source mode is not checked: its
-//!   text is markdown spelling, not prose, and underlining markup
-//!   would be noise; switching back to live preview re-checks.
+//!   checked or rewritten here). Live preview is checked over the
+//!   source itself, through `markdown::live_prose_ranges` — the
+//!   prose the decoration shows, in source offsets — so squiggles
+//!   and the suggestions menu work there as in blocks. Source mode
+//!   is not checked: its text is markdown spelling, not prose, and
+//!   underlining markup would be noise.
 //! * **Cost**: the dictionary parses lazily on first use (only when
 //!   enabled), word results are cached, and a note's underlines are
 //!   capped so a pathological document cannot flood paint. Refresh
@@ -33,9 +36,8 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use editor::Mode;
 use gpui::{App, Context, Entity, Global, WeakEntity};
-use markdown::{Annotation, BlockKind, Cursor, Doc, Mark, Selection, Text};
+use markdown::{Annotation, BlockKind, Cursor, Doc, Mark, Part, Selection, Text};
 
 use crate::app::NotesApp;
 
@@ -248,12 +250,53 @@ pub(crate) fn misspellings(
     out
 }
 
+/// Every misspelled word in live preview's `source`, as source-offset
+/// ranges (block 0, [`Part::Code`] — the text buffer's coordinates)
+/// with the word itself. The prose is what the decoration shows
+/// (`markdown::live_prose_ranges`): fences, frontmatter, math, code
+/// spans, link destinations, wikilinks and tags never reach the
+/// checker, and a word inside `**bold**` or a table cell is checked
+/// where it stands in the source, so the squiggle and the
+/// suggestions menu replace the right bytes.
+pub(crate) fn misspellings_live(
+    source: &str,
+    checker: &mut Checker,
+    ignored: &HashSet<String>,
+) -> Vec<(Selection, String)> {
+    let mut out = Vec::new();
+    for segment in markdown::live_prose_ranges(source) {
+        let text = &source[segment.clone()];
+        for range in checkable_ranges(text, &non_prose_spans(text)) {
+            let word = &text[range.clone()];
+            if !checker.check(word, ignored) {
+                out.push((
+                    Selection::new(
+                        Cursor::new(0, Part::Code, segment.start + range.start),
+                        Cursor::new(0, Part::Code, segment.start + range.end),
+                    ),
+                    word.to_string(),
+                ));
+                if out.len() >= MAX_MISSPELLINGS {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Byte ranges of checkable words in one text: tokenized, with
 /// code/link destinations and other non-prose spans excluded.
 fn word_ranges(text: &Text) -> Vec<Range<usize>> {
-    let excluded = excluded_ranges(text);
+    checkable_ranges(&text.text, &excluded_ranges(text))
+}
+
+/// [`word_ranges`] over a plain string with its excluded spans named
+/// — a live-preview prose segment, whose exclusions the decoration
+/// already decided.
+fn checkable_ranges(text: &str, excluded: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut out = Vec::new();
-    for token in tokens(&text.text) {
+    for token in tokens(text) {
         if excluded
             .iter()
             .any(|range| range.start < token.end && token.start < range.end)
@@ -263,8 +306,8 @@ fn word_ranges(text: &Text) -> Vec<Range<usize>> {
         // camelCase / PascalCase names in prose (`openNote`) are
         // checked hump by hump, so an identifier is not one long
         // misspelling — and a typo inside one still shows.
-        for range in camel_humps(&text.text, token) {
-            if text.text[range.clone()].chars().count() >= 2 {
+        for range in camel_humps(text, token) {
+            if text[range.clone()].chars().count() >= 2 {
                 out.push(range);
             }
         }
@@ -508,7 +551,8 @@ impl NotesApp {
     }
 
     /// Repaint one open note's misspelling underlines. Clears them
-    /// when spellcheck is off or the note is in source mode.
+    /// when spellcheck is off or the note is in source mode; live
+    /// preview is checked like blocks.
     pub(crate) fn refresh_spellcheck(&mut self, note: usize, cx: &mut Context<Self>) {
         let Some(editor) = self.open.get(&note).map(|open| open.editor.clone()) else {
             return;
@@ -530,20 +574,33 @@ impl NotesApp {
         editor: &Entity<editor::Editor>,
         cx: &mut Context<Self>,
     ) {
-        let (mode, doc) = {
+        let (mode, doc, source) = {
             let editor = editor.read(cx);
-            (editor.mode(), editor.doc().clone())
+            (editor.mode(), editor.doc().clone(), editor.source())
         };
-        let washes: Vec<(Selection, Annotation)> = if mode == Mode::Source {
-            Vec::new()
-        } else {
-            let ignored = self.ignored_set();
-            match self.checker() {
-                Some(checker) => misspellings(&doc, checker, &ignored)
-                    .into_iter()
-                    .map(|(range, _)| (range, Annotation::Misspelled))
-                    .collect(),
-                None => Vec::new(),
+        // Blocks checks the parsed document, live preview the source
+        // as decorated, source not at all.
+        let washes: Vec<(Selection, Annotation)> = match mode {
+            editor::Mode::Source => Vec::new(),
+            editor::Mode::Blocks | editor::Mode::LivePreview => {
+                let ignored = self.ignored_set();
+                match self.checker() {
+                    Some(checker) => {
+                        let found = match mode {
+                            editor::Mode::LivePreview => {
+                                misspellings_live(&source, checker, &ignored)
+                            }
+                            editor::Mode::Blocks | editor::Mode::Source => {
+                                misspellings(&doc, checker, &ignored)
+                            }
+                        };
+                        found
+                            .into_iter()
+                            .map(|(range, _)| (range, Annotation::Misspelled))
+                            .collect()
+                    }
+                    None => Vec::new(),
+                }
             }
         };
         // Skip the notify when nothing changed: this runs on every
@@ -772,6 +829,38 @@ mod tests {
              3rd place in snake_case text.\n",
         );
         assert_eq!(words(&doc), Vec::<String>::new());
+    }
+
+    #[test]
+    fn live_preview_prose_is_checked_in_source_offsets() {
+        let source = "---\nteh: front\n---\n# Teh title\n\n\
+            Please recieve **teh** adress, `teh` code, \
+            [teh label](https://example.com/teh), [[Teh Note]], #teh-tag.\n\n\
+            ```rust\nlet teh = 1;\n```\n\n\
+            | Name | Note |\n| --- | --- |\n| teh | fine |\n";
+        let mut checker = checker();
+        let found = misspellings_live(source, &mut checker, &HashSet::new());
+        let words: Vec<&str> = found.iter().map(|(_, word)| word.as_str()).collect();
+        assert_eq!(
+            words,
+            vec!["Teh", "recieve", "teh", "adress", "teh", "teh"],
+            "heading, prose, bold, link label and table cell only"
+        );
+        // Ranges are source offsets: each slices its own word out of
+        // the source, marks and pipes intact around it.
+        for (range, word) in &found {
+            let (start, end) = range.ordered();
+            assert_eq!(start.part, Part::Code);
+            assert_eq!(&source[start.offset..end.offset], word);
+        }
+        let bold = source.find("**teh**").unwrap();
+        assert!(
+            found.iter().any(|(range, _)| {
+                let (start, end) = range.ordered();
+                (start.offset, end.offset) == (bold + 2, bold + 5)
+            }),
+            "the bold word's range excludes its stars: {found:?}"
+        );
     }
 
     #[test]

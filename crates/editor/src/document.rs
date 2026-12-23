@@ -91,11 +91,11 @@ impl std::ops::Deref for Tracked {
 /// A markdown document as its editors share it.
 pub struct Document {
     pub(crate) doc: Tracked,
-    /// Which form the document is in. In [`Mode::Source`] `doc` is one fenced
-    /// block holding the markdown.
+    /// Which form the document is in. In a text-buffer mode `doc` is one
+    /// fenced block holding the markdown.
     pub(crate) mode: Mode,
     /// The document as markdown and as blocks. In [`Mode::Blocks`] it is kept
-    /// up with `doc` as each change is handed back; in [`Mode::Source`] it
+    /// up with `doc` as each change is handed back; in a text-buffer mode it
     /// stands where the last switch left it, and catches up with the source at
     /// the next. Every editor on the document holds it too.
     pub(crate) synced: Rc<RefCell<Synced>>,
@@ -295,17 +295,19 @@ impl Document {
         self.reload(&source, cx);
     }
 
-    /// Open in [`Mode::Source`] rather than on the document — an app whose
-    /// document is a markdown file first. Nothing is recorded: this is where
-    /// the document starts, not a switch to step back over.
+    /// Open in `mode` rather than on the document — an app whose document
+    /// is a markdown file first, or one that opens in live preview.
+    /// Nothing is recorded: this is where the document starts, not a
+    /// switch to step back over.
     pub fn with_mode(mut self, mode: Mode) -> Self {
         if mode != self.mode {
             switch(
                 &mut self.doc,
                 &mut self.synced.borrow_mut(),
                 &mut self.anchors,
+                self.mode,
                 mode,
-                Default::default(),
+                Selection::at(Default::default()),
             );
             self.mode = mode;
             self.reported = self.source();
@@ -377,7 +379,7 @@ impl Document {
         let start = edits.first().map_or(0, |edit| edit.range.start);
         let (old, anchors) = (self.doc.shared(), self.anchors.clone());
         let (caret, deltas) = match self.mode {
-            Mode::Source => {
+            Mode::LivePreview | Mode::Source => {
                 let code = |offset: usize| Cursor::new(0, Part::Code, offset);
                 // A composition under way holds text the edits were not made
                 // against.
@@ -433,13 +435,16 @@ impl Document {
         self.doc.ensure_block();
         *self.synced.borrow_mut() = synced;
         self.anchors.clear();
-        if self.mode == Mode::Source {
+        if self.mode.is_text_buffer() {
+            // The reload above left `doc` as blocks; put it back in the
+            // one fence the text-buffer modes edit.
             switch(
                 &mut self.doc,
                 &mut self.synced.borrow_mut(),
                 &mut self.anchors,
-                Mode::Source,
-                Cursor::default(),
+                Mode::Blocks,
+                self.mode,
+                Selection::at(Cursor::default()),
             );
         }
         self.history.clear();
@@ -461,7 +466,7 @@ impl Document {
     /// already holding the list that decides all three.
     ///
     /// Ranges are positions in [`Self::doc`] as it stands: the source fence in
-    /// [`Mode::Source`], the blocks otherwise.
+    /// a text-buffer mode, the blocks otherwise.
     pub fn set_anchors(&mut self, anchors: Vec<Anchor>, cx: &mut Context<Self>) {
         self.anchors = anchors;
         self.changed(None, Change::Anchors, cx);
@@ -491,7 +496,7 @@ impl Document {
                 let offsets = synced.offsets(&ends);
                 (synced.text().to_owned(), offsets)
             }
-            Mode::Source => {
+            Mode::LivePreview | Mode::Source => {
                 let source = source_of(&self.doc).to_string();
                 let offsets = ends
                     .iter()
@@ -527,7 +532,7 @@ impl Document {
             .collect();
         let ends: Vec<Option<Cursor>> = match self.mode {
             Mode::Blocks => markdown::parse_at_many(source, &offsets, &self.marks).1,
-            Mode::Source => offsets
+            Mode::LivePreview | Mode::Source => offsets
                 .iter()
                 .map(|offset| {
                     (*offset <= source.len()).then(|| Cursor::new(0, Part::Code, *offset))
@@ -577,7 +582,9 @@ impl Document {
                     synced.set_doc(self.doc.shared());
                     SourceEdit::between(&self.reported, synced.text())
                 }
-                Mode::Source => SourceEdit::between(&self.reported, source_of(&self.doc)),
+                Mode::LivePreview | Mode::Source => {
+                    SourceEdit::between(&self.reported, source_of(&self.doc))
+                }
             };
             if let Some(edit) = edit {
                 edit.apply(&mut self.reported);

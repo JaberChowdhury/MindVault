@@ -171,6 +171,34 @@ impl Editor {
     /// character boundary. Blocks without a body (a rule, a picture)
     /// are stepped over to the next that has one.
     pub(super) fn add_caret_vertical(&mut self, down: bool, cx: &mut Context<Self>) {
+        if !self.blocks() {
+            // The line above or below, at the caret's column.
+            let source = self.source_text();
+            let at = self.selection.head.offset.min(source.len());
+            let line = super::folding::line_of(source, at);
+            let column = at - super::folding::line_start(source, line);
+            let target = if down {
+                line + 1
+            } else {
+                match line.checked_sub(1) {
+                    Some(line) => line,
+                    None => return,
+                }
+            };
+            let start = super::folding::line_start(source, target);
+            if down && start >= source.len() && !source.ends_with('\n') {
+                return;
+            }
+            let end = source[start..]
+                .find('\n')
+                .map_or(source.len(), |next| start + next);
+            let mut offset = (start + column).min(end);
+            while offset > start && !source.is_char_boundary(offset) {
+                offset -= 1;
+            }
+            self.add_caret(Cursor::new(0, Part::Code, offset), cx);
+            return;
+        }
         let at = self.cursor();
         let mut block = at.block;
         loop {
@@ -197,6 +225,27 @@ impl Editor {
     /// offset clamped into each block's body. Blocks with no body get
     /// none — there is no column position inside a rule.
     pub(super) fn column_carets(&self, anchor: Cursor, to_block: usize) -> Vec<Selection> {
+        if !self.blocks() {
+            // `to_block` carries the line the drag reached (the press
+            // hit's block is always 0 here; the caller passes the line).
+            let source = self.source_text();
+            let anchor_line = super::folding::line_of(source, anchor.offset);
+            let column = anchor.offset - super::folding::line_start(source, anchor_line);
+            let (first, last) = (anchor_line.min(to_block), anchor_line.max(to_block));
+            return (first..=last)
+                .map(|line| {
+                    let start = super::folding::line_start(source, line);
+                    let end = source[start..]
+                        .find('\n')
+                        .map_or(source.len(), |next| start + next);
+                    let mut offset = (start + column).min(end);
+                    while offset > start && !source.is_char_boundary(offset) {
+                        offset -= 1;
+                    }
+                    Selection::at(Cursor::new(0, Part::Code, offset))
+                })
+                .collect();
+        }
         if self.doc.blocks.is_empty() {
             return Vec::new();
         }
@@ -225,7 +274,12 @@ impl Editor {
             return cx.notify();
         };
         if column {
-            self.extra = self.column_carets(hit, hit.block);
+            let to = if self.blocks() {
+                hit.block
+            } else {
+                super::folding::line_of(self.source_text(), hit.offset)
+            };
+            self.extra = self.column_carets(hit, to);
             self.extra_drag = Some(ExtraDrag::Column(hit));
         } else {
             self.add_caret(hit, cx);
@@ -263,7 +317,12 @@ impl Editor {
                 }
             }
             ExtraDrag::Column(anchor) => {
-                self.extra = self.column_carets(anchor, hit.block);
+                let to = if self.blocks() {
+                    hit.block
+                } else {
+                    super::folding::line_of(self.source_text(), hit.offset)
+                };
+                self.extra = self.column_carets(anchor, to);
                 self.extra
                     .retain(|caret| *caret != Selection::at(self.selection.head));
             }
