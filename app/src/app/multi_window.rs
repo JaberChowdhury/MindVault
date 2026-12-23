@@ -22,6 +22,7 @@ impl NotesApp {
                 app.update(cx, |this, cx| {
                     this.mermaid_viewer = Some(code);
                     this.mermaid_viewer_zoom = 1.0;
+                    this.mermaid_viewer_fit = true;
                     this.mermaid_viewer_pan = gpui::Point::default();
                     this.mermaid_viewer_drag = None;
                     cx.notify();

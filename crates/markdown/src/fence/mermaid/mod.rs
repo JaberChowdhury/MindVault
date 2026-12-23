@@ -306,6 +306,303 @@ pub fn colors(theme: &Theme) -> Colors {
     }
 }
 
+/// What a diagram sits on. `Theme` (the default everywhere) follows the app
+/// theme; the expanded viewer lets the user pick the others. The palette is
+/// chosen for the background, so label text always contrasts with what is
+/// behind it — the old expanded view flattened a dark-theme palette onto
+/// white, which made every message label faint grey on white.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DiagramBackground {
+    #[default]
+    Theme,
+    Transparent,
+    White,
+    Dark,
+}
+
+impl DiagramBackground {
+    pub const ALL: [Self; 4] = [Self::Theme, Self::Transparent, Self::White, Self::Dark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Theme => "Theme",
+            Self::Transparent => "Transparent",
+            Self::White => "White",
+            Self::Dark => "Dark",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Theme => "theme",
+            Self::Transparent => "transparent",
+            Self::White => "white",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Self {
+        match value {
+            "transparent" => Self::Transparent,
+            "white" => Self::White,
+            "dark" => Self::Dark,
+            _ => Self::Theme,
+        }
+    }
+
+    /// The solid colour painted behind the diagram, `None` for transparent
+    /// (the viewer paints a checkerboard there).
+    pub fn backdrop(self, theme: &Theme) -> Option<Rgba> {
+        match self {
+            Self::Theme => Some(colors(theme).bg),
+            Self::Transparent => None,
+            Self::White => Some([255, 255, 255, 255]),
+            Self::Dark => Some([30, 30, 30, 255]),
+        }
+    }
+
+    /// Whether the palette for this background is a dark one (light text).
+    pub fn is_dark(self, theme: &Theme) -> bool {
+        match self {
+            Self::White => false,
+            Self::Dark => true,
+            Self::Theme | Self::Transparent => luminance(rgba(theme.bg)) < 0.5,
+        }
+    }
+}
+
+/// Relative luminance of an sRGB colour, 0 (black) to 1 (white).
+fn luminance([r, g, b, _]: Rgba) -> f32 {
+    let channel = |value: u8| {
+        let value = f32::from(value) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+/// WCAG contrast ratio between two colours, 1 to 21.
+#[cfg(test)]
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let (hi, lo) = {
+        let (a, b) = (luminance(a), luminance(b));
+        if a >= b { (a, b) } else { (b, a) }
+    };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// The palette for `background`: the theme's own for `Theme`/`Transparent`,
+/// a fixed readable light or dark set for `White`/`Dark`. `muted` (message
+/// labels in sequence diagrams) is kept at readable contrast, not the faint
+/// grey the white-flattened export produced.
+pub fn palette(theme: &Theme, background: DiagramBackground) -> Colors {
+    let themed = colors(theme);
+    match background {
+        DiagramBackground::Theme => themed,
+        DiagramBackground::Transparent => Colors {
+            bg: [0, 0, 0, 0],
+            ..themed
+        },
+        DiagramBackground::White => Colors {
+            bg: [255, 255, 255, 255],
+            fg: [26, 26, 26, 255],
+            muted: [64, 64, 64, 255],
+            line: [89, 89, 89, 255],
+            surface: [242, 242, 242, 255],
+            surface_alt: [230, 230, 230, 255],
+            border: [140, 140, 140, 255],
+            ..themed
+        },
+        DiagramBackground::Dark => Colors {
+            bg: [30, 30, 30, 255],
+            fg: [238, 238, 238, 255],
+            muted: [196, 196, 196, 255],
+            line: [170, 170, 170, 255],
+            surface: [42, 42, 42, 255],
+            surface_alt: [54, 54, 54, 255],
+            border: [110, 110, 110, 255],
+            ..themed
+        },
+    }
+}
+
+/// Supersampling over the displayed device pixels. Rasterizing at exactly
+/// the displayed size leaves text at the mercy of the GPU's image filter;
+/// twice the pixels, downscaled, is razor sharp at any zoom.
+const SUPERSAMPLE: f32 = 2.0;
+
+/// Raster ceilings: longest side and total pixels (16M px RGBA = 64 MiB).
+/// A pixel budget, not just a side cap, so a tall narrow diagram can
+/// still supersample at 300% zoom on a 2x display.
+const MAX_RASTER_SIDE: f32 = 8192.0;
+const MAX_RASTER_PIXELS: f32 = 16_777_216.0;
+
+/// Largest raster scale for `natural` within the ceilings above.
+fn raster_cap(natural: (f32, f32)) -> f32 {
+    let longest = natural.0.max(natural.1).max(1.0);
+    let area = (natural.0.max(1.0) * natural.1.max(1.0)).sqrt();
+    (MAX_RASTER_SIDE / longest).min(MAX_RASTER_PIXELS.sqrt() / area)
+}
+
+/// The raster scale (raster pixels per SVG unit) for a diagram displayed at
+/// `display_scale` logical pixels per SVG unit on a `device_scale` display:
+/// supersampled, quantized up to half-steps so continuous zoom does not
+/// re-rasterize every tick, and capped so the longest side stays bounded.
+pub fn raster_scale(display_scale: f32, device_scale: f32, natural: (f32, f32)) -> f32 {
+    let needed = (display_scale.max(0.01) * device_scale.max(0.5) * SUPERSAMPLE).max(0.25);
+    let quantized = (needed * 2.0).ceil() / 2.0;
+    quantized.min(raster_cap(natural)).max(0.05)
+}
+
+/// A diagram drawn once (the same renderer the markdown fence uses), ready
+/// to rasterize crisply at any zoom. The expanded viewer holds one of these
+/// instead of re-rendering a fixed-size PNG every frame.
+pub struct PreparedDiagram {
+    svg: usvg::Tree,
+    svg_text: String,
+    natural: (f32, f32),
+    background: DiagramBackground,
+    backdrop: Option<Rgba>,
+}
+
+/// Draw `code` with `theme`'s fonts and the palette for `background`.
+/// `size` is the label size in SVG units.
+pub fn prepare(
+    code: &str,
+    size: f32,
+    theme: &Theme,
+    background: DiagramBackground,
+) -> Option<PreparedDiagram> {
+    let fonts = ui::fonts::database();
+    let families = Families::resolve(&theme.font_sans, &theme.font_mono, &fonts);
+    let parsing = usvg::Options {
+        font_family: families.sans.clone(),
+        fontdb: fonts.fonts.clone(),
+        ..usvg::Options::default()
+    };
+    let options = Options {
+        font_family: Some(families.sans.clone()),
+        font_family_mono: Some(families.mono.clone()),
+        font_size: f64::from(size),
+        colors: Some(palette(theme, background)),
+        ..Options::default()
+    };
+    let shaper = Shaper { families, fonts };
+    let drawing = ::mermaid::render(code, &options, &shaper).ok()?;
+    let svg = usvg::Tree::from_data(drawing.svg.as_bytes(), &parsing).ok()?;
+    Some(PreparedDiagram {
+        natural: (svg.size().width(), svg.size().height()),
+        svg,
+        svg_text: drawing.svg,
+        background,
+        backdrop: background.backdrop(theme),
+    })
+}
+
+/// One raster of a [`PreparedDiagram`], with the numbers that prove it is
+/// not being upscaled.
+pub struct DiagramRaster {
+    pub image: Arc<RenderImage>,
+    /// Raster scale used (raster pixels per SVG unit).
+    pub scale: f32,
+    /// Raster size in pixels.
+    pub pixels: (u32, u32),
+}
+
+impl PreparedDiagram {
+    /// The diagram's own size in SVG units.
+    pub fn natural(&self) -> (f32, f32) {
+        self.natural
+    }
+
+    pub fn background(&self) -> DiagramBackground {
+        self.background
+    }
+
+    /// Rasterize for display at `display_scale` × `device_scale`, supersampled
+    /// (see [`raster_scale`]). Callers cache by the returned `scale`: while
+    /// zoom stays within the same quantized bucket, reuse the raster.
+    pub fn raster(&self, display_scale: f32, device_scale: f32) -> Option<DiagramRaster> {
+        let scale = raster_scale(display_scale, device_scale, self.natural);
+        let image = rasterize(&self.svg, scale)?;
+        let pixels = (
+            (self.natural.0 * scale).ceil() as u32,
+            (self.natural.1 * scale).ceil() as u32,
+        );
+        Some(DiagramRaster {
+            image,
+            scale,
+            pixels,
+        })
+    }
+
+    /// The SVG text, with a background rect baked in unless transparent.
+    pub fn svg_text(&self) -> String {
+        let Some([r, g, b, _]) = self.backdrop else {
+            return self.svg_text.clone();
+        };
+        let rect =
+            format!("<rect width=\"100%\" height=\"100%\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>");
+        match self.svg_text.find('>') {
+            Some(end) => {
+                let mut out = String::with_capacity(self.svg_text.len() + rect.len());
+                out.push_str(&self.svg_text[..=end]);
+                out.push_str(&rect);
+                out.push_str(&self.svg_text[end + 1..]);
+                out
+            }
+            None => self.svg_text.clone(),
+        }
+    }
+
+    /// PNG bytes at `scale` raster pixels per SVG unit, flattened onto the
+    /// chosen background (alpha kept for transparent).
+    pub fn png(&self, scale: f32) -> Option<Vec<u8>> {
+        let scale = scale.min(raster_cap(self.natural)).max(0.05);
+        let size = self.svg.size().to_int_size().scale_by(scale)?;
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())?;
+        resvg::render(
+            &self.svg,
+            resvg::tiny_skia::Transform::from_scale(scale, scale),
+            &mut pixmap.as_mut(),
+        );
+        // tiny-skia is premultiplied. Flatten onto the backdrop
+        // (C + bg·(1−a)); for transparent, un-premultiply and keep alpha.
+        let mut pixels = pixmap.take();
+        match self.backdrop {
+            Some([br, bg, bb, _]) => {
+                for pixel in pixels.chunks_exact_mut(4) {
+                    let alpha = u16::from(pixel[3]);
+                    for (channel, back) in pixel[..3].iter_mut().zip([br, bg, bb]) {
+                        *channel = (u16::from(*channel) + u16::from(back) * (255 - alpha) / 255)
+                            .min(255) as u8;
+                    }
+                    pixel[3] = 255;
+                }
+            }
+            None => {
+                for pixel in pixels.chunks_exact_mut(4) {
+                    let alpha = u16::from(pixel[3]);
+                    if alpha > 0 && alpha < 255 {
+                        for channel in &mut pixel[..3] {
+                            *channel = (u16::from(*channel) * 255 / alpha).min(255) as u8;
+                        }
+                    }
+                }
+            }
+        }
+        let buffer = image::RgbaImage::from_raw(size.width(), size.height(), pixels)?;
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(buffer)
+            .write_to(&mut out, image::ImageFormat::Png)
+            .ok()?;
+        Some(out.into_inner())
+    }
+}
+
 /// The diagram `code` describes, drawn with the app's fonts and rasterized to
 /// PNG bytes.
 ///
@@ -555,10 +852,12 @@ pub(crate) fn render(
     let floor = zoom.min.min(fit);
     // Until a press, a diagram larger than its box opens fitted to it.
     let scale = view.zoom.unwrap_or(fit).clamp(floor, zoom.max);
+    // Supersampled + quantized, same as the expanded viewer: exact-size
+    // rasters left label text soft under the GPU image filter, and every
+    // zoom tick re-rasterized.
+    let raster_at = raster_scale(scale, window.scale_factor(), natural);
     let image = diagram
-        .update(cx, |diagram, cx| {
-            diagram.raster(scale * window.scale_factor(), window, cx)
-        })
+        .update(cx, |diagram, cx| diagram.raster(raster_at, window, cx))
         .ok_or_else(|| SharedString::from("The diagram could not be drawn."))?;
 
     let (press, follow, release, release_out, measure) = (

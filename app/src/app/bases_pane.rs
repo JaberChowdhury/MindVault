@@ -1468,48 +1468,154 @@ impl NotesApp {
             .into_any_element()
     }
 
+    /// Expanded mermaid viewer. Reuses the markdown fence's own diagram
+    /// renderer (`prepare`/`raster`) at the viewer's zoom — the old code
+    /// called the PDF `png()` path every frame: fixed 2.5x raster,
+    /// flattened onto white (dark-theme labels faint on white), PNG
+    /// encode+decode per frame, upscaled past its pixels when zooming.
+    /// Expanded viewer keys: +/− zoom, 0 refits. Esc is the modal stack's.
+    pub(super) fn mermaid_viewer_keystroke(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.mermaid_viewer.is_none() || keystroke.modifiers.control || keystroke.modifiers.alt {
+            return false;
+        }
+        // Zoom from the last explicit level (fit scale lives in paint).
+        let current = self.mermaid_viewer_zoom;
+        match keystroke.key.as_str() {
+            "+" | "=" => {
+                self.mermaid_viewer_fit = false;
+                self.mermaid_viewer_zoom = (current * 1.25).clamp(0.1, 8.0);
+            }
+            "-" => {
+                self.mermaid_viewer_fit = false;
+                self.mermaid_viewer_zoom = (current / 1.25).clamp(0.1, 8.0);
+            }
+            "0" => {
+                self.mermaid_viewer_fit = true;
+                self.mermaid_viewer_pan = gpui::Point::default();
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
     pub(super) fn render_mermaid_viewer(
         &mut self,
         theme: &Theme,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        use markdown::fence::mermaid::DiagramBackground;
+        use std::hash::{Hash, Hasher};
+
         let Some(code) = self.mermaid_viewer.clone() else {
             return gpui::div().into_any_element();
         };
+        let background = self.mermaid_viewer_bg;
 
-        let zoom = self.mermaid_viewer_zoom.clamp(0.25, 6.0);
-        let png = markdown::fence::mermaid::png(&code, 14.0, theme, 2.5);
-        let content: AnyElement = if let Some(bytes) = png {
-            if let Ok(decoded) = image::load_from_memory(&bytes) {
-                let rgba = decoded.to_rgba8();
-                let (w, h) = rgba.dimensions();
-                // png() rendered at 2.5x SVG pixels; display at a readable base size.
-                let base_w = w as f32 / 2.5;
-                let base_h = h as f32 / 2.5;
-                let frame = image::Frame::new(rgba);
-                let render = std::sync::Arc::new(gpui::RenderImage::new(vec![frame]));
-                gpui::img(gpui::ImageSource::Render(render))
-                    .w(gpui::px(base_w * zoom))
-                    .h(gpui::px(base_h * zoom))
-                    .max_w(gpui::px(base_w * zoom))
-                    .max_h(gpui::px(base_h * zoom))
-                    .into_any_element()
-            } else {
-                gpui::div()
-                    .text_color(theme.text_muted)
-                    .child("Could not render diagram.")
-                    .into_any_element()
+        // Draw once per (source, background, theme); rasterize once per
+        // quantized scale bucket. Pan/zoom within a bucket reuses both.
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (code.as_str(), background, self.theme_name).hash(&mut hasher);
+        let key = hasher.finish();
+        if self
+            .mermaid_viewer_prepared
+            .as_ref()
+            .is_none_or(|(at, _)| *at != key)
+        {
+            self.mermaid_viewer_prepared =
+                markdown::fence::mermaid::prepare(&code, 14.0, theme, background)
+                    .map(|prepared| (key, prepared));
+            if let Some((_, _, image)) = self.mermaid_viewer_raster.take() {
+                cx.drop_image(image, Some(window));
             }
-        } else {
-            gpui::div()
+        }
+        let Some((_, prepared)) = &self.mermaid_viewer_prepared else {
+            return gpui::div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.scrim())
+                .occlude()
                 .text_color(theme.danger)
                 .child("Could not render diagram.")
-                .into_any_element()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.close_mermaid_viewer(cx)),
+                )
+                .into_any_element();
+        };
+        let natural = prepared.natural();
+
+        // Fit-to-window by default (the diagram used to sit tiny in a huge
+        // empty modal); explicit zoom leaves fit. Card is capped at
+        // 1500x940 inside 24px backdrop padding, header ~57px.
+        let viewport = window.viewport_size();
+        let body_w = (f32::from(viewport.width) - 48.0).min(1500.0);
+        let body_h = (f32::from(viewport.height) - 48.0).min(940.0) - 57.0;
+        let fit_scale = {
+            let ratio =
+                ((body_w - 48.0) / natural.0.max(1.0)).min((body_h - 48.0) / natural.1.max(1.0));
+            if ratio > 0.0 {
+                ratio.clamp(0.05, 4.0)
+            } else {
+                1.0
+            }
+        };
+        let zoom = if self.mermaid_viewer_fit {
+            fit_scale
+        } else {
+            self.mermaid_viewer_zoom.clamp(0.1, 8.0)
+        };
+
+        let want_scale =
+            markdown::fence::mermaid::raster_scale(zoom, window.scale_factor(), natural);
+        let cached = self
+            .mermaid_viewer_raster
+            .as_ref()
+            .filter(|(at_key, at_scale, _)| *at_key == key && *at_scale == want_scale)
+            .map(|(_, _, image)| image.clone());
+        let image = match cached {
+            Some(image) => Some(image),
+            None => {
+                let raster = self
+                    .mermaid_viewer_prepared
+                    .as_ref()
+                    .and_then(|(_, prepared)| prepared.raster(zoom, window.scale_factor()));
+                match raster {
+                    Some(raster) => {
+                        if let Some((_, _, old)) = self.mermaid_viewer_raster.replace((
+                            key,
+                            raster.scale,
+                            raster.image.clone(),
+                        )) {
+                            cx.drop_image(old, Some(window));
+                        }
+                        Some(raster.image)
+                    }
+                    None => None,
+                }
+            }
+        };
+        let content: AnyElement = match image {
+            Some(image) => gpui::img(gpui::ImageSource::Render(image))
+                .w(gpui::px(natural.0 * zoom))
+                .h(gpui::px(natural.1 * zoom))
+                .into_any_element(),
+            None => gpui::div()
+                .text_color(theme.danger)
+                .child("Could not render diagram.")
+                .into_any_element(),
         };
 
         let zoom_label = format!("{}%", (zoom * 100.0).round() as i32);
-        let make_zoom_btn = |id: &'static str, label: &'static str, next: f32| {
+        let button = |id: &'static str, label: &'static str| {
             let theme = theme.clone();
             gpui::div()
                 .id(id)
@@ -1522,11 +1628,52 @@ impl NotesApp {
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .child(label)
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.mermaid_viewer_zoom = next.clamp(0.25, 6.0);
-                    cx.notify();
-                }))
         };
+        let zoom_to = |factor: f32, current: f32| {
+            cx.listener(move |this, _, _, cx| {
+                this.mermaid_viewer_fit = false;
+                this.mermaid_viewer_zoom = (current * factor).clamp(0.1, 8.0);
+                cx.notify();
+            })
+        };
+
+        // Background segmented control: Theme / Transparent / White / Dark.
+        let mut background_control = stack::row()
+            .items_center()
+            .gap(gpui::px(2.0))
+            .p(gpui::px(2.0))
+            .rounded(gpui::px(9.0))
+            .bg(theme.surface_overlay);
+        for mode in DiagramBackground::ALL {
+            let selected = mode == background;
+            let theme = theme.clone();
+            background_control = background_control.child(
+                gpui::div()
+                    .id(gpui::ElementId::named_usize(
+                        "mermaid-viewer-bg",
+                        mode as usize,
+                    ))
+                    .px(gpui::px(9.0))
+                    .py(gpui::px(4.0))
+                    .rounded(gpui::px(7.0))
+                    .cursor_pointer()
+                    .text_size(crate::ui_tokens::TEXT_SMALL)
+                    .text_color(if selected {
+                        theme.text
+                    } else {
+                        theme.text_muted
+                    })
+                    .when(selected, |el| el.bg(theme.element_active))
+                    .hover(|s| s.bg(theme.element_hover))
+                    .child(mode.label())
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.mermaid_viewer_bg = mode;
+                        this.persist_state(cx);
+                        cx.notify();
+                    })),
+            );
+        }
 
         let backdrop = gpui::div()
             .id("mermaid-viewer-backdrop")
@@ -1537,12 +1684,73 @@ impl NotesApp {
             .justify_center()
             .p(gpui::px(24.0))
             .bg(theme.scrim())
-            // Block page scroll/interaction behind the modal.
+            .occlude()
             .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.close_mermaid_viewer(cx)),
             );
+
+        let pan = self.mermaid_viewer_pan;
+        let dragging = self.mermaid_viewer_drag.is_some();
+        let dark = background.is_dark(theme);
+        let body_bg: AnyElement = match background {
+            DiagramBackground::Transparent => {
+                // Checkerboard, dark greys under a dark palette / light
+                // greys under a light one, so labels stay readable.
+                let (a, b) = if dark {
+                    (
+                        gpui::hsla(0.0, 0.0, 0.16, 1.0),
+                        gpui::hsla(0.0, 0.0, 0.22, 1.0),
+                    )
+                } else {
+                    (
+                        gpui::hsla(0.0, 0.0, 0.92, 1.0),
+                        gpui::hsla(0.0, 0.0, 0.80, 1.0),
+                    )
+                };
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let cell = 16.0;
+                        let cols = (f32::from(bounds.size.width) / cell).ceil() as i32;
+                        let rows = (f32::from(bounds.size.height) / cell).ceil() as i32;
+                        for row in 0..rows {
+                            for col in 0..cols {
+                                window.paint_quad(gpui::quad(
+                                    gpui::Bounds {
+                                        origin: gpui::point(
+                                            bounds.origin.x + gpui::px(col as f32 * cell),
+                                            bounds.origin.y + gpui::px(row as f32 * cell),
+                                        ),
+                                        size: gpui::size(gpui::px(cell), gpui::px(cell)),
+                                    },
+                                    gpui::px(0.0),
+                                    if (row + col) % 2 == 0 { a } else { b },
+                                    gpui::px(0.0),
+                                    gpui::transparent_black(),
+                                    gpui::BorderStyle::default(),
+                                ));
+                            }
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0()
+                .into_any_element()
+            }
+            DiagramBackground::White => gpui::div()
+                .absolute()
+                .inset_0()
+                .bg(gpui::white())
+                .into_any_element(),
+            DiagramBackground::Dark => gpui::div()
+                .absolute()
+                .inset_0()
+                .bg(gpui::hsla(0.0, 0.0, 30.0 / 255.0, 1.0))
+                .into_any_element(),
+            DiagramBackground::Theme => gpui::div().absolute().inset_0().into_any_element(),
+        };
 
         let card = gpui::div()
             .id("mermaid-viewer-card")
@@ -1581,11 +1789,11 @@ impl NotesApp {
                                 stack::row()
                                     .items_center()
                                     .gap(gpui::px(4.0))
-                                    .child(make_zoom_btn(
-                                        "mermaid-viewer-zoom-out",
-                                        "−",
-                                        (zoom / 1.2).max(0.25),
-                                    ))
+                                    .child(background_control)
+                                    .child(
+                                        button("mermaid-viewer-zoom-out", "−")
+                                            .on_click(zoom_to(1.0 / 1.25, zoom)),
+                                    )
                                     .child(
                                         gpui::div()
                                             .min_w(gpui::px(52.0))
@@ -1594,74 +1802,88 @@ impl NotesApp {
                                             .text_color(theme.text_muted)
                                             .child(zoom_label),
                                     )
-                                    .child(make_zoom_btn(
-                                        "mermaid-viewer-zoom-in",
-                                        "+",
-                                        (zoom * 1.2).min(6.0),
-                                    ))
-                                    .child({
-                                        let theme = theme.clone();
-                                        gpui::div()
-                                            .id("mermaid-viewer-zoom-reset")
-                                            .px(gpui::px(10.0))
-                                            .py(gpui::px(5.0))
-                                            .rounded(gpui::px(8.0))
-                                            .hover(|s| s.bg(theme.element_hover))
-                                            .cursor_pointer()
-                                            .text_color(theme.text_muted)
-                                            .text_size(crate::ui_tokens::TEXT_SMALL)
-                                            .child("Reset")
-                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                                cx.stop_propagation()
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.mermaid_viewer_zoom = 1.0;
-                                                this.mermaid_viewer_pan = gpui::Point::default();
-                                                cx.notify();
-                                            }))
-                                    })
                                     .child(
-                                        gpui::div()
-                                            .id("mermaid-viewer-edit")
-                                            .ml(gpui::px(8.0))
-                                            .px(gpui::px(10.0))
-                                            .py(gpui::px(5.0))
-                                            .rounded(gpui::px(8.0))
-                                            .hover(|s| s.bg(theme.element_hover))
-                                            .cursor_pointer()
-                                            .text_color(theme.text_muted)
-                                            .text_size(crate::ui_tokens::TEXT_SMALL)
-                                            .child("Edit")
-                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                                cx.stop_propagation()
-                                            })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.edit_viewed_diagram(cx)
-                                            })),
+                                        button("mermaid-viewer-zoom-in", "+")
+                                            .on_click(zoom_to(1.25, zoom)),
                                     )
-                                    .child(
-                                        gpui::div()
-                                            .id("mermaid-viewer-close")
-                                            .ml(gpui::px(8.0))
-                                            .px(gpui::px(10.0))
-                                            .py(gpui::px(5.0))
-                                            .rounded(gpui::px(8.0))
-                                            .hover(|s| s.bg(theme.element_hover))
-                                            .cursor_pointer()
-                                            .text_color(theme.text_muted)
-                                            .child("Close")
-                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                                cx.stop_propagation()
+                                    .child(button("mermaid-viewer-zoom-reset", "Fit").on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.mermaid_viewer_fit = true;
+                                            this.mermaid_viewer_pan = gpui::Point::default();
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(button("mermaid-viewer-copy-svg", "Copy SVG").on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            if let Some((_, prepared)) =
+                                                &this.mermaid_viewer_prepared
+                                            {
+                                                cx.write_to_clipboard(
+                                                    gpui::ClipboardItem::new_string(
+                                                        prepared.svg_text(),
+                                                    ),
+                                                );
+                                                this.set_status(
+                                                    "Diagram SVG copied".to_string(),
+                                                    false,
+                                                );
+                                            }
+                                            cx.notify();
+                                        }),
+                                    ))
+                                    .child(button("mermaid-viewer-save-png", "Save PNG").on_click(
+                                        cx.listener(|this, _, window, cx| {
+                                            let Some((_, prepared)) = &this.mermaid_viewer_prepared
+                                            else {
+                                                return;
+                                            };
+                                            let scale = markdown::fence::mermaid::raster_scale(
+                                                if this.mermaid_viewer_fit {
+                                                    2.0
+                                                } else {
+                                                    this.mermaid_viewer_zoom
+                                                },
+                                                window.scale_factor(),
+                                                prepared.natural(),
+                                            );
+                                            let Some(bytes) = prepared.png(scale) else {
+                                                return;
+                                            };
+                                            let dir = this
+                                                .vault_path
+                                                .clone()
+                                                .or_else(crate::platform::home_dir)
+                                                .unwrap_or_else(|| PathBuf::from("."));
+                                            let receiver =
+                                                cx.prompt_for_new_path(&dir, Some("diagram.png"));
+                                            cx.spawn(async move |this, cx| {
+                                                if let Ok(Ok(Some(path))) = receiver.await
+                                                    && crate::save::atomic_write_bytes(
+                                                        &path, &bytes,
+                                                    )
+                                                    .is_ok()
+                                                {
+                                                    let _ = this.update(cx, |this, cx| {
+                                                        this.set_status(
+                                                            "Diagram PNG saved".to_string(),
+                                                            false,
+                                                        );
+                                                        cx.notify();
+                                                    });
+                                                }
                                             })
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.close_mermaid_viewer(cx)
-                                            })),
-                                    ),
+                                            .detach();
+                                        }),
+                                    ))
+                                    .child(button("mermaid-viewer-edit", "Edit").on_click(
+                                        cx.listener(|this, _, _, cx| this.edit_viewed_diagram(cx)),
+                                    ))
+                                    .child(button("mermaid-viewer-close", "✕").on_click(
+                                        cx.listener(|this, _, _, cx| this.close_mermaid_viewer(cx)),
+                                    )),
                             ),
                     )
-                    .child({
-                        let pan = self.mermaid_viewer_pan;
-                        let dragging = self.mermaid_viewer_drag.is_some();
+                    .child(
                         gpui::div()
                             .id("mermaid-viewer-body")
                             .flex_1()
@@ -1673,17 +1895,19 @@ impl NotesApp {
                             } else {
                                 gpui::CursorStyle::OpenHand
                             })
-                            .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
-                                cx.stop_propagation();
-                                let delta = event.delta.pixel_delta(gpui::px(16.0));
-                                let y: f32 = delta.y.into();
-                                if y.abs() > 0.0 {
-                                    let factor = if y > 0.0 { 1.08 } else { 1.0 / 1.08 };
-                                    this.mermaid_viewer_zoom =
-                                        (this.mermaid_viewer_zoom * factor).clamp(0.25, 6.0);
-                                    cx.notify();
-                                }
-                            }))
+                            .on_scroll(cx.listener(
+                                move |this, event: &gpui::ScrollEvent, _, cx| {
+                                    cx.stop_propagation();
+                                    let delta = event.delta.pixel_delta(gpui::px(16.0));
+                                    let y: f32 = delta.y.into();
+                                    if y.abs() > 0.0 {
+                                        let factor = if y > 0.0 { 1.08 } else { 1.0 / 1.08 };
+                                        this.mermaid_viewer_fit = false;
+                                        this.mermaid_viewer_zoom = (zoom * factor).clamp(0.1, 8.0);
+                                        cx.notify();
+                                    }
+                                },
+                            ))
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
                                 cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
@@ -1721,6 +1945,7 @@ impl NotesApp {
                                     }
                                 }),
                             )
+                            .child(body_bg)
                             .child(
                                 gpui::div()
                                     .absolute()
@@ -1736,8 +1961,8 @@ impl NotesApp {
                                             .top(pan.y)
                                             .child(content),
                                     ),
-                            )
-                    }),
+                            ),
+                    ),
             );
 
         backdrop.child(card).into_any_element()
