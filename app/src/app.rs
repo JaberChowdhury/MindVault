@@ -3195,6 +3195,69 @@ impl NotesApp {
                 this.pending_focus = this.note_id(note);
             }
         }
+        // SHOT_LP_TABLES=1 seeds one in-memory note in live preview
+        // with an aligned table (inline marks in cells, zebra rows),
+        // misspellings for the squiggles, line numbers on, the caret
+        // in a table row so its raw source reveals inside the grid,
+        // and a mermaid fence below painting as a widget beside the
+        // grid. In-memory only: nothing here persists.
+        if std::env::var_os("SHOT_LP_TABLES").is_some() {
+            let source = concat!(
+                "# Live preview tables\n\n",
+                "Please recieve teh adress before Friday. **Bold** prose ",
+                "and a [link label](https://example.com) sit beside the grid.\n\n",
+                "| Name | Role | Score |\n",
+                "| :--- | :--: | ----: |\n",
+                "| Alice | **Maintainer** | 100 |\n",
+                "| Bob | Contributor | 42 |\n",
+                "| Alexander | `reviewer` | 7 |\n",
+                "| Teh cell | seperate | 3 |\n\n",
+                "- [ ] Tab steps cell to cell\n",
+                "- [x] The caret row reveals raw\n\n",
+                "```mermaid\n",
+                "graph LR\n",
+                "  Table --> Widget\n",
+                "```\n",
+            )
+            .to_string();
+            let caret = source.find("Bob").unwrap_or(0) + 1;
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source,
+                title: "Live preview tables".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.left_open = false;
+            this.right_open = false;
+            this.readable_line_length = true;
+            this.settings.line_numbers = true;
+            this.settings.spellcheck_enabled = true;
+            this.ensure_open(note, cx);
+            this.set_view_mode_for(note, crate::reading::ViewMode::LivePreview, cx);
+            this.apply_editor_view_settings(cx);
+            this.refresh_spellcheck(note, cx);
+            this.pending_focus = this.note_id(note);
+            if let Some(open) = this.open.get(&note) {
+                let editor = open.editor.clone();
+                editor.update(cx, |editor, cx| {
+                    editor.select(
+                        markdown::Selection::at(markdown::Cursor::new(
+                            0,
+                            markdown::Part::Code,
+                            caret,
+                        )),
+                        cx,
+                    );
+                });
+            }
+        }
         // SHOT_RTL=1 seeds one in-memory note exercising RTL and
         // complex scripts (Wave 8): Arabic and Hebrew paragraphs
         // with numbers and embedded Latin, a mixed LTR paragraph,

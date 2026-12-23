@@ -655,7 +655,10 @@ pub(super) fn text_element(
 /// for an IME composition. Ranges are in shown offsets, the same
 /// space the runs cover; a range reaching past the runs (a stale
 /// annotation) simply underlines what it still covers.
-fn with_underlines(runs: Vec<TextRun>, underlined: &[(Range<usize>, Hsla, bool)]) -> Vec<TextRun> {
+pub(super) fn with_underlines(
+    runs: Vec<TextRun>,
+    underlined: &[(Range<usize>, Hsla, bool)],
+) -> Vec<TextRun> {
     if underlined.is_empty() {
         return runs;
     }

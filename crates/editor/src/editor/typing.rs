@@ -1163,6 +1163,9 @@ impl Editor {
             return;
         }
         if !self.blocks() {
+            if self.step_live_cell(true, cx) {
+                return;
+            }
             return self.source_indent(false, cx);
         }
         if self.step_cell(true, cx) {
@@ -1173,6 +1176,9 @@ impl Editor {
 
     pub(super) fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
         if !self.blocks() {
+            if self.step_live_cell(false, cx) {
+                return;
+            }
             return self.source_indent(true, cx);
         }
         if self.step_cell(false, cx) {
@@ -1205,6 +1211,60 @@ impl Editor {
             }
             vec![]
         });
+    }
+
+    /// Tab / Shift-Tab in a live-preview table: the next or previous
+    /// cell, its content selected as Obsidian lands on it, with Tab
+    /// in the last cell adding a row below. `false` outside a table
+    /// (and in source mode, where Tab is indentation) — the caller
+    /// falls back to indenting. The coordinate arithmetic is
+    /// `markdown::live_table_step`, over the source the caret edits.
+    fn step_live_cell(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        if self.mode != Mode::LivePreview {
+            return false;
+        }
+        let at = self.cursor();
+        let Some(body) = self.caret_text() else {
+            return false;
+        };
+        // A selection within one cell (what the last Tab left) steps
+        // like a caret; a selection spanning lines indents instead.
+        let (start, end) = self.selection.ordered();
+        if body
+            .text
+            .get(start.offset..end.offset)
+            .is_none_or(|selected| selected.contains('\n'))
+        {
+            return false;
+        }
+        let Some(step) = markdown::live_table_step(&body.text, at.offset, forward) else {
+            return false;
+        };
+        match step {
+            markdown::LiveTableStep::Cell(range) => {
+                self.selection = markdown::Selection::new(
+                    markdown::Cursor::new(at.block, at.part, range.start),
+                    markdown::Cursor::new(at.block, at.part, range.end),
+                )
+                .clamp(&self.doc);
+                cx.notify();
+            }
+            markdown::LiveTableStep::AddRow {
+                at: insert,
+                text,
+                caret,
+            } => {
+                self.apply_smart(
+                    markdown::edit::SmartEdit {
+                        range: insert..insert,
+                        selection: insert + caret..insert + caret,
+                        text,
+                    },
+                    cx,
+                );
+            }
+        }
+        true
     }
 
     /// Tab / Shift-Tab in the source. Tab in a list item indents
