@@ -1960,7 +1960,7 @@ impl NotesApp {
             stacked_scroll: [ScrollHandle::new(), ScrollHandle::new()],
             stacked_reveal: std::cell::Cell::new(false),
             file_list_scroll: gpui::UniformListScrollHandle::default(),
-            readable_line_length: true,
+            readable_line_length: false,
             notice: None,
             help_open: false,
             git_status: crate::git::GitStatusMap::default(),
