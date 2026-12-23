@@ -822,20 +822,6 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
     let find = crate::paint::find::find_paint_of(cx);
     let comment = crate::paint::comment::comment_paint_of(cx);
     let jump = jump.map(|to| crate::app::link::Jump::new(doc, to));
-    // Shared, not cloned into both the column and what builds its
-    // blocks: at 50k blocks every per-frame Vec clone is real work.
-    let gaps: Rc<[Pixels]> = doc
-        .blocks
-        .iter()
-        .enumerate()
-        .map(|(ix, block)| {
-            px(match doc.blocks.get(ix.wrapping_sub(1)) {
-                None => 0.0,
-                Some(previous) if tight(previous, block) => LIST_GAP,
-                Some(_) => BLOCK_GAP,
-            })
-        })
-        .collect();
     let runs = quote_runs(
         doc.blocks
             .iter()
@@ -858,10 +844,24 @@ pub fn render_with(doc: &Doc, editing: Editing, window: &mut Window, cx: &mut Ap
             folded.contains(&ix) && crate::fold::foldable(&doc.blocks, ix, fold_options).is_some()
         })
         .collect();
-    let gaps: Rc<[Pixels]> = gaps
+    // Shared, not cloned into both the column and what builds its
+    // blocks: at 50k blocks every per-frame Vec clone is real work.
+    // One pass with the hidden mask applied inline (this used to
+    // build the gaps, then rebuild them zeroed for hidden blocks).
+    let gaps: Rc<[Pixels]> = doc
+        .blocks
         .iter()
         .enumerate()
-        .map(|(ix, gap)| if hidden[ix] { px(0.0) } else { *gap })
+        .map(|(ix, block)| {
+            if hidden[ix] {
+                return px(0.0);
+            }
+            px(match doc.blocks.get(ix.wrapping_sub(1)) {
+                None => 0.0,
+                Some(previous) if tight(previous, block) => LIST_GAP,
+                Some(_) => BLOCK_GAP,
+            })
+        })
         .collect();
 
     let Some(layouts) = layouts else {
