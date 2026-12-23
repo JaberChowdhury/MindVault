@@ -694,7 +694,7 @@ pub(crate) fn render(
                 .flex()
                 .items_center()
                 .px(px(10.0 * zoom.max(0.6)))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .border_1()
                 .border_color(border)
                 .bg(bg)

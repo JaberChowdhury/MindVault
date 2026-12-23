@@ -448,13 +448,13 @@ impl NotesApp {
                                 .mt(px(4.0))
                                 .h(px(4.0))
                                 .w_full()
-                                .rounded(px(2.0))
+                                .rounded(px(theme::corner::radius(2.0)))
                                 .bg(theme.surface_raised)
                                 .child(
                                     gpui::div()
                                         .h_full()
                                         .w(gpui::relative(fraction.clamp(0.0, 1.0)))
-                                        .rounded(px(2.0))
+                                        .rounded(px(theme::corner::radius(2.0)))
                                         .bg(theme.accent),
                                 ),
                         )
@@ -472,7 +472,7 @@ impl NotesApp {
                 .flex_none()
                 .px(px(12.0))
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(if primary {
                     theme.accent_strong
                 } else {

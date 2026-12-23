@@ -336,7 +336,7 @@ impl<Id: Clone + PartialEq + 'static> RenderOnce for Bar<Id> {
                         .justify_center()
                         .map(|tab| match flat {
                             true => tab.rounded(px(Theme::control_radius())),
-                            false => tab.rounded_full(),
+                            false => tab.rounded(px(theme::corner::radius(999.0))),
                         })
                         .when(parted(at), |tab| {
                             tab.child(
@@ -402,7 +402,7 @@ impl<Id: Clone + PartialEq + 'static> RenderOnce for Bar<Id> {
             Some(track) => widgets::track(&theme)
                 .p(px(TRACK_PAD))
                 .h(px(TRACK_HEIGHT))
-                .rounded_full()
+                .rounded(px(theme::corner::radius(999.0)))
                 .flex_1()
                 .when(track != Track::Bordered, |frame| {
                     frame.border_color(transparent_black())

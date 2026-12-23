@@ -70,7 +70,7 @@ pub(crate) fn chip(
         .id(id.into())
         .px(px(10.0))
         .py(px(5.0))
-        .rounded(px(6.0))
+        .rounded(px(theme::corner::radius(6.0)))
         .text_size(crate::ui_tokens::TEXT_LABEL)
         .cursor_pointer()
         .bg(bg)

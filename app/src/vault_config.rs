@@ -169,6 +169,10 @@ pub(crate) struct GlobalState {
     pub(crate) emoji_picker_enabled: bool,
     #[serde(default = "default_glass_opacity")]
     pub(crate) glass_opacity: u8,
+    /// Corner curvature G0-G3 (Settings -> Appearance; theme::corner).
+    /// G2 squircle by default.
+    #[serde(default = "default_corner_curve")]
+    pub(crate) corner_curve: String,
     #[serde(default)]
     pub(crate) theme_name: Option<String>,
     #[serde(default = "default_true")]
@@ -355,6 +359,7 @@ impl Default for GlobalState {
             datetime_format: default_datetime_format(),
             emoji_picker_enabled: true,
             glass_opacity: default_glass_opacity(),
+            corner_curve: default_corner_curve(),
             theme_name: None,
             autosave_enabled: true,
             git_integration_enabled: true,
@@ -743,6 +748,9 @@ impl McpSettings {
 
 fn default_glass_opacity() -> u8 {
     65
+}
+fn default_corner_curve() -> String {
+    "g2".to_string()
 }
 fn default_diff_view_mode() -> String {
     "split".to_string()
@@ -1493,6 +1501,7 @@ mod tests {
             render_math: false,
             vim_enabled: true,
             glass_opacity: 42,
+            corner_curve: "g3".to_string(),
             theme_name: Some("DBDelve Light Glass".to_string()),
             autosave_enabled: false,
             git_integration_enabled: false,
@@ -1604,6 +1613,7 @@ mod tests {
         let loaded: GlobalState = read_json(&file).unwrap();
         assert_eq!(loaded.theme_name.as_deref(), Some("DBDelve Light Glass"));
         assert_eq!(loaded.glass_opacity, 42);
+        assert_eq!(loaded.corner_curve, "g3");
         assert!(loaded.readable_line_length);
         assert!(loaded.focus_mode);
         assert!(!loaded.line_numbers);

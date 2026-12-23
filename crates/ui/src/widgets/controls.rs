@@ -48,7 +48,7 @@ pub trait Controls: ThemeExt {
             .flex_none()
             .w(px(32.0))
             .h(px(18.0))
-            .rounded_full()
+            .rounded(px(theme::corner::radius(999.0)))
             .bg(if on { theme.text } else { theme.ink(0.15) })
             .border_1()
             .border_color(crate::widgets::RING_SLOT)
@@ -62,7 +62,7 @@ pub trait Controls: ThemeExt {
                     .top(px(1.0))
                     .left(px(if on { 15.0 } else { 1.0 }))
                     .size(px(14.0))
-                    .rounded_full()
+                    .rounded(px(theme::corner::radius(999.0)))
                     .bg(if on { theme.on_solid } else { theme.ink(0.7) }),
             )
     }
@@ -75,7 +75,7 @@ pub trait Controls: ThemeExt {
         let mut box_ = div()
             .flex_none()
             .size(px(16.0))
-            .rounded(px(4.0))
+            .rounded(px(theme::corner::radius(4.0)))
             .flex()
             .items_center()
             .justify_center();
@@ -106,7 +106,7 @@ pub trait Controls: ThemeExt {
         div()
             .flex_none()
             .size(px(16.0))
-            .rounded_full()
+            .rounded(px(theme::corner::radius(999.0)))
             .border_1()
             .border_color(if selected {
                 theme.ring
@@ -118,7 +118,12 @@ pub trait Controls: ThemeExt {
             .items_center()
             .justify_center()
             .when(selected, |ring| {
-                ring.child(div().size(px(8.0)).rounded_full().bg(theme.solid))
+                ring.child(
+                    div()
+                        .size(px(8.0))
+                        .rounded(px(theme::corner::radius(999.0)))
+                        .bg(theme.solid),
+                )
             })
     }
 
@@ -130,13 +135,13 @@ pub trait Controls: ThemeExt {
         div()
             .w_full()
             .h(px(4.0))
-            .rounded_full()
+            .rounded(px(theme::corner::radius(999.0)))
             .bg(theme.ink(0.12))
             .child(
                 div()
                     .h_full()
                     .w(gpui::relative(fraction))
-                    .rounded_full()
+                    .rounded(px(theme::corner::radius(999.0)))
                     .bg(theme.solid),
             )
     }
@@ -170,7 +175,7 @@ pub trait Controls: ThemeExt {
             .h(px(16.0))
             .border_1()
             .border_color(crate::widgets::RING_SLOT)
-            .rounded(px(4.0))
+            .rounded(px(theme::corner::radius(4.0)))
             .flex()
             .items_center()
             .relative()
@@ -179,13 +184,13 @@ pub trait Controls: ThemeExt {
                 div()
                     .w_full()
                     .h(px(4.0))
-                    .rounded_full()
+                    .rounded(px(theme::corner::radius(999.0)))
                     .bg(theme.ink(0.12))
                     .child(
                         div()
                             .h_full()
                             .w(gpui::relative(fraction))
-                            .rounded_full()
+                            .rounded(px(theme::corner::radius(999.0)))
                             .bg(theme.solid),
                     ),
             )
@@ -195,7 +200,7 @@ pub trait Controls: ThemeExt {
                     div()
                         .size(px(14.0))
                         .ml(px(-7.0))
-                        .rounded_full()
+                        .rounded(px(theme::corner::radius(999.0)))
                         .bg(theme.solid),
                 ),
             )
@@ -464,11 +469,16 @@ fn well(ring: gpui::Hsla, color: gpui::Hsla) -> Div {
         .flex_none()
         .size(px(20.0))
         .p(px(2.0))
-        .rounded_full()
+        .rounded(px(theme::corner::radius(999.0)))
         .border_1()
         .border_color(ring)
         .cursor_pointer()
-        .child(div().size_full().rounded_full().bg(color))
+        .child(
+            div()
+                .size_full()
+                .rounded(px(theme::corner::radius(999.0)))
+                .bg(color),
+        )
 }
 
 /// What a segment looks like in each of its two states, before whatever it
@@ -507,7 +517,7 @@ pub(crate) fn track(theme: &Theme) -> Div {
         .items_center()
         .gap(px(TOGGLE_GROUP_PAD))
         .p(px(TOGGLE_GROUP_PAD))
-        .rounded(px(TOGGLE_GROUP_RADIUS))
+        .rounded(px(theme::corner::radius(TOGGLE_GROUP_RADIUS)))
         .bg(theme.ink(0.06))
         .border_1()
         .border_color(theme.border)

@@ -685,7 +685,7 @@ fn render(
                     .flex_col()
                     .gap(px(6.0))
                     .p(px(14.0))
-                    .rounded(px(10.0))
+                    .rounded(px(theme::corner::radius(10.0)))
                     .border_1()
                     .border_color(if index == current {
                         theme.accent_strong

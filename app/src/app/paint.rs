@@ -1381,7 +1381,7 @@ impl NotesApp {
                 let count = pane_state.members(strip.tabs(), &group_id).len();
                 let dot = gpui::div()
                     .size(px(9.0))
-                    .rounded(px(5.0))
+                    .rounded(px(theme::corner::radius(5.0)))
                     .bg(color)
                     .flex_none();
                 let label = Label::new(group.name.clone())
@@ -2543,7 +2543,7 @@ impl NotesApp {
                             .aria_selected(active)
                             .flex_1()
                             .py(px(4.0))
-                            .rounded(px(6.0))
+                            .rounded(px(theme::corner::radius(6.0)))
                             .border_1()
                             .border_color(gpui::transparent_black())
                             .text_center()
@@ -2563,7 +2563,7 @@ impl NotesApp {
                 .mx(px(10.0))
                 .mb(px(6.0))
                 .p(px(2.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.surface_raised)
                 .child(
                     segment(
@@ -2741,7 +2741,7 @@ impl NotesApp {
                 .h(px(shell::TREE_ROW))
                 .pl(px(6.0 + depth.min(6) as f32 * 12.0))
                 .pr(px(8.0))
-                .rounded(px(6.0))
+                .rounded(px(theme::corner::radius(6.0)))
                 .cursor_pointer()
                 .when(is_selected, |row| row.bg(theme.element_hover))
                 .hover(|style| style.bg(theme.element_hover))
@@ -2908,7 +2908,7 @@ impl NotesApp {
                     .gap(px(2.0))
                     .px(px(8.0))
                     .py(px(6.0))
-                    .rounded(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
                     .cursor_pointer()
                     .when(is_active, |row| row.bg(theme.element_hover))
                     .hover(|style| style.bg(theme.element_hover))
@@ -3509,7 +3509,7 @@ impl NotesApp {
                             .id("explorer-clear-selection")
                             .px(px(8.0))
                             .py(px(3.0))
-                            .rounded(px(6.0))
+                            .rounded(px(theme::corner::radius(6.0)))
                             .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .cursor_pointer()
@@ -4494,7 +4494,7 @@ impl NotesApp {
                         gpui::div()
                             .px(px(12.0))
                             .py(px(8.0))
-                            .rounded(px(8.0))
+                            .rounded(px(theme::corner::radius(8.0)))
                             .bg(theme.surface_card)
                             .border_1()
                             .border_color(theme.border_faint)
@@ -4512,7 +4512,7 @@ impl NotesApp {
                     .gap(px(2.0))
                     .px(px(12.0))
                     .py(px(8.0))
-                    .rounded(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
                     .bg(theme.surface_card)
                     .border_1()
                     .border_color(theme.border_faint)
@@ -4796,7 +4796,7 @@ impl NotesApp {
                 spine = spine.child(
                     gpui::div()
                         .size(px(10.0))
-                        .rounded(px(5.0))
+                        .rounded(px(theme::corner::radius(5.0)))
                         .bg(Self::group_color(group.color))
                         .flex_none(),
                 );
@@ -4964,7 +4964,7 @@ impl NotesApp {
                         color.label()
                     )))
                     .size(px(26.0))
-                    .rounded(px(13.0))
+                    .rounded(px(theme::corner::radius(13.0)))
                     .bg(Self::group_color(color))
                     .border_2()
                     .border_color(if selected {
@@ -5001,7 +5001,7 @@ impl NotesApp {
                     .max_w(px(480.0))
                     .gap(px(12.0))
                     .p(px(16.0))
-                    .rounded(px(12.0))
+                    .rounded(px(theme::corner::radius(12.0)))
                     .bg(theme.surface_raised)
                     .border_1()
                     .border_color(theme.border_faint)
@@ -5128,7 +5128,7 @@ impl NotesApp {
                     .gap(px(10.0))
                     .px(px(10.0))
                     .py(px(8.0))
-                    .rounded(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
                     .border_1()
                     .border_color(if active {
                         theme.accent
@@ -5201,7 +5201,7 @@ impl NotesApp {
                     .max_w(px(560.0))
                     .gap(px(10.0))
                     .p(px(16.0))
-                    .rounded(px(12.0))
+                    .rounded(px(theme::corner::radius(12.0)))
                     .bg(theme.surface_raised)
                     .border_1()
                     .border_color(theme.border_faint)
@@ -5685,7 +5685,7 @@ impl NotesApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.0))
+                    .rounded(px(theme::corner::radius(4.0)))
                     .cursor_pointer()
                     .hover(|el| el.bg(theme.element_hover))
                     .tooltip(move |window, cx| {
@@ -5725,7 +5725,7 @@ impl NotesApp {
                     .h(px(26.0))
                     .pl(px(4.0))
                     .pr(px(8.0))
-                    .rounded(px(6.0))
+                    .rounded(px(theme::corner::radius(6.0)))
                     .cursor_pointer()
                     .when(is_current, |row_el| row_el.bg(theme.element_hover))
                     .hover(|el| el.bg(theme.element_hover))
@@ -6125,7 +6125,7 @@ impl NotesApp {
                     .gap(px(6.0))
                     .px(px(6.0))
                     .py(px(4.0))
-                    .rounded(px(6.0))
+                    .rounded(px(theme::corner::radius(6.0)))
                     .cursor_pointer()
                     .hover(|el| el.bg(theme.element_hover))
                     .tooltip(move |window, cx| {

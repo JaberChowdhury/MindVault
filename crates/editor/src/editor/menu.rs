@@ -139,7 +139,7 @@ impl Editor {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(4.0))
+                        .rounded(px(::theme::corner::radius(4.0)))
                         .cursor(CursorStyle::OpenHand)
                         .child(
                             ui::icons::icon(glyph)
@@ -238,7 +238,7 @@ impl Editor {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.0))
+                    .rounded(px(::theme::corner::radius(4.0)))
                     .cursor(CursorStyle::PointingHand)
                     .text_style(TextStyle::Callout)
                     .text_color(theme.text_faint)
@@ -320,7 +320,7 @@ impl Editor {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(4.0))
+                        .rounded(px(::theme::corner::radius(4.0)))
                         .cursor(CursorStyle::PointingHand)
                         .child(
                             ui::icons::icon(glyph)
@@ -630,7 +630,7 @@ impl Editor {
             .top(bounds.origin.y - self.origin.y - px(CHIP_PAD_Y))
             .w(bounds.size.width + px(2.0 * CHIP_PAD_X))
             .h(bounds.size.height + px(2.0 * CHIP_PAD_Y))
-            .rounded(px(4.0))
+            .rounded(px(::theme::corner::radius(4.0)))
             .cursor(CursorStyle::PointingHand)
             .hover(|el| el.bg(theme.element_hover));
         Some(

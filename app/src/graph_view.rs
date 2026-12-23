@@ -359,7 +359,7 @@ fn chip(
         .id(id.into())
         .px(px(10.0))
         .py(px(5.0))
-        .rounded(px(6.0))
+        .rounded(px(theme::corner::radius(6.0)))
         .text_size(px(11.0))
         .cursor_pointer()
         .bg(bg)
@@ -977,7 +977,7 @@ fn legend_row(theme: &Theme, color: gpui::Hsla, label: String, count: usize) -> 
                 .w(px(10.0))
                 .h(px(10.0))
                 .flex_none()
-                .rounded(px(5.0))
+                .rounded(px(theme::corner::radius(5.0)))
                 .bg(color),
         )
         .child(
@@ -1289,7 +1289,7 @@ fn render_relations(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp
                     )))
                     .px(px(6.0))
                     .py(px(3.0))
-                    .rounded(px(5.0))
+                    .rounded(px(theme::corner::radius(5.0)))
                     .text_size(px(12.0))
                     .text_color(theme.text)
                     .cursor_pointer()

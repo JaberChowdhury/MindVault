@@ -63,7 +63,7 @@ pub fn control_bar(
 
         let bar = div()
             .h(px(BAR_HEIGHT))
-            .rounded(px(radius))
+            .rounded(px(theme::corner::radius(radius)))
             .border_1()
             .border_color(if native {
                 gpui::transparent_black()
@@ -103,7 +103,7 @@ pub fn bar_button(icon: impl Into<Icon>, diameter: f32, tint: gpui::Hsla) -> gpu
     div()
         .flex_none()
         .size(px(diameter))
-        .rounded_full()
+        .rounded(px(theme::corner::radius(999.0)))
         .flex()
         .items_center()
         .justify_center()

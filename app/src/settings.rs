@@ -327,6 +327,8 @@ pub struct SettingsState {
     pub open: bool,
     pub tab: SettingsTab,
     pub glass_opacity: u8,
+    /// Corner curvature G0-G3 (global, write-through; G2 default).
+    pub corner_curve: theme::CornerCurve,
     /// Follow the OS accent colour (global, write-through; see
     /// `platform::system_accent`). Overrides the custom accent.
     pub use_system_accent: bool,
@@ -554,6 +556,7 @@ impl Default for SettingsState {
             open: false,
             tab: SettingsTab::Appearance,
             glass_opacity: 65,
+            corner_curve: theme::CornerCurve::G2,
             use_system_accent: false,
             custom_icon: String::new(),
             settings_in_window: false,
@@ -896,7 +899,7 @@ fn search_results(
                 .gap(px(12.0))
                 .py(px(10.0))
                 .px(px(10.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .border_b_1()
                 .border_color(theme.border_faint)
                 .hover(move |s| s.bg(hover))
@@ -991,7 +994,7 @@ fn nav_item(
         .gap(px(8.0))
         .h(px(32.0))
         .px(px(8.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_color(gpui::transparent_black())
         .bg(bg)
@@ -1163,6 +1166,15 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
                 "Select a Glass theme to enable this slider."
             },
             slider_row.into_any_element(),
+        ));
+
+    col = col
+        .child(group_title_scoped(theme, "Corners", Scope::Global))
+        .child(setting_row(
+            theme,
+            "Corner curve",
+            "Roundness of every button, card, menu, modal, input, tab and pill. G0 sharp, G1 circular, G2 curvature-continuous squircle (default), G3 smoothest. Applies live.",
+            corner_curve_control(app, theme, cx),
         ));
 
     // System accent + custom icon (Wave 14 platform chrome).
@@ -1449,7 +1461,7 @@ fn font_slot_row(
                         .min_w(px(200.0))
                         .px(px(12.0))
                         .py(px(7.0))
-                        .rounded(px(8.0))
+                        .rounded(px(theme::corner::radius(8.0)))
                         .bg(theme.surface_raised)
                         .border_1()
                         .border_color(if open {
@@ -1510,7 +1522,7 @@ fn font_preview(
     gpui::div()
         .px(px(12.0))
         .py(px(8.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .bg(theme.surface_card)
         .border_1()
         .border_color(theme.border_faint)
@@ -1580,7 +1592,7 @@ fn font_picker_list(
     stack::column()
         .gap(px(6.0))
         .p(px(8.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_color(theme.border)
         .bg(theme.surface_raised)
@@ -1637,7 +1649,7 @@ fn font_picker_row(
         .gap(px(8.0))
         .px(px(8.0))
         .py(px(6.0))
-        .rounded(px(6.0))
+        .rounded(px(theme::corner::radius(6.0)))
         .bg(if active {
             theme.element_active
         } else {
@@ -1761,7 +1773,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
             gpui::div()
                 .w(px(22.0))
                 .h(px(22.0))
-                .rounded(px(6.0))
+                .rounded(px(theme::corner::radius(6.0)))
                 .bg(color)
                 .border_1()
                 .border_color(theme.border_faint)
@@ -1817,7 +1829,7 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
                 .gap(px(10.0))
                 .py(px(8.0))
                 .px(px(12.0))
-                .rounded(px(10.0))
+                .rounded(px(theme::corner::radius(10.0)))
                 .border_1()
                 .border_color(if active {
                     theme.accent
@@ -1949,7 +1961,7 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .gap(px(10.0))
                 .py(px(6.0))
                 .px(px(12.0))
-                .rounded(px(10.0))
+                .rounded(px(theme::corner::radius(10.0)))
                 .border_1()
                 .border_color(if enabled {
                     theme.accent
@@ -2067,7 +2079,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
             gpui::div()
                 .w(px(16.0))
                 .h(px(16.0))
-                .rounded(px(4.0))
+                .rounded(px(theme::corner::radius(4.0)))
                 .bg(color)
                 .border_1()
                 .border_color(theme.border_faint)
@@ -2078,7 +2090,7 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
                 .gap(px(8.0))
                 .py(px(4.0))
                 .px(px(10.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .border_1()
                 .border_color(if active {
                     theme.accent
@@ -2345,7 +2357,7 @@ fn color_row(
                     .id(SharedString::from(format!("theme-color-{}", slot.id())))
                     .w(px(44.0))
                     .h(px(24.0))
-                    .rounded(px(6.0))
+                    .rounded(px(theme::corner::radius(6.0)))
                     .bg(effective)
                     .border_1()
                     .border_color(if open { theme.accent } else { theme.border })
@@ -2380,7 +2392,7 @@ fn color_row(
             gpui::div()
                 .w(px(320.0))
                 .p(px(12.0))
-                .rounded(px(10.0))
+                .rounded(px(theme::corner::radius(10.0)))
                 .border_1()
                 .border_color(theme.border_faint)
                 .bg(theme.surface_card)
@@ -2402,7 +2414,7 @@ fn small_button(
         .id(id)
         .px(px(10.0))
         .py(px(5.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .bg(if active {
             theme.accent
         } else {
@@ -2461,7 +2473,7 @@ fn theme_card(
             gpui::div()
                 .w(px(18.0))
                 .h(px(18.0))
-                .rounded(px(4.0))
+                .rounded(px(theme::corner::radius(4.0)))
                 .bg(preview.bg)
                 .border_1()
                 .border_color(preview.border_faint),
@@ -2470,7 +2482,7 @@ fn theme_card(
             gpui::div()
                 .w(px(18.0))
                 .h(px(18.0))
-                .rounded(px(4.0))
+                .rounded(px(theme::corner::radius(4.0)))
                 .bg(preview.sidebar_bg())
                 .border_1()
                 .border_color(preview.border_faint),
@@ -2479,7 +2491,7 @@ fn theme_card(
             gpui::div()
                 .w(px(18.0))
                 .h(px(18.0))
-                .rounded(px(4.0))
+                .rounded(px(theme::corner::radius(4.0)))
                 .bg(preview.accent)
                 .border_1()
                 .border_color(preview.border_faint),
@@ -2488,7 +2500,7 @@ fn theme_card(
             gpui::div()
                 .w(px(18.0))
                 .h(px(18.0))
-                .rounded(px(4.0))
+                .rounded(px(theme::corner::radius(4.0)))
                 .bg(preview.text)
                 .border_1()
                 .border_color(preview.border_faint),
@@ -2503,7 +2515,7 @@ fn theme_card(
         .justify_between()
         .h(px(52.0))
         .px(px(12.0))
-        .rounded(px(10.0))
+        .rounded(px(theme::corner::radius(10.0)))
         .bg(preview.sidebar_bg())
         .border_1()
         .border_color(border)
@@ -2538,6 +2550,88 @@ fn theme_card(
         .into_any_element()
 }
 
+/// G0-G3 picker with a true-curve preview swatch per level: the
+/// swatch paints the actual superellipse path (theme::corner), so
+/// what you pick is what the geometry says, not a circular stand-in.
+fn corner_curve_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+    let current = app.settings().corner_curve;
+    let mut row = stack::row().gap(px(6.0));
+    for curve in theme::CornerCurve::ALL {
+        let active = curve == current;
+        let hover = theme.element_hover;
+        let bg = if active {
+            theme.accent
+        } else {
+            theme.surface_raised
+        };
+        let text = if active {
+            theme.on_accent
+        } else {
+            theme.text_muted
+        };
+        let swatch_ink = text;
+        let preview = gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let (ox, oy) = (bounds.origin.x.0, bounds.origin.y.0);
+                let (w, h) = (bounds.size.width.0, bounds.size.height.0);
+                let r = 9.0_f32.min(w / 2.0).min(h / 2.0);
+                let mut path = gpui::PathBuilder::fill();
+                // Four corners, each the true superellipse arc.
+                // (centre, offset map) per corner, clockwise from
+                // top-right; corner_points runs (r,0)->(0,r).
+                let corners: [(f32, f32, fn(f32, f32) -> (f32, f32)); 4] = [
+                    (ox + w - r, oy + r, |x, y| (y, -x)),
+                    (ox + w - r, oy + h - r, |x, y| (x, y)),
+                    (ox + r, oy + h - r, |x, y| (-y, x)),
+                    (ox + r, oy + r, |x, y| (-x, -y)),
+                ];
+                let mut first = true;
+                for (cx0, cy0, map) in corners {
+                    for (x, y) in theme::corner::corner_points(curve, r, 12) {
+                        let (dx, dy) = map(x, y);
+                        let point = gpui::point(px(cx0 + dx), px(cy0 + dy));
+                        if first {
+                            path.move_to(point);
+                            first = false;
+                        } else {
+                            path.line_to(point);
+                        }
+                    }
+                }
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, swatch_ink);
+                }
+            },
+        )
+        .w(px(28.0))
+        .h(px(28.0));
+        row = row.child(
+            gpui::div()
+                .id(SharedString::from(format!("corner-curve-{}", curve.id())))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(2.0))
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(theme::corner::radius(8.0)))
+                .bg(bg)
+                .text_size(crate::ui_tokens::TEXT_SMALL)
+                .text_color(text)
+                .hover(move |s| s.bg(if active { bg } else { hover }))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_corner_curve(curve, cx);
+                }))
+                .child(preview)
+                .child(curve.label().to_string()),
+        );
+    }
+    row.into_any_element()
+}
+
 fn mode_control(theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let is_dark = matches!(theme.appearance, Appearance::Dark);
     stack::row()
@@ -2569,7 +2663,7 @@ fn mode_button(
         .id(SharedString::from(format!("mode-{label}")))
         .px(px(12.0))
         .py(px(6.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .bg(bg)
         .text_size(crate::ui_tokens::TEXT_BODY)
         .text_color(text)
@@ -2613,7 +2707,7 @@ fn explorer_sort_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
                 .id(SharedString::from(format!("explorer-sort-{}", mode.id())))
                 .px(px(12.0))
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(bg)
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
@@ -2653,7 +2747,7 @@ fn explorer_mode_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
                 .id(SharedString::from(format!("explorer-mode-{}", mode.id())))
                 .px(px(12.0))
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(bg)
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
@@ -2692,7 +2786,7 @@ fn locale_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                 .aria_label(label)
                 .px(px(12.0))
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(bg)
                 .border_1()
                 .border_color(theme.border_faint)
@@ -2946,7 +3040,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 .id("publish-theme-setting")
                 .px(px(10.0))
                 .py(px(4.0))
-                .rounded(px(999.0))
+                .rounded(px(theme::corner::radius(999.0)))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.surface_raised)
@@ -2965,7 +3059,7 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                 .id("publish-scope-setting")
                 .px(px(10.0))
                 .py(px(4.0))
-                .rounded(px(999.0))
+                .rounded(px(theme::corner::radius(999.0)))
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.surface_raised)
@@ -3106,7 +3200,7 @@ fn auto_commit_mode_control(
                 )))
                 .px(px(12.0))
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(bg)
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if active {
@@ -3148,7 +3242,7 @@ fn auto_commit_interval_control(
                     )))
                     .px(px(12.0))
                     .py(px(6.0))
-                    .rounded(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
                     .bg(bg)
                     .text_size(crate::ui_tokens::TEXT_BODY)
                     .text_color(if active {
@@ -3185,7 +3279,7 @@ fn sync_git_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .id(SharedString::from(format!("sync-git-{label}")))
                 .px(px(12.0))
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(bg)
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if active {
@@ -3212,7 +3306,7 @@ fn sync_git_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .id(SharedString::from(format!("sync-git-interval-{minutes}")))
                 .px(px(12.0))
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(bg)
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(if active {
@@ -3273,7 +3367,7 @@ fn vault_row(
         .gap(px(12.0))
         .py(px(10.0))
         .px(px(10.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .border_1()
         .border_color(if is_current {
             theme.accent
@@ -3309,7 +3403,7 @@ fn vault_row(
             gpui::div()
                 .px(px(10.0))
                 .py(px(5.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
@@ -3330,7 +3424,7 @@ fn vault_row(
                 )))
                 .px(px(6.0))
                 .py(px(5.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .tooltip(|window, cx| {
@@ -3371,7 +3465,7 @@ fn action_button(
         .aria_label(label)
         .px(px(12.0))
         .py(px(6.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
@@ -3436,7 +3530,7 @@ fn tab_width_picker(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .id(SharedString::from(format!("indent-tab-width-{width}")))
                 .px(px(12.0))
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(bg)
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
@@ -3682,7 +3776,7 @@ fn links_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                 .id(SharedString::from(format!("page-preview-delay-{delay_ms}")))
                 .px(px(12.0))
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(bg)
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
@@ -3896,7 +3990,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
                 )))
                 .px(px(12.0))
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(bg)
                 .text_size(crate::ui_tokens::TEXT_BODY)
                 .text_color(text)
@@ -3944,7 +4038,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
                     .gap(px(6.0))
                     .px(px(10.0))
                     .py(px(4.0))
-                    .rounded(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
                     .bg(theme.surface_raised)
                     .border_1()
                     .border_color(theme.border_faint)
@@ -4151,7 +4245,7 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                     gpui::div()
                         .px(px(10.0))
                         .py(px(6.0))
-                        .rounded(px(8.0))
+                        .rounded(px(theme::corner::radius(8.0)))
                         .bg(theme.surface_raised)
                         .border_1()
                         .border_color(theme.border_faint)
@@ -4193,7 +4287,7 @@ fn changelog_section(app: &NotesApp, theme: &Theme) -> AnyElement {
         .gap(px(10.0))
         .py(px(8.0))
         .px(px(14.0))
-        .rounded(px(10.0))
+        .rounded(px(theme::corner::radius(10.0)))
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint);
@@ -4357,7 +4451,7 @@ fn group_title_scoped(theme: &Theme, title: &str, scope: Scope) -> AnyElement {
             gpui::div()
                 .px(px(6.0))
                 .py(px(1.0))
-                .rounded(px(6.0))
+                .rounded(px(theme::corner::radius(6.0)))
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
@@ -4408,7 +4502,7 @@ fn choice_control<T: Choice + 'static>(
                 .id(SharedString::from(format!("{id_prefix}-{}", choice.id())))
                 .px(px(12.0))
                 .py(px(6.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(bg)
                 .border_1()
                 .border_color(theme.border_faint)
@@ -4466,7 +4560,7 @@ fn info_row(theme: &Theme, title: &str, description: &str, value: &str) -> AnyEl
         gpui::div()
             .px(px(10.0))
             .py(px(6.0))
-            .rounded(px(8.0))
+            .rounded(px(theme::corner::radius(8.0)))
             .bg(theme.surface_raised)
             .border_1()
             .border_color(theme.border_faint)
@@ -4871,7 +4965,7 @@ fn action_button_tip(
         .aria_label(label)
         .px(px(12.0))
         .py(px(6.0))
-        .rounded(px(8.0))
+        .rounded(px(theme::corner::radius(8.0)))
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint)
@@ -4917,7 +5011,7 @@ fn capability_chips(
                 )))
                 .px(px(8.0))
                 .py(px(3.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(if is_granted {
                     theme.accent
                 } else {
@@ -4966,7 +5060,7 @@ fn registry_card(
         .gap(px(2.0))
         .py(px(10.0))
         .px(px(12.0))
-        .rounded(px(10.0))
+        .rounded(px(theme::corner::radius(10.0)))
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.surface_card)
@@ -5007,7 +5101,7 @@ fn registry_card(
                     gpui::div()
                         .px(px(8.0))
                         .py(px(4.0))
-                        .rounded(px(8.0))
+                        .rounded(px(theme::corner::radius(8.0)))
                         .bg(theme.surface_raised)
                         .border_1()
                         .border_color(theme.border_faint)
@@ -5090,7 +5184,7 @@ fn plugin_card(
         .gap(px(2.0))
         .py(px(10.0))
         .px(px(12.0))
-        .rounded(px(10.0))
+        .rounded(px(theme::corner::radius(10.0)))
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.surface_card);
@@ -5131,7 +5225,7 @@ fn plugin_card(
             gpui::div()
                 .px(px(8.0))
                 .py(px(4.0))
-                .rounded(px(8.0))
+                .rounded(px(theme::corner::radius(8.0)))
                 .bg(theme.surface_raised)
                 .border_1()
                 .border_color(theme.border_faint)
@@ -5364,7 +5458,7 @@ fn plugin_card(
             .gap(px(1.0))
             .py(px(4.0))
             .px(px(8.0))
-            .rounded(px(8.0))
+            .rounded(px(theme::corner::radius(8.0)))
             .bg(theme.surface_raised);
         for line in entry.log.iter().rev().take(6).rev() {
             log = log.child(
@@ -5912,7 +6006,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                     .items_center()
                     .justify_center()
                     .size(px(28.0))
-                    .rounded(px(8.0))
+                    .rounded(px(theme::corner::radius(8.0)))
                     .hover(|s| s.bg(theme.element_hover))
                     .cursor_pointer()
                     .tooltip(move |window, cx| {
@@ -6165,6 +6259,12 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Platform",
         "Window frame style",
         "window frame native decorations titlebar chrome border",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Corners",
+        "Corner curve",
+        "corner curve g0 g1 g2 g3 squircle roundness radius",
     ),
     entry(
         SettingsTab::Appearance,
