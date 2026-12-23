@@ -465,7 +465,10 @@ fn render_header(
             shell::icon(theme, painter, "graph-close", glyph::X, false)
                 .id("graph-close")
                 .tooltip(|window, cx| Tooltip::text("Close graph", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| this.graph_close(cx))),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.graph_close(cx);
+                })),
         )
         .into_any_element()
 }

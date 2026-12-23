@@ -439,6 +439,7 @@ pub(crate) fn render_overlay(
         .id("icon-picker-overlay")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()
