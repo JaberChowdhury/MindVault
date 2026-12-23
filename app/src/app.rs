@@ -1140,6 +1140,8 @@ use diff_view::{DiffDisplayRow, DiffNoticeTone, DiffRow, DiffViewMode};
 pub(crate) enum HistoryPane {
     #[default]
     Diff,
+    /// Rendered markdown of the note at the selected commit.
+    Preview,
     TimeMachine,
     Blame,
 }
@@ -1148,6 +1150,7 @@ impl HistoryPane {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Diff => "Diff",
+            Self::Preview => "Preview",
             Self::TimeMachine => "Time machine",
             Self::Blame => "Blame",
         }
@@ -3411,7 +3414,12 @@ impl NotesApp {
                 this.active_note()
                     .or(if this.notes.is_empty() { None } else { Some(0) })
         {
-            this.open_version_history_for_note(note, cx);
+            // SHOT_HISTORY=preview opens the rendered preview face.
+            if std::env::var("SHOT_HISTORY").as_deref() == Ok("preview") {
+                this.open_history_pane_for_note(note, HistoryPane::Preview, cx);
+            } else {
+                this.open_version_history_for_note(note, cx);
+            }
         }
         if std::env::var_os("SHOT_TAGS").is_some() {
             // Direct assignment, like the other SHOT_* hooks:

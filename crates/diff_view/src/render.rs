@@ -170,7 +170,10 @@ fn code_cell(
         .flex_1()
         .min_w_0()
         .overflow_hidden()
-        .text_size(px(12.0))
+        .text_size(px(12.5))
+        .line_height(px(19.0))
+        .py(px(2.0))
+        .pr(px(12.0))
         .font_family(theme.font_mono.clone())
         .text_color(fg(theme, kind))
         .when(wrap, |d| d.whitespace_normal())
@@ -630,7 +633,16 @@ pub fn render_rows_search(
                 query,
                 current == Some(ix),
             ),
-            DiffDisplayRow::SplitBlock { left, right } if wrap => {
+            // Wrap when asked, and always when a line is long:
+            // the fixed-height Bezier block ellipsises, which cut
+            // Bengali note lines mid-sentence in history.
+            DiffDisplayRow::SplitBlock { left, right }
+                if wrap
+                    || left
+                        .iter()
+                        .chain(right.iter())
+                        .any(|side| side.text.chars().count() > 72) =>
+            {
                 let mut block = stack::column().min_w_full();
                 for j in 0..left.len().max(right.len()) {
                     block = block.child(split_row(
