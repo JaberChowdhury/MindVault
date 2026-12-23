@@ -18,6 +18,16 @@ use crate::{anchor::Anchor, editor::Mode};
 /// How many steps a document keeps.
 pub const DEFAULT_UNDO_LIMIT: usize = 100;
 
+/// Cap on total block references retained across undo snapshots
+/// (Wave 16 memory). A snapshot is a `Vec<SharedBlock>` — blocks
+/// are `Arc`-shared, but the vector itself is 8 B per block, so
+/// 100 steps over a 10,000-block note retained ~8 MiB of pointers
+/// (plus anchors) before counting any uniquely-edited blocks.
+/// 262,144 refs ≈ 2 MiB of pointers: a normal note keeps all
+/// [`DEFAULT_UNDO_LIMIT`] steps, a huge note keeps fewer, deeper
+/// history being worth less than the memory.
+pub const MAX_RETAINED_SNAPSHOT_BLOCKS: usize = 262_144;
+
 /// What an edit did, so a run of the same kind can coalesce into one step
 /// instead of giving the document back a character at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +101,14 @@ impl History {
             selection,
             anchors: anchors.to_vec(),
         }));
+        self.trim_to_weight();
+    }
+
+    fn trim_to_weight(&mut self) {
+        self.snapshots.trim_undo_to_weight(
+            MAX_RETAINED_SNAPSHOT_BLOCKS,
+            |snapshot: &Snapshot| snapshot.doc.blocks.len() + snapshot.anchors.len(),
+        );
     }
 
     /// Step back, handing the caller the state to restore. Pushes what it was
