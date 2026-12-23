@@ -1479,28 +1479,43 @@ impl NotesApp {
         };
 
         let zoom = self.mermaid_viewer_zoom.clamp(0.25, 6.0);
-        let png = markdown::fence::mermaid::png(&code, 14.0, theme, 2.5);
-        let content: AnyElement = if let Some(bytes) = png {
-            if let Ok(decoded) = image::load_from_memory(&bytes) {
-                let rgba = decoded.to_rgba8();
-                let (w, h) = rgba.dimensions();
-                // png() rendered at 2.5x SVG pixels; display at a readable base size.
-                let base_w = w as f32 / 2.5;
-                let base_h = h as f32 / 2.5;
-                let frame = image::Frame::new(rgba);
-                let render = std::sync::Arc::new(gpui::RenderImage::new(vec![frame]));
-                gpui::img(gpui::ImageSource::Render(render))
-                    .w(gpui::px(base_w * zoom))
-                    .h(gpui::px(base_h * zoom))
-                    .max_w(gpui::px(base_w * zoom))
-                    .max_h(gpui::px(base_h * zoom))
-                    .into_any_element()
-            } else {
-                gpui::div()
-                    .text_color(theme.text_muted)
-                    .child("Could not render diagram.")
-                    .into_any_element()
-            }
+        // Raster at the displayed size (supersampled, bucketed so
+        // scroll-zoom does not re-render per tick): crisp at 500%+,
+        // where the old fixed 2.5x raster pixelated.
+        let wanted = ((zoom * 2.0).clamp(2.5, 12.0) * 2.0).ceil() / 2.0;
+        let cached = self
+            .mermaid_viewer_cache
+            .as_ref()
+            .filter(|cache| cache.0 == code && cache.1 == wanted && cache.2 == self.theme_name);
+        let rendered = match cached {
+            Some(cache) => Some((cache.3.clone(), cache.4, cache.5)),
+            None => markdown::fence::mermaid::png_scaled(&code, 14.0, theme, wanted).and_then(
+                |(bytes, scale)| {
+                    let decoded = image::load_from_memory(&bytes).ok()?;
+                    let rgba = decoded.to_rgba8();
+                    let (w, h) = rgba.dimensions();
+                    let (base_w, base_h) = (w as f32 / scale, h as f32 / scale);
+                    let render =
+                        std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(rgba)]));
+                    self.mermaid_viewer_cache = Some((
+                        code.clone(),
+                        wanted,
+                        self.theme_name,
+                        render.clone(),
+                        base_w,
+                        base_h,
+                    ));
+                    Some((render, base_w, base_h))
+                },
+            ),
+        };
+        let content: AnyElement = if let Some((render, base_w, base_h)) = rendered {
+            gpui::img(gpui::ImageSource::Render(render))
+                .w(gpui::px(base_w * zoom))
+                .h(gpui::px(base_h * zoom))
+                .max_w(gpui::px(base_w * zoom))
+                .max_h(gpui::px(base_h * zoom))
+                .into_any_element()
         } else {
             gpui::div()
                 .text_color(theme.danger)

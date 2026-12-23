@@ -152,7 +152,7 @@ impl NotesApp {
         cx.notify();
     }
 
-    /// Zoom in/out by one point (`Ctrl/Cmd +/-`, the palette
+    /// Zoom in/out by one 10% step (`Ctrl/Cmd +/-`, the palette
     /// commands, and the Settings stepper all land here or in the
     /// editor's own chord, whose adjustment
     /// [`Self::sync_zoom_from_editor`] then persists).
@@ -176,12 +176,19 @@ impl NotesApp {
     /// Push `self.fonts.zoom` into Bezel's shared editor
     /// adjustment, which is what actually resizes every document.
     pub(super) fn apply_zoom(&self, cx: &mut Context<Self>) {
+        // The editor chord steps in points, so hand it 10% of the
+        // current effective size and a range that reaches the
+        // reading size's 500% (see fonts::ZOOM_FACTOR_RANGE).
+        // `sync_zoom_from_editor` re-applies after every chord, so
+        // the step tracks the zoom it just moved.
+        let fonts = &self.fonts;
         <App as editor::AppExt>::set_editor_text_size(
             cx,
             editor::TextSize {
-                step: 1.0,
-                min: 8.0,
-                max: 48.0,
+                step: (fonts.effective_size(crate::fonts::FontSlot::Reading) * 0.10).max(0.4),
+                min: 2.0,
+                max: fonts.editor_size.max(fonts.reading_size)
+                    + fonts.reading_size * (crate::fonts::ZOOM_FACTOR_RANGE.1 - 1.0),
             },
         );
         let current = <App as editor::AppExt>::editor_text_size_adjustment(cx);

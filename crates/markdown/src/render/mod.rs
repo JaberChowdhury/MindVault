@@ -1695,7 +1695,15 @@ fn block_element(
                 })
                 .flatten();
             let painted = match fence {
-                Some(fence) => fence::render(&fence, overlay.block, window, cx),
+                Some(fence) => fence::render(
+                    &fence,
+                    overlay.block,
+                    // Document zoom: this document's body against the
+                    // app's base typography (the media-card ratio).
+                    typography.body.size() / cx.typography().body.size(),
+                    window,
+                    cx,
+                ),
                 None => fence::Painted::Code(None),
             };
             match painted {

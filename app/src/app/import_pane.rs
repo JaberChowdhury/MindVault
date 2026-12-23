@@ -889,7 +889,11 @@ impl NotesApp {
 
         // Live preview, cached per source+theme (rendering is ms-scale
         // but paint runs every frame).
-        let theme_key = self.theme_name.to_string();
+        // Preview follows document zoom: raster and display size
+        // scale with it (bucketed in the cache key).
+        let preview_zoom = self.fonts.zoom_factor();
+        let raster = ((2.0 * preview_zoom).clamp(2.0, 10.0) * 2.0).ceil() / 2.0;
+        let theme_key = format!("{}@{raster}", self.theme_name);
         let cached = match &self.diagram_editor {
             Some(editor) => match &editor.cached_png {
                 Some((cached_source, cached_theme, png))
@@ -905,7 +909,7 @@ impl NotesApp {
             Some(png) => png,
             None => {
                 let png = if validation.is_ok() {
-                    markdown::fence::mermaid::png(&source, 14.0, theme, 2.0)
+                    markdown::fence::mermaid::png(&source, 14.0, theme, raster)
                 } else {
                     None
                 };
@@ -929,8 +933,8 @@ impl NotesApp {
                         .size_full()
                         .child(
                             gpui::img(gpui::ImageSource::Render(render))
-                                .max_w(px((w as f32 / 2.0).max(1.0)))
-                                .max_h(px((h as f32 / 2.0).max(1.0))),
+                                .max_w(px((w as f32 / raster * preview_zoom).max(1.0)))
+                                .max_h(px((h as f32 / raster * preview_zoom).max(1.0))),
                         )
                         .into_any_element()
                 }
