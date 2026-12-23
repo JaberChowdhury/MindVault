@@ -22,7 +22,19 @@ pub fn close_button(
     id: &'static str,
     tooltip: &'static str,
 ) -> Stateful<Div> {
-    shell::icon(theme, painter, id, glyph::X, false)
+    topbar_button(theme, painter, id, glyph::X, tooltip)
+}
+
+/// Any other topbar icon button (e.g. Settings' pop-out), same
+/// 32px ghost shape as the close X.
+pub fn topbar_button(
+    theme: &Theme,
+    painter: motion::Painter,
+    id: &'static str,
+    icon: &'static [u8],
+    tooltip: &'static str,
+) -> Stateful<Div> {
+    shell::icon(theme, painter, id, icon, false)
         .flex_none()
         .border_1()
         .border_color(gpui::transparent_black())
@@ -32,6 +44,18 @@ pub fn close_button(
 /// Modal topbar: full-width row, title left, close X top-right.
 /// `close` is the caller's close button (see [`close_button`]).
 pub fn topbar(theme: &Theme, title: &str, close: impl IntoElement) -> Div {
+    topbar_with(theme, title, gpui::div().flex_1(), close)
+}
+
+/// Topbar with a caller-supplied middle: the settings window
+/// puts its drag grip there, the modal a plain spacer. `actions`
+/// is the right-hand cluster (pop-out, close X, …).
+pub fn topbar_with(
+    theme: &Theme,
+    title: &str,
+    middle: impl IntoElement,
+    actions: impl IntoElement,
+) -> Div {
     stack::row()
         .flex_none()
         .w_full()
@@ -45,15 +69,15 @@ pub fn topbar(theme: &Theme, title: &str, close: impl IntoElement) -> Div {
         .border_color(theme.border_faint)
         .child(
             gpui::div()
-                .flex_1()
-                .min_w_0()
+                .flex_none()
                 .truncate()
                 .text_size(px(15.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(title.to_string()),
         )
-        .child(close)
+        .child(middle)
+        .child(actions)
 }
 
 /// Content header under the topbar (tab title + description), the

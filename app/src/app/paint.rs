@@ -1220,8 +1220,14 @@ impl NotesApp {
                 // macOS paints its own traffic lights (left); the
                 // app-painted cluster would duplicate them top-right.
                 // `window_controls` defaults to all-true there, so
-                // gate on the OS, not the controls struct.
-                let app_captions = !cfg!(target_os = "macos");
+                // gate on the OS, not the controls struct. Same for
+                // the native frame style where the OS granted
+                // server decorations (Wave 15).
+                let app_captions = !cfg!(target_os = "macos")
+                    && crate::settings_window::paint_app_captions(
+                        self.settings.window_frame,
+                        window.window_decorations(),
+                    );
                 let maximized = window.is_maximized();
                 stack::row()
                     .flex_none()

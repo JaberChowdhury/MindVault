@@ -642,6 +642,8 @@ impl NotesApp {
             reduce_motion: self.settings.reduce_motion,
             use_system_accent: self.settings.use_system_accent,
             custom_icon: self.settings.custom_icon.clone(),
+            settings_in_window: self.settings.settings_in_window,
+            window_frame: self.settings.window_frame.id().to_string(),
             whichkey_hints: self.settings.whichkey_hints,
             pdf,
             hotkey_overrides: self.hotkey_overrides.clone(),
@@ -1367,6 +1369,8 @@ impl NotesApp {
         self.settings.reduce_motion = global.reduce_motion;
         self.settings.use_system_accent = global.use_system_accent;
         self.settings.custom_icon = global.custom_icon.clone();
+        self.settings.settings_in_window = global.settings_in_window;
+        self.settings.window_frame = crate::settings::Choice::from_id(&global.window_frame);
         self.settings.whichkey_hints = global.whichkey_hints;
         <App as motion::AppExt>::set_reduced_motion(cx, global.reduce_motion);
         self.hotkey_overrides = crate::commands::clean_overrides(&global.hotkey_overrides);
@@ -3135,11 +3139,11 @@ impl NotesApp {
     fn open_window_with(&mut self, note_path: Option<PathBuf>, cx: &mut Context<Self>) {
         let vault = self.vault_path.clone();
         let bounds = gpui::Bounds::centered(None, gpui::size(px(1200.0), px(800.0)), cx);
-        let client_frame = cfg!(any(target_os = "linux", target_os = "freebsd"));
-        let window_background = match client_frame {
-            true => gpui::WindowBackgroundAppearance::Transparent,
-            false => Theme::of(cx).window_background_appearance(),
-        };
+        // Window frame style (Settings → Appearance → Platform):
+        // decided at creation, like the main window's.
+        let frame = crate::settings_window::frame_options(self.settings.window_frame, "MindVault");
+        let client_frame = frame.client_frame;
+        let window_background = crate::settings_window::window_background(client_frame, cx);
         cx.open_window(
             gpui::WindowOptions {
                 // Same launcher identity as the main window (see
@@ -3147,12 +3151,8 @@ impl NotesApp {
                 // MindVault dock icon instead of appearing separate.
                 app_id: Some(crate::uri::APP_ID.to_string()),
                 window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
-                window_decorations: client_frame.then_some(gpui::WindowDecorations::Client),
-                titlebar: Some(gpui::TitlebarOptions {
-                    appears_transparent: true,
-                    traffic_light_position: Some(gpui::point(px(9.0), px(9.0))),
-                    ..Default::default()
-                }),
+                window_decorations: frame.window_decorations,
+                titlebar: frame.titlebar,
                 window_background,
                 ..Default::default()
             },
@@ -3176,15 +3176,7 @@ impl NotesApp {
                     }
                     app
                 });
-                let theme = Theme::of(cx);
-                let appearance = match (theme.window_background_appearance(), client_frame) {
-                    (gpui::WindowBackgroundAppearance::Opaque, true) => {
-                        gpui::WindowBackgroundAppearance::Transparent
-                    }
-                    (appearance, _) => appearance,
-                };
-                window.set_background_appearance(appearance);
-                window.set_background_blur(theme.window_blur.into());
+                crate::settings_window::sync_window_background(window, client_frame, cx);
                 view
             },
         )

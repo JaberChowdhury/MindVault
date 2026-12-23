@@ -71,6 +71,7 @@ mod search;
 mod secrets;
 mod semantic;
 mod settings;
+pub mod settings_window;
 mod shell;
 pub mod single_instance;
 mod slides;

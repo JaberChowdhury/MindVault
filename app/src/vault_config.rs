@@ -192,6 +192,14 @@ pub(crate) struct GlobalState {
     /// Custom app icon path; empty = packaged icon.
     #[serde(default)]
     pub(crate) custom_icon: String,
+    /// Settings opens in its own window instead of the modal
+    /// (Settings -> Appearance -> Platform).
+    #[serde(default)]
+    pub(crate) settings_in_window: bool,
+    /// Window frame style id (`mindvault`/`native`, see
+    /// `settings::WindowFrameStyle`).
+    #[serde(default = "default_window_frame")]
+    pub(crate) window_frame: String,
     /// Hold-Ctrl/Cmd which-key shortcut hints. On by default.
     #[serde(default = "default_true")]
     pub(crate) whichkey_hints: bool,
@@ -356,6 +364,8 @@ impl Default for GlobalState {
             reduce_motion: false,
             use_system_accent: false,
             custom_icon: String::new(),
+            settings_in_window: false,
+            window_frame: default_window_frame(),
             whichkey_hints: true,
             pdf: PersistedPdfState::default(),
             hotkey_overrides: std::collections::BTreeMap::new(),
@@ -739,6 +749,10 @@ fn default_diff_view_mode() -> String {
 }
 fn default_locale() -> String {
     "system".to_string()
+}
+
+fn default_window_frame() -> String {
+    "mindvault".to_string()
 }
 
 fn default_true() -> bool {
@@ -1488,6 +1502,8 @@ mod tests {
             reduce_motion: true,
             use_system_accent: true,
             custom_icon: "/home/md/icon.png".to_string(),
+            settings_in_window: true,
+            window_frame: "native".to_string(),
             whichkey_hints: false,
             pdf: PersistedPdfState {
                 theme: Some("github".to_string()),
@@ -1601,6 +1617,8 @@ mod tests {
         assert!(loaded.reduce_motion);
         assert!(loaded.use_system_accent);
         assert_eq!(loaded.custom_icon, "/home/md/icon.png");
+        assert!(loaded.settings_in_window);
+        assert_eq!(loaded.window_frame, "native");
         assert!(!loaded.whichkey_hints);
         assert_eq!(loaded.pdf.theme.as_deref(), Some("github"));
         assert_eq!(loaded.pdf.page_size.as_deref(), Some("A3"));

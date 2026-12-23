@@ -407,12 +407,18 @@ Appearance settings; pinned tabs ≠ pinned palette commands).
       row (`diagnostics::startup_breakdown_line`, tested). No
       HW-accel toggle by design (GPUI GPU + software fallback, no
       switch); About + overlay say so.
-- [ ] **Custom app icon / native menus / window frame style / settings
-      in own window** — Wave 14 partial: custom icon setting
+- [x] **Custom app icon / native menus / window frame style / settings
+      in own window** — Wave 14: custom icon setting
       (Settings → Appearance → Platform; Linux user desktop-entry
       override, macOS/Windows bundle icon honest limit — GPUI has
-      no runtime icon API), native menus done (macOS). Still open:
-      window frame style, settings in own window.
+      no runtime icon API), native menus done (macOS). Wave 15:
+      settings in its own window (standing preference + modal
+      pop-out; same `NotesApp` entity rendered in a second window,
+      `app/src/settings_window.rs`) and window frame style
+      (MindVault frame / Native frame, persisted; GPUI takes
+      decorations at window creation, so it applies to new
+      windows and after a restart, and a compositor without
+      server decorations keeps the MindVault frame).
 - [x] **Inline title + properties-in-document modes** — Wave 11 (Settings → Editor → Display; click title renames, properties card/source/hidden, status-bar mode toggle). Original: — editable inline
       title toggle; properties visible/source/hidden; editing mode in
       status bar. _(S-M, W8/W11)_
