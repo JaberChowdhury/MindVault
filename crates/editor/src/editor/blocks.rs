@@ -170,6 +170,9 @@ impl Editor {
     /// Turn the caret's block into `kind` — what the slash menu and the block
     /// menu both do.
     pub fn set_block(&mut self, ix: usize, kind: BlockKind, cx: &mut Context<Self>) {
+        if self.mode == Mode::LivePreview {
+            return self.live_set_line_kind(Some(&kind), false, cx);
+        }
         if !self.blocks() {
             return;
         }
@@ -210,6 +213,9 @@ impl Editor {
         alert: Option<markdown::Callout>,
         cx: &mut Context<Self>,
     ) {
+        if self.mode == Mode::LivePreview {
+            return self.live_set_line_kind(None, true, cx);
+        }
         if !self.blocks() {
             return;
         }

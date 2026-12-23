@@ -194,8 +194,8 @@ impl NotesApp {
         let editor = open.editor.read(cx);
         let head = editor.selection().head;
         match editor.mode() {
-            Mode::Blocks | Mode::LivePreview => head.block,
-            Mode::Source => {
+            Mode::Blocks => head.block,
+            Mode::Source | Mode::LivePreview => {
                 let source = open.document.read(cx).source();
                 let marks = <App as markdown::AppExt>::marks(cx);
                 markdown::parse_at(&source, head.offset.min(source.len()), &marks)
@@ -324,7 +324,7 @@ impl NotesApp {
         let editor = open.editor.clone();
         let selection = editor.read(cx).selection();
         let end = text.trim_end().len();
-        if editor.read(cx).mode() == Mode::Source {
+        if editor.read(cx).mode().is_text_buffer() {
             // Source mode: append at the end of the caret's line.
             let source = open.document.read(cx).source();
             let offset = selection.head.offset.min(source.len());

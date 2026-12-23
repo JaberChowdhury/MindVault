@@ -66,8 +66,8 @@ fn live_preview_round_trips_byte_exact_with_the_caret(cx: &mut TestAppContext) {
     let (start, end) = in_preview.ordered();
     assert_eq!(
         &text[start.offset..end.offset],
-        "bold",
-        "the selection crossed onto the same words"
+        "**bold",
+        "the selection crossed onto the same words (opening mark included, as source mapping does)"
     );
 
     // Source and back: the same buffer, so nothing at all moves.
@@ -96,17 +96,17 @@ fn typing_in_live_preview_is_source_typing_and_undo_crosses_switches(cx: &mut Te
     cx.simulate_input("#");
     cx.simulate_keystrokes("end enter");
     cx.simulate_input("more");
-    assert_eq!(source(&editor, &mut cx), "## Title\n\nbody\nmore");
+    assert_eq!(source(&editor, &mut cx), "## Title\nmore\n\nbody");
 
     set_mode(&editor, Mode::Source, &mut cx);
-    assert_eq!(source(&editor, &mut cx), "## Title\n\nbody\nmore");
+    assert_eq!(source(&editor, &mut cx), "## Title\nmore\n\nbody");
 
     // Undo steps back over the switch first, then over the typing,
     // then over the switch into live preview.
     cx.simulate_keystrokes(&format!("{PRIMARY}-z"));
     cx.run_until_parked();
     assert_eq!(mode(&editor, &mut cx), Mode::LivePreview);
-    assert_eq!(source(&editor, &mut cx), "## Title\n\nbody\nmore");
+    assert_eq!(source(&editor, &mut cx), "## Title\nmore\n\nbody");
     cx.simulate_keystrokes(&format!("{PRIMARY}-z {PRIMARY}-z {PRIMARY}-z"));
     cx.run_until_parked();
     assert_eq!(source(&editor, &mut cx), "# Title\n\nbody");

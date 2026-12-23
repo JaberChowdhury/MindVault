@@ -62,6 +62,7 @@ pub(crate) enum ViewMode {
 
 impl ViewMode {
     /// Every face, in status-chip cycle order.
+    #[cfg(test)]
     pub(crate) const ALL: [Self; 4] =
         [Self::Blocks, Self::LivePreview, Self::Source, Self::Reading];
 

@@ -353,3 +353,147 @@ fn place_anchors(anchors: &mut [Anchor], place: impl Fn(usize) -> Option<Cursor>
         };
     }
 }
+
+impl Editor {
+    /// Live Preview formatting: the buffer is markdown text, so a
+    /// format command edits the syntax itself (wrap/unwrap a mark,
+    /// rewrite the caret line's prefix) as one undo step.
+    pub(super) fn live_toggle_mark(&mut self, mark: &Mark, cx: &mut Context<Self>) {
+        let delim = match mark {
+            Mark::Bold => "**",
+            Mark::Italic => "*",
+            Mark::Strike => "~~",
+            Mark::Code => "`",
+            Mark::Underline => "<u>",
+            Mark::Custom(name) if name == HIGHLIGHT_MARK => "==",
+            _ => return,
+        };
+        let close = if delim == "<u>" { "</u>" } else { delim };
+        let sel = self.selection.ordered();
+        let (start, end) = (sel.0.offset, sel.1.offset);
+        self.edit(EditKind::Structure, cx, |this| {
+            let Some(text) = this
+                .doc
+                .edit()
+                .blocks
+                .first_mut()
+                .and_then(|b| b.text_at_mut(Part::Code))
+            else {
+                return vec![];
+            };
+            let src = text.text.clone();
+            let (start, end) = (start.min(src.len()), end.min(src.len()));
+            if start == end {
+                // Collapsed: insert the pair, caret between them.
+                text.insert(start, &format!("{delim}{close}"));
+                this.selection = Selection::at(Cursor::new(0, Part::Code, start + delim.len()));
+            } else if src[..start].ends_with(delim) && src[end..].starts_with(close) {
+                text.remove(end..end + close.len());
+                text.remove(start - delim.len()..start);
+                this.selection = Selection::new(
+                    Cursor::new(0, Part::Code, start - delim.len()),
+                    Cursor::new(0, Part::Code, end - delim.len()),
+                );
+            } else if src[start..end].starts_with(delim)
+                && src[start..end].ends_with(close)
+                && end - start >= delim.len() + close.len()
+            {
+                text.remove(end - close.len()..end);
+                text.remove(start..start + delim.len());
+                this.selection = Selection::new(
+                    Cursor::new(0, Part::Code, start),
+                    Cursor::new(0, Part::Code, end - delim.len() - close.len()),
+                );
+            } else {
+                text.insert(end, close);
+                text.insert(start, delim);
+                this.selection = Selection::new(
+                    Cursor::new(0, Part::Code, start + delim.len()),
+                    Cursor::new(0, Part::Code, end + delim.len()),
+                );
+            }
+            vec![]
+        });
+    }
+
+    /// Rewrite the caret line's block prefix in Live Preview
+    /// (heading/list/task/quote/plain), preserving indent+content.
+    pub(super) fn live_set_line_kind(
+        &mut self,
+        kind: Option<&BlockKind>,
+        quote: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let caret = self.selection.head.offset;
+        self.edit(EditKind::Structure, cx, |this| {
+            let Some(text) = this
+                .doc
+                .edit()
+                .blocks
+                .first_mut()
+                .and_then(|b| b.text_at_mut(Part::Code))
+            else {
+                return vec![];
+            };
+            let src = text.text.clone();
+            let caret = caret.min(src.len());
+            let line_start = src[..caret].rfind('\n').map_or(0, |at| at + 1);
+            let line_end = src[caret..].find('\n').map_or(src.len(), |at| caret + at);
+            let line = &src[line_start..line_end];
+            let indent_len = line.len() - line.trim_start().len();
+            let indent = &line[..indent_len];
+            let mut rest = &line[indent_len..];
+            // Strip an existing quote then block prefix.
+            let quoted = rest.starts_with("> ");
+            if quoted {
+                rest = &rest[2..];
+            }
+            let content = if kind.is_some() {
+                strip_line_prefix(rest)
+            } else {
+                rest
+            };
+            let prefix = match kind {
+                Some(BlockKind::Heading { level, .. }) => {
+                    format!("{} ", "#".repeat((*level).clamp(1, 6) as usize))
+                }
+                Some(BlockKind::Bullet(_)) => "- ".to_string(),
+                Some(BlockKind::Ordered { number, .. }) => format!("{number}. "),
+                Some(BlockKind::Task { checked, .. }) => {
+                    format!("- [{}] ", if *checked { "x" } else { " " })
+                }
+                _ => String::new(),
+            };
+            let want_quote = if quote { !quoted } else { quoted };
+            let new_line = format!(
+                "{indent}{}{prefix}{content}",
+                if want_quote { "> " } else { "" }
+            );
+            if new_line != line {
+                text.remove(line_start..line_end);
+                text.insert(line_start, &new_line);
+            }
+            let at = (line_start + new_line.len()).min(text.text.len());
+            this.selection = Selection::at(Cursor::new(0, Part::Code, at));
+            vec![]
+        });
+    }
+}
+
+/// A line's content with its block prefix (heading/list/task) removed.
+fn strip_line_prefix(rest: &str) -> &str {
+    let hashes = rest.bytes().take_while(|b| *b == b'#').count();
+    if (1..=6).contains(&hashes) && rest[hashes..].starts_with(' ') {
+        return &rest[hashes + 1..];
+    }
+    for marker in ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "] {
+        if let Some(content) = rest.strip_prefix(marker) {
+            return content;
+        }
+    }
+    let digits = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits > 0 && (rest[digits..].starts_with(". ") || rest[digits..].starts_with(") ")) {
+        return &rest[digits + 2..];
+    }
+    rest
+}

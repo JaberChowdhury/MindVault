@@ -710,6 +710,9 @@ impl Editor {
     pub fn toggle_mark(&mut self, mark: Mark, cx: &mut Context<Self>) {
         // Nothing in the source is a mark: the markup is already spelled out,
         // and cmd-B over `**bold**` would fence what it reads.
+        if self.mode == Mode::LivePreview {
+            return self.live_toggle_mark(&mark, cx);
+        }
         if !self.blocks() {
             return;
         }
