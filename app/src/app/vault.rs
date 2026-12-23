@@ -74,8 +74,55 @@ impl NotesApp {
         }
     }
 
+    /// The configured default faces for a fresh tab.
+    pub(super) fn default_tab_faces(
+        &self,
+    ) -> (
+        crate::reading::ViewMode,
+        crate::reading::ViewMode,
+        crate::reading::ViewMode,
+    ) {
+        let edit_mode = match self.settings.default_editing_mode {
+            crate::settings::DefaultEditingMode::Blocks => crate::reading::ViewMode::Blocks,
+            crate::settings::DefaultEditingMode::LivePreview => {
+                crate::reading::ViewMode::LivePreview
+            }
+            crate::settings::DefaultEditingMode::Source => crate::reading::ViewMode::Source,
+        };
+        crate::reading::ViewMode::for_new_tab(
+            edit_mode,
+            matches!(
+                self.settings.default_view,
+                crate::settings::DefaultView::Reading
+            ),
+        )
+    }
+
     pub(super) fn ensure_open(&mut self, note: usize, cx: &mut Context<Self>) {
         if self.open.contains_key(&note) {
+            // Already open in a tab: keep its face. Open only in
+            // the background (its tab was closed, or it was
+            // pre-opened): this is a new tab, so the configured
+            // default view / editing mode applies again instead
+            // of the face stamped at first open.
+            let in_tab = self.note_id(note).is_some_and(|id| {
+                self.tabs.contains(&id)
+                    || self
+                        .split
+                        .as_ref()
+                        .is_some_and(|split| split.other.contains(&id))
+            });
+            if !in_tab {
+                let (mode, edit_mode, pre_source_mode) = self.default_tab_faces();
+                if let Some(open) = self.open.get_mut(&note) {
+                    open.view.mode = mode;
+                    open.view.edit_mode = edit_mode;
+                    open.view.pre_source_mode = pre_source_mode;
+                    let editor = open.editor.clone();
+                    let target = mode.editor_mode();
+                    editor.update(cx, |editor, cx| editor.set_mode(target, cx));
+                }
+            }
             return;
         }
         // The editor gets the body only; frontmatter is kept aside on
@@ -201,24 +248,10 @@ impl NotesApp {
         // Layout restore re-applies each tab's saved face after
         // this, so restored sessions keep theirs.
         let mut view = crate::reading::TabView::new(cx);
-        let edit_mode = match self.settings.default_editing_mode {
-            crate::settings::DefaultEditingMode::Blocks => crate::reading::ViewMode::Blocks,
-            crate::settings::DefaultEditingMode::LivePreview => {
-                crate::reading::ViewMode::LivePreview
-            }
-            crate::settings::DefaultEditingMode::Source => crate::reading::ViewMode::Source,
-        };
+        let (mode, edit_mode, pre_source_mode) = self.default_tab_faces();
+        view.mode = mode;
         view.edit_mode = edit_mode;
-        if matches!(
-            edit_mode,
-            crate::reading::ViewMode::Blocks | crate::reading::ViewMode::LivePreview
-        ) {
-            view.pre_source_mode = edit_mode;
-        }
-        view.mode = match self.settings.default_view {
-            crate::settings::DefaultView::Editing => edit_mode,
-            crate::settings::DefaultView::Reading => crate::reading::ViewMode::Reading,
-        };
+        view.pre_source_mode = pre_source_mode;
         // A fresh editor is in blocks form; put it in the form
         // the opening face needs (live preview or source; reading
         // keeps blocks under the read-only render).

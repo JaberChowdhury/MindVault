@@ -862,6 +862,17 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) {
         self.settings.default_editing_mode = choice;
+        // Existing tabs must honour it too: leaving reading
+        // returns to the configured face, not the one stamped
+        // when each tab first opened. Faces currently showing
+        // are left alone.
+        let (_, edit_mode, _) = self.default_tab_faces();
+        for open in self.open.values_mut() {
+            open.view.apply_default_editing(edit_mode);
+        }
+        if let Some((_, alt)) = &mut self.split_editor {
+            alt.view.apply_default_editing(edit_mode);
+        }
         self.persist_state(cx);
         cx.notify();
     }

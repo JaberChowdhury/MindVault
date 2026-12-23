@@ -167,6 +167,21 @@ impl ViewMode {
         }
     }
 
+    /// Faces for a tab opened fresh (or reopened after its tab
+    /// closed): the configured default editing face, shown
+    /// directly or under reading when the default view is
+    /// reading. Returns (mode, edit_mode, pre_source_mode).
+    /// A corrupt `edit` (reading) falls back to blocks.
+    pub(crate) fn for_new_tab(edit: Self, open_in_reading: bool) -> (Self, Self, Self) {
+        let edit = edit.editing_or_default();
+        let pre_source = match edit {
+            Self::Blocks | Self::LivePreview => edit,
+            Self::Source | Self::Reading => Self::Blocks,
+        };
+        let mode = if open_in_reading { Self::Reading } else { edit };
+        (mode, edit, pre_source)
+    }
+
     fn editing_or_default(self) -> Self {
         if self.is_editing() {
             self
@@ -231,6 +246,16 @@ impl TabView {
         }
     }
 
+    /// Adopt a new default editing face (Settings changed):
+    /// leaving reading must return to the configured face, not
+    /// the face stamped when the tab first opened. The face
+    /// currently showing is left alone.
+    pub(crate) fn apply_default_editing(&mut self, edit: ViewMode) {
+        let (_, edit, pre_source) = ViewMode::for_new_tab(edit, false);
+        self.edit_mode = edit;
+        self.pre_source_mode = pre_source;
+    }
+
     /// Switch faces, remembering the editing face for the return
     /// from reading and the rendered face for the return from
     /// source. Returns whether anything changed.
@@ -282,6 +307,37 @@ mod tests {
         assert_eq!(ViewMode::parse("preview"), ViewMode::Blocks);
         assert_eq!(ViewMode::parse("READING"), ViewMode::Blocks);
         assert_eq!(ViewMode::default(), ViewMode::Blocks);
+    }
+
+    #[test]
+    fn new_tab_faces_follow_default_editing_mode() {
+        // Regression (MD 2026-12-24): Live preview selected as
+        // default, but new tabs / leaving reading landed in the
+        // block editor because the return face was stamped once
+        // at first open and never followed the setting.
+        for edit in [ViewMode::Blocks, ViewMode::LivePreview, ViewMode::Source] {
+            assert_eq!(
+                ViewMode::for_new_tab(edit, false).0,
+                edit,
+                "new tab opens in the default editing face: {edit:?}"
+            );
+            let (mode, edit_mode, _) = ViewMode::for_new_tab(edit, true);
+            assert_eq!(mode, ViewMode::Reading);
+            assert_eq!(
+                mode.toggled_reading(edit_mode),
+                edit,
+                "leaving reading returns to the default: {edit:?}"
+            );
+        }
+        // Source default keeps a rendered return face for Ctrl+Shift+E.
+        assert_eq!(
+            ViewMode::for_new_tab(ViewMode::Source, false).2,
+            ViewMode::Blocks
+        );
+        assert_eq!(
+            ViewMode::for_new_tab(ViewMode::LivePreview, false).2,
+            ViewMode::LivePreview
+        );
     }
 
     #[test]
