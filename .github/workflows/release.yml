@@ -113,7 +113,7 @@ jobs:
         run: |
           attempt=1
           until sudo apt-get update && sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config clang cmake \
+            build-essential pkg-config clang cmake lld \
             libfontconfig-dev libfreetype-dev \
             libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libx11-dev libx11-xcb-dev libxcb1-dev \
@@ -131,11 +131,16 @@ jobs:
       # hiccup). A cancelled runner kills the step outright, so this does
       # not help there; that case is recovered by re-running the failed
       # job, which the partial publish below makes safe.
+      # --config .cargo/bundle-config.toml: size-optimised bundle
+      # profile (opt-z workspace shell, opt-3 deps + hot crates,
+      # Linux lld ICF, macOS hidden Rust exports; see that file and
+      # context/wave16-bundle.md). Plain local --release builds do
+      # not use it.
       - name: Build release binaries
         shell: bash
         run: |
           attempt=1
-          until cargo build --release --locked -p markdown-editor \
+          until cargo --config .cargo/bundle-config.toml build --release --locked -p markdown-editor \
             --bin markdown-editor --bin mindvault --bin mindvault-mcp; do
             if [ "$attempt" -ge 2 ]; then
               echo "::error::cargo build failed after $attempt attempts."

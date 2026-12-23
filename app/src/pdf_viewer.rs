@@ -18,7 +18,6 @@
 //! PDFs fall back to the extracted-text view with the reason shown.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -233,9 +232,11 @@ pub(crate) fn page_texts(path: &Path, page_count: usize) -> Vec<String> {
 
 thread_local! {
     /// Embed previews by (path, mtime, page): painting an embed
-    /// happens every frame, rasterizing must not.
-    static EMBED_CACHE: RefCell<HashMap<(PathBuf, u64, usize), Option<(Arc<gpui::RenderImage>, (f32, f32))>>> =
-        RefCell::new(HashMap::new());
+    /// happens every frame, rasterizing must not. Byte-budgeted
+    /// (Wave 16): a 720px-wide page raster is ~3 MiB, so the old
+    /// 32-entry cap was a ~94 MiB worst case.
+    static EMBED_CACHE: RefCell<crate::byte_cache::ByteCache<(PathBuf, u64, usize), Option<(Arc<gpui::RenderImage>, (f32, f32))>>> =
+        RefCell::new(crate::byte_cache::ByteCache::new(16 * 1024 * 1024));
 }
 
 /// Rendered page for a `![[file.pdf#page=N]]` embed, cached.
@@ -249,7 +250,7 @@ pub(crate) fn embed_preview(
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or(0, |d| d.as_secs());
     let key = (path.to_path_buf(), mtime, page);
-    if let Some(cached) = EMBED_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+    if let Some(cached) = EMBED_CACHE.with(|cache| cache.borrow_mut().get(&key)) {
         return cached;
     }
     let rendered = load_pdf(path).ok().and_then(|pdf| {
@@ -258,13 +259,10 @@ pub(crate) fn embed_preview(
         let scale = (720.0 / width_pt.max(1.0)).clamp(0.4, 2.0);
         render_page(&pdf, page, scale)
     });
-    EMBED_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= 32 {
-            cache.clear();
-        }
-        cache.insert(key, rendered.clone());
+    let bytes = rendered.as_ref().map_or(64, |(image, _)| {
+        crate::byte_cache::render_image_bytes(image)
     });
+    EMBED_CACHE.with(|cache| cache.borrow_mut().insert(key, rendered.clone(), bytes));
     rendered
 }
 

@@ -69,4 +69,19 @@ impl<S> SnapshotHistory<S> {
             self.undo.pop_front();
         }
     }
+
+    /// Drop the oldest undo steps until their total `weight` fits
+    /// `max_weight` (Wave 16 memory: a step-count cap alone lets
+    /// 100 snapshots of a huge document retain 100x its size).
+    /// The newest step is always kept, however heavy, so undo
+    /// never silently becomes unavailable.
+    pub fn trim_undo_to_weight(&mut self, max_weight: usize, weight: impl Fn(&S) -> usize) {
+        let mut total: usize = self.undo.iter().map(&weight).sum();
+        while self.undo.len() > 1 && total > max_weight {
+            let Some(oldest) = self.undo.pop_front() else {
+                break;
+            };
+            total -= weight(&oldest);
+        }
+    }
 }

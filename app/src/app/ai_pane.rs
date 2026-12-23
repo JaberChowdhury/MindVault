@@ -106,14 +106,14 @@ impl NotesApp {
                         path: &entry.path,
                         rel_path: &rels[index],
                         title: &entry.title,
-                        body: &entry.body,
+                        body: crate::semantic::BodyRef::Shared(&entry.body),
                         tags: &entry.tags,
                     }),
                     _ => docs.push(crate::semantic::SemanticDoc {
                         path: note.path.as_deref().unwrap_or(Path::new("")),
                         rel_path: &rels[index],
                         title: &note.title,
-                        body: &note.source,
+                        body: crate::semantic::BodyRef::Borrowed(&note.source),
                         tags: indexed.map(|entry| &entry.tags).unwrap_or(&no_tags),
                     }),
                 }
@@ -222,7 +222,10 @@ impl NotesApp {
                     let loaded = self.notes.get(note).map(|n| n.source.clone());
                     match loaded {
                         Some(source) if !source.is_empty() => Some(source),
-                        _ => self.index.get(&hit.path).map(|entry| entry.body.clone()),
+                        _ => self
+                            .index
+                            .get(&hit.path)
+                            .map(|entry| entry.body.to_string()),
                     }
                 })
                 .unwrap_or_default();

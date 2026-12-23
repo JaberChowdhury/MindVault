@@ -5,6 +5,11 @@
 
 use super::*;
 
+/// One 120Hz frame. The graph loops were the last hard 60fps cap
+/// in the app (16ms timers); gpui presents vsync-driven, so on a
+/// 60Hz panel these wake-ups coalesce to 60 presented frames.
+const FRAME: Duration = Duration::from_micros(8_333);
+
 impl NotesApp {
     // ---- graph -----------------------------------------------------------
 
@@ -187,9 +192,7 @@ impl NotesApp {
         cx.notify();
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
+                cx.background_executor().timer(FRAME).await;
                 let done = this
                     .update(cx, |this, cx| {
                         let Some(state) = &mut this.graph else {
@@ -198,7 +201,9 @@ impl NotesApp {
                         if state.reveal_generation != generation {
                             return true;
                         }
-                        let next = state.reveal.unwrap_or(1.0) + 0.018;
+                        // Half the old 16ms step, twice as often:
+                        // same ~0.93s reveal, 120Hz steps.
+                        let next = state.reveal.unwrap_or(1.0) + 0.009;
                         state.reveal = if next >= 1.0 { None } else { Some(next) };
                         cx.notify();
                         state.reveal.is_none()
@@ -368,9 +373,7 @@ impl NotesApp {
     pub(super) fn spawn_graph_settle(&mut self, generation: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
+                cx.background_executor().timer(FRAME).await;
                 let done = this
                     .update(cx, |this, cx| {
                         let Some(state) = &mut this.graph else {
@@ -382,8 +385,11 @@ impl NotesApp {
                         let n = state.graph.nodes.len().max(1);
                         // Barnes-Hut ticks are O(n log n); a few per
                         // frame animates the settle (~1s) without
-                        // janking, even at the node cap.
-                        let iterations = (6_000 / n).clamp(2, 20);
+                        // janking, even at the node cap. Half the
+                        // old 16ms chunk at twice the rate: same
+                        // ticks/sec, half the sim cost per frame —
+                        // the 8.3ms budget is what changed.
+                        let iterations = (3_000 / n).clamp(2, 10);
                         let settled = state.sim.step(&state.graph, iterations);
                         // Only consume the pending fit once real
                         // nodes exist: opening the graph while the

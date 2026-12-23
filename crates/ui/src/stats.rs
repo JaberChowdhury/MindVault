@@ -46,15 +46,70 @@ const HISTORY: usize = 120;
 pub const WIDTH: f32 = 236.0;
 /// Expanded card width.
 pub const WIDTH_EXPANDED: f32 = 264.0;
+/// Width of the value column, so a digit arriving or leaving never
+/// reflows the row it is in.
 const VALUE_WIDTH: f32 = 96.0;
 const SPARK_W: f32 = 46.0;
 const SPARK_H: f32 = 14.0;
+
+/// Rolling frame-interval percentiles: the last [`FrameTimes::CAP`]
+/// intervals between presented frames, idle gaps excluded. FPS alone
+/// hides jank — a 120Hz panel drawing at p50 8.3ms / p95 25ms feels
+/// broken while averaging a healthy-looking number. Pure, so the
+/// percentile math is unit-tested without a window.
+#[derive(Default)]
+pub struct FrameTimes {
+    /// Milliseconds, oldest first; a plain Vec trimmed from the front
+    /// (CAP is small, and this runs once per presented frame).
+    samples: Vec<f32>,
+}
+
+impl FrameTimes {
+    /// Two seconds at 120Hz.
+    pub const CAP: usize = 240;
+    /// Intervals past this are idle time between interactions, not
+    /// frame cost — recording them would swamp the percentiles.
+    pub const IDLE_GAP_MS: f32 = 100.0;
+
+    pub fn push(&mut self, interval_ms: f32) {
+        if !interval_ms.is_finite() || interval_ms <= 0.0 || interval_ms > Self::IDLE_GAP_MS {
+            return;
+        }
+        if self.samples.len() >= Self::CAP {
+            self.samples.remove(0);
+        }
+        self.samples.push(interval_ms);
+    }
+
+    /// Nearest-rank percentile (`q` in 0..=1), `None` before the
+    /// first frame pair.
+    pub fn percentile(&self, q: f32) -> Option<f32> {
+        if self.samples.is_empty() {
+            return None;
+        }
+        let mut sorted = self.samples.clone();
+        sorted.sort_by(f32::total_cmp);
+        let rank = (q.clamp(0.0, 1.0) * sorted.len() as f32).ceil() as usize;
+        Some(sorted[rank.saturating_sub(1).min(sorted.len() - 1)])
+    }
+
+    pub fn len(&self) -> usize {
+        self.samples.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+}
 
 /// The developer meter. One per window — two mounted meters each count
 /// the other's frames, and neither reads zero again.
 pub struct Stats {
     painter: Painter,
     frames: u32,
+    /// Last non-meter render, for the frame interval.
+    last_frame: Option<Instant>,
+    frame_times: FrameTimes,
     since: Instant,
     cpu_since: Option<Duration>,
     gpu_since: Option<Duration>,
@@ -62,7 +117,6 @@ pub struct Stats {
     history: VecDeque<Reading>,
     /// Inter-frame gaps (ms) in the current bucket, for frame time.
     gaps: Vec<f32>,
-    last_frame: Option<Instant>,
     expanded: bool,
     copied: bool,
     started: Instant,
@@ -74,6 +128,8 @@ struct Reading {
     fps: f32,
     /// Mean inter-frame gap this bucket; `None` when idle (<2 frames).
     frame_ms: Option<f32>,
+    /// Frame-interval p50/p95/p99 in ms over the rolling window.
+    frame_pct: Option<(f32, f32, f32)>,
     /// 1% low fps (from the p99 gap); `None` when idle.
     low_fps: Option<f32>,
     /// Percent of one core, the figure Activity Monitor prints.
@@ -89,6 +145,8 @@ impl Stats {
         Self {
             painter: Painter::of(cx),
             frames: 0,
+            last_frame: None,
+            frame_times: FrameTimes::default(),
             since: Instant::now(),
             cpu_since: cpu_time(),
             gpu_since: None,
@@ -98,7 +156,6 @@ impl Stats {
             },
             history: VecDeque::new(),
             gaps: Vec::new(),
-            last_frame: None,
             expanded: false,
             copied: false,
             started: Instant::now(),
@@ -117,6 +174,7 @@ impl Stats {
             self.history.push_back(Reading {
                 fps: 58.0 + wave * 6.0,
                 frame_ms: Some(16.7 - wave),
+                frame_pct: Some((15.9 - wave, 19.4 - wave, 21.3 - wave)),
                 low_fps: Some(47.0 + wave * 4.0),
                 cpu: Some(12.0 + wave * 7.0),
                 gpu: Some(21.0 + wave * 9.0),
@@ -134,9 +192,13 @@ impl Stats {
     fn diagnostics_text(&self) -> String {
         let r = self.reading;
         format!(
-            "MindVault developer overlay\nfps: {:.0} (frame {}, 1% low {})\ncpu: {}\ngpu: {} ({})\nmem: {}\nuptime: {}\nsamples: {} (60s @ 2Hz)",
+            "MindVault developer overlay\nfps: {:.0} (frame {}, p50/p95/p99 {}, 1% low {})\ncpu: {}\ngpu: {} ({})\nmem: {}\nuptime: {}\nsamples: {} (60s @ 2Hz)",
             r.fps,
             fmt_ms(r.frame_ms),
+            r.frame_pct.map_or_else(
+                || "—".into(),
+                |(p50, p95, p99)| format!("{p50:.1}/{p95:.1}/{p99:.1} ms")
+            ),
             r.low_fps
                 .map_or_else(|| "—".into(), |v| format!("{v:.0} fps")),
             fmt_pct(r.cpu),
@@ -198,6 +260,7 @@ impl Render for Stats {
                 if gap < 1000.0 && self.gaps.len() < 4096 {
                     self.gaps.push(gap);
                 }
+                self.frame_times.push(gap);
             }
             self.last_frame = Some(now);
         }
@@ -214,6 +277,14 @@ impl Render for Stats {
             self.reading = Reading {
                 fps: self.frames as f32 / elapsed.as_secs_f32(),
                 frame_ms,
+                frame_pct: match (
+                    self.frame_times.percentile(0.50),
+                    self.frame_times.percentile(0.95),
+                    self.frame_times.percentile(0.99),
+                ) {
+                    (Some(p50), Some(p95), Some(p99)) => Some((p50, p95, p99)),
+                    _ => None,
+                },
                 low_fps,
                 cpu: self.cpu_since.zip(cpu).map(|(then, cpu)| share(then, cpu)),
                 gpu: self.gpu_since.zip(gpu).map(|(then, gpu)| share(then, gpu)),
@@ -292,6 +363,29 @@ impl Render for Stats {
                         &history,
                         |r| Some(r.fps),
                         60.0,
+                    ))
+                    .child(metric_row(
+                        theme,
+                        "P50/P95",
+                        reading.frame_pct.map_or_else(
+                            || "—".to_string(),
+                            |(p50, p95, _)| format!("{p50:.1}/{p95:.1}"),
+                        ),
+                        theme.accent,
+                        &history,
+                        |r| r.frame_pct.map(|(_, p95, _)| p95),
+                        33.3,
+                    ))
+                    .child(metric_row(
+                        theme,
+                        "P99",
+                        reading
+                            .frame_pct
+                            .map_or_else(|| "—".to_string(), |(_, _, p99)| format!("{p99:.1} ms")),
+                        theme.warning,
+                        &history,
+                        |r| r.frame_pct.map(|(_, _, p99)| p99),
+                        33.3,
                     ))
                     .child(metric_row(
                         theme,
@@ -446,7 +540,7 @@ fn metric_row(
         .gap(px(8.0))
         .child(
             div()
-                .w(px(30.0))
+                .w(px(46.0))
                 .text_style(TextStyle::Subheadline)
                 .text_color(theme.text_faint)
                 .child(label),
@@ -689,7 +783,7 @@ fn renderer_name() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{fmt_mem, fmt_pct, fmt_uptime, gap_stats, parse_fdinfo_gpu_ns};
+    use super::{FrameTimes, fmt_mem, fmt_pct, fmt_uptime, gap_stats, parse_fdinfo_gpu_ns};
     use std::time::Duration;
 
     #[test]
@@ -723,5 +817,42 @@ mod tests {
         assert_eq!(fmt_uptime(Duration::from_secs(45)), "45s");
         assert_eq!(fmt_uptime(Duration::from_secs(125)), "2m 05s");
         assert_eq!(fmt_uptime(Duration::from_secs(3725)), "1h 02m");
+    }
+
+    #[test]
+    fn percentiles_are_nearest_rank() {
+        let mut times = FrameTimes::default();
+        assert_eq!(times.percentile(0.5), None);
+        for ms in 1..=100 {
+            times.push(ms as f32);
+        }
+        assert_eq!(times.percentile(0.50), Some(50.0));
+        assert_eq!(times.percentile(0.95), Some(95.0));
+        assert_eq!(times.percentile(0.99), Some(99.0));
+        assert_eq!(times.percentile(1.0), Some(100.0));
+    }
+
+    #[test]
+    fn idle_gaps_and_junk_are_not_frame_cost() {
+        let mut times = FrameTimes::default();
+        times.push(8.3);
+        times.push(5_000.0); // idle between interactions
+        times.push(0.0);
+        times.push(f32::NAN);
+        assert_eq!(times.len(), 1);
+        assert_eq!(times.percentile(0.99), Some(8.3));
+    }
+
+    #[test]
+    fn window_is_bounded_and_rolls() {
+        let mut times = FrameTimes::default();
+        for _ in 0..FrameTimes::CAP {
+            times.push(16.7);
+        }
+        for _ in 0..FrameTimes::CAP {
+            times.push(8.3);
+        }
+        assert_eq!(times.len(), FrameTimes::CAP);
+        assert_eq!(times.percentile(0.50), Some(8.3));
     }
 }

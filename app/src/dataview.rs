@@ -264,8 +264,10 @@ pub(crate) struct Page {
     pub(crate) size: u64,
     /// Frontmatter properties plus inline fields, keys lowercased.
     pub(crate) fields: Vec<(String, Value)>,
-    /// Body text, for `TASK` rows.
-    pub(crate) body: String,
+    /// Body text, for `TASK` rows. Shared with the vault index
+    /// (Wave 16): building pages for a query used to clone every
+    /// note body in the vault.
+    pub(crate) body: std::sync::Arc<str>,
 }
 
 impl Page {
@@ -1392,7 +1394,7 @@ impl NotesApp {
                 frontmatter,
                 &note.source,
             );
-            let mut page = self.page_from_index(&entry, note.source.clone());
+            let mut page = self.page_from_index(&entry, std::sync::Arc::from(note.source.as_str()));
             page.path = note.path.clone();
             if page.path.is_none() {
                 page.relative = note.title.clone();
@@ -1404,7 +1406,7 @@ impl NotesApp {
         pages
     }
 
-    fn page_from_index(&self, entry: &IndexedNote, body: String) -> Page {
+    fn page_from_index(&self, entry: &IndexedNote, body: std::sync::Arc<str>) -> Page {
         let relative = match self.vault_path.as_deref() {
             Some(vault) => crate::vault_config::relativize(vault, &entry.path),
             None => entry
@@ -1904,7 +1906,7 @@ mod tests {
                 .iter()
                 .map(|(key, value)| (key.to_string(), value.clone()))
                 .collect(),
-            body: String::new(),
+            body: std::sync::Arc::from(""),
         }
     }
 
@@ -1922,7 +1924,7 @@ mod tests {
         );
         alpha.outlinks = vec!["Beta".to_string()];
         alpha.body =
-            "- [ ] Ship alpha #work 📅 2026-12-24\n- [x] Draft alpha ✅ 2026-12-20\n".to_string();
+            "- [ ] Ship alpha #work 📅 2026-12-24\n- [x] Draft alpha ✅ 2026-12-20\n".into();
         let mut beta = page(
             "Beta",
             "Projects/",
@@ -1933,7 +1935,7 @@ mod tests {
                 ("done", Value::Bool(true)),
             ],
         );
-        beta.body = "- [ ] Polish beta\n".to_string();
+        beta.body = "- [ ] Polish beta\n".into();
         let gamma = page(
             "Gamma",
             "Notes/",

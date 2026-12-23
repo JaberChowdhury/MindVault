@@ -38,9 +38,14 @@ pub(crate) const TERMINAL_CONTEXT: &str = "MindVaultTerminal";
 pub(crate) const DEFAULT_HEIGHT: f32 = 260.0;
 const MIN_HEIGHT: f32 = 120.0;
 const MAX_HEIGHT: f32 = 720.0;
-/// How often the drain loop wakes while the panel is open. Output is
-/// drained on render too; this only guarantees a render happens.
+/// How often the drain loop wakes while the panel is open and idle.
+/// Output is drained on render too; this only guarantees a render
+/// happens. While output is flowing the loop polls at one 120Hz
+/// frame instead ([`POLL_BUSY`]) — the old flat 40ms capped
+/// terminal output at 25 presented frames/sec however fast the
+/// shell produced it.
 const POLL: Duration = Duration::from_millis(40);
+const POLL_BUSY: Duration = Duration::from_micros(8_333);
 
 /// Marker for the height drag, like the sidebar dividers'.
 pub(crate) struct TerminalDrag;
@@ -358,22 +363,25 @@ impl NotesApp {
             return;
         }
         self.terminal.poll_task = Some(cx.spawn(async move |this, cx| {
+            // Adaptive: busy output polls per 120Hz frame, an idle
+            // shell at the old 40ms — no extra idle wake-ups.
+            let mut wait = POLL;
             loop {
-                cx.background_executor().timer(POLL).await;
-                let keep_going = this
-                    .update(cx, |this, cx| {
-                        if !this.terminal.open {
-                            this.terminal.poll_task = None;
-                            return false;
-                        }
-                        if this.drain_terminal() {
-                            cx.notify();
-                        }
-                        true
-                    })
-                    .unwrap_or(false);
-                if !keep_going {
-                    break;
+                cx.background_executor().timer(wait).await;
+                let outcome = this.update(cx, |this, cx| {
+                    if !this.terminal.open {
+                        this.terminal.poll_task = None;
+                        return None;
+                    }
+                    let changed = this.drain_terminal();
+                    if changed {
+                        cx.notify();
+                    }
+                    Some(changed)
+                });
+                match outcome {
+                    Ok(Some(changed)) => wait = if changed { POLL_BUSY } else { POLL },
+                    _ => break,
                 }
             }
         }));
