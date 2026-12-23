@@ -12,6 +12,110 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-23
+
+### Features
+
+- **editor:** LivePreview mode on the source text buffer (`5ac8b71`)
+- **app:** four view modes — block editor, live preview, source, reading (`3def080`)
+- **properties:** user-friendly redesign — picker, library, typed chips (`2dcbb97`)
+- **theme:** G2 corner curves by default, G0-G3 in Appearance (`66e370a`)
+- **mermaid:** ZenUML rendering + readable full-height diagram sizing (`78c1f85`)
+- **update:** Settings Updates tab, rendered changelog, static manifest feed (`7352868`)
+- **markdown:** live preview paint — decorated source with Shown caret mapping (`4e7730b`)
+- **history:** timeline commits, full-width added-file diff, rendered preview, Bengali wrap (`e285a4c`)
+- **plugins:** ribbon options are built-in plugins with own settings pages (`1c16269`)
+- **appearance:** icon size setting, icons scale with Ctrl +/- zoom (`a5c8462`)
+- **settings:** Apple HIG grouped-card redesign (part A) (`68a411d`)
+- **settings:** Apple HIG grouped-card redesign (part B) (`b6c5b54`)
+- **editor:** live preview formatting + text-buffer offset grouping (`c2f019b`)
+- **editor:** live preview widgets — diagram fences, pictures, embeds (`2f9daf6`)
+- **editor:** Obsidian spacing tokens, heading scale, readable defaults (`72b23b3`)
+- **editor:** live preview table grid, spellcheck, line numbers, decoration cache (`d73a9ba`)
+- **markdown:** live preview decoration completeness (`84c4dd9`)
+- **nav:** Obsidian breadcrumb bar with per-pane history (`c73c724`)
+- **sidebar:** animate left/right sidebar toggle slide (`96cf9a2`)
+- **editor:** Obsidian spacing tokens, heading scale, readable defaults (`03ad7d3`)
+- **editor:** live preview spacing rhythm and full-width widgets (`4ac4b27`)
+- **dev:** developer mode overlay bottom-right with sparklines (`5ec2611`)
+- **todo:** .todo board files - format, CLI, board UI, modal (`a24cefc`)
+- **zoom:** 25-500% document zoom, mermaid box scales with it (`6948d4e`)
+- **editor:** left alignment default, line numbers off by default (`176701f`)
+- **editor:** left + full width default, readable column opt-in (`9f543be`)
+
+### Bug fixes
+
+- **update:** compact floating prompt, ask before restarting (`29ca053`)
+- **explorer:** move Tree/Navigator switch to Settings only (`40e23c7`)
+- **properties:** clippy wildcard arms (`fc17912`)
+- **source:** uniform mono gutter, current-line highlight, fold markers (`4b4809e`)
+- **outline:** animated scroll to heading with highlight flash (`1bc8546`)
+- **slides:** Exit presentation chip, occlude overlay so clicks cannot close app (`d511372`)
+- **properties:** literal escapes, library row crowding, chip stretch (`f367467`)
+- **properties:** drop library type chip so names fit (`41d9bfc`)
+- **editor:** setext underline typed under a paragraph makes a heading (`8847202`)
+- **markdown:** ordered marker column scales with font and digits (`4d9bf63`)
+- **overlays:** occlude every scrim overlay so clicks cannot fall through to caption/app (`09d83e5`)
+- **source:** left-edge full-width layout like a code editor (`c6b3bc5`)
+- **focus:** no top pad — line 1 starts at the top, clean SHOT_SOURCE seed (`b3e6584`)
+- **mermaid:** expanded viewer reuses fence renderer, supersampled raster, background toggle (`c51dd75`)
+- **update:** single status-bar pill for the whole update flow (`677ff8f`)
+- **file-ops:** in-app rename, create in folder, in-app save, title=file name (`a3d5d53`)
+- **sidebar:** target_open is test-only (`714e191`)
+- **sidebar:** titlebar switcher waits for animated width (`a5380ff`)
+- **sidebar:** drop titlebar strip clip that cut the toggle (`4dfa87d`)
+- **graph:** Obsidian parity - all nodes, spread layout, small muted dots, zoom label fade, floating chrome (`8f03799`)
+- **statusbar:** remove duplicate help button, keep ribbon help (`9c760a0`)
+- **integration:** ordered marker test for em spacing tokens (`d19257c`)
+- **editor:** repair live preview union compile errors (`5fe593c`)
+- **integration:** mermaid prepare on usvg 0.51 resolver API (`3720cb6`)
+- **bundle:** strip via linker flags (config strip= is ignored, kept 2.9MiB symtab) (`f27e8b1`)
+- **integration:** live preview fence doc_scale for zoom (`d087112`)
+- **integration:** icons scale to 500% zoom, drop dead viewer cache (`0677278`)
+
+### Performance
+
+- **fps:** 120Hz pacing — hover/drag leases, graph timers, terminal poll; frame p50/p95/p99 in stats (`c58d570`)
+- **search:** intern BM25 terms, dedupe rel paths (Wave 16 memory) (`5527690`)
+- **caches:** byte budgets for raster/transclusion caches (Wave 16 memory) (`ed8f4d2`)
+- **memory:** shared Arc<str> note bodies, interned semantic vectors (Wave 16) (`6795c8a`)
+- **editor:** weight-cap undo snapshots by retained blocks (Wave 16 memory) (`098b919`)
+- **graph,explorer:** cache colour groups + explorer paint sets; no per-frame HashSets (`57ece7d`)
+- **editor:** fuse hidden-mask into gaps pass (one less O(blocks) alloc/frame) (`2a05204`)
+- **graph:** reuse sim scratch (quadtree/stack/collision grid) across ticks (`277f5fc`)
+
+### Documentation
+
+- **showcase:** commit MD 1460-line renderer showcase (was uncommitted, kept getting lost) (`710d1d7`)
+- **editor:** live preview feature matrix (`15a1a72`)
+- **memory:** Wave 16 audit table + rustfmt (worker B) (`cd7fe1f`)
+- **bundle:** wave16 research + measured sizes (GUI -9.1%, total -9.3% Linux) (`cadbb0a`)
+- **wave16:** FPS audit, bottlenecks, before/after frame numbers (`58c93ea`)
+- **perf:** wave16 baseline + Zed bundle research (`f034516`)
+- **perf:** wave16 results bundle -9.3% memory caps fps 120Hz (`41f13c6`)
+
+### Tests
+
+- **markdown:** showcase renderer regression (parse/headings/mermaid/round-trip) (`03f6613`)
+- **graph:** ignored per-tick step bench (233/500/2000 nodes) (`6a2206d`)
+
+### Build & packaging
+
+- **release:** Zed-style bundle-config (opt-z shell, opt-3 deps/hot, ICF, macOS unexported) (`6df9274`)
+
+### Chores
+
+- **deps:** accept Dependabot PRs #2-#7 for v0.0.4 (`948c853`)
+
+### Style
+
+- rustfmt wave16-fps files (`4242aa4`)
+
+### Other changes
+
+- Plugin order: drag reorder ribbon and settings, off disappears in place (`7f51c94`)
+- Live preview interactions: checkbox/link clicks, exact selection mapping, line folding, outline jumps (`1dcb2e8`)
+
 ## [0.0.3] - 2026-12-23
 
 ### Features
