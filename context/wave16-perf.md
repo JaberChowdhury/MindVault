@@ -65,6 +65,53 @@ graph timer 16ms (app/src/app/graph_kanban.rs), motion lease claims.
 | Cold search p95 / scan+index | 0.106s / 0.037s | Wave 15 |
 | VM debug idle RSS | 212–238 MiB | footprint.md (lavapipe) |
 
-## Results
+## Results (integrated muse/wave-16-perf)
 
-(filled at integration: bundle / memory / fps worker reports)
+### Bundle — measured, MD laptop, same source/machine
+| binary | before | after | Δ |
+|---|---:|---:|---:|
+| GUI | 119,114,144 | 108,303,648 | -9.1% (gzip -10.4%) |
+| CLI | 19,939,880 | 17,811,464 | -10.7% |
+| MCP | 3,267,856 | 2,919,560 | -10.7% |
+| total installed | 142.3MB | 129.0MB | **-9.3%** |
+
+`.cargo/bundle-config.toml` (Zed #65168 pattern): workspace opt-z,
+deps `"*"` opt-3, hot opt-3 (bezel-editor/markdown/ui/motion/syntax,
+diff-view), cold opt-z (shell, mermaid, canvas, terminal, agent,
+icons). Linux lld `--icf=safe --strip-all` (#65169; config
+`strip=` silently ignored — caught by measuring, linker flags used),
+macOS `-unexported_symbol,__R* -x`, Windows `/OPT:REF,ICF`.
+release.yml wired + lld apt. Plain release build unaffected.
+Detail: context/wave16-bundle.md. mac/win unmeasured, expect ≥Linux.
+Rejected: share-generics (Zed #64335 bloated), UPX (startup/AV),
+panic=abort (diagnostics), opt-z hot crates (FPS).
+
+### Memory — retained-after-use (estimates, retained_bytes() added)
+| structure | 2,032 notes | 10k |
+|---|---|---|
+| Search BM25 | ~16 → ~4 MiB | ~55 → ~13 MiB |
+| Semantic TF-IDF | ~11 → ~2 MiB | ~55 → ~6 MiB |
+| Dataview body clones | ~3 → ~0 | ~15 → ~0 |
+| PDF/drawing/transclusion/mermaid caches | worst 94/128/tens/100s → caps 16/16/4/64 MiB | same |
+| Undo 10k-block note | ~8 → ~2 MiB | same |
+
+Interned terms/stems u32, Arc<str> shared bodies, byte-bounded LRU
+caches, undo weight cap. Cold idle 112–117 MiB barely moves
+(search/semantic lazy); floor is GPUI/font/GPU/binary — heap profile
+on laptop release is next step, not guessing. mimalloc rejected
+unmeasured. Detail: context/wave16-memory.md.
+
+### FPS — caps raised to 120Hz, sim cheaper
+GPUI vsync-driven; caps were ours: hover/drag lease 60→120,
+graph timers 16→8.33ms, terminal poll 40→8.33ms flowing.
+Graph sim tick: 233 nodes 0.294→0.184ms (-37%), 500 cap
+0.834→0.575ms (-31%); sim/frame 500-node 10.0ms@60 → 3.5ms@120
+(budget 8.3ms). Explorer/graph paint caches, stats p50/p95/p99.
+Presented 120 not measured (needs laptop + overlay; lavapipe
+not representative). Detail: context/wave16-fps.md.
+
+### Gates
+Bundle CLI smoke ok, no symtab. FPS: graph 22 + stats 3 + motion
+tests, clippy clean. Memory targeted tests: see integration report.
+Regression thresholds: bundle total ≤130MB Linux, graph sim
+500-node ≤0.6ms/tick, caches byte caps above, idle CPU 0%.
