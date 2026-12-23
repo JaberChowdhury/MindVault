@@ -667,7 +667,12 @@ impl Editor {
         hit: markdown::Cursor,
         cx: &App,
     ) -> Option<crate::spellcheck::SpellMenu> {
-        if !self.blocks() {
+        // Blocks and live preview are spellchecked; source is not —
+        // its text is markdown spelling, not prose. In live preview
+        // the washes are source offsets in the one text buffer, which
+        // is the document's block 0 code text, so the word reads and
+        // replaces exactly as in blocks.
+        if self.mode == super::Mode::Source {
             return None;
         }
         let (source, ignore) = crate::spellcheck::Installed::get(cx);

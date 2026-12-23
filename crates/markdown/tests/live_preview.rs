@@ -9,6 +9,8 @@ struct Page {
     source: String,
     selection: Option<Selection>,
     layouts: BlockLayouts,
+    line_numbers: Option<bool>,
+    annotations: Vec<(Selection, markdown::Annotation)>,
 }
 
 impl Render for Page {
@@ -18,6 +20,8 @@ impl Render for Page {
             Editing {
                 selection: self.selection,
                 layouts: Some(&self.layouts),
+                line_numbers: self.line_numbers,
+                annotations: &self.annotations,
                 ..Default::default()
             },
             cx,
@@ -35,6 +39,8 @@ fn open(
         source: source.into(),
         selection,
         layouts: BlockLayouts::default(),
+        line_numbers: None,
+        annotations: Vec::new(),
     });
     let page = window.root(cx).unwrap();
     let visual = VisualTestContext::from_window(window.into(), cx);
@@ -146,6 +152,127 @@ fn no_selection_decorates_everything(cx: &mut TestAppContext) {
         assert_eq!(
             layouts.hit(point(at.x, at.y + height / 2.0)),
             Some((Cursor::new(0, Part::Code, 12), Affinity::Downstream))
+        );
+    });
+}
+
+/// A table paints as a grid: cells hit-map to their source offsets,
+/// right-aligned cells hang from their column's right edge, and the
+/// caret's row reveals raw inside the grid.
+#[gpui::test]
+fn table_grid_maps_cells_and_reveals_the_caret_row(cx: &mut TestAppContext) {
+    let source = "| Name | Age |\n| --- | ---: |\n| Bo | 7 |\n| Alexander | 42 |\n\nafter";
+    // Caret after the table: every row is a grid row.
+    let (page, mut cx) = open(source, Some(caret(source.len())), cx);
+    cx.update(|_, cx| {
+        let layouts = &page.read(cx).layouts;
+        let position = |offset| {
+            layouts
+                .position(Cursor::new(0, Part::Code, offset), Affinity::Downstream)
+                .unwrap_or_else(|| panic!("no position for offset {offset}"))
+        };
+        let bo = source.find("Bo").unwrap();
+        let seven = source.find('7').unwrap();
+        let (bo_at, _) = position(bo + 1);
+        let (seven_at, height) = position(seven);
+        assert!(
+            seven_at.x > bo_at.x + px(40.0),
+            "second column is right of first"
+        );
+        assert!(
+            (seven_at.y - bo_at.y).abs() < px(1.0),
+            "same grid row: {bo_at:?} vs {seven_at:?}"
+        );
+        // A hit inside the cell lands on its source offset.
+        assert_eq!(
+            layouts.hit(point(seven_at.x, seven_at.y + height / 2.0)),
+            Some((Cursor::new(0, Part::Code, seven), Affinity::Downstream))
+        );
+        // Right alignment: the short "7" ends near where "42" ends,
+        // not where it starts.
+        let forty_two = source.find("42").unwrap();
+        let (ft_start, _) = position(forty_two);
+        let (ft_end, _) = position(forty_two + 2);
+        let (seven_end, _) = position(seven + 1);
+        assert!(
+            (seven_end.x - ft_end.x).abs() < px(2.0),
+            "right edges align: {seven_end:?} vs {ft_end:?} (start {ft_start:?})"
+        );
+    });
+    // Caret in the Bo row: that row reveals its pipes, so the caret
+    // paints at the raw source position, right of where the grid
+    // cell put it.
+    let bo = source.find("Bo").unwrap();
+    cx.update(|_, cx| {
+        page.update(cx, |page, cx| {
+            page.selection = Some(caret(bo + 1));
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let layouts = &page.read(cx).layouts;
+        let (at, height) = layouts
+            .position(Cursor::new(0, Part::Code, bo + 1), Affinity::Downstream)
+            .expect("caret row painted");
+        assert_eq!(
+            layouts.hit(point(at.x, at.y + height / 2.0)),
+            Some((Cursor::new(0, Part::Code, bo + 1), Affinity::Downstream))
+        );
+        // The header above is still a grid row: its Age cell hits.
+        let age = source.find("Age").unwrap();
+        let (age_at, age_height) = layouts
+            .position(Cursor::new(0, Part::Code, age + 1), Affinity::Downstream)
+            .expect("header cell painted");
+        assert_eq!(
+            layouts.hit(point(age_at.x, age_at.y + age_height / 2.0)),
+            Some((Cursor::new(0, Part::Code, age + 1), Affinity::Downstream))
+        );
+    });
+}
+
+/// Line numbers in live preview use the source gutter: the same text
+/// starts further right, and hits still resolve to the same offsets.
+#[gpui::test]
+fn line_numbers_shift_the_column(cx: &mut TestAppContext) {
+    let source = "first line\nsecond line";
+    let (plain, mut cx) = open(source, Some(caret(0)), cx);
+    cx.update(|_, cx| {
+        plain.update(cx, |page, cx| {
+            page.line_numbers = Some(false);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let plain_x = cx.update(|_, cx| {
+        plain
+            .read(cx)
+            .layouts
+            .position(Cursor::new(0, Part::Code, 0), Affinity::Downstream)
+            .unwrap()
+            .0
+            .x
+    });
+    cx.update(|_, cx| {
+        plain.update(cx, |page, cx| {
+            page.line_numbers = Some(true);
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let layouts = &plain.read(cx).layouts;
+        let (at, height) = layouts
+            .position(Cursor::new(0, Part::Code, 0), Affinity::Downstream)
+            .unwrap();
+        assert!(
+            at.x > plain_x + px(10.0),
+            "gutter takes room: {plain_x:?} -> {:?}",
+            at.x
+        );
+        assert_eq!(
+            layouts.hit(point(at.x, at.y + height / 2.0)),
+            Some((Cursor::new(0, Part::Code, 0), Affinity::Downstream))
         );
     });
 }

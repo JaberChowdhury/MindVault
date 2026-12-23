@@ -499,8 +499,8 @@ impl Render for Editor {
                             cx,
                         ),
                         // The same one text as the source, painted as it
-                        // reads away from the caret. No line numbers: the
-                        // markup that is showing is the caret's own line.
+                        // reads away from the caret. Line numbers follow
+                        // the same setting as the source view's gutter.
                         Mode::LivePreview => markdown::render_live_preview(
                             self.source_view(),
                             markdown::Editing {
@@ -525,7 +525,7 @@ impl Render for Editor {
                                 typography: Some(self.resolved_typography(cx)),
                                 text_color: self.text_color,
                                 focus_line: self.focus_mode.then_some(reveal_line),
-                                line_numbers: Some(false),
+                                line_numbers: Some(self.line_numbers),
                                 font_body: self.font_family.clone(),
                                 base: self.base.as_deref(),
                                 ..Default::default()
