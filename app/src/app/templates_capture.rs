@@ -160,7 +160,7 @@ impl NotesApp {
                 selection.anchor.offset,
                 selection.head.offset,
             ),
-            Mode::Blocks => {
+            Mode::Blocks | Mode::LivePreview => {
                 let marks = <App as markdown::AppExt>::marks(cx);
                 let (source, offsets) = markdown::serialize_at_many(
                     document.read(cx).doc(),
@@ -244,7 +244,7 @@ impl NotesApp {
                 selection.anchor.offset,
                 selection.head.offset,
             ),
-            Mode::Blocks => {
+            Mode::Blocks | Mode::LivePreview => {
                 let marks = <App as markdown::AppExt>::marks(cx);
                 let (source, offsets) = markdown::serialize_at_many(
                     document.read(cx).doc(),
@@ -292,7 +292,7 @@ impl NotesApp {
         let (from, to) = (low + select.start, low + select.end);
         let cursor_at = |offset: usize, cx: &App| match mode {
             Mode::Source => Cursor::new(0, Part::Code, offset.min(new_source.len())),
-            Mode::Blocks => {
+            Mode::Blocks | Mode::LivePreview => {
                 let marks = <App as markdown::AppExt>::marks(cx);
                 markdown::parse_at(&new_source, offset.min(new_source.len()), &marks).1
             }
@@ -988,7 +988,7 @@ impl NotesApp {
         let editor = open.editor.clone();
         let cursor = match editor.read(cx).mode() {
             Mode::Source => Cursor::new(0, Part::Code, offset.min(source.len())),
-            Mode::Blocks => {
+            Mode::Blocks | Mode::LivePreview => {
                 let marks = <App as markdown::AppExt>::marks(cx);
                 markdown::parse_at(source, offset.min(source.len()), &marks).1
             }
