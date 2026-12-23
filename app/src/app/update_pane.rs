@@ -1,18 +1,18 @@
 //! `NotesApp` methods: auto-update (see `crate::update`).
 //!
-//! Zed-shaped flow: a quiet check on startup and every
-//! [`crate::update::CHECK_INTERVAL`] while the setting is on, then
-//! a small floating prompt in the bottom-right corner (never a
-//! full-width banner pushing the workspace down) when a newer
-//! release exists. Nothing downloads or installs until the user
-//! clicks "Download", and — like Zed — the app never restarts
-//! itself afterwards: the prompt switches to "Restart now" /
-//! "Later" and waits. A manual check (command palette / Settings)
-//! always answers with a notice, including the honest
-//! "no releases yet", and re-shows a prompt hidden with "Later".
+//! Zed-shaped flow, one element: a quiet check on startup and
+//! every [`crate::update::CHECK_INTERVAL`] while the setting is
+//! on, and a single status-bar pill that morphs through every
+//! state — "MindVault vX" -> "Update available vY" ->
+//! "Updating… 16%" -> "Restart to update" — with a dropdown
+//! anchored to the pill carrying What's new / Download /
+//! Restart now. No banners, no floating cards elsewhere.
+//! Nothing downloads until the user clicks "Download", and the
+//! app never restarts itself: "Restart now" waits in the pill
+//! however long "Later" collapses the dropdown.
 
 use super::*;
-use crate::update::{InstallOutcome, UpdateState};
+use crate::update::{InstallOutcome, PillTone, UpdateState};
 
 /// Render release-notes/changelog markdown with our own markdown
 /// renderer (headings, bullets, code, tables, https links),
@@ -77,12 +77,13 @@ impl NotesApp {
 
     /// The "Check for updates" command: always runs, always answers.
     pub(crate) fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        // A prompt hidden with "Later" comes back on a manual
-        // check instead of running a pointless re-check.
-        if self.updater.prompt_hidden
+        // A ready update collapsed with "Later" reopens its
+        // pill dropdown on a manual check instead of running a
+        // pointless re-check.
+        if !self.updater.pill_open
             && matches!(self.updater.state, UpdateState::ReadyToRestart { .. })
         {
-            self.updater.prompt_hidden = false;
+            self.updater.pill_open = true;
             cx.notify();
             return;
         }
@@ -95,7 +96,7 @@ impl NotesApp {
     }
 
     /// One-line updater status for Settings → About, in the
-    /// interface language. The banner remains the install surface;
+    /// interface language. The pill remains the install surface;
     /// this only reports where the updater stands.
     pub(crate) fn update_status_text(&self) -> String {
         let locale = self.settings.locale;
@@ -267,8 +268,8 @@ impl NotesApp {
     }
 
     pub(crate) fn update_primary_action(&mut self, cx: &mut Context<Self>) {
-        // A prompt hidden with "Later" must not block Settings.
-        self.updater.prompt_hidden = false;
+        // A collapsed pill dropdown must not block Settings.
+        self.updater.pill_open = false;
         match &self.updater.state {
             UpdateState::ReadyToRestart { .. } => self.restart_for_update(cx),
             UpdateState::Available(_)
@@ -352,7 +353,7 @@ impl NotesApp {
                 return;
             }
         };
-        // Keep an existing banner up while a re-check runs; only a
+        // Keep an existing pill state up while a re-check runs; only a
         // bare state shows as Checking.
         if matches!(
             self.updater.state,
@@ -407,15 +408,15 @@ impl NotesApp {
         .detach();
     }
 
-    /// Banner dismiss: this version stays dismissed until a newer
-    /// one appears (or the user checks manually).
+    /// Dropdown dismiss: this version stays dismissed until a
+    /// newer one appears (or the user checks manually). The
+    /// pill falls back to the quiet version label.
     pub(super) fn dismiss_update(&mut self, cx: &mut Context<Self>) {
         self.updater.show_notes = false;
+        self.updater.pill_open = false;
         if matches!(self.updater.state, UpdateState::ReadyToRestart { .. }) {
             // "Later": keep the installed update and the restart
-            // offer; only hide the card. Settings -> About and a
-            // manual check bring it back.
-            self.updater.prompt_hidden = true;
+            // offer in the pill; only collapse the dropdown.
             cx.notify();
             return;
         }
@@ -472,6 +473,7 @@ impl NotesApp {
             return;
         }
         self.sync_recovery_now(cx);
+        self.updater.pill_open = false;
         self.updater.state = UpdateState::Downloading {
             update: Box::new(update.clone()),
             downloaded: 0,
@@ -530,8 +532,9 @@ impl NotesApp {
             this.update(cx, |this, cx| {
                 match result {
                     Ok(InstallOutcome::Restart { exe }) => {
-                        // Installed. Ask, don't restart (Zed-style).
-                        this.updater.prompt_hidden = false;
+                        // Installed. Ask, don't restart (Zed-style):
+                        // pill becomes "Restart to update".
+                        this.updater.pill_open = false;
                         this.updater.state = UpdateState::ReadyToRestart {
                             update: Box::new(update.clone()),
                             exe,
@@ -542,7 +545,7 @@ impl NotesApp {
                         // Staged. The helper runs only when the user
                         // clicks "Restart now"; it then waits for
                         // this process to exit, swaps, relaunches.
-                        this.updater.prompt_hidden = false;
+                        this.updater.pill_open = false;
                         this.updater.state = UpdateState::ReadyToRestart {
                             update: Box::new(update.clone()),
                             exe,
@@ -554,6 +557,7 @@ impl NotesApp {
                         this.show_notice(message, cx);
                     }
                     Err(message) => {
+                        this.updater.pill_open = false;
                         this.updater.state = UpdateState::Failed {
                             message,
                             update: Some(Box::new(update.clone())),
@@ -652,20 +656,140 @@ impl NotesApp {
         }
     }
 
-    /// The compact update prompt: a small floating card in the
-    /// bottom-right corner, Zed-style — it never spans the window
-    /// or pushes the workspace down. `None` paints nothing.
-    pub(super) fn update_prompt(
+    /// The one update element: a status-bar pill that morphs
+    /// through every state (MD's Zed screenshot: "Updating… 16% ⌄").
+    /// Idle is quiet version text opening Settings → Updates;
+    /// every other state toggles the anchored dropdown.
+    pub(super) fn update_pill(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let label = self.updater.pill_label();
+        let (fg, bg, border) = match label.tone {
+            PillTone::Subtle => (
+                theme.text_muted,
+                theme.surface_raised.opacity(0.0),
+                theme.border_faint.opacity(0.0),
+            ),
+            PillTone::Accent | PillTone::Progress(_) => (
+                theme.warning,
+                theme.warning.opacity(0.12),
+                theme.warning.opacity(0.35),
+            ),
+            PillTone::Ready => (
+                theme.accent,
+                theme.accent.opacity(0.14),
+                theme.accent.opacity(0.4),
+            ),
+            PillTone::Danger => (
+                theme.danger,
+                theme.danger.opacity(0.12),
+                theme.danger.opacity(0.35),
+            ),
+        };
+        let fill = match label.tone {
+            PillTone::Progress(fraction) => Some(fraction.clamp(0.0, 1.0)),
+            PillTone::Subtle | PillTone::Accent | PillTone::Ready | PillTone::Danger => None,
+        };
+        let expandable = label.expandable;
+        let tooltip = if expandable {
+            "Update — click for details"
+        } else {
+            "MindVault is up to date — click for update settings"
+        };
+        let mut pill = gpui::div()
+            .id("status-update-pill")
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .h(px(22.0))
+            .px(px(9.0))
+            .rounded(px(Theme::control_radius()))
+            .bg(bg)
+            .border_1()
+            .border_color(border)
+            .overflow_hidden()
+            .cursor_pointer()
+            .text_size(crate::ui_tokens::TEXT_SMALL)
+            .font_weight(if expandable {
+                gpui::FontWeight::SEMIBOLD
+            } else {
+                gpui::FontWeight::NORMAL
+            })
+            .text_color(fg)
+            .tooltip(move |window, cx| Tooltip::text(tooltip, window, cx))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if expandable {
+                    this.updater.pill_open = !this.updater.pill_open;
+                    if !this.updater.pill_open {
+                        this.updater.show_notes = false;
+                    }
+                    cx.notify();
+                } else {
+                    this.settings.open = true;
+                    this.settings.tab = crate::settings::SettingsTab::Updates;
+                    cx.notify();
+                }
+            }));
+        if let Some(fraction) = fill {
+            pill = pill.child(
+                gpui::div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0))
+                    .h_full()
+                    .w(gpui::relative(fraction))
+                    .bg(theme.warning.opacity(0.22)),
+            );
+        }
+        pill = pill.child(
+            theme
+                .icon(if expandable {
+                    glyph::RefreshCw
+                } else {
+                    glyph::Check
+                })
+                .size(crate::ui_tokens::ICON_12)
+                .text_color(fg),
+        );
+        pill = pill.child(gpui::div().flex_none().child(label.text));
+        if expandable {
+            pill = pill.child(
+                theme
+                    .icon(glyph::ChevronDown)
+                    .size(crate::ui_tokens::ICON_11)
+                    .text_color(fg),
+            );
+        }
+        pill.into_any_element()
+    }
+
+    /// The pill's dropdown, anchored above the status bar's
+    /// right end where the pill sits. Same card content the old
+    /// floating prompt carried — version/size, What's new
+    /// (rendered markdown), progress, Download / Restart now /
+    /// Retry — now hanging off the single pill. A transparent
+    /// full-window scrim closes it on click-outside; Esc is in
+    /// the overlay stack (`on_close_settings`).
+    pub(super) fn update_dropdown(
         &self,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.updater.prompt_hidden {
+        if !self.updater.pill_open {
             return None;
         }
         let (title, detail, progress, actions) = match &self.updater.state {
-            UpdateState::Idle | UpdateState::Checking => return None,
+            UpdateState::Idle => return None,
+            UpdateState::Checking => (
+                "Checking for updates\u{2026}".to_string(),
+                format!(
+                    "You're on v{}. Nothing downloads or installs without your click.",
+                    crate::update::current_version()
+                ),
+                None,
+                PromptActions::DismissOnly,
+            ),
             UpdateState::Available(update) => {
                 let size = if update.asset.size > 0 {
                     format!(" \u{00b7} {:.1} MB", update.asset.size as f64 / 1_000_000.0)
@@ -689,7 +813,7 @@ impl NotesApp {
                     0.0
                 };
                 (
-                    format!("Downloading v{}\u{2026} {:.0}%", update.version, percent),
+                    format!("Updating to v{}\u{2026} {:.0}%", update.version, percent),
                     format!(
                         "{:.1} MB{} \u{00b7} you can keep working; MindVault will ask before restarting.",
                         *downloaded as f64 / 1_000_000.0,
@@ -728,7 +852,6 @@ impl NotesApp {
                 },
             ),
         };
-
         let notes = match &self.updater.state {
             UpdateState::Available(update) => update.notes.clone(),
             UpdateState::ReadyToRestart { update, .. } => update.notes.clone(),
@@ -834,9 +957,14 @@ impl NotesApp {
                 }
             }
             PromptActions::DismissOnly => {
+                let label = if matches!(self.updater.state, UpdateState::Checking) {
+                    "Close"
+                } else {
+                    "Dismiss"
+                };
                 actions_row = actions_row.child(gpui::div().flex_1()).child(button(
                     "update-dismiss",
-                    "Dismiss".to_string(),
+                    label.to_string(),
                     false,
                     Box::new(cx.listener(|this, _, _, cx| this.dismiss_update(cx))),
                 ));
@@ -929,9 +1057,29 @@ impl NotesApp {
         Some(
             gpui::div()
                 .absolute()
-                .bottom(px(40.0))
-                .right(px(16.0))
-                .child(card)
+                .inset_0()
+                .child(
+                    // Click-outside scrim: transparent, occludes so
+                    // the click that closes never reaches the editor.
+                    gpui::div()
+                        .id("update-pill-scrim")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.updater.pill_open = false;
+                            this.updater.show_notes = false;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    gpui::div()
+                        .absolute()
+                        .bottom(px(34.0))
+                        .right(px(10.0))
+                        .occlude()
+                        .child(card),
+                )
                 .into_any_element(),
         )
     }
