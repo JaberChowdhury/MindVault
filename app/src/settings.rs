@@ -1631,7 +1631,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
         theme,
         "Icon size",
         "Size of the app\u{2019}s icons (ribbon, explorer, tabs, menus). \
-         Icons also scale with zoom above; this setting composes with it. \
+         Zoom does not change icon size; only this setting does. \
          Icons inside notes do not change.",
         stack::row()
             .items_center()
@@ -1650,15 +1650,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                     .min_w(px(120.0))
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text)
-                    .child(if fonts.zoom.abs() < f32::EPSILON {
-                        format!("{:.0}%", fonts.icon_scale * 100.0)
-                    } else {
-                        format!(
-                            "{:.0}% ({:.0}% with zoom)",
-                            fonts.icon_scale * 100.0,
-                            fonts.effective_icon_scale() * 100.0
-                        )
-                    }),
+                    .child(format!("{:.0}%", fonts.icon_scale * 100.0)),
             )
             .child(small_button(
                 theme,

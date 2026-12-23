@@ -59,9 +59,9 @@ pub const TEXT_DISPLAY: Pixels = px(28.0);
 // ---- icons ------------------------------------------------------
 //
 // Functions, not constants: chrome glyphs scale with the user's
-// icon-size setting composed with document zoom
-// (`theme::icon_scale`), so the nominal size in the name is what
-// paints at 100% / no zoom. Call sites read `icon_14()`.
+// icon-size setting only (`theme::icon_scale`; document zoom
+// never moves them), so the nominal size in the name is what
+// paints at 100%. Call sites read `icon_14()`.
 
 /// A nominal chrome glyph size at the current icon scale.
 pub fn icon(nominal: f32) -> Pixels {
