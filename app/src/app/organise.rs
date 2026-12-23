@@ -308,7 +308,6 @@ impl NotesApp {
                                     .text_color(theme.text_muted),
                             )
                             .child(row_label(theme, summary.key.clone()))
-                            .child(Self::prop_type_chip(theme, Some(kind)))
                             .child(shell::text(
                                 TextStyle::Caption,
                                 theme.text_faint,
