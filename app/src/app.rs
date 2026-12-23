@@ -728,6 +728,13 @@ pub struct NotesApp {
     /// The ribbon's scroll position when the window is too short
     /// for every item (the bottom cluster stays pinned).
     ribbon_scroll: ScrollHandle,
+    /// Drag-to-reorder domains for the movable ribbon plugins:
+    /// one for the ribbon itself, one for the Settings list
+    /// (separate, so a drag cannot cross between surfaces).
+    ribbon_plugin_drag: ui::drag::Domain<(), &'static str>,
+    settings_plugin_drag: ui::drag::Domain<(), &'static str>,
+    /// Right-click menu on a ribbon plugin icon, keyed by id.
+    ribbon_menu: ContextMenu<Self, &'static str>,
     /// Where this view's hover fades are painted: the library's one handle for
     /// asking for another frame.
     painter: Painter,
@@ -1855,6 +1862,9 @@ impl NotesApp {
             tags_scroll: gpui::UniformListScrollHandle::default(),
             tag_notes_scroll: gpui::UniformListScrollHandle::default(),
             ribbon_scroll: ScrollHandle::new(),
+            ribbon_plugin_drag: ui::drag::Domain::new(),
+            settings_plugin_drag: ui::drag::Domain::new(),
+            ribbon_menu: ContextMenu::default(),
             painter: Painter::of(cx),
             tree_focus: cx.focus_handle(),
             tree_cursor: 0,
@@ -2290,6 +2300,31 @@ impl NotesApp {
                 this.settings.open = true;
                 this.settings.tab = tab;
             }
+        }
+        // SHOT_PLUGIN_PAGE=<plugin id>: Settings → Core plugins
+        // open on that plugin's page. SHOT_PLUGINS_OFF=<id,id>:
+        // those built-in plugins seeded off (ribbon shot). Neither
+        // persists.
+        if let Ok(id) = std::env::var("SHOT_PLUGIN_PAGE") {
+            if let Some(plugin) = crate::builtin_plugins::by_id(&id) {
+                this.settings.open = true;
+                this.settings.tab = crate::settings::SettingsTab::CorePlugins;
+                this.settings.core_plugin_page = Some(plugin.id);
+            }
+        }
+        if let Ok(ids) = std::env::var("SHOT_PLUGINS_OFF") {
+            this.settings.core_disabled = crate::builtin_plugins::sanitize_disabled(
+                ids.split(',').map(|id| id.trim().to_string()),
+            );
+        }
+        // SHOT_PLUGIN_ORDER=<id,id,...>: movable ribbon order
+        // seeded (sanitised) for reorder screenshots.
+        if let Ok(ids) = std::env::var("SHOT_PLUGIN_ORDER") {
+            this.settings.plugin_order = crate::builtin_plugins::sanitize_order(
+                &ids.split(',')
+                    .map(|id| id.trim().to_string())
+                    .collect::<Vec<_>>(),
+            );
         }
         // SHOT_SETTINGS_WINDOW=<tab>: Settings in its own window
         // (Wave 15), seeded through the standing preference so

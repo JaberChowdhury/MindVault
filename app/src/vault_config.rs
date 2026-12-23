@@ -600,6 +600,19 @@ pub(crate) struct VaultState {
     pub(crate) canvas_folder: String,
     #[serde(default = "default_true")]
     pub(crate) auto_update_links: bool,
+    /// Built-in plugins turned off in this vault (see
+    /// `builtin_plugins.rs`). `None` in state files from before
+    /// per-vault plugins: restore seeds from the legacy global
+    /// list, then the next save writes it here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) core_disabled: Option<Vec<String>>,
+    /// Per-vault built-in plugin tweaks (`"<plugin>.<key>"`).
+    #[serde(default)]
+    pub(crate) plugin_settings: std::collections::BTreeMap<String, bool>,
+    /// User order of the movable ribbon plugins (see
+    /// `builtin_plugins::sanitize_order`); empty = default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) plugin_order: Vec<String>,
 }
 
 impl Default for VaultState {
@@ -653,6 +666,9 @@ impl Default for VaultState {
             new_notes_folder: String::new(),
             canvas_folder: String::new(),
             auto_update_links: true,
+            core_disabled: None,
+            plugin_settings: std::collections::BTreeMap::new(),
+            plugin_order: Vec::new(),
         }
     }
 }
@@ -1752,6 +1768,7 @@ mod tests {
         state.periodic.daily.format = "YYYY/MM/DD".to_string();
         state.periodic.daily.template = "daily-tpl".to_string();
         state.spellcheck_ignored = vec!["MindVault".to_string(), "Bezel".to_string()];
+        state.plugin_order = vec!["graph".to_string(), "search".to_string()];
         save_vault_state(&vault, &state);
 
         let (loaded, source) = load_vault_state(&vault, None);
@@ -1788,6 +1805,7 @@ mod tests {
             loaded.spellcheck_ignored,
             vec!["MindVault".to_string(), "Bezel".to_string()]
         );
+        assert_eq!(loaded.plugin_order, vec!["graph", "search"]);
 
         // A later toggle is likewise on disk at once.
         state.left_open = true;
