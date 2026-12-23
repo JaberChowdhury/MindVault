@@ -119,7 +119,7 @@ impl NotesApp {
                     BreadcrumbAction::RevealFolder(rel) => this.reveal_folder_in_tree(&rel, cx),
                     BreadcrumbAction::OpenNote(note) => this.show(note, cx),
                     BreadcrumbAction::HistoryJump(at) => this.history_jump(at, cx),
-                    BreadcrumbAction::Rename(note) => this.prompt_rename_note(note, window, cx),
+                    BreadcrumbAction::Rename(note) => this.start_rename_note(note, cx),
                     BreadcrumbAction::RevealNote(note) => {
                         this.left_open = true;
                         this.left_view = LeftView::Files;

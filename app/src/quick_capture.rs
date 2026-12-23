@@ -1378,7 +1378,7 @@ pub(crate) fn settings_section(
                 } else {
                     glyph::ChevronRight
                 })
-                .size(crate::ui_tokens::ICON_14)
+                .size(crate::ui_tokens::icon_14())
                 .text_color(theme.text_faint),
             )
             .into_any_element(),

@@ -1062,7 +1062,7 @@ fn search_results(
                     }))
                     .child(
                         ui::icons::icon(tab.icon())
-                            .size(crate::ui_tokens::ICON_15)
+                            .size(crate::ui_tokens::icon_15())
                             .text_color(theme.text_muted),
                     )
                     .child(
@@ -1086,7 +1086,7 @@ fn search_results(
                     )
                     .child(
                         ui::icons::icon(glyph::ChevronRight)
-                            .size(crate::ui_tokens::ICON_14)
+                            .size(crate::ui_tokens::icon_14())
                             .text_color(theme.text_faint),
                     )
                     .into_any_element(),
@@ -1212,7 +1212,7 @@ fn nav_item(
         }))
         .child(
             ui::icons::icon(tab.icon())
-                .size(crate::ui_tokens::ICON_15)
+                .size(crate::ui_tokens::icon_15())
                 .text_color(icon_color),
         );
     if !narrow {
@@ -2888,8 +2888,8 @@ fn corner_curve_control(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp
         let preview = gpui::canvas(
             |_, _, _| {},
             move |bounds, _, window, _| {
-                let (ox, oy) = (bounds.origin.x.0, bounds.origin.y.0);
-                let (w, h) = (bounds.size.width.0, bounds.size.height.0);
+                let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                 let r = 9.0_f32.min(w / 2.0).min(h / 2.0);
                 let mut path = gpui::PathBuilder::fill();
                 // Four corners, each the true superellipse arc.
@@ -4400,7 +4400,7 @@ fn updates_tab(
 
     let mut column = stack::column()
         .gap(px(6.0))
-        .child(group_title_scoped(theme, "Updates", Scope::Global))
+        .child(group_header(theme, "Updates", Some(Scope::Global), None))
         .child(info_row(
             theme,
             "Current version",
@@ -4491,7 +4491,7 @@ fn updates_tab(
     }
 
     column = column
-        .child(group_title_scoped(theme, "Automatic checks", Scope::Global))
+        .child(group_header(theme, "Automatic checks", Some(Scope::Global), None))
         .child(setting_row(
             theme,
             "Check for updates automatically",
@@ -4515,7 +4515,7 @@ fn updates_tab(
                 |this, choice, cx| this.set_update_frequency(choice, cx),
             ),
         ))
-        .child(group_title_scoped(theme, "Update source", Scope::Global))
+        .child(group_header(theme, "Update source", Some(Scope::Global), None))
         .child(setting_row(
             theme,
             "Source",
@@ -4582,7 +4582,7 @@ fn updates_tab(
     }
 
     column
-        .child(group_title(theme, "Diagnostics"))
+        .child(group_header(theme, "Diagnostics", None, None))
         .child(setting_row(
             theme,
             "Copy diagnostics",
@@ -5078,7 +5078,7 @@ pub(crate) fn disclosure_row(
             } else {
                 glyph::ChevronRight
             })
-            .size(crate::ui_tokens::ICON_14)
+            .size(crate::ui_tokens::icon_14())
             .text_color(theme.text_faint),
         )
         .into_any_element()
@@ -6643,7 +6643,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                         )
                         .child(
                             ui::icons::icon(glyph)
-                                .size(crate::ui_tokens::ICON_14)
+                                .size(crate::ui_tokens::icon_14())
                                 .text_color(theme.text_muted),
                         ),
                 );
@@ -6667,7 +6667,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 }))
                 .child(
                     ui::icons::icon(glyph::Settings)
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(theme.text_muted),
                 ),
         );
@@ -6705,7 +6705,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 })
                 .child(
                     ui::icons::icon(glyph::GripVertical)
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(theme.text_faint),
                 );
             app.settings_plugin_drag()
@@ -6729,7 +6729,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
             .child(grip)
             .child(
                 ui::icons::icon(plugin.icon)
-                    .size(crate::ui_tokens::ICON_16)
+                    .size(crate::ui_tokens::icon_16())
                     .text_color(if enabled {
                         theme.text
                     } else {
@@ -6827,7 +6827,7 @@ fn core_plugin_page(
                 .on_click(cx.listener(|this, _, _, cx| this.open_core_plugin_page("", cx)))
                 .child(
                     ui::icons::icon(glyph::ChevronLeft)
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(theme.text_muted),
                 )
                 .child("Core plugins"),

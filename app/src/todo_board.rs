@@ -1249,7 +1249,7 @@ pub(crate) fn render(
         .border_color(theme.border_faint)
         .child(
             ui::icons::icon(glyph::ListTodo)
-                .size(crate::ui_tokens::ICON_16)
+                .size(crate::ui_tokens::icon_16())
                 .text_color(theme.text_muted),
         );
     if pane.inline == Some(Inline::RenameBoard) {
@@ -1451,7 +1451,7 @@ pub(crate) fn render(
                 .border_color(theme.warning.opacity(0.4))
                 .child(
                     ui::icons::icon(glyph::TriangleAlert)
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(theme.warning),
                 )
                 .child(
@@ -1780,7 +1780,7 @@ fn render_column(
         if column.done {
             head = head.child(
                 ui::icons::icon(glyph::Check)
-                    .size(crate::ui_tokens::ICON_14)
+                    .size(crate::ui_tokens::icon_14())
                     .text_color(theme.success),
             );
         }

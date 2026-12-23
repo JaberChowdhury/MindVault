@@ -25,6 +25,7 @@
 //! jumps to the tags pane). Animate replays a hub-first reveal.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 

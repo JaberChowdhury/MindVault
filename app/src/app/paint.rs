@@ -4752,7 +4752,7 @@ impl NotesApp {
                                     .child(
                                         theme
                                             .icon(kind.map_or(glyph::Code, Self::prop_kind_glyph))
-                                            .size(crate::ui_tokens::ICON_14)
+                                            .size(crate::ui_tokens::icon_14())
                                             .text_color(theme.text_muted),
                                     )
                                     .child(
