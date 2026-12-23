@@ -1053,6 +1053,14 @@ pub(crate) struct Simulation {
     max_iterations: usize,
     alpha: f32,
     forces: Forces,
+    /// Per-tick scratch, reused across ticks: the quadtree cells,
+    /// the Barnes-Hut traversal stack, and the collision grid.
+    /// Rebuilding them per tick allocated a fresh tree, one stack
+    /// Vec per node, and a HashMap of bucket Vecs — at 120fps the
+    /// allocator was a visible slice of the 8.3ms frame (Wave 16).
+    tree_cells: Vec<QuadCell>,
+    stack: Vec<usize>,
+    grid: std::collections::HashMap<(i32, i32), Vec<usize>>,
 }
 
 impl Simulation {
@@ -1094,6 +1102,9 @@ impl Simulation {
             max_iterations: if n <= 1 { 0 } else { MAX_ITERATIONS },
             alpha: 1.0,
             forces,
+            tree_cells: Vec::new(),
+            stack: Vec::new(),
+            grid: std::collections::HashMap::new(),
         }
     }
 
@@ -1166,9 +1177,16 @@ impl Simulation {
         // Many-body repulsion (Barnes–Hut).
         let charge = CHARGE * self.forces.repel.max(0.0);
         if charge != 0.0 {
-            let tree = QuadTree::build(&self.positions);
+            QuadTree::build_into(&mut self.tree_cells, &self.positions);
             for i in 0..n {
-                let (ax, ay) = tree.accel(&self.positions, i, charge, alpha);
+                let (ax, ay) = QuadTree::accel(
+                    &self.tree_cells,
+                    &mut self.stack,
+                    &self.positions,
+                    i,
+                    charge,
+                    alpha,
+                );
                 self.velocities[i].0 += ax;
                 self.velocities[i].1 += ay;
             }
@@ -1235,15 +1253,23 @@ impl Simulation {
     /// nodes are pushed apart by half the overlap each (pinned /
     /// dragged nodes don't move; the other node takes the full push).
     fn collide(&mut self) {
-        use std::collections::HashMap;
         let n = self.positions.len();
         let cell = 40.0f32;
-        let mut grid: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        // Reused grid: buckets cleared, allocations kept. Keys for
+        // cells no node visits this tick stay as empty buckets —
+        // bounded by the layout's extent, and `get` below treats
+        // empty as absent. Taken out so the loop can mutate
+        // positions while reading it; put back at the end.
+        for bucket in self.grid.values_mut() {
+            bucket.clear();
+        }
         for (i, &(x, y)) in self.positions.iter().enumerate() {
-            grid.entry(((x / cell).floor() as i32, (y / cell).floor() as i32))
+            self.grid
+                .entry(((x / cell).floor() as i32, (y / cell).floor() as i32))
                 .or_default()
                 .push(i);
         }
+        let grid = std::mem::take(&mut self.grid);
         for i in 0..n {
             let (x, y) = self.positions[i];
             let (cx, cy) = ((x / cell).floor() as i32, (y / cell).floor() as i32);
@@ -1283,6 +1309,7 @@ impl Simulation {
                 }
             }
         }
+        self.grid = grid;
     }
 }
 
@@ -1290,9 +1317,7 @@ impl Simulation {
 /// its point count and centre of mass; a cell far enough away
 /// (size / distance < THETA) acts as one body. Keeps repulsion
 /// O(n log n) so a 2,000-node graph ticks in well under a frame.
-struct QuadTree {
-    cells: Vec<QuadCell>,
-}
+struct QuadTree;
 
 struct QuadCell {
     cx: f32,
@@ -1308,7 +1333,8 @@ struct QuadCell {
 }
 
 impl QuadTree {
-    fn build(positions: &[(f32, f32)]) -> Self {
+    /// Build into caller-owned scratch (cleared, capacity kept).
+    fn build_into(cells: &mut Vec<QuadCell>, positions: &[(f32, f32)]) {
         let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
         let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
         for &(x, y) in positions {
@@ -1318,28 +1344,32 @@ impl QuadTree {
             max_y = max_y.max(y);
         }
         let half = ((max_x - min_x).max(max_y - min_y) / 2.0).max(1.0) + 1.0;
-        let mut tree = Self {
-            cells: vec![QuadCell {
-                cx: (min_x + max_x) / 2.0,
-                cy: (min_y + max_y) / 2.0,
-                half,
-                count: 0,
-                mx: 0.0,
-                my: 0.0,
-                point: usize::MAX,
-                children: [None; 4],
-            }],
-        };
+        cells.clear();
+        cells.push(QuadCell {
+            cx: (min_x + max_x) / 2.0,
+            cy: (min_y + max_y) / 2.0,
+            half,
+            count: 0,
+            mx: 0.0,
+            my: 0.0,
+            point: usize::MAX,
+            children: [None; 4],
+        });
         for i in 0..positions.len() {
-            tree.insert(0, i, positions, 0);
+            Self::insert(cells, 0, i, positions, 0);
         }
-        tree
     }
 
-    fn insert(&mut self, cell: usize, point: usize, positions: &[(f32, f32)], depth: usize) {
+    fn insert(
+        cells: &mut Vec<QuadCell>,
+        cell: usize,
+        point: usize,
+        positions: &[(f32, f32)],
+        depth: usize,
+    ) {
         let (x, y) = positions[point];
         {
-            let c = &mut self.cells[cell];
+            let c = &mut cells[cell];
             let total = c.count as f32;
             c.mx = (c.mx * total + x) / (total + 1.0);
             c.my = (c.my * total + y) / (total + 1.0);
@@ -1348,33 +1378,33 @@ impl QuadTree {
         if depth > 40 {
             return; // coincident points: aggregate only
         }
-        if self.cells[cell].count == 1 {
-            self.cells[cell].point = point;
+        if cells[cell].count == 1 {
+            cells[cell].point = point;
             return;
         }
         // Internal cell: push any resident leaf point down first.
-        let resident = self.cells[cell].point;
+        let resident = cells[cell].point;
         if resident != usize::MAX {
-            self.cells[cell].point = usize::MAX;
-            let child = self.child_for(cell, positions[resident]);
-            self.insert(child, resident, positions, depth + 1);
+            cells[cell].point = usize::MAX;
+            let child = Self::child_for(cells, cell, positions[resident]);
+            Self::insert(cells, child, resident, positions, depth + 1);
         }
-        let child = self.child_for(cell, (x, y));
-        self.insert(child, point, positions, depth + 1);
+        let child = Self::child_for(cells, cell, (x, y));
+        Self::insert(cells, child, point, positions, depth + 1);
     }
 
-    fn child_for(&mut self, cell: usize, pos: (f32, f32)) -> usize {
+    fn child_for(cells: &mut Vec<QuadCell>, cell: usize, pos: (f32, f32)) -> usize {
         let (cx, cy, half) = {
-            let c = &self.cells[cell];
+            let c = &cells[cell];
             (c.cx, c.cy, c.half)
         };
         let quadrant = usize::from(pos.0 >= cx) + 2 * usize::from(pos.1 >= cy);
-        if let Some(child) = self.cells[cell].children[quadrant] {
+        if let Some(child) = cells[cell].children[quadrant] {
             return child;
         }
         let quarter = half / 2.0;
-        let child = self.cells.len();
-        self.cells.push(QuadCell {
+        let child = cells.len();
+        cells.push(QuadCell {
             cx: if pos.0 >= cx {
                 cx + quarter
             } else {
@@ -1392,17 +1422,27 @@ impl QuadTree {
             point: usize::MAX,
             children: [None; 4],
         });
-        self.cells[cell].children[quadrant] = Some(child);
+        cells[cell].children[quadrant] = Some(child);
         child
     }
 
     /// Repulsion acceleration on point `i` from the whole tree.
-    fn accel(&self, positions: &[(f32, f32)], i: usize, charge: f32, alpha: f32) -> (f32, f32) {
+    /// `stack` is caller scratch (cleared here, capacity kept) —
+    /// allocating it per node per tick was n allocations a frame.
+    fn accel(
+        cells: &[QuadCell],
+        stack: &mut Vec<usize>,
+        positions: &[(f32, f32)],
+        i: usize,
+        charge: f32,
+        alpha: f32,
+    ) -> (f32, f32) {
         let (x, y) = positions[i];
-        let mut stack = vec![0usize];
+        stack.clear();
+        stack.push(0usize);
         let (mut ax, mut ay) = (0.0f32, 0.0f32);
         while let Some(idx) = stack.pop() {
-            let cell = &self.cells[idx];
+            let cell = &cells[idx];
             if cell.count == 0 || cell.point == i {
                 continue;
             }
