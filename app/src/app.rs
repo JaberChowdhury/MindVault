@@ -2171,6 +2171,17 @@ impl NotesApp {
                 this.settings.tab = tab;
             }
         }
+        // SHOT_SETTINGS_WINDOW=<tab>: Settings in its own window
+        // (Wave 15), seeded through the standing preference so
+        // the render interception opens the real window; shot.rs
+        // captures it beside the main frame. Never persisted.
+        if let Ok(tab) = std::env::var("SHOT_SETTINGS_WINDOW") {
+            if let Some(tab) = crate::settings::SettingsTab::from_id(&tab) {
+                this.settings.settings_in_window = true;
+                this.settings.open = true;
+                this.settings.tab = tab;
+            }
+        }
         // SHOT_LOCALE=<system|en|bn|es|de>: interface language
         // seeded in memory (Wave 14 i18n), e.g. with
         // SHOT_SETTINGS=about. SHOT_CHANGELOG=1 expands the
@@ -4272,7 +4283,7 @@ impl Render for NotesApp {
         // so Tab/Enter/Esc work without a mouse click first.
         if self.focus_settings_next {
             self.focus_settings_next = false;
-            if self.settings.open {
+            if self.settings.open && !self.settings.in_own_window {
                 let key = format!("settings-nav-{}", self.settings.tab.name());
                 let handle = self.key_focus_handle(&key, cx);
                 window.focus(&handle, cx);
@@ -4295,7 +4306,21 @@ impl Render for NotesApp {
             frame = frame.child(backdrop);
         }
         frame = frame.child(ui::window::frame(root, window, cx));
-        if self.settings.open {
+        if self.settings.open && self.settings.in_own_window {
+            // Settings is up in its own window (settings_window.rs
+            // renders this same entity there); never also paint
+            // the modal here.
+        } else if self.settings.open && self.settings.settings_in_window {
+            // A site that set `settings.open` directly instead of
+            // going through `open_settings`: honour the standing
+            // preference and move this visit into the window.
+            // Deferred — opening a window mid-render is not
+            // allowed; the flag settles synchronously so this
+            // runs once.
+            self.settings.in_own_window = true;
+            let entity = cx.entity();
+            cx.defer(move |cx| crate::settings_window::open(entity, cx));
+        } else if self.settings.open {
             frame = frame.child(crate::settings::render(self, &theme, window, cx));
         }
         if self.pdf_export.open {

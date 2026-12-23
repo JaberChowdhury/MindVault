@@ -311,6 +311,11 @@ choice_enum!(
     (Absolute, "absolute", "Absolute path in vault"),
 );
 choice_enum!(
+    WindowFrameStyle,
+    (MindVault, "mindvault", "MindVault frame"),
+    (Native, "native", "Native frame"),
+);
+choice_enum!(
     CanvasCardNames,
     (Always, "always", "Always"),
     (Never, "never", "Never"),
@@ -328,6 +333,20 @@ pub struct SettingsState {
     /// Custom app icon path (global; Linux desktop-entry override,
     /// see `platform::apply_custom_icon`). Empty = packaged icon.
     pub custom_icon: String,
+    /// Open Settings in its own window instead of the modal
+    /// (global, write-through; see `settings_window.rs`). The
+    /// modal's pop-out button opens the window once regardless.
+    pub settings_in_window: bool,
+    /// Window frame style (global, write-through): MindVault's
+    /// own chrome, or the OS-native frame. GPUI takes the choice
+    /// at window creation, so it applies to new windows and
+    /// after a restart (see `settings_window::frame_options`).
+    pub window_frame: WindowFrameStyle,
+    /// Session only: Settings is currently up in its own window
+    /// for this app, so the main window must not also paint the
+    /// modal. Set by `settings_window::open`, cleared when that
+    /// window closes.
+    pub in_own_window: bool,
     /// Startup phase breakdown this session, ms per phase
     /// (session only; About tab + slow-startup notice).
     pub startup_breakdown: Vec<(String, u64)>,
@@ -537,6 +556,9 @@ impl Default for SettingsState {
             glass_opacity: 65,
             use_system_accent: false,
             custom_icon: String::new(),
+            settings_in_window: false,
+            window_frame: WindowFrameStyle::default(),
+            in_own_window: false,
             startup_breakdown: Vec::new(),
             autosave_enabled: true,
             show_stats: false,
@@ -618,16 +640,44 @@ impl Default for SettingsState {
     }
 }
 
+/// Settings as the modal over the main window.
 pub fn render(
     app: &NotesApp,
     theme: &Theme,
     window: &mut Window,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
+    render_shell(app, theme, window, cx, None)
+}
+
+/// Settings filling its own window (see `settings_window.rs`):
+/// same nav/content, no scrim or card, and the topbar's middle
+/// is the window drag grip instead of a spacer.
+pub fn render_window(
+    app: &NotesApp,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut Context<NotesApp>,
+    drag: &ui::titlebar::DragState,
+) -> AnyElement {
+    render_shell(app, theme, window, cx, Some(drag))
+}
+
+fn render_shell(
+    app: &NotesApp,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut Context<NotesApp>,
+    drag: Option<&ui::titlebar::DragState>,
+) -> AnyElement {
+    let in_window = drag.is_some();
     let painter = app.painter();
     let active = app.settings().tab;
     let viewport = window.viewport_size();
-    let card_w = 980.0_f32.min((f32::from(viewport.width) - 32.0).max(320.0));
+    let card_w = match in_window {
+        true => f32::from(viewport.width),
+        false => 980.0_f32.min((f32::from(viewport.width) - 32.0).max(320.0)),
+    };
     // Narrow windows: the nav collapses to an icon rail so the
     // content keeps a usable measure instead of being crushed
     // beside a fixed 240px nav.
@@ -714,8 +764,6 @@ pub fn render(
                 .child(body),
         );
 
-    // Cap the card to the window: a fixed 980x700 card clipped its
-    // close affordances and content in small windows (scenario audit).
     let close = ui::focus::focusable(
         theme,
         &app.key_focus_handle("settings-close", cx),
@@ -723,6 +771,58 @@ pub fn render(
             .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
     )
     .on_action(cx.listener(|this, _: &ui::focus::Activate, _, cx| this.close_settings(cx)));
+    // The modal can pop out into its own window for this visit
+    // even when the standing preference is the modal.
+    let actions = stack::row()
+        .flex_none()
+        .items_center()
+        .gap(px(4.0))
+        .when(!in_window, |row| {
+            row.child(
+                modal::topbar_button(
+                    theme,
+                    painter,
+                    "settings-pop-out",
+                    glyph::ExternalLink,
+                    "Open settings in its own window",
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.open_settings_in_window(cx))),
+            )
+        })
+        .child(close);
+    let topbar = match drag {
+        Some(drag) => modal::topbar_with(
+            theme,
+            "Settings",
+            ui::titlebar::grip("settings-window-grip", drag, window),
+            actions,
+        ),
+        None => modal::topbar_with(theme, "Settings", gpui::div().flex_1(), actions),
+    };
+    let body = stack::row()
+        .flex_1()
+        .min_h_0()
+        .gap(px(0.0))
+        .items_stretch()
+        .child(nav)
+        .child(content);
+
+    if in_window {
+        // Fill the window: the frame (Bezel `ui::window::frame`
+        // in the settings window's root) owns corners/border.
+        return stack::column()
+            .size_full()
+            .gap(px(0.0))
+            .bg(theme.modal_bg())
+            .text_color(theme.text)
+            .key_context(crate::app::SETTINGS_CONTEXT)
+            .child(topbar)
+            .child(body)
+            .into_any_element();
+    }
+
+    // Cap the card to the window: a fixed 980x700 card clipped its
+    // close affordances and content in small windows (scenario audit).
     let card = modal::card(theme)
         .w(px(card_w))
         .max_w(px(980.0))
@@ -730,16 +830,8 @@ pub fn render(
             700.0_f32.min((f32::from(viewport.height) - 32.0).max(320.0))
         ))
         .max_h(px(700.0))
-        .child(modal::topbar(theme, "Settings", close))
-        .child(
-            stack::row()
-                .flex_1()
-                .min_h_0()
-                .gap(px(0.0))
-                .items_stretch()
-                .child(nav)
-                .child(content),
-        );
+        .child(topbar)
+        .child(body);
 
     modal::backdrop(theme, "settings-overlay")
         .on_mouse_down(
@@ -1117,6 +1209,31 @@ fn appearance_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> 
                     cx.listener(|this, _, _, cx| this.clear_custom_icon(cx)),
                 ))
                 .into_any_element(),
+        ));
+
+    col = col
+        .child(setting_row(
+            theme,
+            "Settings in its own window",
+            "Open Settings as a separate window you can move and resize, instead of a dialog over the vault. The dialog's pop-out button does this for one visit either way.",
+            toggle_switch(
+                theme,
+                app.settings().settings_in_window,
+                "settings-in-window-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_settings_in_window(cx)),
+            ),
+        ))
+        .child(setting_row(
+            theme,
+            "Window frame style",
+            "MindVault frame: the app paints its own titlebar and caption buttons. Native frame: the operating system draws the window frame and titlebar. Applies to new windows and after a restart; a compositor without server decorations (GNOME Wayland) keeps the MindVault frame either way.",
+            choice_control(
+                theme,
+                "window-frame-style",
+                app.settings().window_frame,
+                cx,
+                |this, choice, cx| this.set_window_frame_style(choice, cx),
+            ),
         ));
 
     col = col
@@ -6036,6 +6153,18 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Platform",
         "Custom app icon",
         "icon app launcher taskbar desktop native menu translucent",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Platform",
+        "Settings in its own window",
+        "settings window pop out separate dialog modal",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Platform",
+        "Window frame style",
+        "window frame native decorations titlebar chrome border",
     ),
     entry(
         SettingsTab::Appearance,

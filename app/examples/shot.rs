@@ -236,4 +236,42 @@ fn main() {
         image.save(&second_path).expect("writing the second PNG");
         println!("wrote {}", second_path.display());
     }
+
+    // SHOT_SETTINGS_WINDOW=<tab> (Wave 15): the seed in app.rs
+    // sets the own-window preference, so the render interception
+    // opens the real settings window; capture it beside the main
+    // frame (`<stem>-settings.png`), proving the modal body
+    // fills its own window.
+    if std::env::var_os("SHOT_SETTINGS_WINDOW").is_some() {
+        cx.run_until_parked();
+        let settings_handle = cx
+            .update(|cx| {
+                cx.windows()
+                    .into_iter()
+                    .find(|window| window.window_id() != handle.window_id())
+            })
+            .expect("settings window opened");
+        cx.update_window(settings_handle, |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .expect("drawing the settings window");
+        cx.run_until_parked();
+        cx.update_window(settings_handle, |_, window, cx| {
+            let _ = window.draw(cx);
+        })
+        .expect("drawing the settled settings window");
+        let settings_path = path.with_file_name(format!(
+            "{}-settings.png",
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "shot".into())
+        ));
+        let image = cx
+            .capture_screenshot(settings_handle)
+            .expect("capturing the settings window");
+        image
+            .save(&settings_path)
+            .expect("writing the settings PNG");
+        println!("wrote {}", settings_path.display());
+    }
 }

@@ -1293,19 +1293,91 @@ impl NotesApp {
     }
 
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
+        // Standing preference: Settings lives in its own window.
+        // Sites that set `settings.open` directly are caught by
+        // the render interception in `app.rs` instead.
+        if self.settings.settings_in_window || self.settings.in_own_window {
+            self.open_settings_in_window(cx);
+            return;
+        }
         self.settings.open = true;
         // Land the keyboard on the nav (next frame has the window).
         self.focus_settings_next = true;
         cx.notify();
     }
 
+    /// Open Settings in its own window (the pop-out button, and
+    /// `open_settings` under the standing preference). The
+    /// window renders this same entity; opening again focuses
+    /// the existing window.
+    pub(crate) fn open_settings_in_window(&mut self, cx: &mut Context<Self>) {
+        self.settings.open = true;
+        self.settings.in_own_window = true;
+        crate::settings_window::open(cx.entity(), cx);
+        cx.notify();
+    }
+
     pub(crate) fn close_settings(&mut self, cx: &mut Context<Self>) {
-        if self.settings.open {
+        if self.settings.in_own_window {
+            // The window's release hook clears the flags; clear
+            // them here too so a close that races the first frame
+            // (no registered handle yet) still settles, and the
+            // release hook then no-ops.
+            self.settings.in_own_window = false;
+            self.settings.open = false;
+            crate::settings_window::close(cx.entity_id(), cx);
+            self.refocus_editor();
+            cx.notify();
+        } else if self.settings.open {
             self.settings.open = false;
             self.refocus_editor();
             cx.notify();
         }
         self.close_help(cx);
+    }
+
+    /// Tab/Shift+Tab inside the settings window (the modal gets
+    /// this from the main window's root handlers).
+    pub(crate) fn settings_focus_step(
+        &mut self,
+        delta: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keys = self.modal_focus_keys();
+        self.focus_step_in(&keys, delta, window, cx);
+    }
+
+    /// Settings → Appearance → Platform: settings in its own
+    /// window. Turning it on while the modal is up moves this
+    /// visit into the window; turning it off leaves an open
+    /// window alone until it closes.
+    pub(crate) fn toggle_settings_in_window(&mut self, cx: &mut Context<Self>) {
+        self.settings.settings_in_window = !self.settings.settings_in_window;
+        self.persist_state(cx);
+        if self.settings.settings_in_window && self.settings.open && !self.settings.in_own_window {
+            self.open_settings_in_window(cx);
+        }
+        cx.notify();
+    }
+
+    /// Settings → Appearance → Platform: window frame style.
+    /// GPUI takes decorations at window creation, so this
+    /// applies to new windows and after a restart.
+    pub(crate) fn set_window_frame_style(
+        &mut self,
+        choice: crate::settings::WindowFrameStyle,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.window_frame != choice {
+            self.settings.window_frame = choice;
+            self.persist_state(cx);
+            self.show_notice(
+                "Window frame style saved; it applies to new windows and after a restart",
+                cx,
+            );
+        }
+        cx.notify();
     }
 
     pub(crate) fn pdf_export_state(&self) -> &crate::pdf_export::PdfExportState {

@@ -4,12 +4,9 @@
 //! inspector. This file is only the window it lives in — fonts, the theme, the
 //! app's chords, and a client-decorated window the app paints the frame of.
 
-use gpui::{
-    App, AppContext as _, Bounds, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowDecorations, WindowOptions, point, px, size,
-};
+use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use markdown_editor::app::NotesApp;
-use theme::{Theme, appearance};
+use theme::appearance;
 
 fn md_highlight(
     language: &str,
@@ -74,11 +71,19 @@ fn main() {
         NotesApp::init(cx);
 
         let bounds = Bounds::centered(None, size(px(1480.0), px(980.0)), cx);
-        // Asking for the frame is the app's call. Linux is where it pays: a
-        // compositor with no `xdg-decoration` hands back `Client` whatever was
-        // asked for, so the app may as well own its own chrome on all of them.
-        // `ui::window::frame` reads back what was granted.
-        let client_frame = cfg!(any(target_os = "linux", target_os = "freebsd"));
+        // Window frame style (Settings → Appearance → Platform,
+        // Wave 15): MindVault's own chrome by default — Linux is
+        // where it pays, since a compositor with no
+        // `xdg-decoration` hands back `Client` whatever was asked
+        // for — or the OS-native frame. GPUI takes the choice at
+        // creation only, so read the persisted preference before
+        // the app exists; `ui::window::frame` reads back what was
+        // granted.
+        let frame = markdown_editor::settings_window::frame_options(
+            markdown_editor::settings_window::persisted_frame_style(),
+            "MindVault",
+        );
+        let client_frame = frame.client_frame;
         let window_handle = cx.open_window(
             WindowOptions {
                 // Wayland app_id / X11 WM_CLASS: must match
@@ -91,21 +96,18 @@ fn main() {
                 // then auto-hide; ribbon scrolls) has nothing left
                 // to give: ribbon + a usable editor column.
                 window_min_size: Some(size(px(720.0), px(480.0))),
-                window_decorations: client_frame.then_some(WindowDecorations::Client),
-                // No strip of its own: the app paints the titlebar and its own
-                // caption buttons, so the platform must not draw a second.
-                titlebar: Some(TitlebarOptions {
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(9.0), px(9.0))),
-                    ..Default::default()
-                }),
+                window_decorations: frame.window_decorations,
+                // MindVault frame: no strip of its own, the app
+                // paints the titlebar and caption buttons. Native
+                // frame: the OS titlebar, titled.
+                titlebar: frame.titlebar,
                 // Under a client frame the window surface has to be
                 // transparent: the shadow band and the rounded corners are
                 // inside it, and an opaque surface is filled corner to corner.
-                window_background: match client_frame {
-                    true => WindowBackgroundAppearance::Transparent,
-                    false => Theme::of(cx).window_background_appearance(),
-                },
+                window_background: markdown_editor::settings_window::window_background(
+                    client_frame,
+                    cx,
+                ),
                 ..Default::default()
             },
             move |window, cx| {
@@ -115,15 +117,7 @@ fn main() {
                 // NotesApp installs its theme during construction; sync the
                 // window background so glass/vibrancy themes take effect on
                 // platforms that don't force a transparent client frame.
-                let theme = Theme::of(cx);
-                let appearance = match (theme.window_background_appearance(), client_frame) {
-                    (WindowBackgroundAppearance::Opaque, true) => {
-                        WindowBackgroundAppearance::Transparent
-                    }
-                    (appearance, _) => appearance,
-                };
-                window.set_background_appearance(appearance);
-                window.set_background_blur(theme.window_blur.into());
+                markdown_editor::settings_window::sync_window_background(window, client_frame, cx);
                 view
             },
         );
