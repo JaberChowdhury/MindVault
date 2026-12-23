@@ -810,6 +810,17 @@ pub struct NotesApp {
     mermaid_viewer_raster: Option<(u64, f32, std::sync::Arc<gpui::RenderImage>)>,
     mermaid_viewer_pan: gpui::Point<gpui::Pixels>,
     mermaid_viewer_drag: Option<(gpui::Point<gpui::Pixels>, gpui::Point<gpui::Pixels>)>,
+    /// Cached expanded-viewer raster: (code, raster scale, theme
+    /// name, image, base w/h). Re-rendered only when the zoom
+    /// bucket, code or theme changes — not every frame.
+    mermaid_viewer_cache: Option<(
+        String,
+        f32,
+        &'static str,
+        std::sync::Arc<gpui::RenderImage>,
+        f32,
+        f32,
+    )>,
     /// Import wizard overlay state (Wave 10; see `app/import_pane.rs`).
     import_wizard: Option<import_pane::ImportWizard>,
     /// Mermaid diagram editor overlay state (Wave 10).
@@ -1935,6 +1946,7 @@ impl NotesApp {
             mermaid_viewer_raster: None,
             mermaid_viewer_pan: gpui::Point::default(),
             mermaid_viewer_drag: None,
+            mermaid_viewer_cache: None,
             import_wizard: None,
             diagram_editor: None,
             explorer_menu: ContextMenu::default(),
@@ -2213,6 +2225,26 @@ impl NotesApp {
             }
             this.install_theme_inner(shot.name, cx, false);
             this.sync_theme_pickers(cx);
+        }
+        // SHOT_ZOOM=<percent>: document zoom seeded in memory
+        // (25..500), for zoom-range screenshots. Never persisted:
+        // persist_state stands down under shot overrides, and the
+        // seed runs after restore.
+        if let Ok(raw) = std::env::var("SHOT_ZOOM")
+            && let Ok(percent) = raw.parse::<f32>()
+        {
+            this.fonts.set_zoom_factor(percent / 100.0);
+            this.apply_fonts(cx);
+        }
+        // SHOT_MERMAID_VIEWER=<percent>: expanded diagram viewer
+        // open at that zoom on a seeded flowchart.
+        if let Ok(raw) = std::env::var("SHOT_MERMAID_VIEWER")
+            && let Ok(percent) = raw.parse::<f32>()
+        {
+            this.mermaid_viewer = Some(
+                "flowchart TD\n    A[Start] --> B{Zoomed?}\n    B -->|yes| C[Crisp at 500%]\n    B -->|no| D[Zoom in]".to_string(),
+            );
+            this.mermaid_viewer_zoom = (percent / 100.0).clamp(0.25, 6.0);
         }
         // Screenshot hooks for the headless shot example (cf. SHOT_APPEARANCE):
         // SHOT_PALETTE=1 opens the command palette, SHOT_HOTKEYS=1 opens
@@ -4430,16 +4462,16 @@ impl NotesApp {
             &crate::commands::clean_overrides(&global.hotkey_overrides),
         );
         crate::switcher::bind(cx);
-        // Document zoom: one point per Ctrl/Cmd +/- press, over a
-        // range that covers the font-size sliders plus the zoom
-        // adjustment (see `fonts.rs`). The adjustment itself is
-        // restored with the font settings.
+        // Document zoom: 10% steps, 25%..500% of the configured
+        // reading size (see `fonts.rs`); `apply_zoom` installs the
+        // exact step/range for the restored fonts. This default
+        // only covers chords before restore.
         <App as editor::AppExt>::set_editor_text_size(
             cx,
             editor::TextSize {
-                step: 1.0,
-                min: 8.0,
-                max: 48.0,
+                step: 1.6,
+                min: 2.0,
+                max: 80.0,
             },
         );
         cx.bind_keys([

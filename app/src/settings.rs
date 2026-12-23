@@ -1578,7 +1578,9 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
     rows.push(setting_row(
         theme,
         "Zoom",
-        "Document zoom over the sizes above. Ctrl/Cmd + and - step it; Ctrl/Cmd+0 resets it.",
+        "Document zoom over the sizes above, 25% to 500% in 10% steps. \
+         Ctrl/Cmd + and Ctrl/Cmd - step it, Ctrl/Cmd+0 resets it; \
+         the level is remembered across restarts.",
         stack::row()
             .items_center()
             .gap(px(6.0))

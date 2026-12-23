@@ -71,6 +71,9 @@ pub(crate) enum Painted {
 pub(crate) fn render(
     fence: &Fence<'_>,
     #[cfg_attr(not(feature = "mermaid"), allow(unused_variables))] block: usize,
+    // Document zoom relative to the app's base typography (1.0 at
+    // 100%); painted fences scale their box with it.
+    #[cfg_attr(not(feature = "mermaid"), allow(unused_variables))] doc_scale: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> Painted {
@@ -83,7 +86,7 @@ pub(crate) fn render(
     }
     #[cfg(feature = "mermaid")]
     if fence.language == self::mermaid::LANGUAGE {
-        return match self::mermaid::render(fence.code, fence.height, block, window, cx) {
+        return match self::mermaid::render(fence.code, fence.height, block, doc_scale, window, cx) {
             Ok(painted) => Painted::Block(painted),
             Err(note) => Painted::Code(Some(note)),
         };

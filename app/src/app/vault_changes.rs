@@ -538,6 +538,9 @@ impl NotesApp {
         }
         // The SHOT_USER_THEMES seed enables an in-memory theme;
         // never stamp it (or its snippets) over real settings.
+        if std::env::var_os("SHOT_ZOOM").is_some() {
+            return;
+        }
         if std::env::var_os("SHOT_USER_THEMES").is_some() {
             return;
         }

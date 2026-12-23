@@ -464,7 +464,7 @@ impl MindMapState {
     }
 
     pub(crate) fn zoom_at(&mut self, position: Point<Pixels>, factor: f32) {
-        let new_zoom = (self.zoom * factor).clamp(0.08, 2.5);
+        let new_zoom = (self.zoom * factor).clamp(0.08, 5.0);
         if let Some(bounds) = self.bounds.get() {
             let cursor = (
                 f32::from(position.x) - f32::from(bounds.origin.x),

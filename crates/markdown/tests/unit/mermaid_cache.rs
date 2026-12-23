@@ -1,4 +1,6 @@
-use crate::fence::mermaid::{CACHED, Cache};
+use crate::fence::mermaid::{
+    CACHED, Cache, MAX_RASTER_PIXELS, MAX_RASTER_SIDE, raster_scale,
+};
 
 #[test]
 fn completion_evicts_the_least_recently_used_drawing() {
@@ -78,7 +80,6 @@ fn pan_is_clamped_to_the_diagram_edges() {
 
 #[test]
 fn raster_scale_supersamples_quantizes_and_caps() {
-    use crate::fence::mermaid::raster_scale;
     let natural = (400.0, 760.0);
     // 100% on a 1x display: 2x supersample.
     assert_eq!(raster_scale(1.0, 1.0, natural), 2.0);
@@ -98,7 +99,20 @@ fn raster_scale_supersamples_quantizes_and_caps() {
         (2000.0 * capped).powi(2) <= 16_777_216.0 * 1.01,
         "capped scale {capped}"
     );
-    assert!(2000.0 * capped <= 8192.0);
+    assert!(2000.0 * capped <= MAX_RASTER_SIDE);
+    // 500% document zoom on a typical diagram: full 2x supersample,
+    // uncapped and crisp.
+    assert_eq!(raster_scale(5.0, 1.0, (400.0, 300.0)), 10.0);
+    // Huge diagram at 500%: side and area caps hold.
+    let scale = raster_scale(5.0, 1.0, (4000.0, 3000.0));
+    assert!(4000.0 * scale <= MAX_RASTER_SIDE + 1.0, "{scale}");
+    assert!(
+        4000.0 * 3000.0 * scale * scale <= MAX_RASTER_PIXELS * 1.01,
+        "{scale}"
+    );
+    // Degenerate inputs never produce a zero/NaN raster.
+    assert!(raster_scale(f32::NAN, 1.0, (600.0, 400.0)).is_finite());
+    assert!(raster_scale(0.0, 1.0, (600.0, 400.0)) > 0.0);
 }
 
 #[test]
