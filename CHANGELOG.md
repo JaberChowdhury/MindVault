@@ -12,6 +12,21 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.3] - 2026-12-23
+
+### Features
+
+- **wave15:** AppImage, rpm, Flatpak bundle, Windows installer (non-blocking) (`eea8a18`)
+- **wave15:** settings in own window + window frame style (`3a304b8`)
+
+### Chores
+
+- **release:** v0.0.3 wave15 (236/242) (`1ac3969`)
+
+### Other changes
+
+- bench(wave15): footprint harness + Obsidian comparison protocol, VM debug numbers (`1376fa1`)
+
 ## [0.0.2] - 2026-12-23
 
 ### Features
