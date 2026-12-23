@@ -288,6 +288,10 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         line_numbers,
         ..
     } = editing;
+    // The gutter keeps the real mono face (tabular numerals); only the
+    // source text itself takes the body/editor family below. Painting
+    // numbers in a proportional face made 716/717/718 look uneven.
+    let gutter_font = theme.font_mono.clone();
     theme.font_mono = theme.font_body.clone();
     let mut typography = typography.unwrap_or_else(|| cx.typography());
     typography.code = typography.body;
@@ -350,7 +354,21 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         }
     };
     let count = source.ranges.len();
-    let gutter = Gutter::new(&style, count, &typography, &theme);
+    let current = selection.map(|sel| source.line_of(sel.head.offset));
+    let foldable: Rc<[bool]> = source
+        .ranges
+        .iter()
+        .map(|range| is_foldable_line(&code[range.clone()]))
+        .collect();
+    let gutter = Gutter::new(
+        &style,
+        count,
+        &typography,
+        &theme,
+        gutter_font,
+        current,
+        foldable,
+    );
 
     let Some(layouts) = layouts else {
         let (underlay, over, lines) = code_lines(
@@ -461,31 +479,69 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         .into_any_element()
 }
 
-/// The line numbers beside a source view, when it shows them.
+/// The line-number gutter beside a source view: uniform mono tabular
+/// numerals at one fixed size, right-aligned in a digit-sized column,
+/// a fold-marker slot, and the caret line lit like a code editor's.
 #[derive(Clone)]
 struct Gutter {
     shown: bool,
     width: f32,
     gap: f32,
+    size: f32,
+    line_height: f32,
     color: Hsla,
+    current_color: Hsla,
+    current_bg: Hsla,
     font: SharedString,
+    current: Option<usize>,
+    foldable: Rc<[bool]>,
+}
+
+/// Mono advance as a fraction of font size (Geist Mono / typical mono
+/// faces sit at 0.6em); one slot per digit keeps every number the
+/// same width whatever digits it holds.
+const DIGIT_ADVANCE: f32 = 0.62;
+/// Fold-marker slot, px.
+const FOLD_SLOT: f32 = 14.0;
+
+fn gutter_width(digits: usize, size: f32, gap: f32) -> f32 {
+    digits as f32 * size * DIGIT_ADVANCE + gap + FOLD_SLOT
+}
+
+/// Lines a fold could start at: headings and fence openers.
+fn is_foldable_line(line: &str) -> bool {
+    let line = line.trim_start();
+    (line.starts_with('#') && line.trim_start_matches('#').starts_with(' '))
+        || line.starts_with("```")
+        || line.starts_with("~~~")
 }
 
 impl Gutter {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         style: &crate::SourceStyle,
         lines: usize,
         typography: &Typography,
         theme: &Theme,
+        font: SharedString,
+        current: Option<usize>,
+        foldable: Rc<[bool]>,
     ) -> Self {
-        let digits = lines.to_string().len().max(style.gutter_min_digits);
-        let gap = style.gutter_gap.max(0.0) * typography.code.size();
+        let digits = lines.to_string().len().max(style.gutter_min_digits).max(2);
+        let size = typography.code.size();
+        let gap = (style.gutter_gap.max(0.0) * size).min(size);
         Self {
             shown: style.line_numbers,
-            width: digits as f32 * typography.code.size() + gap,
+            width: gutter_width(digits, size, gap),
             gap,
+            size,
+            line_height: typography.code.line_height(),
             color: style.gutter_color.unwrap_or(theme.text_faint),
-            font: theme.font_mono.clone(),
+            current_color: theme.text,
+            current_bg: theme.text.opacity(0.05),
+            font,
+            current,
+            foldable,
         }
     }
 
@@ -493,24 +549,52 @@ impl Gutter {
         if self.shown { self.width } else { 0.0 }
     }
 
-    /// Keeps each number beside its source line, including wrapped and empty
-    /// lines.
+    /// Keeps each number beside its source line, including wrapped and
+    /// empty lines: same font, size and line height on every row.
     fn row(&self, index: usize, line: AnyElement) -> AnyElement {
         if !self.shown {
             return line;
         }
+        let current = self.current == Some(index);
+        let foldable = self.foldable.get(index).copied().unwrap_or(false);
         div()
             .flex()
             .items_start()
+            .when(current, |el| el.bg(self.current_bg).rounded(px(4.0)))
             .child(
                 div()
                     .w(px(self.width))
                     .flex_shrink_0()
+                    .flex()
+                    .items_start()
                     .pr(px(self.gap))
                     .font_family(self.font.clone())
-                    .text_color(self.color)
-                    .text_right()
-                    .child((index + 1).to_string()),
+                    .text_size(px(self.size))
+                    .line_height(px(self.line_height))
+                    .child(
+                        div()
+                            .w(px(FOLD_SLOT))
+                            .flex_shrink_0()
+                            .text_center()
+                            .text_color(if current {
+                                self.current_color
+                            } else {
+                                self.color
+                            })
+                            .child(if foldable { "\u{2304}" } else { "" }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_right()
+                            .text_color(if current {
+                                self.current_color
+                            } else {
+                                self.color
+                            })
+                            .when(current, |el| el.font_weight(FontWeight::SEMIBOLD))
+                            .child((index + 1).to_string()),
+                    ),
             )
             .child(div().flex_1().min_w_0().child(line))
             .into_any_element()
@@ -541,7 +625,7 @@ pub fn focus_paragraph(blank: &[bool], line: usize) -> Range<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::focus_paragraph;
+    use super::{focus_paragraph, gutter_width, is_foldable_line};
 
     #[test]
     fn focus_paragraph_spans_the_non_blank_run() {
@@ -557,6 +641,23 @@ mod tests {
     fn focus_paragraph_on_a_blank_line_is_itself() {
         let blank = [false, true, false];
         assert_eq!(focus_paragraph(&blank, 1), 1..2);
+    }
+
+    #[test]
+    fn gutter_width_is_one_slot_per_digit() {
+        // 716 and 718 occupy the same column; width grows only with
+        // digit count, never with which digits.
+        assert_eq!(gutter_width(3, 14.0, 8.0), gutter_width(3, 14.0, 8.0));
+        assert!(gutter_width(4, 14.0, 8.0) > gutter_width(3, 14.0, 8.0));
+        assert!(gutter_width(3, 14.0, 8.0) < 3.0 * 14.0 + 8.0 + 14.0);
+    }
+
+    #[test]
+    fn foldable_lines_are_headings_and_fences() {
+        assert!(is_foldable_line("## Section"));
+        assert!(is_foldable_line("```mermaid"));
+        assert!(!is_foldable_line("plain text"));
+        assert!(!is_foldable_line("#not-a-heading"));
     }
 
     #[test]
