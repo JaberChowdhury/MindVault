@@ -52,7 +52,8 @@ impl SidebarAnim {
     }
 
     /// The open/closed state this animation is settled at or
-    /// heading toward.
+    /// heading toward (asserted in tests; paint reads fraction).
+    #[cfg(test)]
     pub(crate) fn target_open(&self) -> bool {
         self.to >= 0.5
     }
