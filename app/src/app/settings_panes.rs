@@ -1082,9 +1082,61 @@ impl NotesApp {
 
     /// Show/hide a plugin's ribbon button without disabling it.
     pub(crate) fn toggle_plugin_ribbon(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        // Essential icons are pinned and cannot be hidden.
+        if crate::builtin_plugins::by_id(id).is_some_and(|plugin| plugin.essential) {
+            return;
+        }
         let key = crate::builtin_plugins::ribbon_key(id);
         let visible = crate::builtin_plugins::ribbon_visible(&self.settings.plugin_settings, id);
         self.settings.plugin_settings.insert(key, !visible);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Move a movable ribbon plugin one place (Settings up/down,
+    /// ribbon right-click menu). Order persists per vault and
+    /// the ribbon repaints in the new order immediately.
+    pub(crate) fn move_core_plugin(
+        &mut self,
+        id: &'static str,
+        delta: isize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(order) =
+            crate::builtin_plugins::move_in_order(&self.settings.plugin_order, id, delta)
+        {
+            self.settings.plugin_order = order;
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    /// Apply a ribbon/Settings drag drop of a movable plugin.
+    pub(crate) fn drop_core_plugin(
+        &mut self,
+        drop: &ui::drag::Drop<(), &'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(order) = crate::builtin_plugins::drop_in_order(
+            &self.settings.plugin_order,
+            drop.item,
+            drop.after,
+            drop.before,
+        ) {
+            self.settings.plugin_order = order;
+            self.persist_state(cx);
+            cx.notify();
+        }
+    }
+
+    /// The Settings-list drag domain (the ribbon has its own).
+    pub(crate) fn settings_plugin_drag(&self) -> ui::drag::Domain<(), &'static str> {
+        self.settings_plugin_drag.clone()
+    }
+
+    /// Back to the registry default ribbon order.
+    pub(crate) fn reset_plugin_order(&mut self, cx: &mut Context<Self>) {
+        self.settings.plugin_order = crate::builtin_plugins::default_order();
         self.persist_state(cx);
         cx.notify();
     }

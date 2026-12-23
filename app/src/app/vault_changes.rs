@@ -739,6 +739,9 @@ impl NotesApp {
                     auto_update_links: self.settings.auto_update_links,
                     core_disabled: Some(self.settings.core_disabled.iter().cloned().collect()),
                     plugin_settings: self.settings.plugin_settings.clone(),
+                    plugin_order: crate::builtin_plugins::sanitize_order(
+                        &self.settings.plugin_order,
+                    ),
                 },
             );
         }
@@ -1320,6 +1323,7 @@ impl NotesApp {
         self.settings.core_disabled =
             crate::builtin_plugins::sanitize_disabled(global.core_disabled.iter().cloned());
         self.settings.plugin_settings = std::collections::BTreeMap::new();
+        self.settings.plugin_order = Vec::new();
         self.settings.canvas_snap_objects = global.canvas_snap_objects;
         self.settings.canvas_card_names =
             crate::settings::Choice::from_id(&global.canvas_card_names);
@@ -1675,6 +1679,7 @@ impl NotesApp {
         }
         self.settings.plugin_settings =
             crate::builtin_plugins::sanitize_settings(&state.plugin_settings);
+        self.settings.plugin_order = crate::builtin_plugins::sanitize_order(&state.plugin_order);
         // Templates folder + periodic config, same echo-safe pattern:
         // config first, then the fields that mirror it.
         self.templates_folder = state

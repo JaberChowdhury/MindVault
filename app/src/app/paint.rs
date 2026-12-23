@@ -1715,6 +1715,8 @@ impl NotesApp {
         let plugin_settings = self.settings.plugin_settings.clone();
         let git_enabled = self.settings.git_integration_enabled;
         let page_preview_enabled = self.settings.page_preview_enabled;
+        let item_disabled = core_disabled.clone();
+        let item_settings = plugin_settings.clone();
         let item = move |id: &'static str,
                          icon: &'static [u8],
                          active: bool,
@@ -1726,10 +1728,14 @@ impl NotesApp {
                     crate::settings::core_plugin_for_command(command).is_some_and(|plugin| {
                         plugin.ribbon.as_ref().is_some_and(|ribbon| {
                             ribbon.element_id == id && ribbon.command == command
-                        }) && (!crate::builtin_plugins::enabled(&core_disabled, plugin.id)
-                            || (plugin.id == "git" && !git_enabled)
-                            || (plugin.id == "page-preview" && !page_preview_enabled)
-                            || !crate::builtin_plugins::ribbon_visible(&plugin_settings, plugin.id))
+                        }) && (!plugin.essential
+                            && (!crate::builtin_plugins::enabled(&item_disabled, plugin.id)
+                                || (plugin.id == "git" && !git_enabled)
+                                || (plugin.id == "page-preview" && !page_preview_enabled)
+                                || !crate::builtin_plugins::ribbon_visible(
+                                    &item_settings,
+                                    plugin.id,
+                                )))
                     })
                 });
             if disabled {
@@ -1748,137 +1754,463 @@ impl NotesApp {
                 })
         };
 
+        // Movable plugins in the user's order; a plugin that is
+        // off (or ribbon-hidden) is not constructed at all, so it
+        // leaves no gap and no invisible tab stop. Turning it
+        // back on reinserts it at its ordered place. Dragging an
+        // icon reorders (insertion line, Esc cancels, click still
+        // clicks — gpui's drag threshold); right-click offers
+        // hide/move/settings. Essential plugins stay pinned in
+        // the bottom cluster below the separator.
+        let extra_hidden: std::collections::BTreeSet<String> = [
+            (!git_enabled).then(|| "git".to_string()),
+            (!page_preview_enabled).then(|| "page-preview".to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let visible = crate::builtin_plugins::visible_ribbon_ids(
+            &self.settings.plugin_order,
+            &core_disabled,
+            &plugin_settings,
+            &extra_hidden,
+        );
+        let order = crate::builtin_plugins::sanitize_order(&self.settings.plugin_order);
+        let mut movable = shell::rail().w_full().gap(px(gap));
+        for id in visible
+            .iter()
+            .copied()
+            .filter(|id| order.iter().any(|kept| kept == id))
+        {
+            let button = match id {
+                "file-explorer" => Some(self.tab_press(
+                    theme,
+                    "ribbon-files",
+                    item(
+                        "ribbon-files",
+                        glyph::Files,
+                        files,
+                        crate::i18n::t(locale, "ribbon.files").to_string(),
+                        Some("show-files"),
+                    ),
+                    cx,
+                    |this, _window, cx| {
+                        if this.left_open && this.left_view == LeftView::Files {
+                            this.left_open = false;
+                        } else {
+                            this.left_open = true;
+                            this.left_view = LeftView::Files;
+                        }
+                        this.persist_state(cx);
+                        cx.notify();
+                    },
+                )),
+                "search" => Some(self.tab_press(
+                    theme,
+                    "ribbon-search",
+                    item(
+                        "ribbon-search",
+                        glyph::Search,
+                        search,
+                        crate::i18n::t(locale, "ribbon.search").to_string(),
+                        Some("show-search"),
+                    ),
+                    cx,
+                    |this, window, cx| this.focus_search(window, cx),
+                )),
+                "bookmarks" => Some(self.tab_press(
+                    theme,
+                    "ribbon-bookmarks",
+                    item(
+                        "ribbon-bookmarks",
+                        glyph::Bookmark,
+                        bookmarks,
+                        crate::i18n::t(locale, "ribbon.bookmarks").to_string(),
+                        Some("show-bookmarks"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.show_in_left(LeftView::Bookmarks, cx),
+                )),
+                "graph" => Some(self.tab_press(
+                    theme,
+                    "ribbon-graph",
+                    item(
+                        "ribbon-graph",
+                        glyph::GitGraph,
+                        self.graph.is_some(),
+                        crate::i18n::t(locale, "ribbon.graph").to_string(),
+                        Some("graph-global"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.open_graph(crate::graph_view::GraphMode::Global, cx),
+                )),
+                "canvas" => Some(self.tab_press(
+                    theme,
+                    "ribbon-canvas",
+                    item(
+                        "ribbon-canvas",
+                        glyph::SquareDashed,
+                        self.canvas_pane.is_some(),
+                        crate::i18n::t(locale, "ribbon.canvas").to_string(),
+                        Some("new-canvas"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.create_canvas(cx),
+                )),
+                "drawings" => Some(self.tab_press(
+                    theme,
+                    "ribbon-drawing",
+                    item(
+                        "ribbon-drawing",
+                        glyph::Pencil,
+                        self.drawing_pane.is_some(),
+                        crate::i18n::t(locale, "ribbon.drawing").to_string(),
+                        Some("new-drawing"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.create_drawing(cx),
+                )),
+                "daily-notes" => Some(self.tab_press(
+                    theme,
+                    "ribbon-daily",
+                    item(
+                        "ribbon-daily",
+                        glyph::CalendarDays,
+                        false,
+                        crate::i18n::t(locale, "ribbon.daily").to_string(),
+                        Some("daily-note"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.open_daily_note(cx),
+                )),
+                "quick-capture" => Some(self.tab_press(
+                    theme,
+                    "ribbon-quick-capture",
+                    item(
+                        "ribbon-quick-capture",
+                        glyph::Zap,
+                        self.capture.open,
+                        crate::i18n::t(locale, "ribbon.quick_capture").to_string(),
+                        Some("quick-capture"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.open_quick_capture(cx),
+                )),
+                "command-palette" => Some(self.tab_press(
+                    theme,
+                    "ribbon-command",
+                    item(
+                        "ribbon-command",
+                        glyph::Command,
+                        self.palette_open,
+                        crate::i18n::t(locale, "ribbon.command_palette").to_string(),
+                        Some("open-command-palette"),
+                    ),
+                    cx,
+                    |this, window, cx| this.toggle_palette(window, cx),
+                )),
+                "calendar" => Some(self.tab_press(
+                    theme,
+                    "ribbon-calendar",
+                    item(
+                        "ribbon-calendar",
+                        glyph::CalendarRange,
+                        calendar,
+                        crate::i18n::t(locale, "ribbon.calendar").to_string(),
+                        Some("show-calendar"),
+                    ),
+                    cx,
+                    |this, _window, cx| {
+                        if this.left_open && this.left_view == LeftView::Calendar {
+                            this.left_open = false;
+                        } else {
+                            this.show_in_left(LeftView::Calendar, cx);
+                        }
+                        this.persist_state(cx);
+                        cx.notify();
+                    },
+                )),
+                "templates" => Some(self.tab_press(
+                    theme,
+                    "ribbon-templates",
+                    item(
+                        "ribbon-templates",
+                        glyph::CopyPlus,
+                        false,
+                        crate::i18n::t(locale, "ribbon.templates").to_string(),
+                        Some("insert-template"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.open_template_picker(cx),
+                )),
+                "outline" => Some(self.tab_press(
+                    theme,
+                    "ribbon-outline",
+                    item(
+                        "ribbon-outline",
+                        glyph::ListTree,
+                        outline,
+                        crate::i18n::t(locale, "ribbon.outline").to_string(),
+                        Some("show-outline"),
+                    ),
+                    cx,
+                    |this, _window, cx| {
+                        if this.right_open && this.right_tab == RightTab::Outline {
+                            this.right_open = false;
+                        } else {
+                            this.show_in_right(RightTab::Outline, cx);
+                        }
+                        this.persist_state(cx);
+                        cx.notify();
+                    },
+                )),
+                "backlinks" => Some(self.tab_press(
+                    theme,
+                    "ribbon-backlinks",
+                    item(
+                        "ribbon-backlinks",
+                        glyph::Link2,
+                        backlinks,
+                        crate::i18n::t(locale, "ribbon.backlinks").to_string(),
+                        Some("show-backlinks"),
+                    ),
+                    cx,
+                    |this, _window, cx| {
+                        if this.right_open && this.right_tab == RightTab::Backlinks {
+                            this.right_open = false;
+                        } else {
+                            this.show_in_right(RightTab::Backlinks, cx);
+                        }
+                        this.persist_state(cx);
+                        cx.notify();
+                    },
+                )),
+                "links" => Some(self.tab_press(
+                    theme,
+                    "ribbon-links",
+                    item(
+                        "ribbon-links",
+                        glyph::ArrowRight,
+                        links,
+                        crate::i18n::t(locale, "ribbon.links").to_string(),
+                        Some("show-links"),
+                    ),
+                    cx,
+                    |this, _window, cx| {
+                        if this.right_open && this.right_tab == RightTab::Links {
+                            this.right_open = false;
+                        } else {
+                            this.show_in_right(RightTab::Links, cx);
+                        }
+                        this.persist_state(cx);
+                        cx.notify();
+                    },
+                )),
+                "related-notes" => Some(self.tab_press(
+                    theme,
+                    "ribbon-related",
+                    item(
+                        "ribbon-related",
+                        glyph::Sparkles,
+                        related,
+                        crate::i18n::t(locale, "ribbon.related").to_string(),
+                        Some("show-related-notes"),
+                    ),
+                    cx,
+                    |this, _window, cx| {
+                        if this.right_open && this.right_tab == RightTab::Related {
+                            this.right_open = false;
+                        } else {
+                            this.show_in_right(RightTab::Related, cx);
+                        }
+                        this.persist_state(cx);
+                        cx.notify();
+                    },
+                )),
+                "tags" => Some(self.tab_press(
+                    theme,
+                    "ribbon-tags",
+                    item(
+                        "ribbon-tags",
+                        glyph::Tag,
+                        tags,
+                        "Tags".to_string(),
+                        Some("show-tags"),
+                    ),
+                    cx,
+                    |this, _window, cx| {
+                        if this.left_open && this.left_view == LeftView::Tags {
+                            this.left_open = false;
+                        } else {
+                            this.show_in_left(LeftView::Tags, cx);
+                        }
+                        this.persist_state(cx);
+                        cx.notify();
+                    },
+                )),
+                "git" => Some(self.tab_press(
+                    theme,
+                    "ribbon-git",
+                    item(
+                        "ribbon-git",
+                        glyph::Merge,
+                        left_visible && self.left_view == LeftView::Git,
+                        crate::i18n::t(locale, "ribbon.git").to_string(),
+                        Some("show-git-panel"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.toggle_git_panel(cx),
+                )),
+                "random-note" => Some(self.tab_press(
+                    theme,
+                    "ribbon-random",
+                    item(
+                        "ribbon-random",
+                        glyph::Shuffle,
+                        false,
+                        crate::i18n::t(locale, "ribbon.random").to_string(),
+                        Some("random-note"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.open_random_note(cx),
+                )),
+                "reports" => Some(self.tab_press(
+                    theme,
+                    "ribbon-reports",
+                    item(
+                        "ribbon-reports",
+                        glyph::ClipboardList,
+                        left_visible && self.left_view == LeftView::Reports,
+                        crate::i18n::t(locale, "ribbon.reports").to_string(),
+                        Some("show-reports"),
+                    ),
+                    cx,
+                    |this, _window, cx| {
+                        if this.left_open && this.left_view == LeftView::Reports {
+                            this.left_open = false;
+                        } else {
+                            this.show_in_left(LeftView::Reports, cx);
+                        }
+                        this.persist_state(cx);
+                        cx.notify();
+                    },
+                )),
+                "ai" => Some(self.tab_press(
+                    theme,
+                    "ribbon-ai",
+                    item(
+                        "ribbon-ai",
+                        glyph::Sparkles,
+                        left_visible && self.left_view == LeftView::Ai,
+                        crate::i18n::t(locale, "ribbon.ai").to_string(),
+                        Some("show-ai-panel"),
+                    ),
+                    cx,
+                    |this, _window, cx| {
+                        if this.left_open && this.left_view == LeftView::Ai {
+                            this.left_open = false;
+                        } else {
+                            this.show_in_left(LeftView::Ai, cx);
+                        }
+                        this.persist_state(cx);
+                        cx.notify();
+                    },
+                )),
+                "vault-statistics" => Some(self.tab_press(
+                    theme,
+                    "ribbon-vault-stats",
+                    item(
+                        "ribbon-vault-stats",
+                        glyph::ChartColumn,
+                        self.stats_tab_active()
+                            || self.split.as_ref().is_some_and(|split| {
+                                split.other.active() == Some(&self.stats_tab_id)
+                            }),
+                        "Vault statistics".to_string(),
+                        Some("show-vault-statistics"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.open_stats_tab(cx),
+                )),
+                "workspaces" => Some(self.tab_press(
+                    theme,
+                    "ribbon-workspaces",
+                    item(
+                        "ribbon-workspaces",
+                        glyph::LayoutGrid,
+                        self.workspace_switcher_open,
+                        crate::i18n::t(locale, "ribbon.workspaces").to_string(),
+                        Some("manage-workspaces"),
+                    ),
+                    cx,
+                    |this, _window, cx| this.open_workspace_switcher(cx),
+                )),
+                _ => None,
+            };
+            let Some(button) = button else { continue };
+            let at = order.iter().position(|kept| kept == id).unwrap_or(0);
+            let order_len = order.len();
+            let button = button
+                .on_secondary_press(cx.listener(
+                    move |this, position: &Point<gpui::Pixels>, window, cx| {
+                        let items = vec![
+                            menu::Item::action("Hide plugin (turn off)"),
+                            menu::Item::Separator,
+                            menu::Item::action("Move up").disabled(at == 0),
+                            menu::Item::action("Move down").disabled(at + 1 >= order_len),
+                            menu::Item::Separator,
+                            menu::Item::action("Plugin settings\u{2026}"),
+                        ];
+                        this.ribbon_menu.open(
+                            id,
+                            Place::At(*position),
+                            items,
+                            move |this, path, _window, cx| match path {
+                                [0] => this.toggle_core_plugin(id, cx),
+                                [2] => this.move_core_plugin(id, -1, cx),
+                                [3] => this.move_core_plugin(id, 1, cx),
+                                [5] => {
+                                    this.settings.open = true;
+                                    this.open_core_plugin_page(id, cx);
+                                }
+                                _ => {}
+                            },
+                            window,
+                            cx,
+                        );
+                    },
+                ))
+                .children(self.ribbon_menu.render_for(
+                    &id,
+                    SharedString::from(format!("ribbon-menu-{id}")),
+                    |this: &mut NotesApp| &mut this.ribbon_menu,
+                    window,
+                    cx,
+                ));
+            movable = movable.child(self.ribbon_plugin_drag.handle(id, button));
+        }
+        let drop_handle = cx.entity().downgrade();
+        let region = self
+            .ribbon_plugin_drag
+            .region("ribbon-plugin-region", (), gpui::Axis::Vertical, movable)
+            .feedback(ui::drag::Feedback::Indicator)
+            .axis_locked()
+            .track_scroll(self.ribbon_scroll.clone())
+            .w_full()
+            .on_drop(
+                move |drop: &ui::drag::Drop<(), &'static str>, _window, cx| {
+                    let drop = drop.clone();
+                    drop_handle
+                        .update(cx, |this, cx| this.drop_core_plugin(&drop, cx))
+                        .ok();
+                },
+            );
         let mut rail = shell::rail()
             .w_full()
             .gap(px(gap))
             .pt(px(8.0))
             .pb(px(4.0))
-            .child(self.tab_press(
-                theme,
-                "ribbon-files",
-                item(
-                    "ribbon-files",
-                    glyph::Files,
-                    files,
-                    crate::i18n::t(locale, "ribbon.files").to_string(),
-                    Some("show-files"),
-                ),
-                cx,
-                |this, _window, cx| {
-                    if this.left_open && this.left_view == LeftView::Files {
-                        this.left_open = false;
-                    } else {
-                        this.left_open = true;
-                        this.left_view = LeftView::Files;
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                },
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-search",
-                item(
-                    "ribbon-search",
-                    glyph::Search,
-                    search,
-                    crate::i18n::t(locale, "ribbon.search").to_string(),
-                    Some("show-search"),
-                ),
-                cx,
-                |this, window, cx| this.focus_search(window, cx),
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-bookmarks",
-                item(
-                    "ribbon-bookmarks",
-                    glyph::Bookmark,
-                    bookmarks,
-                    crate::i18n::t(locale, "ribbon.bookmarks").to_string(),
-                    Some("show-bookmarks"),
-                ),
-                cx,
-                |this, _window, cx| this.show_in_left(LeftView::Bookmarks, cx),
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-graph",
-                item(
-                    "ribbon-graph",
-                    glyph::GitGraph,
-                    self.graph.is_some(),
-                    crate::i18n::t(locale, "ribbon.graph").to_string(),
-                    Some("graph-global"),
-                ),
-                cx,
-                |this, _window, cx| this.open_graph(crate::graph_view::GraphMode::Global, cx),
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-canvas",
-                item(
-                    "ribbon-canvas",
-                    glyph::SquareDashed,
-                    self.canvas_pane.is_some(),
-                    crate::i18n::t(locale, "ribbon.canvas").to_string(),
-                    Some("new-canvas"),
-                ),
-                cx,
-                |this, _window, cx| this.create_canvas(cx),
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-drawing",
-                item(
-                    "ribbon-drawing",
-                    glyph::Pencil,
-                    self.drawing_pane.is_some(),
-                    crate::i18n::t(locale, "ribbon.drawing").to_string(),
-                    Some("new-drawing"),
-                ),
-                cx,
-                |this, _window, cx| this.create_drawing(cx),
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-daily",
-                item(
-                    "ribbon-daily",
-                    glyph::CalendarDays,
-                    false,
-                    crate::i18n::t(locale, "ribbon.daily").to_string(),
-                    Some("daily-note"),
-                ),
-                cx,
-                |this, _window, cx| this.open_daily_note(cx),
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-quick-capture",
-                item(
-                    "ribbon-quick-capture",
-                    glyph::Zap,
-                    self.capture.open,
-                    crate::i18n::t(locale, "ribbon.quick_capture").to_string(),
-                    Some("quick-capture"),
-                ),
-                cx,
-                |this, _window, cx| this.open_quick_capture(cx),
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-command",
-                item(
-                    "ribbon-command",
-                    glyph::Command,
-                    self.palette_open,
-                    crate::i18n::t(locale, "ribbon.command_palette").to_string(),
-                    Some("open-command-palette"),
-                ),
-                cx,
-                |this, window, cx| this.toggle_palette(window, cx),
-            ));
+            .child(region);
 
         // Commander: commands pinned to the ribbon in
         // Settings → Hotkeys, set off by a hairline so pinned
@@ -1963,237 +2295,10 @@ impl NotesApp {
                 ),
             );
         }
-        rail = rail
-            .child(self.tab_press(
-                theme,
-                "ribbon-calendar",
-                item(
-                    "ribbon-calendar",
-                    glyph::CalendarRange,
-                    calendar,
-                    crate::i18n::t(locale, "ribbon.calendar").to_string(),
-                    Some("show-calendar"),
-                ),
-                cx,
-                |this, _window, cx| {
-                    if this.left_open && this.left_view == LeftView::Calendar {
-                        this.left_open = false;
-                    } else {
-                        this.show_in_left(LeftView::Calendar, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                },
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-templates",
-                item(
-                    "ribbon-templates",
-                    glyph::CopyPlus,
-                    false,
-                    crate::i18n::t(locale, "ribbon.templates").to_string(),
-                    Some("insert-template"),
-                ),
-                cx,
-                |this, _window, cx| this.open_template_picker(cx),
-            ));
-
-        let rail = rail
-            .child(self.tab_press(
-                theme,
-                "ribbon-outline",
-                item(
-                    "ribbon-outline",
-                    glyph::ListTree,
-                    outline,
-                    crate::i18n::t(locale, "ribbon.outline").to_string(),
-                    Some("show-outline"),
-                ),
-                cx,
-                |this, _window, cx| {
-                    if this.right_open && this.right_tab == RightTab::Outline {
-                        this.right_open = false;
-                    } else {
-                        this.show_in_right(RightTab::Outline, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                },
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-backlinks",
-                item(
-                    "ribbon-backlinks",
-                    glyph::Link2,
-                    backlinks,
-                    crate::i18n::t(locale, "ribbon.backlinks").to_string(),
-                    Some("show-backlinks"),
-                ),
-                cx,
-                |this, _window, cx| {
-                    if this.right_open && this.right_tab == RightTab::Backlinks {
-                        this.right_open = false;
-                    } else {
-                        this.show_in_right(RightTab::Backlinks, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                },
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-links",
-                item(
-                    "ribbon-links",
-                    glyph::ArrowRight,
-                    links,
-                    crate::i18n::t(locale, "ribbon.links").to_string(),
-                    Some("show-links"),
-                ),
-                cx,
-                |this, _window, cx| {
-                    if this.right_open && this.right_tab == RightTab::Links {
-                        this.right_open = false;
-                    } else {
-                        this.show_in_right(RightTab::Links, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                },
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-related",
-                item(
-                    "ribbon-related",
-                    glyph::Sparkles,
-                    related,
-                    crate::i18n::t(locale, "ribbon.related").to_string(),
-                    Some("show-related-notes"),
-                ),
-                cx,
-                |this, _window, cx| {
-                    if this.right_open && this.right_tab == RightTab::Related {
-                        this.right_open = false;
-                    } else {
-                        this.show_in_right(RightTab::Related, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                },
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-tags",
-                item(
-                    "ribbon-tags",
-                    glyph::Tag,
-                    tags,
-                    "Tags".to_string(),
-                    Some("show-tags"),
-                ),
-                cx,
-                |this, _window, cx| {
-                    if this.left_open && this.left_view == LeftView::Tags {
-                        this.left_open = false;
-                    } else {
-                        this.show_in_left(LeftView::Tags, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                },
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-git",
-                item(
-                    "ribbon-git",
-                    glyph::Merge,
-                    left_visible && self.left_view == LeftView::Git,
-                    crate::i18n::t(locale, "ribbon.git").to_string(),
-                    Some("show-git-panel"),
-                ),
-                cx,
-                |this, _window, cx| this.toggle_git_panel(cx),
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-random",
-                item(
-                    "ribbon-random",
-                    glyph::Shuffle,
-                    false,
-                    crate::i18n::t(locale, "ribbon.random").to_string(),
-                    Some("random-note"),
-                ),
-                cx,
-                |this, _window, cx| this.open_random_note(cx),
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-reports",
-                item(
-                    "ribbon-reports",
-                    glyph::ClipboardList,
-                    left_visible && self.left_view == LeftView::Reports,
-                    crate::i18n::t(locale, "ribbon.reports").to_string(),
-                    Some("show-reports"),
-                ),
-                cx,
-                |this, _window, cx| {
-                    if this.left_open && this.left_view == LeftView::Reports {
-                        this.left_open = false;
-                    } else {
-                        this.show_in_left(LeftView::Reports, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                },
-            ))
-            .child(self.tab_press(
-                theme,
-                "ribbon-ai",
-                item(
-                    "ribbon-ai",
-                    glyph::Sparkles,
-                    left_visible && self.left_view == LeftView::Ai,
-                    crate::i18n::t(locale, "ribbon.ai").to_string(),
-                    Some("show-ai-panel"),
-                ),
-                cx,
-                |this, _window, cx| {
-                    if this.left_open && this.left_view == LeftView::Ai {
-                        this.left_open = false;
-                    } else {
-                        this.show_in_left(LeftView::Ai, cx);
-                    }
-                    this.persist_state(cx);
-                    cx.notify();
-                },
-            ))
-            .child(
-                self.tab_press(
-                    theme,
-                    "ribbon-vault-stats",
-                    item(
-                        "ribbon-vault-stats",
-                        glyph::ChartColumn,
-                        self.stats_tab_active()
-                            || self.split.as_ref().is_some_and(|split| {
-                                split.other.active() == Some(&self.stats_tab_id)
-                            }),
-                        "Vault statistics".to_string(),
-                        Some("show-vault-statistics"),
-                    ),
-                    cx,
-                    |this, _window, cx| this.open_stats_tab(cx),
-                ),
-            );
-        // The bottom cluster (workspaces / vaults / settings /
-        // help) stays pinned; everything above it scrolls when the
-        // window is too short for the whole ribbon.
+        // The essential cluster (vaults / settings / help) stays
+        // pinned below the separator, always on and not
+        // draggable; everything above it scrolls when the window
+        // is too short for the whole ribbon.
         let bottom = shell::rail()
             .w_full()
             .flex_none()
@@ -2202,19 +2307,6 @@ impl NotesApp {
             .pb(px(8.0))
             .border_t_1()
             .border_color(theme.border_faint)
-            .child(self.tab_press(
-                theme,
-                "ribbon-workspaces",
-                item(
-                    "ribbon-workspaces",
-                    glyph::LayoutGrid,
-                    self.workspace_switcher_open,
-                    crate::i18n::t(locale, "ribbon.workspaces").to_string(),
-                    Some("manage-workspaces"),
-                ),
-                cx,
-                |this, _window, cx| this.open_workspace_switcher(cx),
-            ))
             .child(self.tab_press(
                 theme,
                 "ribbon-vaults",

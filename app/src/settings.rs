@@ -525,6 +525,11 @@ pub struct SettingsState {
     /// Per-vault built-in plugin tweaks, `"<plugin>.<key>"` (today
     /// the ribbon-visibility row; see `builtin_plugins.rs`).
     pub plugin_settings: std::collections::BTreeMap<String, bool>,
+    /// User order of the movable ribbon plugins (per vault;
+    /// essential plugins are pinned below the separator and
+    /// never listed). Empty = registry default; always read
+    /// through `builtin_plugins::sanitize_order`.
+    pub plugin_order: Vec<String>,
     /// Session only: the built-in plugin whose settings page is
     /// open inside Settings → Core plugins.
     pub core_plugin_page: Option<&'static str>,
@@ -635,6 +640,7 @@ impl Default for SettingsState {
             notify_slow_startup: true,
             core_disabled: std::collections::BTreeSet::new(),
             plugin_settings: std::collections::BTreeMap::new(),
+            plugin_order: Vec::new(),
             core_plugin_page: None,
             canvas_snap_objects: true,
             canvas_card_names: CanvasCardNames::default(),
@@ -5673,7 +5679,14 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
             return core_plugin_page(app, theme, plugin, cx);
         }
     }
-    let mut col = stack::column()
+    // The list mirrors the ribbon: movable plugins in the user's
+    // order (drag the grip, or use the arrows — the ribbon
+    // follows live), then the pinned essential cluster, then
+    // modules without a ribbon button. Turning a plugin off
+    // removes its ribbon icon at once; back on, it returns to
+    // this place in the order.
+    let order = crate::builtin_plugins::sanitize_order(&app.settings().plugin_order);
+    let col = stack::column()
         .gap(px(6.0))
         .child(group_title_scoped(theme, "Core plugins", Scope::Vault))
         .child(
@@ -5682,13 +5695,82 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 .text_size(crate::ui_tokens::TEXT_SMALL)
                 .text_color(theme.text_muted)
                 .child(
-                    "Every ribbon option is a built-in plugin. Turning one off                      hides its ribbon button, removes its commands from the                      palette, closes its pane, and refuses its shortcuts with                      a notice \u{2014} nothing is deleted, and turning it back                      on restores it exactly. The gear opens the plugin's own                      settings. Choices are saved per vault.",
+                    "Every left-panel option is a built-in plugin. Turning one off \
+                     removes its icon from the left panel at once, removes its \
+                     commands from the palette, closes its pane, and refuses its \
+                     shortcuts with a notice — nothing is deleted, and turning it \
+                     back on brings the icon back in its place below. Drag the \
+                     grip (here, or the icon itself in the left panel) to change \
+                     the order. The gear opens the plugin's own settings. \
+                     Choices are saved per vault.",
                 ),
-        );
-    for plugin in CORE_PLUGINS {
+        )
+        .child(
+            gpui::div()
+                .id("core-plugin-order-reset")
+                .flex_none()
+                .self_start()
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(px(8.0))
+                .bg(theme.surface_raised)
+                .text_size(crate::ui_tokens::TEXT_SMALL)
+                .text_color(theme.text_muted)
+                .hover(|s| s.bg(theme.element_hover))
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.reset_plugin_order(cx)))
+                .child("Reset ribbon order"),
+        )
+        .child(group_title(theme, "Left panel order"));
+
+    let mut movable = stack::column().w_full();
+    let mut rest = stack::column().w_full();
+    let mut section = 0; // 0 movable, 1 essential, 2 modules
+    for plugin in crate::builtin_plugins::settings_list_order(&app.settings().plugin_order) {
         let enabled = app.core_plugin_enabled(plugin.id);
         let id = plugin.id;
-        let mut controls = stack::row().items_center().gap(px(8.0));
+        let movable_at = order.iter().position(|kept| kept == id);
+        if plugin.essential && section == 0 {
+            section = 1;
+            rest = rest.child(group_title(theme, "Always on — pinned at the bottom"));
+        }
+        if plugin.ribbon.is_none() && section < 2 {
+            section = 2;
+            rest = rest.child(group_title(theme, "Modules"));
+        }
+        let mut controls = stack::row().items_center().gap(px(4.0));
+        if let Some(at) = movable_at {
+            for (delta, glyph, label) in [
+                (-1_isize, glyph::ChevronUp, "Move up"),
+                (1_isize, glyph::ChevronDown, "Move down"),
+            ] {
+                let disabled = (delta < 0 && at == 0) || (delta > 0 && at + 1 >= order.len());
+                controls = controls.child(
+                    gpui::div()
+                        .id(SharedString::from(format!(
+                            "core-plugin-{id}-move-{}",
+                            if delta < 0 { "up" } else { "down" }
+                        )))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(24.0))
+                        .rounded(px(6.0))
+                        .opacity(if disabled { 0.3 } else { 1.0 })
+                        .hover(|s| s.bg(theme.element_hover))
+                        .cursor_pointer()
+                        .tooltip(move |window, cx| ui::tooltip::Tooltip::text(label, window, cx))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.move_core_plugin(id, delta, cx)),
+                        )
+                        .child(
+                            ui::icons::icon(glyph)
+                                .size(crate::ui_tokens::ICON_14)
+                                .text_color(theme.text_muted),
+                        ),
+                );
+            }
+        }
         controls = controls.child(
             gpui::div()
                 .id(SharedString::from(format!("core-plugin-settings-{id}")))
@@ -5730,45 +5812,93 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                 cx.listener(move |this, _, _, cx| this.toggle_core_plugin(id, cx)),
             ));
         }
-        col = col.child(
-            stack::row()
-                .w_full()
-                .items_start()
-                .gap(px(12.0))
-                .py(px(12.0))
-                .border_b_1()
-                .border_color(theme.border_faint)
+        // Drag grip for movable rows; a fixed-width spacer keeps
+        // every other row aligned with them.
+        let grip: AnyElement = if movable_at.is_some() {
+            let grip = gpui::div()
+                .id(SharedString::from(format!("core-plugin-{id}-grip")))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(24.0))
+                .cursor_pointer()
+                .tooltip(move |window, cx| {
+                    ui::tooltip::Tooltip::text("Drag to reorder", window, cx)
+                })
                 .child(
-                    ui::icons::icon(plugin.icon)
-                        .size(crate::ui_tokens::ICON_16)
-                        .text_color(if enabled {
-                            theme.text
-                        } else {
-                            theme.text_faint
-                        }),
-                )
-                .child(
-                    stack::column()
-                        .flex_1()
-                        .min_w(px(220.0))
-                        .gap(px(3.0))
-                        .child(
-                            gpui::div()
-                                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
-                                .text_color(theme.text)
-                                .child(plugin.name),
-                        )
-                        .child(
-                            gpui::div()
-                                .text_size(crate::ui_tokens::TEXT_SMALL)
-                                .text_color(theme.text_muted)
-                                .child(plugin.description),
-                        ),
-                )
-                .child(controls),
-        );
+                    ui::icons::icon(glyph::GripVertical)
+                        .size(crate::ui_tokens::ICON_14)
+                        .text_color(theme.text_faint),
+                );
+            app.settings_plugin_drag()
+                .handle(id, grip)
+                .into_any_element()
+        } else {
+            gpui::div().w(px(24.0)).into_any_element()
+        };
+        let row = stack::row()
+            .w_full()
+            .items_start()
+            .gap(px(12.0))
+            .py(px(12.0))
+            .border_b_1()
+            .border_color(theme.border_faint)
+            .child(grip)
+            .child(
+                ui::icons::icon(plugin.icon)
+                    .size(crate::ui_tokens::ICON_16)
+                    .text_color(if enabled {
+                        theme.text
+                    } else {
+                        theme.text_faint
+                    }),
+            )
+            .child(
+                stack::column()
+                    .flex_1()
+                    .min_w(px(220.0))
+                    .gap(px(3.0))
+                    .child(
+                        gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_SUBHEAD)
+                            .text_color(theme.text)
+                            .child(plugin.name),
+                    )
+                    .child(
+                        gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .text_color(theme.text_muted)
+                            .child(plugin.description),
+                    ),
+            )
+            .child(controls);
+        if movable_at.is_some() {
+            movable = movable.child(row);
+        } else {
+            rest = rest.child(row);
+        }
     }
-    col.into_any_element()
+    let drop_handle = cx.entity().downgrade();
+    let region = app
+        .settings_plugin_drag()
+        .region(
+            "core-plugin-order-region",
+            (),
+            gpui::Axis::Vertical,
+            movable,
+        )
+        .feedback(ui::drag::Feedback::Indicator)
+        .axis_locked()
+        .w_full()
+        .on_drop(
+            move |drop: &ui::drag::Drop<(), &'static str>, _window, cx| {
+                let drop = drop.clone();
+                drop_handle
+                    .update(cx, |this, cx| this.drop_core_plugin(&drop, cx))
+                    .ok();
+            },
+        );
+    col.child(region).child(rest).into_any_element()
 }
 
 fn core_plugin_page(
@@ -5835,7 +5965,7 @@ fn core_plugin_page(
             ),
         ));
     }
-    if plugin.ribbon.is_some() {
+    if plugin.ribbon.is_some() && !plugin.essential {
         let visible = crate::builtin_plugins::ribbon_visible(&app.settings().plugin_settings, id);
         col = col.child(setting_row(
             theme,

@@ -696,6 +696,167 @@ pub fn sanitize_disabled(ids: impl IntoIterator<Item = String>) -> BTreeSet<Stri
     disabled
 }
 
+// ---- Ribbon order -----------------------------------------------------------
+//
+// The movable ribbon plugins (every ribbon plugin except the
+// essential bottom cluster) have a user order, persisted per vault
+// as `plugin_order`. Turning a plugin off never touches the
+// order, so turning it back on restores it in its saved place —
+// not appended at the end. Essential plugins are pinned below
+// the separator in registry order and are never in the list.
+
+/// Movable ribbon plugins in registry (default) order: core
+/// navigation first, then views, then tools, workspaces last
+/// above the pinned essential cluster.
+pub fn movable_ribbon_plugins() -> Vec<&'static BuiltinPlugin> {
+    BUILTIN_PLUGINS
+        .iter()
+        .filter(|plugin| plugin.ribbon.is_some() && !plugin.essential)
+        .collect()
+}
+
+/// Essential ribbon plugins, pinned at the ribbon's bottom.
+pub fn essential_ribbon_plugins() -> Vec<&'static BuiltinPlugin> {
+    BUILTIN_PLUGINS
+        .iter()
+        .filter(|plugin| plugin.ribbon.is_some() && plugin.essential)
+        .collect()
+}
+
+/// The default movable order (registry order).
+pub fn default_order() -> Vec<String> {
+    movable_ribbon_plugins()
+        .iter()
+        .map(|plugin| plugin.id.to_string())
+        .collect()
+}
+
+/// Sanitise a persisted order: unknown/essential/non-ribbon ids
+/// and duplicates drop; plugins missing from the saved list (new
+/// in this version, or a hand-trimmed file) insert at their
+/// registry default position relative to their neighbours, so a
+/// new plugin appears where the registry puts it instead of
+/// piling up at the end. Always returns every movable id once.
+pub fn sanitize_order(saved: &[String]) -> Vec<String> {
+    let defaults = default_order();
+    let mut order: Vec<String> = Vec::new();
+    for id in saved {
+        if defaults.contains(id) && !order.contains(id) {
+            order.push(id.clone());
+        }
+    }
+    for (index, id) in defaults.iter().enumerate() {
+        if order.contains(id) {
+            continue;
+        }
+        // After the nearest preceding default neighbour present,
+        // else before the nearest following one, else at the end.
+        let after = defaults[..index]
+            .iter()
+            .rev()
+            .find_map(|neighbour| order.iter().position(|kept| kept == neighbour));
+        let at = match after {
+            Some(position) => position + 1,
+            // No preceding default neighbour kept: it belongs at
+            // the front (only the first default plugin, or a
+            // saved order that kept nothing before it).
+            None => 0,
+        };
+        order.insert(at, id.clone());
+    }
+    order
+}
+
+/// Movable ribbon plugins in the user's order.
+pub fn ordered_ribbon_plugins(saved: &[String]) -> Vec<&'static BuiltinPlugin> {
+    sanitize_order(saved)
+        .iter()
+        .filter_map(|id| by_id(id))
+        .collect()
+}
+
+/// Every plugin in Settings-list order: movable ribbon plugins in
+/// the user's order (mirrors the ribbon), then the pinned
+/// essential cluster, then modules without a ribbon button.
+pub fn settings_list_order(saved: &[String]) -> Vec<&'static BuiltinPlugin> {
+    let mut list = ordered_ribbon_plugins(saved);
+    list.extend(essential_ribbon_plugins());
+    list.extend(
+        BUILTIN_PLUGINS
+            .iter()
+            .filter(|plugin| plugin.ribbon.is_none()),
+    );
+    list
+}
+
+/// The ribbon buttons actually painted, top to bottom: movable
+/// plugins in the user's order that are enabled and shown, then
+/// the essential cluster. A disabled plugin is absent entirely
+/// (no gap); re-enabling reinserts it at its ordered place.
+/// `extra_hidden` covers dedicated toggles (Git integration).
+pub fn visible_ribbon_ids(
+    saved_order: &[String],
+    disabled: &BTreeSet<String>,
+    values: &BTreeMap<String, bool>,
+    extra_hidden: &BTreeSet<String>,
+) -> Vec<&'static str> {
+    let mut ids: Vec<&'static str> = ordered_ribbon_plugins(saved_order)
+        .into_iter()
+        .filter(|plugin| {
+            enabled(disabled, plugin.id)
+                && ribbon_visible(values, plugin.id)
+                && !extra_hidden.contains(plugin.id)
+        })
+        .map(|plugin| plugin.id)
+        .collect();
+    ids.extend(essential_ribbon_plugins().iter().map(|plugin| plugin.id));
+    ids
+}
+
+/// Move one movable plugin by `delta` places (Settings up/down,
+/// ribbon menu). Returns the new order, or `None` if the move
+/// is impossible (essential/unknown, or already at that end).
+pub fn move_in_order(saved: &[String], id: &str, delta: isize) -> Option<Vec<String>> {
+    let mut order = sanitize_order(saved);
+    let from = order.iter().position(|kept| kept == id)?;
+    let to = from.checked_add_signed(delta)?;
+    if to >= order.len() {
+        return None;
+    }
+    let moved = order.remove(from);
+    order.insert(to, moved);
+    Some(order)
+}
+
+/// Apply a drag drop: `id` lands after `after` / before `before`
+/// (its visible neighbours at release; either may be `None` at
+/// an end, and hidden plugins between them keep their places).
+/// Returns `None` for essential/unknown ids or a no-op landing.
+pub fn drop_in_order(
+    saved: &[String],
+    id: &str,
+    after: Option<&str>,
+    before: Option<&str>,
+) -> Option<Vec<String>> {
+    let mut order = sanitize_order(saved);
+    let from = order.iter().position(|kept| kept == id)?;
+    order.remove(from);
+    let at = if let Some(after) = after.filter(|after| *after != id) {
+        order.iter().position(|kept| kept == after)? + 1
+    } else if let Some(before) = before.filter(|before| *before != id) {
+        order.iter().position(|kept| kept == before)?
+    } else if after.is_none() && before.is_none() {
+        // Released with no painted neighbours: only meaningful
+        // when it was the sole visible button — keep it put.
+        return None;
+    } else {
+        // Neighbour was itself; already there.
+        return None;
+    };
+    order.insert(at, id.to_string());
+    (order != sanitize_order(saved)).then_some(order)
+}
+
 /// Drop plugin-setting values that name no registered plugin
 /// (hand-edited or from a removed module), so the persisted map
 /// cannot grow without bound.
@@ -823,5 +984,99 @@ mod tests {
         assert_eq!(values.len(), 1);
         assert!(!ribbon_visible(&values, "graph"));
         assert!(ribbon_visible(&values, "search"));
+    }
+
+    #[test]
+    fn order_sanitizes_migrates_and_pins_essentials() {
+        // Unknown, essential, non-ribbon and duplicate ids drop;
+        // missing plugins reinsert at their default neighbours.
+        let saved = vec![
+            "graph".to_string(),
+            "settings".to_string(),
+            "nope".to_string(),
+            "graph".to_string(),
+            "properties".to_string(),
+            "search".to_string(),
+        ];
+        let order = sanitize_order(&saved);
+        assert_eq!(order.len(), movable_ribbon_plugins().len());
+        // Saved relative order wins (graph before search, the
+        // reverse of default); missing plugins land by their
+        // default neighbours: file-explorer first, bookmarks
+        // (default after search) right after search.
+        let at = |id: &str| order.iter().position(|kept| kept == id).unwrap();
+        assert_eq!(order[0], "file-explorer");
+        assert!(at("graph") < at("search"));
+        assert_eq!(at("bookmarks"), at("search") + 1);
+        assert!(!order.iter().any(|id| id == "settings"));
+        // Empty saved order is exactly the default.
+        assert_eq!(sanitize_order(&[]), default_order());
+        // Settings list: movable in order, essentials pinned
+        // after them, non-ribbon modules last, all exactly once.
+        let list = settings_list_order(&saved);
+        assert_eq!(list.len(), BUILTIN_PLUGINS.len());
+        let essential_at = list.iter().position(|p| p.essential).unwrap();
+        assert!(list[..essential_at].iter().all(|p| p.ribbon.is_some()));
+        assert!(
+            list[essential_at..essential_at + 3]
+                .iter()
+                .all(|p| p.essential)
+        );
+    }
+
+    #[test]
+    fn off_disappears_and_on_returns_to_saved_place() {
+        // Custom order with graph in the middle.
+        let mut order = default_order();
+        order.retain(|id| id != "graph");
+        order.insert(5, "graph".to_string());
+        let values = BTreeMap::new();
+        let none = BTreeSet::new();
+        let before = visible_ribbon_ids(&order, &none, &values, &none);
+        assert_eq!(before.iter().position(|id| *id == "graph"), Some(5));
+
+        // Off: gone entirely, neighbours close the gap, order
+        // itself untouched. Several plugins, incl. middle ones.
+        for off in ["graph", "outline", "file-explorer", "workspaces"] {
+            let disabled = BTreeSet::from([off.to_string()]);
+            let hidden = visible_ribbon_ids(&order, &disabled, &values, &none);
+            assert!(!hidden.contains(&off), "{off} still painted");
+            assert_eq!(hidden.len(), before.len() - 1);
+            // Back on: exactly its saved place, not the end.
+            let restored = visible_ribbon_ids(&order, &none, &values, &none);
+            assert_eq!(restored, before, "{off} did not return in place");
+        }
+        // Show-in-ribbon off hides the button but is a separate
+        // switch from Enabled; essentials always paint last.
+        let values = BTreeMap::from([("graph.ribbon".to_string(), false)]);
+        let hidden = visible_ribbon_ids(&order, &none, &values, &none);
+        assert!(!hidden.contains(&"graph"));
+        assert_eq!(
+            &hidden[hidden.len() - 3..],
+            ["vault-switcher", "settings", "help"]
+        );
+    }
+
+    #[test]
+    fn move_and_drop_reorder_within_movable_only() {
+        let order = default_order();
+        let moved = move_in_order(&order, "graph", -2).unwrap();
+        assert_eq!(moved[1], "graph");
+        assert!(move_in_order(&order, "file-explorer", -1).is_none());
+        assert!(move_in_order(&order, "settings", -1).is_none());
+        assert!(move_in_order(&order, "nope", 1).is_none());
+
+        // Drag graph to the very top / bottom of the movable list.
+        let top = drop_in_order(&order, "graph", None, Some("file-explorer")).unwrap();
+        assert_eq!(top[0], "graph");
+        let bottom = drop_in_order(&order, "graph", Some("workspaces"), None).unwrap();
+        assert_eq!(bottom.last().map(String::as_str), Some("graph"));
+        // Drop between visible neighbours with a hidden plugin in
+        // between keeps the hidden one's place.
+        let landed = drop_in_order(&order, "tags", Some("search"), Some("graph")).unwrap();
+        let at = |id: &str| landed.iter().position(|kept| kept == id).unwrap();
+        assert!(at("search") < at("tags") && at("tags") < at("bookmarks"));
+        assert!(drop_in_order(&order, "settings", None, Some("graph")).is_none());
+        assert!(drop_in_order(&order, "graph", Some("bookmarks"), Some("canvas")).is_none());
     }
 }
