@@ -2067,24 +2067,6 @@ impl NotesApp {
                         .on_click(cx.listener(|this, _, _, cx| this.open_workspace_switcher(cx))),
                 )
             })
-            .child(
-                shell::icon(
-                    theme,
-                    painter,
-                    "status-help",
-                    glyph::CircleQuestionMark,
-                    false,
-                )
-                .id("status-help")
-                .tooltip(shell::command_tip(
-                    "Help",
-                    "open-help",
-                    &self.hotkey_overrides,
-                ))
-                .h(px(22.0))
-                .w(px(22.0))
-                .on_click(cx.listener(|this, _, _, cx| this.open_help(cx))),
-            )
             .children(self.commander.statusbar.iter().filter_map(|pinned| {
                 let command = crate::commands::command(pinned)?;
                 let id = command.id;
