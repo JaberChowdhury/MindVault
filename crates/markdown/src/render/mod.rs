@@ -44,6 +44,7 @@ mod code;
 mod column;
 mod layouts;
 mod live;
+mod live_widgets;
 pub(crate) mod math;
 mod media;
 pub use media::{Bookmark, hover_bookmark};
