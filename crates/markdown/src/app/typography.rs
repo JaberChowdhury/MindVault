@@ -14,8 +14,9 @@ pub struct Typography {
     pub h1: Metrics,
     pub h2: Metrics,
     pub h3: Metrics,
-    /// Every heading past the third.
     pub h4: Metrics,
+    pub h5: Metrics,
+    pub h6: Metrics,
     /// Code, in a fence and inline.
     pub code: Metrics,
     /// A bookmark card's blurb and footer.
@@ -36,14 +37,16 @@ impl Typography {
     /// painted with. Every role moves together, so the ratios hold.
     pub fn scaled(self, scale: f32) -> Self {
         Self {
-            body: self.body.scaled(scale),
-            h1: self.h1.scaled(scale),
-            h2: self.h2.scaled(scale),
-            h3: self.h3.scaled(scale),
-            h4: self.h4.scaled(scale),
-            code: self.code.scaled(scale),
-            card: self.card.scaled(scale),
-            caption: self.caption.scaled(scale),
+            body: self.body.scaled(self.body.scale * scale),
+            h1: self.h1.scaled(self.h1.scale * scale),
+            h2: self.h2.scaled(self.h2.scale * scale),
+            h3: self.h3.scaled(self.h3.scale * scale),
+            h4: self.h4.scaled(self.h4.scale * scale),
+            h5: self.h5.scaled(self.h5.scale * scale),
+            h6: self.h6.scaled(self.h6.scale * scale),
+            code: self.code.scaled(self.code.scale * scale),
+            card: self.card.scaled(self.card.scale * scale),
+            caption: self.caption.scaled(self.caption.scale * scale),
         }
     }
 
@@ -52,8 +55,51 @@ impl Typography {
             1 => self.h1,
             2 => self.h2,
             3 => self.h3,
-            _ => self.h4,
+            4 => self.h4,
+            5 => self.h5,
+            _ => self.h6,
         }
+    }
+
+    // -- Spacing tokens -------------------------------------------------
+    // Obsidian's defaults, in em of the body size so zoom and the
+    // font-size setting scale the rhythm with the type (the old fixed
+    // 16px/6px gaps stayed put while zoom grew the text, which is what
+    // made zoomed notes feel cramped next to Obsidian):
+    //   --p-spacing: 1rem, --heading-spacing: 2.5rem total rhythm,
+    //   --line-height-normal: 1.5, list indent ~1.5em.
+    /// Between two ordinary blocks (paragraphs, fences, tables...).
+    pub fn block_gap(&self) -> f32 {
+        self.body.size()
+    }
+    /// Between items of one list: airy, not tight.
+    pub fn list_gap(&self) -> f32 {
+        self.body.size() * 0.35
+    }
+    /// Above a heading (replaces the block gap).
+    pub fn heading_top(&self, level: u8) -> f32 {
+        self.body.size()
+            * match level {
+                1 | 2 => 1.75,
+                3 => 1.5,
+                _ => 1.25,
+            }
+    }
+    /// Below a heading, before its first block.
+    pub fn heading_bottom(&self) -> f32 {
+        self.body.size() * 0.75
+    }
+    /// One list/quote indent level.
+    pub fn indent(&self) -> f32 {
+        self.body.size() * 1.5
+    }
+    /// The marker column of a list row.
+    pub fn marker_width(&self) -> f32 {
+        self.body.size() * 1.25
+    }
+    /// Marker to text.
+    pub fn marker_gap(&self) -> f32 {
+        self.body.size() * 0.5
     }
 }
 
@@ -62,12 +108,22 @@ impl Default for Typography {
     /// document was tuned at survives a change of size.
     fn default() -> Self {
         Self {
-            body: Metrics::new(TextStyle::Body, 22.0 / 14.0, FontWeight::NORMAL),
-            h1: Metrics::new(TextStyle::Title, 27.0 / 19.0, FontWeight::SEMIBOLD),
-            h2: Metrics::new(TextStyle::Title2, 24.0 / 16.0, FontWeight::SEMIBOLD),
-            h3: Metrics::new(TextStyle::Title3, 22.0 / 15.0, FontWeight::SEMIBOLD),
-            h4: Metrics::new(TextStyle::Headline, 22.0 / 14.0, FontWeight::SEMIBOLD),
-            code: Metrics::new(TextStyle::Callout, 18.0 / 12.5, FontWeight::NORMAL),
+            // Obsidian: body 16px/1.5; headings 1.802/1.602/1.424/
+            // 1.266/1.125/1.0 em at 1.2 leading; code 0.875em.
+            // Ratios are against the ladder (body 13), so the
+            // `scaled` factors land each role on its em size.
+            body: Metrics::new(TextStyle::Body, 1.5, FontWeight::NORMAL),
+            h1: Metrics::new(TextStyle::Title, 1.2, FontWeight::SEMIBOLD)
+                .scaled(1.802 * 13.0 / 22.0),
+            h2: Metrics::new(TextStyle::Title2, 1.2, FontWeight::SEMIBOLD)
+                .scaled(1.602 * 13.0 / 17.0),
+            h3: Metrics::new(TextStyle::Title3, 1.2, FontWeight::SEMIBOLD)
+                .scaled(1.424 * 13.0 / 15.0),
+            h4: Metrics::new(TextStyle::Headline, 1.2, FontWeight::SEMIBOLD).scaled(1.266),
+            h5: Metrics::new(TextStyle::Headline, 1.2, FontWeight::SEMIBOLD).scaled(1.125),
+            h6: Metrics::new(TextStyle::Headline, 1.2, FontWeight::SEMIBOLD),
+            code: Metrics::new(TextStyle::Callout, 1.5, FontWeight::NORMAL)
+                .scaled(0.875 * 13.0 / 12.0),
             card: Metrics::new(TextStyle::Callout, 17.0 / 12.0, FontWeight::NORMAL),
             caption: Metrics::new(TextStyle::Subheadline, 17.0 / 11.5, FontWeight::NORMAL),
         }
@@ -81,4 +137,27 @@ impl Global for Installed {}
 /// `cx.set_typography(my_typography)` — call once at boot.
 pub(crate) fn set_typography(cx: &mut App, typography: Typography) {
     cx.set_global(Installed(typography));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn obsidian_defaults_and_zoom_scaling() {
+        let t = Typography::default();
+        // Ladder body is 13; ratios are em of body.
+        assert!((t.body.leading - 1.5).abs() < 0.001);
+        assert!((t.h1.size() / t.body.size() - 1.802).abs() < 0.01);
+        assert!((t.h2.size() / t.body.size() - 1.602).abs() < 0.01);
+        assert!((t.h6.size() / t.body.size() - 1.0).abs() < 0.01);
+        assert!((t.code.size() / t.body.size() - 0.875).abs() < 0.01);
+        assert!((t.block_gap() - t.body.size()).abs() < 0.001);
+        // Zoom compounds: ratios and em gaps hold at 169%.
+        let z = t.scaled(1.69);
+        assert!((z.h1.size() / z.body.size() - 1.802).abs() < 0.01);
+        assert!((z.block_gap() / z.body.size() - 1.0).abs() < 0.001);
+        assert!((z.list_gap() / z.body.size() - 0.35).abs() < 0.001);
+        assert!(z.heading_top(2) > z.block_gap());
+    }
 }
