@@ -232,7 +232,10 @@ impl GraphState {
         let (px_, py_) = (f32::from(position.x), f32::from(position.y));
         let mut best: Option<(usize, f32)> = None;
         for (i, node) in self.graph.nodes.iter().enumerate() {
-            if revealed.as_ref().is_some_and(|set| !set.get(i).copied().unwrap_or(false)) {
+            if revealed
+                .as_ref()
+                .is_some_and(|set| !set.get(i).copied().unwrap_or(false))
+            {
                 continue;
             }
             let Some(&pos) = self.sim.positions().get(i) else {
@@ -619,8 +622,11 @@ fn render_canvas(
     // per frame.
     let neighbours: &[usize] = hovered.map_or(&[], |i| graph.neighbours(i));
     let revealed = state.revealed();
-    let is_revealed =
-        |i: usize| revealed.as_ref().is_none_or(|set| set.get(i).copied().unwrap_or(false));
+    let is_revealed = |i: usize| {
+        revealed
+            .as_ref()
+            .is_none_or(|set| set.get(i).copied().unwrap_or(false))
+    };
     let groups = state.groups();
     let group_hue = |node: &GraphNode| -> Option<f32> {
         let key = group_key(node, settings.group_by)?;

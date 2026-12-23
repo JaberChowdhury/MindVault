@@ -3023,10 +3023,7 @@ impl NotesApp {
                         folder_notes.insert(folder);
                     }
                 }
-                let sets = (
-                    std::rc::Rc::new(shared),
-                    std::rc::Rc::new(folder_notes),
-                );
+                let sets = (std::rc::Rc::new(shared), std::rc::Rc::new(folder_notes));
                 EXPLORER_SETS.with(|cache| {
                     *cache.borrow_mut() = Some((fingerprint, sets.0.clone(), sets.1.clone()));
                 });
