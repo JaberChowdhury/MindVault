@@ -1159,6 +1159,7 @@ impl NotesApp {
             .id("sync-dialog-backdrop")
             .absolute()
             .inset_0()
+            .occlude()
             .flex()
             .items_center()
             .justify_center()

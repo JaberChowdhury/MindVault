@@ -2291,6 +2291,7 @@ fn dialog_overlay(
         .id(SharedString::from(format!("{id}-overlay")))
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()

@@ -995,6 +995,7 @@ pub(crate) fn render_switcher(
         .id("quick-switcher-overlay")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .flex_col()
         .items_center()

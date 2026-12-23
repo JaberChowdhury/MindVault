@@ -4226,6 +4226,7 @@ pub(crate) fn render_palette(
         .id("command-palette-overlay")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .flex_col()
         .items_center()
@@ -4545,6 +4546,8 @@ pub(crate) fn render_whichkey(app: &NotesApp, theme: &Theme) -> AnyElement {
     } else {
         "Ctrl"
     };
+    // Deliberately NOT occluded: a passive hint while a modifier
+    // is held, not a modal — clicks must reach the app.
     gpui::div()
         .id("whichkey-panel")
         .absolute()

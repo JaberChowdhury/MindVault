@@ -540,7 +540,10 @@ pub(crate) fn render(
             crate::shell::icon(theme, painter, "mindmap-close", glyph::X, false)
                 .id("mindmap-close")
                 .tooltip(|window, cx| Tooltip::text("Close mind map (Esc)", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| this.mindmap_close(cx))),
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.mindmap_close(cx);
+                })),
         );
 
     let headings = state
