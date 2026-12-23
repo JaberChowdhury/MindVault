@@ -327,7 +327,7 @@ impl NotesApp {
                             })),
                     )
                     .child(if already {
-                        shell::text(TextStyle::Caption, theme.text_faint, "\\u{2713} here")
+                        shell::text(TextStyle::Caption, theme.text_faint, "\u{2713} here")
                             .into_any_element()
                     } else {
                         theme

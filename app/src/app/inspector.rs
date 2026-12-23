@@ -1511,8 +1511,9 @@ impl NotesApp {
                     .into_any_element()
             } else {
                 stack::column()
-                    .w(px(118.0))
+                    .w(px(104.0))
                     .flex_none()
+                    .items_start()
                     .gap(px(3.0))
                     .child(
                         shell::item(theme, ("prop-key", index))
@@ -1682,7 +1683,7 @@ impl NotesApp {
                     .child(shell::text(
                         TextStyle::Caption2,
                         theme.text_faint,
-                        "NAME \\u{2014} pick one your vault already uses, or type a new one",
+                        "NAME \u{2014} pick one your vault already uses, or type a new one",
                     ))
                     .child(add.key_field.clone())
                     .when(shown > 0, |col| col.child(suggestions))

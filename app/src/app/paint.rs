@@ -4531,7 +4531,7 @@ impl NotesApp {
                                 gpui::div()
                                     .text_size(crate::ui_tokens::TEXT_SMALL)
                                     .text_color(theme.text_faint)
-                                    .child("properties \\u{00b7} click a row to edit"),
+                                    .child("properties \u{00b7} click a row to edit"),
                             ),
                     );
                 if properties.is_empty() {
@@ -4540,7 +4540,7 @@ impl NotesApp {
                             .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
                             .child(
-                                "No details yet \\u{2014} e.g. course: CSE 301, exam_date: 2026-12-25, tags: exam.",
+                                "No details yet \u{2014} e.g. course: CSE 301, exam_date: 2026-12-25, tags: exam.",
                             ),
                     );
                 }
@@ -4595,7 +4595,7 @@ impl NotesApp {
                         crate::properties::PropValue::Raw(_) => gpui::div()
                             .text_size(crate::ui_tokens::TEXT_SMALL)
                             .text_color(theme.text_muted)
-                            .child("Advanced value \\u{2014} edit in Source mode")
+                            .child("Advanced value \u{2014} edit in Source mode")
                             .into_any_element(),
                         value @ (crate::properties::PropValue::Text(_)
                         | crate::properties::PropValue::Number(_)
@@ -4663,7 +4663,7 @@ impl NotesApp {
                             this.show_in_right(RightTab::Properties, cx);
                             this.start_add_property(cx);
                         }))
-                        .child("+ Add property\\u{2026}"),
+                        .child("+ Add property\u{2026}"),
                 );
                 col = col.child(card);
             }
