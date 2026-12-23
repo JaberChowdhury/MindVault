@@ -74,12 +74,12 @@ impl NotesApp {
         Some((title, source, path))
     }
 
-    fn export_failed(&mut self, message: String, cx: &mut Context<Self>) {
+    pub(super) fn export_failed(&mut self, message: String, cx: &mut Context<Self>) {
         self.export_dialog.error = Some(message.clone());
         self.show_notice(message, cx);
     }
 
-    fn export_done(&mut self, message: String, cx: &mut Context<Self>) {
+    pub(super) fn export_done(&mut self, message: String, cx: &mut Context<Self>) {
         self.export_dialog.status = Some(message.clone());
         self.export_dialog.error = None;
         self.show_notice(message, cx);
@@ -128,7 +128,9 @@ impl NotesApp {
         }
     }
 
-    /// Save-dialog export for text-shaped formats (HTML, plain text).
+    /// In-app save prompt for text-shaped formats (HTML, plain
+    /// text): name field + folder beside the note, no OS dialog
+    /// unless the user picks "Save as…" in the prompt.
     fn export_active_to_file(
         &mut self,
         note: Option<usize>,
@@ -147,27 +149,19 @@ impl NotesApp {
             .or_else(|| self.vault_path.clone())
             .unwrap_or_else(|| PathBuf::from("."));
         let default_name = format!("{}.{extension}", export::sanitize_filename(&title));
-        let receiver = cx.prompt_for_new_path(&dir, Some(&default_name));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut out_path))) = receiver.await else {
-                return;
-            };
-            if out_path.extension().is_none() {
-                out_path.set_extension(extension);
-            }
-            let result = render(&title, &source, &opts).and_then(|text| {
-                crate::save::atomic_write(&out_path, &text)
-                    .map_err(|error| format!("could not write {}: {error}", out_path.display()))
-            });
-            this.update(cx, |this, cx| match result {
-                Ok(()) => {
-                    this.export_done(format!("Exported {} to {}", title, out_path.display()), cx)
-                }
-                Err(message) => this.export_failed(message, cx),
-            })
-            .ok();
-        })
-        .detach();
+        self.open_save_prompt(
+            format!("Export {title}"),
+            dir,
+            default_name,
+            extension,
+            super::file_ops::SaveAction::Text {
+                title,
+                source,
+                opts,
+                render,
+            },
+            cx,
+        );
     }
 
     fn export_active_via_pandoc(
@@ -176,12 +170,12 @@ impl NotesApp {
         format: PandocFormat,
         cx: &mut Context<Self>,
     ) {
-        let Some(pandoc) = export::find_program("pandoc") else {
-            // Honest absence: no save dialog for a conversion that
+        if export::find_program("pandoc").is_none() {
+            // Honest absence: no save prompt for a conversion that
             // cannot happen, and the notice carries the install hint.
             self.export_failed(export::pandoc_missing_notice(), cx);
             return;
-        };
+        }
         let Some((title, source, path)) = self.export_snapshot(note, cx) else {
             self.export_failed("Open a note first".to_string(), cx);
             return;
@@ -197,25 +191,19 @@ impl NotesApp {
             export::sanitize_filename(&title),
             format.extension()
         );
-        let receiver = cx.prompt_for_new_path(&dir, Some(&default_name));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut out_path))) = receiver.await else {
-                return;
-            };
-            if out_path.extension().is_none() {
-                out_path.set_extension(format.extension());
-            }
-            let result = export::run_pandoc(&pandoc, format, &title, &source, &out_path, &opts);
-            this.update(cx, |this, cx| match result {
-                Ok(()) => this.export_done(
-                    format!("Exported {} to {} via pandoc", title, out_path.display()),
-                    cx,
-                ),
-                Err(message) => this.export_failed(message, cx),
-            })
-            .ok();
-        })
-        .detach();
+        self.open_save_prompt(
+            format!("Export {title}"),
+            dir,
+            default_name,
+            format.extension(),
+            super::file_ops::SaveAction::Pandoc {
+                title,
+                source,
+                opts,
+                format,
+            },
+            cx,
+        );
     }
 
     fn export_vault_site(&mut self, cx: &mut Context<Self>) {
@@ -340,31 +328,18 @@ impl NotesApp {
         };
         let dir = vault.unwrap_or_else(|| PathBuf::from("."));
         let default_name = format!("{}-web.html", export::sanitize_filename(&vault_name));
-        let receiver = cx.prompt_for_new_path(&dir, Some(&default_name));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut out_path))) = receiver.await else {
-                return;
-            };
-            if out_path.extension().is_none() {
-                out_path.set_extension("html");
-            }
-            let html = crate::web_app::web_app_html(&vault_name, &notes, &opts);
-            let result = crate::save::atomic_write(&out_path, &html)
-                .map_err(|error| format!("could not write {}: {error}", out_path.display()));
-            this.update(cx, |this, cx| match result {
-                Ok(()) => this.export_done(
-                    format!(
-                        "Web app exported: {} notes to {} — open it in any browser",
-                        notes.len(),
-                        out_path.display()
-                    ),
-                    cx,
-                ),
-                Err(message) => this.export_failed(message, cx),
-            })
-            .ok();
-        })
-        .detach();
+        self.open_save_prompt(
+            "Export web app",
+            dir,
+            default_name,
+            "html",
+            super::file_ops::SaveAction::WebApp {
+                vault_name,
+                notes,
+                opts,
+            },
+            cx,
+        );
     }
 
     /// Print = PDF export + system print route. Ctrl+P stays the

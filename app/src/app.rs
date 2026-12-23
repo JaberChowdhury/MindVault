@@ -59,6 +59,10 @@ actions!(
         SubmitTemplatePrompt,
         CommitBookmarkRename,
         CancelBookmarkRename,
+        CommitFileRename,
+        CancelFileRename,
+        ConfirmSavePrompt,
+        CancelSavePrompt,
         ModalFocusNext,
         ModalFocusPrev,
     ]
@@ -600,6 +604,15 @@ pub struct NotesApp {
     bookmarks_menu: ContextMenu<Self, bookmarks_pane::BookmarkMenuKey>,
     bookmark_rename: Option<bookmarks_pane::BookmarkRename>,
     bookmark_focus_next: bool,
+    /// Inline file rename in progress (explorer row / inline
+    /// title; see `file_ops`). `armed` once the field has held
+    /// focus, so losing it (blur) commits.
+    file_rename: Option<file_ops::FileRename>,
+    file_rename_focus_next: bool,
+    file_rename_armed: bool,
+    /// In-app save prompt (export/save without the OS dialog).
+    save_prompt: Option<file_ops::SavePrompt>,
+    save_prompt_focus_next: bool,
     /// The notes visited, and where in them back/forward stands.
     history: Vec<NoteId>,
     history_at: usize,
@@ -1772,6 +1785,11 @@ impl NotesApp {
             bookmarks_menu: ContextMenu::default(),
             bookmark_rename: None,
             bookmark_focus_next: false,
+            file_rename: None,
+            file_rename_focus_next: false,
+            file_rename_armed: false,
+            save_prompt: None,
+            save_prompt_focus_next: false,
             history: Vec::new(),
             history_at: 0,
             note_id_index: std::cell::RefCell::new(HashMap::new()),
@@ -2433,6 +2451,46 @@ impl NotesApp {
             this.settings.tab = crate::settings::SettingsTab::Migration;
             if spec != "1" {
                 this.seed_obsidian_import(&spec, cx);
+            }
+        }
+        // SHOT_FILE_OPS=rename|title|save: inline rename field in
+        // the explorer, inline-title editing, or the in-app save
+        // prompt (MD 2026-12-23 file-ops fixes). In-memory only.
+        if let Ok(mode) = std::env::var("SHOT_FILE_OPS") {
+            match mode.as_str() {
+                "rename" => {
+                    if let Some(note) = this.active_note() {
+                        this.start_rename_note(note, cx);
+                    }
+                }
+                "title" => {
+                    if let Some(note) = this.active_note() {
+                        this.start_rename_title(note, cx);
+                    }
+                }
+                "new" => {
+                    // New note inside the first folder, title focused.
+                    if !this.folders.is_empty() {
+                        this.add_note_in(Some(0), cx);
+                    }
+                }
+                "save" => {
+                    let dir = this
+                        .vault_path
+                        .clone()
+                        .unwrap_or_else(|| PathBuf::from("."));
+                    this.open_save_prompt(
+                        "Export note",
+                        dir,
+                        "note.html".to_string(),
+                        "html",
+                        file_ops::SaveAction::Bytes {
+                            contents: Vec::new(),
+                        },
+                        cx,
+                    );
+                }
+                _ => {}
             }
         }
         if let Ok(spec) = std::env::var("SHOT_IMPORT") {
@@ -3977,6 +4035,26 @@ impl NotesApp {
             ),
             KeyBinding::new(
                 "enter",
+                CommitFileRename,
+                Some(file_ops::FILE_RENAME_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                CancelFileRename,
+                Some(file_ops::FILE_RENAME_CONTEXT),
+            ),
+            KeyBinding::new(
+                "enter",
+                ConfirmSavePrompt,
+                Some(file_ops::SAVE_PROMPT_CONTEXT),
+            ),
+            KeyBinding::new(
+                "escape",
+                CancelSavePrompt,
+                Some(file_ops::SAVE_PROMPT_CONTEXT),
+            ),
+            KeyBinding::new(
+                "enter",
                 crate::kanban::CommitKanbanEdit,
                 Some(crate::kanban::KANBAN_CONTEXT),
             ),
@@ -4157,6 +4235,7 @@ mod breadcrumb_pane;
 mod canvas_drawings;
 mod commands_pane;
 mod export_pane;
+pub(crate) mod file_ops;
 mod formatting_pane;
 mod graph_kanban;
 mod import_pane;
@@ -4341,6 +4420,38 @@ impl Render for NotesApp {
                 .field
                 .update(cx, |field, cx| field.select(0..end, cx));
         }
+        if std::mem::take(&mut self.file_rename_focus_next)
+            && let Some(rename) = &self.file_rename
+        {
+            let handle = rename.field.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            let end = rename.field.read(cx).content().len();
+            rename
+                .field
+                .update(cx, |field, cx| field.select(0..end, cx));
+            self.file_rename_armed = true;
+        } else if self.file_rename_armed
+            && let Some(rename) = &self.file_rename
+            && !rename.field.read(cx).focus_handle(cx).is_focused(window)
+        {
+            // Blur commits (Obsidian title behaviour). Deferred:
+            // committing renames files and repaints the tree.
+            self.file_rename_armed = false;
+            let entity = cx.entity();
+            cx.defer(move |cx| {
+                entity.update(cx, |this, cx| this.commit_file_rename(cx));
+            });
+        }
+        if std::mem::take(&mut self.save_prompt_focus_next)
+            && let Some(prompt) = &self.save_prompt
+        {
+            let handle = prompt.field.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            let end = prompt.field.read(cx).content().len();
+            prompt
+                .field
+                .update(cx, |field, cx| field.select(0..end, cx));
+        }
         if std::mem::take(&mut self.focus_prop_next) {
             if let Some(add) = &self.prop_add {
                 let handle = add.key_field.read(cx).focus_handle(cx);
@@ -4443,6 +4554,10 @@ impl Render for NotesApp {
                 .on_action(cx.listener(Self::commit_property_action))
                 .on_action(cx.listener(Self::commit_bookmark_rename_action))
                 .on_action(cx.listener(Self::cancel_bookmark_rename_action))
+                .on_action(cx.listener(Self::commit_file_rename_action))
+                .on_action(cx.listener(Self::cancel_file_rename_action))
+                .on_action(cx.listener(Self::confirm_save_prompt_action))
+                .on_action(cx.listener(Self::cancel_save_prompt_action))
                 .on_action(cx.listener(Self::cancel_property_action))
                 .on_action(cx.listener(Self::on_submit_capture))
                 .on_action(cx.listener(Self::on_ai_chat_send))
@@ -4621,6 +4736,9 @@ impl Render for NotesApp {
         }
         if self.tag_rename.is_some() {
             frame = frame.child(self.render_tag_rename(&theme, cx));
+        }
+        if self.save_prompt.is_some() {
+            frame = frame.child(self.render_save_prompt(&theme, cx));
         }
         frame = frame.child(self.render_git_overlays(&theme, cx));
         if self.sync_panel.open {

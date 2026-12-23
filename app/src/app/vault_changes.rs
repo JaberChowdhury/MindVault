@@ -1148,7 +1148,7 @@ impl NotesApp {
                 6 => self.close_pane(cx),
                 8 => {
                     if let Some(note) = self.active_note() {
-                        self.prompt_rename_note(note, window, cx);
+                        self.start_rename_note(note, cx);
                     }
                 }
                 9 => {
@@ -2752,6 +2752,7 @@ impl NotesApp {
                 }
                 items.push(menu::Item::Separator);
                 items.push(menu::Item::action("New note").with_icon(glyph::FilePlus));
+                items.push(menu::Item::action("New folder").with_icon(glyph::FolderPlus));
                 items.push(menu::Item::action("New canvas").with_icon(glyph::SquareDashed));
                 items.push(menu::Item::action("New base").with_icon(glyph::Table));
                 items.push(menu::Item::Separator);
@@ -2988,7 +2989,7 @@ impl NotesApp {
                     14 => self.open_snapshot_browser(note, cx),
                     16 => self.open_note_in_default_app(note, cx),
                     17 => self.reveal_note_in_system_explorer(note, cx),
-                    19 => self.prompt_rename_note(note, window, cx),
+                    19 => self.start_rename_note(note, cx),
                     20 => self.request_delete_note(note, cx),
                     22 => {
                         let path = self.note_path(note);
@@ -3066,8 +3067,10 @@ impl NotesApp {
                     .get(folder)
                     .and_then(|f| f.path.as_ref())
                     .is_some();
-                // no path:  [Expand/Collapse, sep, New note, New canvas, New base, sep, Open vault..., sep, Rename..., Delete, sep, Set icon, Remove icon]
-                // has path: [Expand/Collapse, sep, Reveal, Copy path, Bookmark folder, sep, New note, New canvas, New base, sep, Open vault..., sep, Rename..., Delete, sep, Set icon, Remove icon]
+                // no path:  [Expand/Collapse, sep, New note, New folder, New canvas, New base, sep, Open vault..., sep, Rename..., Delete, sep, Set icon, Remove icon]
+                // has path: [Expand/Collapse, sep, Reveal, Copy path, Bookmark folder, sep, New note, New folder, New canvas, New base, sep, Open vault..., sep, Rename..., Delete, sep, Set icon, Remove icon]
+                // Create actions land *inside* this folder (MD
+                // 2026-12-23: they used to create in the vault root).
                 match (index, has_path) {
                     (0, _) => self.toggle_folder(folder, cx),
                     (2, true) => {
@@ -3076,13 +3079,14 @@ impl NotesApp {
                         }
                     }
                     (4, true) => self.bookmark_folder(folder, cx),
-                    (2, false) | (6, true) => self.add_note(cx),
-                    (3, false) | (7, true) => self.create_canvas_in(Some(folder), cx),
-                    (4, false) | (8, true) => self.create_base_in(Some(folder), cx),
-                    (6, false) | (10, true) => self.open_vault_picker(window, cx),
-                    (8, false) | (12, true) => self.prompt_rename_folder(folder, window, cx),
-                    (9, false) | (13, true) => self.request_delete_folder(folder, cx),
-                    (11, false) | (15, true) => {
+                    (2, false) | (6, true) => self.add_note_in(Some(folder), cx),
+                    (3, false) | (7, true) => self.add_folder_in(Some(folder), cx),
+                    (4, false) | (8, true) => self.create_canvas_in(Some(folder), cx),
+                    (5, false) | (9, true) => self.create_base_in(Some(folder), cx),
+                    (7, false) | (11, true) => self.open_vault_picker(window, cx),
+                    (9, false) | (13, true) => self.start_rename_folder(folder, cx),
+                    (10, false) | (14, true) => self.request_delete_folder(folder, cx),
+                    (12, false) | (16, true) => {
                         let path = self.folders.get(folder).and_then(|f| f.path.clone());
                         let label = self
                             .folders
@@ -3091,7 +3095,7 @@ impl NotesApp {
                             .unwrap_or_else(|| "Folder".to_string());
                         self.open_icon_picker(path.as_deref(), label, true, window, cx);
                     }
-                    (12, false) | (16, true) => {
+                    (13, false) | (17, true) => {
                         let path = self.folders.get(folder).and_then(|f| f.path.clone());
                         self.remove_icon_for_path(path.as_deref(), cx);
                     }
@@ -3499,72 +3503,12 @@ impl NotesApp {
         .detach();
     }
 
-    /// Rename a folder (explorer menu / F2): native name prompt like
-    /// note rename, then [`Self::rename_folder_to`]. Virtual folders
-    /// (not on disk yet) rename in memory; the vault root refuses.
-    pub(super) fn prompt_rename_folder(
+    pub(super) fn rename_virtual_folder(
         &mut self,
         folder: usize,
-        _window: &mut Window,
+        raw_name: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some((entry_name, entry_path)) = self
-            .folders
-            .get(folder)
-            .map(|entry| (entry.name.clone(), entry.path.clone()))
-        else {
-            return;
-        };
-        if entry_path.is_some() && entry_path == self.vault_path {
-            self.set_status(
-                "The vault folder itself cannot be renamed here.".into(),
-                true,
-            );
-            cx.notify();
-            return;
-        }
-        let Some(old_path) = entry_path else {
-            // Virtual folder: no dialog path to pick; rename via the
-            // same prompt anchored at the vault, name-only.
-            let dir = self
-                .vault_path
-                .clone()
-                .unwrap_or_else(|| PathBuf::from("."));
-            let suggested = entry_name;
-            let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
-            cx.spawn(async move |this, cx| {
-                let Ok(Ok(Some(new_path))) = receiver.await else {
-                    return;
-                };
-                this.update(cx, |this, cx| {
-                    if let Some(name) = new_path.file_name().and_then(|n| n.to_str()) {
-                        this.rename_virtual_folder(folder, name, cx);
-                    }
-                })
-                .ok();
-            })
-            .detach();
-            return;
-        };
-        let dir = old_path
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let suggested = entry_name;
-        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(new_path))) = receiver.await else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                this.rename_folder_to(folder, &old_path, &new_path, cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    fn rename_virtual_folder(&mut self, folder: usize, raw_name: &str, cx: &mut Context<Self>) {
         let name = match crate::explorer_ops::validate_folder_name(raw_name) {
             Ok(name) => name,
             Err(problem) => {
@@ -3684,58 +3628,34 @@ impl NotesApp {
         }
     }
 
-    /// F2 / `rename-folder` command: the single selected explorer
-    /// folder, else a notice (never guess from the active note).
-    pub(super) fn rename_selected_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = if self.explorer_selected.len() == 1 {
+    /// F2 / `rename-folder` command: rename the single selected
+    /// explorer entry inline (folder or note); with no selection,
+    /// the active note's title. Never an OS dialog.
+    pub(super) fn rename_selected_folder(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.explorer_selected.len() == 1 {
             let key = self.explorer_selected.iter().next().cloned();
-            key.and_then(|key| {
-                let vault = self.vault_path.clone()?;
-                let path = vault.join(&key);
-                self.folders
-                    .iter()
-                    .position(|f| f.path.as_deref() == Some(path.as_path()))
-            })
-        } else {
-            None
-        };
-        match folder {
-            Some(folder) => self.prompt_rename_folder(folder, window, cx),
-            None => self.show_notice("Select a folder in the explorer first", cx),
+            if let Some(key) = key {
+                if let Some(vault) = self.vault_path.clone() {
+                    let path = vault.join(&key);
+                    if let Some(folder) = self
+                        .folders
+                        .iter()
+                        .position(|f| f.path.as_deref() == Some(path.as_path()))
+                    {
+                        self.start_rename_folder(folder, cx);
+                        return;
+                    }
+                    if let Some(note) = self.note_index_for_path(&path) {
+                        self.start_rename_note(note, cx);
+                        return;
+                    }
+                }
+            }
         }
-    }
-
-    pub(super) fn prompt_rename_note(
-        &mut self,
-        note: usize,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // No built-in text prompt API; use a path save prompt to choose new filename/location.
-        // This gives the user a native rename-like picker.
-        let Some(old_path) = self.note_path(note) else {
-            return;
-        };
-        let dir = old_path
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        let suggested = old_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("note.md")
-            .to_string();
-        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
-        cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(new_path))) = receiver.await else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                this.rename_note_to_path(note, old_path, new_path, cx);
-            })
-            .ok();
-        })
-        .detach();
+        match self.active_note() {
+            Some(note) => self.start_rename_title(note, cx),
+            None => self.show_notice("Select a file or folder in the explorer first", cx),
+        }
     }
 
     pub(super) fn rename_note_to_path(
@@ -3751,7 +3671,14 @@ impl NotesApp {
         if new_path == old_path {
             return;
         }
-        if new_path.exists() {
+        // Case-only rename: the destination "exists" because it is
+        // the same file on a case-insensitive filesystem.
+        let case_only = old_path
+            .file_name()
+            .zip(new_path.file_name())
+            .is_some_and(|(a, b)| a != b && a.eq_ignore_ascii_case(b))
+            && old_path.parent() == new_path.parent();
+        if new_path.exists() && !case_only {
             self.set_status(
                 format!(
                     "\u{201c}{}\u{201d} already exists; nothing was renamed",
@@ -3809,9 +3736,47 @@ impl NotesApp {
         self.index_rename_path(&old_path, &new_path);
         self.move_note_snapshots(&old_path, &new_path);
         self.rewrite_links_for_rename(link_candidates, &old_path, &new_path, cx);
+        // A brand-new note's body is just "# Untitled": keep that
+        // placeholder heading in step with the name the user just
+        // gave it. A real heading is never rewritten by a rename.
+        let old_title = old_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let new_title = self.notes[note].title.clone();
+        let placeholder = format!("# {old_title}");
+        let body = self.notes[note].source.clone();
+        if let Some(rest) = body.strip_prefix(&placeholder)
+            && rest.trim().is_empty()
+        {
+            let updated = format!("# {new_title}{rest}");
+            if let Some(open) = self.open.get(&note) {
+                let document = open.document.clone();
+                let (revision, current) = {
+                    let document = document.read(cx);
+                    (document.revision(), document.source())
+                };
+                if let Some(edit) = editor::SourceEdit::between(&current, &updated) {
+                    let _ =
+                        document.update(cx, |document, cx| document.apply(revision, &[edit], cx));
+                }
+            }
+            self.notes[note].source = updated;
+            // Write the renamed placeholder through so disk, tab
+            // and title agree immediately.
+            let full = self.notes[note].full_source();
+            if self.apply_save_result(&new_path, crate::save::atomic_write(&new_path, &full)) {
+                self.dirty.remove(&note);
+            }
+        }
         self.schedule_recovery_sync(cx);
         self.refresh_git_status(cx);
         self.persist_state(cx);
+        self.show_notice(
+            format!("Renamed to \u{201c}{new_title}\u{201d} — links updated"),
+            cx,
+        );
         self.broadcast_shared_change(
             crate::watcher::VaultChange {
                 path: new_path,
