@@ -8,6 +8,24 @@ use super::*;
 /// The outline's folds for a note that has none yet.
 static EMPTY_FOLDS: std::sync::LazyLock<HashSet<usize>> = std::sync::LazyLock::new(HashSet::new);
 
+thread_local! {
+    /// Explorer paint sets (shared titles, folder-note folders),
+    /// cached by the tree fingerprint. Building them is O(notes)
+    /// with a lowercase allocation per note, and `files_tree`
+    /// paints on every frame the window draws — hover, scroll and
+    /// keystroke included. The fingerprint (titles, folder
+    /// assignment, folder/attachment names; no allocation) is the
+    /// same key `tree_rows` already trusts for its row cache.
+    /// One entry: a second window on another vault simply rebuilds.
+    static EXPLORER_SETS: std::cell::RefCell<
+        Option<(
+            u64,
+            std::rc::Rc<HashSet<String>>,
+            std::rc::Rc<HashSet<usize>>,
+        )>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
 /// The floating copy of an explorer row being dragged into the editor:
 /// Bezel's `ui::drag` ghost label, as the entity gpui's `on_drag`
 /// wants back.
@@ -2973,35 +2991,44 @@ impl NotesApp {
             return empty;
         }
         let rows = self.tree_rows();
-        // Titles more than one note answers to: a dragged link to one
-        // of those carries its folder, like the `[[` menu's insert.
-        // Once per paint, linear — the fingerprint above already is.
-        let shared_titles: std::rc::Rc<HashSet<String>> = {
-            let mut seen: HashSet<String> = HashSet::new();
-            let mut shared: HashSet<String> = HashSet::new();
-            for note in &self.notes {
-                let title = note.title.to_lowercase();
-                if !seen.insert(title.clone()) {
-                    shared.insert(title);
-                }
-            }
-            std::rc::Rc::new(shared)
-        };
-        // Folders that have a folder note, in one linear pass: asking
-        // per painted row would rescan every note per folder row.
-        let folder_note_folders: std::rc::Rc<HashSet<usize>> = {
-            let mut set = HashSet::new();
-            for note in &self.notes {
-                if let Some(folder) = note.folder
-                    && let Some(entry) = self.folders.get(folder)
-                {
+        // Titles more than one note answers to (a dragged link to
+        // one of those carries its folder, like the `[[` menu's
+        // insert) and folders that have a folder note. Cached by
+        // tree fingerprint — see EXPLORER_SETS.
+        let fingerprint = self.tree_fingerprint();
+        let cached = EXPLORER_SETS.with(|cache| {
+            cache
+                .borrow()
+                .as_ref()
+                .filter(|(key, _, _)| *key == fingerprint)
+                .map(|(_, shared, folders)| (shared.clone(), folders.clone()))
+        });
+        let (shared_titles, folder_note_folders) = match cached {
+            Some(sets) => sets,
+            None => {
+                let mut seen: HashSet<String> = HashSet::new();
+                let mut shared: HashSet<String> = HashSet::new();
+                let mut folder_notes: HashSet<usize> = HashSet::new();
+                for note in &self.notes {
                     let title = note.title.to_lowercase();
-                    if title == entry.name.to_lowercase() || title == "index" || title == "_index" {
-                        set.insert(folder);
+                    if !seen.insert(title.clone()) {
+                        shared.insert(title.clone());
+                    }
+                    if let Some(folder) = note.folder
+                        && let Some(entry) = self.folders.get(folder)
+                        && (title == entry.name.to_lowercase()
+                            || title == "index"
+                            || title == "_index")
+                    {
+                        folder_notes.insert(folder);
                     }
                 }
+                let sets = (std::rc::Rc::new(shared), std::rc::Rc::new(folder_notes));
+                EXPLORER_SETS.with(|cache| {
+                    *cache.borrow_mut() = Some((fingerprint, sets.0.clone(), sets.1.clone()));
+                });
+                sets
             }
-            std::rc::Rc::new(set)
         };
         // Drag sources for a multi-selection drag, resolved once per
         // paint instead of stat-ing every selected path per row.
