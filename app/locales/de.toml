@@ -63,6 +63,7 @@ about.update_idle = "Kein Update ausstehend. Automatische Prüfungen laufen beim
 about.update_available = "Update verfügbar: v{version}. Nutze das Banner oben, um es herunterzuladen und zu installieren."
 about.update_downloading = "v{version} wird heruntergeladen… {percent}%"
 about.update_installing = "v{version} wird installiert…"
+about.update_ready = "v{version} ist installiert und bereit. Starten Sie MindVault neu, wenn Sie bereit sind — es startet nicht von selbst neu."
 about.update_failed = "Update fehlgeschlagen: {message}"
 about.changelog = "Änderungsprotokoll"
 about.changelog.desc = "Was sich in jeder MindVault-Version geändert hat, aus dem mitgelieferten Änderungsprotokoll."

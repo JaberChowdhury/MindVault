@@ -63,6 +63,7 @@ about.update_idle = "কোনো আপডেট বাকি নেই। স�
 about.update_available = "আপডেট পাওয়া গেছে: v{version}। ডাউনলোড ও ইনস্টল করতে উপরের ব্যানার ব্যবহার করুন।"
 about.update_downloading = "v{version} ডাউনলোড হচ্ছে… {percent}%"
 about.update_installing = "v{version} ইনস্টল হচ্ছে…"
+about.update_ready = "v{version} ইনস্টল হয়েছে। প্রস্তুত হলে MindVault রিস্টার্ট করুন — এটি নিজে থেকে রিস্টার্ট হবে না।"
 about.update_failed = "আপডেট ব্যর্থ: {message}"
 about.changelog = "পরিবর্তনের তালিকা"
 about.changelog.desc = "এই বিল্ডের সঙ্গে থাকা তালিকা থেকে প্রতিটি MindVault রিলিজে কী বদলেছে।"
