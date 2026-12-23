@@ -12,7 +12,7 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
-## [0.0.4] - 2026-12-23
+## [0.0.4] - 2026-12-24
 
 ### Features
 
@@ -42,6 +42,7 @@ banner shows them under "What's new".
 - **zoom:** 25-500% document zoom, mermaid box scales with it (`6948d4e`)
 - **editor:** left alignment default, line numbers off by default (`176701f`)
 - **editor:** left + full width default, readable column opt-in (`9f543be`)
+- **mcp:** full app control — 55 tools, tiers, token, resources/prompts, live log modal (`fdf9daa`)
 
 ### Bug fixes
 
@@ -72,6 +73,25 @@ banner shows them under "What's new".
 - **bundle:** strip via linker flags (config strip= is ignored, kept 2.9MiB symtab) (`f27e8b1`)
 - **integration:** live preview fence doc_scale for zoom (`d087112`)
 - **integration:** icons scale to 500% zoom, drop dead viewer cache (`0677278`)
+- **todo:** render column titles in board header (`554a607`)
+- **integration:** close icon size setting row (`dfd1e33`)
+- **integration:** icon tokens, group headers, HashSet, rename API (`790ae34`)
+- **integration:** clippy gate warnings (`30585f1`)
+- **integration:** restore needed todo id clones, allow test eprintln (`2f5cc95`)
+- **integration:** redundant clone in todo test (`c7f070c`)
+- **integration:** i18n update prompt wording (`5153da0`)
+- **integration:** mermaid cache test est_bytes arg (`6f99575`)
+- **todo:** full-width board, neutral cards with accent stripe, G2 chips, Bezel color picker (`3c0b499`)
+- **integration:** icons test usvg 0.51 Option bounding box (`59177fd`)
+- **integration:** handle indent test follows 1.5em spacing token (`8677956`)
+- **integration:** ordered marker test follows em base column (`11a5d9b`)
+- **integration:** source_lines tests opt into line numbers (`a8af198`)
+- **integration:** gutter tests follow two-digit minimum and default-off (`58e3308`)
+- **todo:** cards on Settings surface_card, monochrome chips, no glow (`074dd29`)
+- **integration:** gutter growth test uses visible line (`f117159`)
+- **integration:** theme radius tests follow G2 default (`10c1610`)
+- **integration:** syntax registry test parallel race (`7f459b4`)
+- **integration:** MCP update_check uses feed_for/check_feed (`d7abfd7`)
 
 ### Performance
 
@@ -93,6 +113,7 @@ banner shows them under "What's new".
 - **wave16:** FPS audit, bottlenecks, before/after frame numbers (`58c93ea`)
 - **perf:** wave16 baseline + Zed bundle research (`f034516`)
 - **perf:** wave16 results bundle -9.3% memory caps fps 120Hz (`41f13c6`)
+- **integration:** footprint v0.0.4 numbers, flatpak metainfo screenshots/releases (`b5780d8`)
 
 ### Tests
 
@@ -115,6 +136,7 @@ banner shows them under "What's new".
 
 - Plugin order: drag reorder ribbon and settings, off disappears in place (`7f51c94`)
 - Live preview interactions: checkbox/link clicks, exact selection mapping, line folding, outline jumps (`1dcb2e8`)
+- release: v0.0.4 version, changelog, README, update manifest seed (`5f4a016`)
 
 ## [0.0.3] - 2026-12-23
 
