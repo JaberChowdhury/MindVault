@@ -228,3 +228,22 @@ fn the_indent_invariant_holds_for_awkward_nesting() {
         }
     }
 }
+
+#[test]
+fn a_loose_ordered_list_keeps_every_number() {
+    // Blank lines between items (a loose list) change nothing about the
+    // markers: nine items, numbers 1..=9, no stray "." paragraph — the
+    // stray dot MD saw was the renderer's fixed-width marker column
+    // wrapping the period, not the parser.
+    let source = "1. Scope\n\n2. Source\n\n3. Accuracy\n\n4. Clarity\n\n\
+                  5. Structure\n\n6. Completeness\n\n7. References\n\n\
+                  8. Consistency\n\n9. Visual accuracy";
+    let numbers: Vec<u64> = kinds(source)
+        .into_iter()
+        .map(|(_, kind)| match kind {
+            BlockKind::Ordered { number, .. } => number,
+            other => panic!("expected ordered item, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(numbers, (1..=9).collect::<Vec<_>>());
+}

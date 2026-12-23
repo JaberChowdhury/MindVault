@@ -67,6 +67,17 @@ const LIST_GAP: f32 = 6.0;
 const INDENT_WIDTH: f32 = 22.0;
 /// The marker column of a list row.
 const MARKER_WIDTH: f32 = 18.0;
+
+/// How wide an ordered marker's column must be for `number` set at
+/// `body_size`: at least [`MARKER_WIDTH`], and enough for every digit plus
+/// the period at that size. Digits run about 0.72em in the faces documents
+/// are set in (tabular figures 0.6em, proportional serifs a little more for
+/// the wide digits) and a period about 0.38em, both with headroom: the column is sized from
+/// this estimate, so it must clear the widest digit in the widest face.
+fn ordered_marker_width(number: u64, body_size: f32) -> f32 {
+    let digits = number.to_string().len() as f32;
+    MARKER_WIDTH.max(body_size * (0.72 * digits + 0.38))
+}
 const MARKER_GAP: f32 = 8.0;
 /// What a fence with no info string calls itself, in its header and in a
 /// picker — one spelling, so the label and the menu row cannot disagree.
@@ -1645,7 +1656,14 @@ fn block_element(
         BlockKind::Ordered { number, text } => marker_row(
             div()
                 .flex_none()
-                .w(px(MARKER_WIDTH))
+                // Sized from the number and font, never fixed: the marker is set at body
+                // size, so a larger font, document zoom, or a two-digit
+                // number outgrows MARKER_WIDTH — and a fixed column wrapped
+                // the period onto its own line under the digit (the wider
+                // digits 2/4/6/8 first, which read as alternating items
+                // losing their period to a stray "." row).
+                .w(px(ordered_marker_width(*number, typography.body.size())))
+                .whitespace_nowrap()
                 .text_size(px(typography.body.size()))
                 .line_height(px(typography.body.line_height()))
                 .text_color(theme.text_muted)
@@ -2221,4 +2239,24 @@ fn embed_element(
             .child(element)
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_marker_column_grows_with_font_and_digits() {
+        // Default body size, single digit: the standing column.
+        assert_eq!(ordered_marker_width(1, 14.0), MARKER_WIDTH);
+        assert_eq!(ordered_marker_width(9, 14.0), MARKER_WIDTH);
+        // Two digits at default size already outgrow the fixed column
+        // that used to wrap the period onto its own line.
+        assert!(ordered_marker_width(10, 14.0) > MARKER_WIDTH);
+        assert!(ordered_marker_width(100, 14.0) > ordered_marker_width(10, 14.0));
+        // A larger font or document zoom: even one wide digit plus its
+        // period needs more than the fixed column.
+        assert!(ordered_marker_width(2, 20.0) > MARKER_WIDTH);
+        assert!(ordered_marker_width(8, 22.0) > ordered_marker_width(8, 20.0));
+    }
 }
