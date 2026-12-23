@@ -18,7 +18,79 @@ pub enum Shortcut {
     Math,
 }
 
+/// The setext level an underline spells: `===` is an H1, `---` an H2.
+/// CommonMark allows any number of the one character, with up to three
+/// leading spaces and trailing spaces; anything else is literal text.
+pub fn setext_level(text: &str) -> Option<u8> {
+    let trimmed = text.trim_end();
+    let indent = trimmed.len() - trimmed.trim_start_matches(' ').len();
+    if indent > 3 {
+        return None;
+    }
+    let body = trimmed.trim_start_matches(' ');
+    match body.chars().next()? {
+        '=' if body.bytes().all(|byte| byte == b'=') => Some(1),
+        '-' if body.bytes().all(|byte| byte == b'-') => Some(2),
+        _ => None,
+    }
+}
+
 impl Doc {
+    /// Block `ix` is a setext underline (`====` / `----`) typed under a
+    /// paragraph: that paragraph becomes the heading and the underline
+    /// block becomes the empty paragraph Enter would have opened under
+    /// it. Answers the heading's level, or `None` when this is not a
+    /// setext heading — no paragraph directly above (a blank block in
+    /// between is CommonMark's blank line, and the underline is literal
+    /// text or, for `---`, a thematic break), a different indent or
+    /// quote, or an underline that is not one.
+    ///
+    /// The parser already reads this spelling from a file; this is the
+    /// typed half, the way [`shortcut`] is for `# `. It fires on Enter
+    /// rather than on the first `=`, so the underline can be typed to
+    /// any length first — the same point Typora converts at.
+    pub fn setext_heading(&mut self, ix: usize) -> Option<u8> {
+        let level = setext_level(&self.blocks.get(ix)?.text_at(Part::Body)?.text)?;
+        let underline = self.blocks.get(ix)?;
+        if !matches!(underline.kind, BlockKind::Paragraph(_)) || ix == 0 {
+            return None;
+        }
+        let above = self.blocks.get(ix - 1)?;
+        let BlockKind::Paragraph(text) = &above.kind else {
+            return None;
+        };
+        if text.text.trim().is_empty()
+            || above.indent != underline.indent
+            || above.quote != underline.quote
+        {
+            return None;
+        }
+        // A multi-line paragraph is one heading, flattened the way the
+        // parser flattens it.
+        let mut text = text.clone();
+        crate::parse::collapse_to_one_line(&mut text);
+        self.blocks[ix - 1].kind = BlockKind::Heading { level, text };
+        self.blocks[ix].kind = BlockKind::Paragraph(Text::default());
+        self.repair();
+        Some(level)
+    }
+
+    /// Whether block `ix` sits directly under a paragraph a `---` typed
+    /// in it would underline — so the rule shortcut must wait for Enter
+    /// to make it an H2 instead of spending it on a thematic break.
+    /// CommonMark gives the setext reading precedence over the break.
+    pub fn underlines_paragraph(&self, ix: usize) -> bool {
+        let (Some(block), Some(above)) = (
+            self.blocks.get(ix),
+            ix.checked_sub(1).and_then(|ix| self.blocks.get(ix)),
+        ) else {
+            return false;
+        };
+        matches!(&above.kind, BlockKind::Paragraph(text) if !text.text.trim().is_empty())
+            && above.indent == block.indent
+            && above.quote == block.quote
+    }
+
     /// Turn block `ix` the way a typed prefix says, keeping its text. A quote
     /// is the block's [`Block::quote`] and leaves its kind alone.
     pub fn apply(&mut self, ix: usize, shortcut: Shortcut) {
