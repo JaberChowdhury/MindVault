@@ -130,7 +130,7 @@ impl Highlights {
     /// when the code, the language or the installed highlighter has changed
     /// since the last frame that painted it. Markdown is the one language this
     /// crate colours on its own, where no highlighter does.
-    fn fence(
+    pub(super) fn fence(
         ix: usize,
         language: Option<&str>,
         code: &str,
