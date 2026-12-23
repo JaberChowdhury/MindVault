@@ -706,9 +706,9 @@ pub(crate) fn preview(file_text: &str) -> Option<(Arc<gpui::RenderImage>, (f32, 
         return cached;
     }
     let rendered = render_preview(file_text);
-    let bytes = rendered
-        .as_ref()
-        .map_or(64, |(image, _)| crate::byte_cache::render_image_bytes(image));
+    let bytes = rendered.as_ref().map_or(64, |(image, _)| {
+        crate::byte_cache::render_image_bytes(image)
+    });
     PREVIEWS.with(|cache| cache.borrow_mut().insert(hash, rendered.clone(), bytes));
     rendered
 }

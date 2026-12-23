@@ -259,9 +259,9 @@ pub(crate) fn embed_preview(
         let scale = (720.0 / width_pt.max(1.0)).clamp(0.4, 2.0);
         render_page(&pdf, page, scale)
     });
-    let bytes = rendered
-        .as_ref()
-        .map_or(64, |(image, _)| crate::byte_cache::render_image_bytes(image));
+    let bytes = rendered.as_ref().map_or(64, |(image, _)| {
+        crate::byte_cache::render_image_bytes(image)
+    });
     EMBED_CACHE.with(|cache| cache.borrow_mut().insert(key, rendered.clone(), bytes));
     rendered
 }
