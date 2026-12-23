@@ -23,7 +23,6 @@
 //! be strictly worse.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -689,10 +688,11 @@ fn render_export(
 
 thread_local! {
     /// Embed previews by source hash: painting happens every frame,
-    /// rendering a scene does not have to. Bounded crudely, like the
-    /// transclusion cache in `embeds.rs`.
-    static PREVIEWS: RefCell<HashMap<u64, Option<(Arc<gpui::RenderImage>, (f32, f32))>>> =
-        RefCell::new(HashMap::new());
+    /// rendering a scene does not have to. Byte-budgeted (Wave 16):
+    /// previews rasterise up to 1200px wide (~4 MiB each), so the
+    /// old 32-entry cap retained far more than intended.
+    static PREVIEWS: RefCell<crate::byte_cache::ByteCache<u64, Option<(Arc<gpui::RenderImage>, (f32, f32))>>> =
+        RefCell::new(crate::byte_cache::ByteCache::new(16 * 1024 * 1024));
 }
 
 /// A drawing file's rendered preview for embeds: the exporter's SVG,
@@ -702,17 +702,14 @@ pub(crate) fn preview(file_text: &str) -> Option<(Arc<gpui::RenderImage>, (f32, 
     let mut hasher = DefaultHasher::new();
     file_text.hash(&mut hasher);
     let hash = hasher.finish();
-    if let Some(cached) = PREVIEWS.with(|cache| cache.borrow().get(&hash).cloned()) {
+    if let Some(cached) = PREVIEWS.with(|cache| cache.borrow_mut().get(&hash)) {
         return cached;
     }
     let rendered = render_preview(file_text);
-    PREVIEWS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= 32 {
-            cache.clear();
-        }
-        cache.insert(hash, rendered.clone());
-    });
+    let bytes = rendered
+        .as_ref()
+        .map_or(64, |(image, _)| crate::byte_cache::render_image_bytes(image));
+    PREVIEWS.with(|cache| cache.borrow_mut().insert(hash, rendered.clone(), bytes));
     rendered
 }
 

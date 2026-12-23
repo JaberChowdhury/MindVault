@@ -20,7 +20,6 @@
 //! duration of one paint.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
@@ -72,8 +71,12 @@ thread_local! {
     /// blinks), and re-parsing the target note each time is the one cost
     /// worth not paying; the hash is what keeps the cache honest when the
     /// target is edited.
-    static EXTRACTED: RefCell<HashMap<String, (u64, markdown::Doc)>> =
-        RefCell::new(HashMap::new());
+    /// Byte-budgeted by source length (Wave 16): a parsed `Doc`
+    /// runs a few times its source, and sources cap at
+    /// [`MAX_EMBED_SOURCE_BYTES`], so the old 64-entry cap could
+    /// retain tens of MiB of transclusions.
+    static EXTRACTED: RefCell<crate::byte_cache::ByteCache<String, (u64, markdown::Doc)>> =
+        RefCell::new(crate::byte_cache::ByteCache::new(4 * 1024 * 1024));
 }
 
 /// Why a transclusion is refused.
@@ -354,10 +357,10 @@ fn extracted(
     let hash = hasher.finish();
     let cached = EXTRACTED.with(|cache| {
         cache
-            .borrow()
-            .get(key)
+            .borrow_mut()
+            .get(&key.to_string())
             .filter(|(seen, _)| *seen == hash)
-            .map(|(_, doc)| doc.clone())
+            .map(|(_, doc)| doc)
     });
     if let Some(doc) = cached {
         return Some(doc);
@@ -372,13 +375,9 @@ fn extracted(
         Some(doc.without_block_ids())
     }?;
     EXTRACTED.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        // Bounded crudely: a vault's worth of distinct embeds is not a
-        // working set worth keeping, and clearing costs one re-parse.
-        if cache.len() >= 64 {
-            cache.clear();
-        }
-        cache.insert(key.to_string(), (hash, section.clone()));
+        cache
+            .borrow_mut()
+            .insert(key.to_string(), (hash, section.clone()), source.len());
     });
     Some(section)
 }
