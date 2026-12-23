@@ -277,7 +277,7 @@ impl NotesApp {
     /// layout. `reset_view` recentres pan/zoom (mode/depth changes);
     /// a plain refresh or filter edit keeps the current framing.
     pub(super) fn rebuild_graph(&mut self, reset_view: bool, cx: &mut Context<Self>) {
-        use crate::graph::{Graph, MAX_GRAPH_NODES, Simulation};
+        use crate::graph::{Graph, Simulation};
         use crate::graph_view::GraphMode;
         let Some(state) = &mut self.graph else {
             return;
@@ -305,7 +305,7 @@ impl NotesApp {
             .center
             .as_deref()
             .and_then(|path| filtered.node_index(path));
-        let (graph, hidden) = filtered.capped(MAX_GRAPH_NODES, center_in_filtered);
+        let (graph, hidden) = filtered.capped(state.settings.max_nodes, center_in_filtered);
         state.center_index = state
             .center
             .as_deref()
@@ -322,11 +322,33 @@ impl NotesApp {
         });
         state.reveal_order = reveal_order;
         state.reveal = None;
+        // Preserve hover across rebuilds (index build finishing,
+        // refresh, filter edit) by node identity, not index.
+        let hover_key = state
+            .hovered
+            .and_then(|i| state.graph.nodes.get(i))
+            .map(|node| (node.kind, node.path.clone(), node.title.clone()));
         state.full = full;
         state.graph = graph;
         state.hidden_by_cap = hidden;
-        state.hovered = None;
+        state.hovered =
+            if state.shot_hover_hub {
+                state
+                    .graph
+                    .nodes
+                    .iter()
+                    .enumerate()
+                    .max_by_key(|(_, node)| node.degree)
+                    .map(|(index, _)| index)
+            } else {
+                hover_key.and_then(|(kind, path, title)| {
+                    state.graph.nodes.iter().position(|node| {
+                        node.kind == kind && node.path == path && node.title == title
+                    })
+                })
+            };
         state.drag = None;
+        state.menu = None;
         if reset_view {
             state.zoom = 1.0;
             state.pan = (0.0, 0.0);
@@ -381,6 +403,64 @@ impl NotesApp {
             }
         })
         .detach();
+    }
+
+    /// Right-click: node menu at the pointer; empty canvas fits.
+    pub(crate) fn graph_context_menu(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let node = self
+            .graph
+            .as_ref()
+            .and_then(|state| state.hit_test(position));
+        match node {
+            Some(index) => {
+                if let Some(state) = &mut self.graph {
+                    state.menu = Some((index, position));
+                    state.hovered = Some(index);
+                }
+                cx.notify();
+            }
+            None => self.graph_fit(cx),
+        }
+    }
+
+    pub(crate) fn graph_menu_close(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.graph
+            && state.menu.take().is_some()
+        {
+            cx.notify();
+        }
+    }
+
+    /// Menu: centre the local graph on this node.
+    pub(crate) fn graph_open_local(&mut self, index: usize, cx: &mut Context<Self>) {
+        let path = self
+            .graph
+            .as_ref()
+            .and_then(|state| state.graph.nodes.get(index))
+            .filter(|node| node.kind == crate::graph::NodeKind::Note)
+            .map(|node| node.path.clone());
+        if let Some(state) = &mut self.graph {
+            state.menu = None;
+            if let Some(path) = path {
+                state.center = Some(path);
+            }
+        }
+        self.graph_set_mode(crate::graph_view::GraphMode::Local, cx);
+    }
+
+    /// Menu: open controls with this node's relations.
+    pub(crate) fn graph_menu_relations(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = &mut self.graph {
+            if let Some((index, _)) = state.menu.take() {
+                state.hovered = Some(index);
+            }
+            state.show_controls = true;
+        }
+        cx.notify();
     }
 
     pub(crate) fn graph_mouse_down(

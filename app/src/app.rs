@@ -3473,10 +3473,13 @@ impl NotesApp {
         // shown, tag + attachment nodes on, labels forced visible) so
         // the shot example can photograph labels/groups/legend.
         // In-memory only: nothing here persists.
+        // SHOT_GRAPH=global|local|controls opens the graph pane with
+        // shipped defaults (orphans on, no group colours, label fade
+        // on) so screenshots show what users see; =controls also
+        // opens the settings panel. SHOT_GRAPH_ZOOM=<factor> zooms
+        // after fit. In-memory only: nothing here persists.
         if let Ok(mode) = std::env::var("SHOT_GRAPH") {
-            this.graph_settings.show_tags = true;
-            this.graph_settings.show_attachments = true;
-            this.graph_settings.label_fade = 0.0;
+            let controls = mode == "controls";
             let mode = if mode == "local" {
                 crate::graph_view::GraphMode::Local
             } else {
@@ -3484,10 +3487,17 @@ impl NotesApp {
             };
             this.open_graph(mode, cx);
             if let Some(state) = &mut this.graph {
-                state.show_controls = true;
+                state.show_controls = controls;
+                if let Ok(zoom) = std::env::var("SHOT_GRAPH_ZOOM")
+                    && let Ok(zoom) = zoom.parse::<f32>()
+                {
+                    state.zoom = zoom.clamp(0.15, 5.0);
+                    state.fit_pending = false;
+                }
                 // SHOT_GRAPH_HOVER=1: park hover on the biggest hub
                 // so hover-dim/neighbour highlight photographs.
                 if std::env::var_os("SHOT_GRAPH_HOVER").is_some() {
+                    state.shot_hover_hub = true;
                     state.hovered = state
                         .graph
                         .nodes
