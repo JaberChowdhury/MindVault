@@ -571,8 +571,12 @@ fn plan_app_json(dir: &Path, plan: &mut ImportPlan, accounted: &mut BTreeSet<Str
         }
         _ => {}
     }
-    // Live Preview is the default editing face unless the legacy
-    // editor or an explicit livePreview=false says source.
+    // Obsidian's Live Preview is the true live-preview face
+    // unless the legacy editor or an explicit livePreview=false
+    // says source. Note the id written is `live`, not
+    // `live-preview`: in a MindVault state file the latter is the
+    // legacy name of the block editor (see `reading.rs`), but an
+    // Obsidian `livePreview: true` really means Live Preview.
     match (
         get_bool(&json, "livePreview"),
         get_bool(&json, "legacyEditor"),
@@ -582,7 +586,7 @@ fn plan_app_json(dir: &Path, plan: &mut ImportPlan, accounted: &mut BTreeSet<Str
             mapped.push("default editing mode (source)");
         }
         (Some(true), _) => {
-            patch.default_editing_mode = Some("live-preview".to_string());
+            patch.default_editing_mode = Some("live".to_string());
             mapped.push("default editing mode (live preview)");
         }
         (None, _) => {}
@@ -2070,6 +2074,22 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn obsidian_live_preview_maps_to_true_live_not_legacy_blocks() {
+        // `livePreview: true` in Obsidian means true Live
+        // Preview, so the patch carries the new `live` id — the
+        // legacy MindVault id `live-preview` would read back as
+        // the block editor.
+        let config = temp_config("live-preview");
+        write(&config, "app.json", r#"{"livePreview":true}"#);
+        let plan = plan_import(&config);
+        assert_eq!(plan.patch.default_editing_mode.as_deref(), Some("live"));
+        assert_eq!(
+            <crate::settings::DefaultEditingMode as crate::settings::Choice>::from_id("live"),
+            crate::settings::DefaultEditingMode::LivePreview
+        );
     }
 
     #[test]

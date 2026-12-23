@@ -931,10 +931,21 @@ impl NotesApp {
                         ),
                         "toggle-reading-view",
                     ),
-                    note(
-                        menu::Item::action("Live preview")
-                            .with_icon(glyph::SquarePen)
-                            .checked(view_mode == crate::reading::ViewMode::LivePreview),
+                    key(
+                        note(
+                            menu::Item::action("Block editor")
+                                .with_icon(glyph::LayoutGrid)
+                                .checked(view_mode == crate::reading::ViewMode::Blocks),
+                        ),
+                        "block-editor",
+                    ),
+                    key(
+                        note(
+                            menu::Item::action("Live preview")
+                                .with_icon(glyph::SquarePen)
+                                .checked(view_mode == crate::reading::ViewMode::LivePreview),
+                        ),
+                        "live-preview",
                     ),
                     key(
                         note(
@@ -1111,8 +1122,9 @@ impl NotesApp {
             [0, sub] => match sub {
                 0 => self.toggle_backlinks_in_document(cx),
                 1 => self.set_view_mode(crate::reading::ViewMode::Reading, cx),
-                2 => self.set_view_mode(crate::reading::ViewMode::LivePreview, cx),
-                3 => self.set_view_mode(crate::reading::ViewMode::Source, cx),
+                2 => self.set_view_mode(crate::reading::ViewMode::Blocks, cx),
+                3 => self.set_view_mode(crate::reading::ViewMode::LivePreview, cx),
+                4 => self.set_view_mode(crate::reading::ViewMode::Source, cx),
                 _ => self.toggle_formatting_toolbar(cx),
             },
             [31, sub] => match sub {

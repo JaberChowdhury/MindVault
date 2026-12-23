@@ -518,6 +518,12 @@ impl NotesApp {
             Some(open) => crate::reading::TabView::mirroring(&open.view, cx),
             None => crate::reading::TabView::new(cx),
         };
+        // The duplicate editor starts in blocks form; put it in
+        // the form the mirrored face needs (live preview/source).
+        let editor_mode = view.mode.editor_mode();
+        if editor_mode != editor::Mode::Blocks {
+            editor.update(cx, |editor, cx| editor.set_mode(editor_mode, cx));
+        }
         self.split_editor = Some((
             id,
             OpenNote {
@@ -592,18 +598,19 @@ impl NotesApp {
                         Some((path_of(*id)?, group.id.clone()))
                     })
                     .collect(),
-                // Per-tab view mode (reading/source; live
-                // preview is the default and stores nothing).
+                // Per-tab view mode, stored for every tab
+                // (blocks/live/source/reading): a tab explicitly
+                // left in the block editor must reopen there even
+                // when the default editing mode is live preview
+                // or source, so the default face stores its
+                // spelling too instead of storing nothing.
                 modes: strip
                     .tabs()
                     .iter()
                     .filter_map(|id| {
                         let note = self.note_index(*id)?;
                         let mode = self.view_mode_of(note);
-                        (mode != crate::reading::ViewMode::LivePreview)
-                            .then(|| path_of(*id))
-                            .flatten()
-                            .map(|path| (path, mode.as_str().to_string()))
+                        path_of(*id).map(|path| (path, mode.as_str().to_string()))
                     })
                     .collect(),
             }
@@ -667,8 +674,10 @@ impl NotesApp {
                     let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
                     if let Some(note) = this.note_index_for_path(&resolved) {
                         this.ensure_open(note, cx);
-                        // Restore the tab's face (reading/source)
-                        // before it paints; the caller persists.
+                        // Restore the tab's face before it
+                        // paints; the caller persists. A legacy
+                        // `live-preview` spelling parses as the
+                        // block editor (see `reading.rs`).
                         if let Some(stored) = pane.modes.get(stored) {
                             let mode = crate::reading::ViewMode::parse(stored);
                             this.set_view_mode_for(note, mode, cx);

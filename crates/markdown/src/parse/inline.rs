@@ -326,7 +326,7 @@ pub(crate) fn collapse_to_one_line(text: &mut Text) {
 /// and `=480x` is not an image to begin with. The last `|` wins, so a caption
 /// may hold its own — but one *ending* in `|123` gives that tail up, because the
 /// escape that tells them apart on disk is gone by the time this reads it.
-pub(super) fn split_width(alt: &str) -> (&str, Option<u32>) {
+pub(crate) fn split_width(alt: &str) -> (&str, Option<u32>) {
     let Some((caption, tail)) = alt.rsplit_once('|') else {
         return (alt, None);
     };

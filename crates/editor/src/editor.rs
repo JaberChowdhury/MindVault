@@ -123,8 +123,23 @@ pub enum Mode {
     /// The document as it reads.
     #[default]
     Blocks,
+    /// The markdown a save would write, in one editable text, with the
+    /// markup away from the caret rendered as it reads — Obsidian's
+    /// live preview. The same single text buffer as [`Mode::Source`];
+    /// only the painting differs.
+    LivePreview,
     /// The markdown a save would write, in one editable text.
     Source,
+}
+
+impl Mode {
+    /// Whether the document is held as one text buffer of markdown —
+    /// [`Mode::LivePreview`] and [`Mode::Source`] — rather than as
+    /// blocks. Typing, keys, IME, find and vim all treat the two
+    /// alike; only rendering tells them apart.
+    pub fn is_text_buffer(self) -> bool {
+        matches!(self, Mode::LivePreview | Mode::Source)
+    }
 }
 
 /// A file dragged in from the host's own explorer, as the markdown that
@@ -214,8 +229,9 @@ impl Default for Chrome {
 /// from the next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Formatting {
-    /// Which form the document is in. In [`Mode::Source`] the markup is already
-    /// spelled out, so [`Self::marks`] is empty and a bar has nothing to light.
+    /// Which form the document is in. In a text-buffer mode
+    /// ([`Mode::is_text_buffer`]) the markup is already spelled out, so
+    /// [`Self::marks`] is empty and a bar has nothing to light.
     pub mode: Mode,
     /// The marks the selection carries throughout — and at a collapsed caret,
     /// the ones the next character typed would carry, cmd-B before typing
@@ -425,7 +441,7 @@ pub struct Editor {
     /// change, and replaced whenever another editor changes the document.
     doc: Tracked,
     /// The source view's text and the [`Tracked::revision`] it was built at.
-    /// Read only in [`Mode::Source`].
+    /// Read only in the text-buffer modes, which share it.
     source_view: Option<(u64, markdown::SourceText)>,
     /// Highlighting the source view's text after an edit. Dropping it cancels.
     source_spans: Option<Task<()>>,
@@ -439,6 +455,10 @@ pub struct Editor {
     /// Blocks folded shut, by root index. View state: not in the
     /// history, not in the document. See `folding.rs`.
     folded: std::collections::BTreeSet<usize>,
+    /// Folded root lines in a text-buffer mode (live preview and
+    /// source share the buffer, so they share the folds). Converted
+    /// to and from `folded` at a mode switch. See `folding.rs`.
+    folded_lines: std::collections::BTreeSet<usize>,
     fold_settings: FoldSettings,
     /// Typewriter/focus mode: the caret line stays centred in the
     /// scroll box and unfocused blocks (source: paragraphs) dim.
@@ -449,9 +469,9 @@ pub struct Editor {
     line_numbers: bool,
     indent_settings: IndentSettings,
     placeholder: Option<SharedString>,
-    /// In [`Mode::Source`] `doc` is one fenced block holding the markdown, so
-    /// every operation below that is about *blocks* asks [`Editor::blocks`]
-    /// first.
+    /// In a text-buffer mode `doc` is one fenced block holding the markdown,
+    /// so every operation below that is about *blocks* asks
+    /// [`Editor::blocks`] first.
     mode: Mode,
     /// Collapsed for an ordinary caret, so there is one position here rather
     /// than a caret and a range that can disagree.
@@ -508,6 +528,9 @@ pub struct Editor {
     dropping_at: Option<gpui::Point<gpui::Pixels>>,
     /// The block the pointer is over, which is the only one showing a handle.
     hovered: Option<usize>,
+    /// The source line the pointer is over in a text-buffer mode, for
+    /// its fold chevron.
+    hovered_line: Option<usize>,
     /// The table cell the pointer is over, whose row and column show handles.
     hovered_cell: Option<(usize, Part)>,
     /// A table row's or column's menu: the table, the line and where it hangs.
@@ -553,6 +576,15 @@ pub struct Editor {
     /// The anchor whose text the pointer is over — see
     /// [`EditorEvent::AnchorHovered`].
     over_anchor: Option<AnchorId>,
+    /// The pointer is over a live-preview checkbox or link, where it
+    /// is a hand rather than an I-beam.
+    over_live: bool,
+    /// A live-preview link press being held: its URL, where it landed,
+    /// and whether Shift was held. The release follows it if it lands
+    /// where the press did — the press itself places the caret and
+    /// reveals the line, as a block link press does, so the link's own
+    /// element cannot take the click (see `follow_live_link`).
+    live_link_press: Option<(String, gpui::Point<gpui::Pixels>, bool)>,
     /// The host's scroll box, when it gave one, and the reveal the caret still
     /// owes it.
     scroll: Option<gpui::ScrollHandle>,
@@ -672,6 +704,7 @@ impl Editor {
             source_spans: None,
             chrome: Chrome::default(),
             folded: std::collections::BTreeSet::new(),
+            folded_lines: std::collections::BTreeSet::new(),
             fold_settings: FoldSettings::default(),
             focus_mode: false,
             line_numbers: true,
@@ -695,6 +728,7 @@ impl Editor {
             dropping: None,
             dropping_at: None,
             hovered: None,
+            hovered_line: None,
             hovered_cell: None,
             table_menu: Default::default(),
             text_menu: Default::default(),
@@ -712,6 +746,8 @@ impl Editor {
             dragging: None,
             over_text: false,
             over_anchor: None,
+            over_live: false,
+            live_link_press: None,
             scroll: None,
             reveal: None,
             animate_reveal: false,
@@ -1012,6 +1048,49 @@ impl Editor {
     /// the same document.
     pub fn flash(&self) -> Option<Selection> {
         self.flash
+    }
+
+    /// Where block `block` of the document as blocks read it — an
+    /// outline row, a heading fragment — starts in whichever form it
+    /// is being edited. In a text-buffer mode the block index is
+    /// resolved against the source as parsed, landing at that
+    /// block's first character in the buffer.
+    fn block_top_selection(&self, block: usize) -> Option<Selection> {
+        if self.blocks() {
+            return Some(Selection::at(Cursor::new(block, Part::Body, 0)));
+        }
+        let source = self.source_text().to_string();
+        let doc = markdown::parse(&source);
+        let (_, offsets) =
+            markdown::serialize_at_many(&doc, &[Cursor::new(block, Part::Body, 0)], &self.marks);
+        offsets
+            .first()
+            .copied()
+            .flatten()
+            .map(|offset| Selection::at(Cursor::new(0, Part::Code, offset)))
+    }
+
+    /// Jump to the start of block `block`, scrolled to the top; a
+    /// fold hiding it opens first.
+    pub fn select_block_to_top(&mut self, block: usize, cx: &mut Context<Self>) {
+        if let Some(selection) = self.block_top_selection(block) {
+            self.select_to_top(selection, cx);
+        }
+    }
+
+    /// [`Self::select_block_to_top`] as the outline's smooth glide
+    /// (see [`Self::select_to_top_animated`]). The highlight wash is
+    /// in block coordinates, so in a text-buffer mode it resolves
+    /// empty and only the glide shows.
+    pub fn select_block_to_top_animated(
+        &mut self,
+        block: usize,
+        animate: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(selection) = self.block_top_selection(block) {
+            self.select_to_top_animated(selection, animate, cx);
+        }
     }
 
     fn select_revealing(&mut self, selection: Selection, reveal: Reveal, cx: &mut Context<Self>) {

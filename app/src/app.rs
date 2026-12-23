@@ -218,8 +218,9 @@ pub(crate) struct OpenNote {
     pub(crate) document: Entity<Document>,
     pub(crate) editor: Entity<Editor>,
     scroll: ScrollHandle,
-    /// The tab's face: reading / live preview / source, with the
-    /// reading surface's selection and fold state (Wave 10).
+    /// The tab's face: block editor / live preview / source /
+    /// reading, with the reading surface's selection and fold
+    /// state (Wave 10).
     pub(crate) view: crate::reading::TabView,
 }
 
@@ -3366,6 +3367,7 @@ impl NotesApp {
                     "| Face | Editable | Caret |\n",
                     "| --- | --- | --- |\n",
                     "| Reading | no | no |\n",
+                    "| Block editor | yes | yes |\n",
                     "| Live preview | yes | yes |\n",
                     "| Source | yes | yes |\n\n",
                     "- [x] Tables, tasks and callouts paint\n",
@@ -3394,6 +3396,294 @@ impl NotesApp {
             this.ensure_open(note, cx);
             this.set_view_mode_for(note, crate::reading::ViewMode::Reading, cx);
             this.pending_focus = this.note_id(note);
+        }
+        // SHOT_LPW=1 seeds live preview's widgets: a mermaid fence, a
+        // picture alone on its line, an embed and a chart fence, with
+        // the caret in the heading so every widget stands. The picture
+        // is the app icon off disk (absolute, so the in-memory note's
+        // missing folder does not matter). In-memory only.
+        if std::env::var_os("SHOT_LPW").is_some() {
+            let target = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source: "The embedded note body, transcluded into live preview.\n".to_string(),
+                title: "Widget target".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            let _ = target;
+            let icon = std::env::current_dir()
+                .map(|dir| dir.join("assets/icon/png/mindvault-256.png"))
+                .unwrap_or_default();
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source: format!(
+                    concat!(
+                        "# Live preview widgets\n\n",
+                        "A diagram fence paints the diagram:\n\n",
+                        "```mermaid\n",
+                        "graph LR\n",
+                        "  Source --> LivePreview\n",
+                        "  LivePreview --> Diagram\n",
+                        "  LivePreview --> Picture\n",
+                        "```\n\n",
+                        "A picture alone on its line:\n\n",
+                        "![the app icon|180]({})\n\n",
+                        "An embed transcludes:\n\n",
+                        "![[Widget target]]\n\n",
+                        "A chart fence paints the chart:\n\n",
+                        "```chart\n",
+                        "type: bar\n",
+                        "title: Widgets\n",
+                        "labels: [Diagram, Picture, Embed, Chart]\n",
+                        "series:\n",
+                        "  - title: Painted\n",
+                        "    data: [3, 5, 4, 6]\n",
+                        "```\n\n",
+                        "Tasks and dataview fences paint theirs:\n\n",
+                        "```tasks\n",
+                        "not done\n",
+                        "limit 3\n",
+                        "```\n\n",
+                        "```dataview\n",
+                        "LIST\n",
+                        "LIMIT 3\n",
+                        "```\n",
+                    ),
+                    icon.display()
+                ),
+                title: "Live preview widgets".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.readable_line_length = true;
+            this.ensure_open(note, cx);
+            this.set_view_mode_for(note, crate::reading::ViewMode::LivePreview, cx);
+            this.pending_focus = this.note_id(note);
+        }
+        // SHOT_MODE=blocks|live|source|reading seeds one
+        // in-memory note exercising the rendered faces (heading,
+        // marks, wikilink, table, tasks, callout, math, fence)
+        // and opens it in that face, for the four mode
+        // screenshots. `live-preview` is accepted as a spelling
+        // of live here (a shot request, not a stored file, so no
+        // legacy ambiguity). In-memory only: nothing persists.
+        if let Ok(spec) = std::env::var("SHOT_MODE") {
+            let mode = match spec.as_str() {
+                "blocks" => Some(crate::reading::ViewMode::Blocks),
+                "live" | "live-preview" => Some(crate::reading::ViewMode::LivePreview),
+                "source" => Some(crate::reading::ViewMode::Source),
+                "reading" => Some(crate::reading::ViewMode::Reading),
+                _ => None,
+            };
+            if let Some(mode) = mode {
+                let note = this.notes.len();
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    source: concat!(
+                        "# View modes\n\n",
+                        "One note, four faces: **block editor**, *live preview*, ",
+                        "`source mode` and reading view. A [[wikilink]] and ",
+                        "[a web link](https://example.com) sit in the prose.\n\n",
+                        "## Checklist\n\n",
+                        "- [x] Blocks render as blocks\n",
+                        "- [ ] Live preview reveals syntax at the caret\n",
+                        "- [ ] Source shows the markdown itself\n\n",
+                        "> [!note] Callouts paint in the rendered faces\n",
+                        "> And fold from their chevron.\n\n",
+                        "| Face | Editable |\n",
+                        "| --- | --- |\n",
+                        "| Block editor | yes |\n",
+                        "| Live preview | yes |\n",
+                        "| Source | yes |\n",
+                        "| Reading | no |\n\n",
+                        "Inline math $e^{i\\pi} + 1 = 0$ in prose.\n\n",
+                        "```rust\n",
+                        "fn face(mode: ViewMode) -> &'static str { mode.label() }\n",
+                        "```\n",
+                    )
+                    .to_string(),
+                    title: "View modes".to_string(),
+                    frontmatter: None,
+                    folder: None,
+                    path: None,
+                });
+                this.tabs = Strip::from_iter(this.note_id(note));
+                if let Some(id) = this.note_id(note) {
+                    this.tabs.activate(&id);
+                }
+                this.readable_line_length = true;
+                this.ensure_open(note, cx);
+                this.set_view_mode_for(note, mode, cx);
+                this.pending_focus = this.note_id(note);
+            }
+        }
+        // SHOT_LP_TABLES=1 seeds one in-memory note in live preview
+        // with an aligned table (inline marks in cells, zebra rows),
+        // misspellings for the squiggles, line numbers on, the caret
+        // in a table row so its raw source reveals inside the grid,
+        // and a mermaid fence below painting as a widget beside the
+        // grid. In-memory only: nothing here persists.
+        if std::env::var_os("SHOT_LP_TABLES").is_some() {
+            let source = concat!(
+                "# Live preview tables\n\n",
+                "Please recieve teh adress before Friday. **Bold** prose ",
+                "and a [link label](https://example.com) sit beside the grid.\n\n",
+                "| Name | Role | Score |\n",
+                "| :--- | :--: | ----: |\n",
+                "| Alice | **Maintainer** | 100 |\n",
+                "| Bob | Contributor | 42 |\n",
+                "| Alexander | `reviewer` | 7 |\n",
+                "| Teh cell | seperate | 3 |\n\n",
+                "- [ ] Tab steps cell to cell\n",
+                "- [x] The caret row reveals raw\n\n",
+                "```mermaid\n",
+                "graph LR\n",
+                "  Table --> Widget\n",
+                "```\n",
+            )
+            .to_string();
+            let caret = source.find("Bob").unwrap_or(0) + 1;
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source,
+                title: "Live preview tables".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.left_open = false;
+            this.right_open = false;
+            this.readable_line_length = true;
+            this.settings.line_numbers = true;
+            this.settings.spellcheck_enabled = true;
+            this.ensure_open(note, cx);
+            this.set_view_mode_for(note, crate::reading::ViewMode::LivePreview, cx);
+            this.apply_editor_view_settings(cx);
+            this.refresh_spellcheck(note, cx);
+            this.pending_focus = this.note_id(note);
+            if let Some(open) = this.open.get(&note) {
+                let editor = open.editor.clone();
+                editor.update(cx, |editor, cx| {
+                    editor.select(
+                        markdown::Selection::at(markdown::Cursor::new(
+                            0,
+                            markdown::Part::Code,
+                            caret,
+                        )),
+                        cx,
+                    );
+                });
+            }
+        }
+        // SHOT_LP_SPACING=<zoom points> seeds live preview's spacing
+        // rhythm: headings, paragraphs, lists, a quote, a table, a
+        // mermaid and a chart widget and a code fence, caret at the
+        // end so every widget stands, at that zoom (0 = 100%; the
+        // effective size clamps, so large values shot the 300% end
+        // until zoom-to-500 lands). In-memory only.
+        if let Ok(zoom) = std::env::var("SHOT_LP_SPACING") {
+            // Deterministic type for the shot, whatever the host
+            // config carries: Obsidian's 16px body, default faces.
+            this.fonts.zoom = zoom.parse().unwrap_or(0.0);
+            this.fonts.reading_size = 16.0;
+            this.fonts.editor_size = 16.0;
+            this.fonts.mono_size = 14.0;
+            this.fonts.reading_family = None;
+            this.fonts.editor_family = None;
+            this.fonts.mono_family = None;
+            let source = concat!(
+                "# Spacing rhythm\n\n",
+                "A first paragraph, set at the body size with Obsidian's ",
+                "line height, wrapping over the readable column so the ",
+                "leading can be judged against the reference.\n\n",
+                "A second paragraph after a blank line: the blank row ",
+                "keeps its height and the block gap rides above it.\n\n",
+                "## A section heading\n\n",
+                "The paragraph under a heading, then a list:\n\n",
+                "- First item\n",
+                "- Second item, a little longer so it wraps over the ",
+                "column and its continuation leading shows\n",
+                "  - A nested item\n",
+                "- [ ] A task item\n",
+                "- [x] A done task\n\n",
+                "> A quote stands as one block,\n",
+                "> over two lines.\n\n",
+                "| Block | Gap |\n",
+                "| --- | --- |\n",
+                "| Heading | heading_top |\n",
+                "| Paragraph | block_gap |\n\n",
+                "```mermaid\n",
+                "graph LR\n",
+                "  Source --> LivePreview\n",
+                "  LivePreview --> Diagram\n",
+                "  LivePreview --> Picture\n",
+                "```\n\n",
+                "```chart\n",
+                "type: bar\n",
+                "title: Spacing\n",
+                "labels: [Heading, Para, List, Widget]\n",
+                "series:\n",
+                "  - title: Gap\n",
+                "    data: [3, 5, 4, 6]\n",
+                "```\n\n",
+                "### Third level\n\n",
+                "#### Fourth level\n\n",
+                "##### Fifth level\n\n",
+                "###### Sixth level\n\n",
+                "Closing paragraph.\n",
+            )
+            .to_string();
+            // Caret in the first paragraph: the shot opens at the
+            // top, widgets below still stand.
+            let caret = source.find("reference.").unwrap_or(0);
+            let note = this.notes.len();
+            this.notes.push(Note {
+                id: NoteId::next(),
+                source,
+                title: "Live preview spacing".to_string(),
+                frontmatter: None,
+                folder: None,
+                path: None,
+            });
+            this.tabs = Strip::from_iter(this.note_id(note));
+            if let Some(id) = this.note_id(note) {
+                this.tabs.activate(&id);
+            }
+            this.left_open = false;
+            this.right_open = false;
+            this.readable_line_length = true;
+            this.settings.line_numbers = true;
+            this.ensure_open(note, cx);
+            this.set_view_mode_for(note, crate::reading::ViewMode::LivePreview, cx);
+            this.apply_editor_view_settings(cx);
+            this.pending_focus = this.note_id(note);
+            this.apply_fonts(cx);
+            if let Some(open) = this.open.get(&note) {
+                let editor = open.editor.clone();
+                editor.update(cx, |editor, cx| {
+                    editor.select(
+                        markdown::Selection::at(markdown::Cursor::new(
+                            0,
+                            markdown::Part::Code,
+                            caret,
+                        )),
+                        cx,
+                    );
+                });
+            }
         }
         // SHOT_RTL=1 seeds one in-memory note exercising RTL and
         // complex scripts (Wave 8): Arabic and Hebrew paragraphs

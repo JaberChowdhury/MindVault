@@ -610,6 +610,7 @@ impl NotesApp {
             }
             "toggle-reading-view" => self.toggle_reading(cx),
             "reading-view" => self.set_view_mode(crate::reading::ViewMode::Reading, cx),
+            "block-editor" => self.set_view_mode(crate::reading::ViewMode::Blocks, cx),
             "live-preview" => self.set_view_mode(crate::reading::ViewMode::LivePreview, cx),
             "source-mode" => self.set_view_mode(crate::reading::ViewMode::Source, cx),
             "toggle-source-mode" => self.toggle_source(cx),
@@ -912,7 +913,7 @@ impl NotesApp {
         let mode = editor.read(cx).mode();
         let selection = editor.read(cx).selection();
         let (source, start, end) = match mode {
-            Mode::Source => (
+            Mode::Source | Mode::LivePreview => (
                 document.read(cx).source(),
                 selection.anchor.offset,
                 selection.head.offset,
@@ -959,7 +960,9 @@ impl NotesApp {
             low + select.end.min(text.len()),
         );
         let cursor_at = |offset: usize, cx: &App| match mode {
-            Mode::Source => Cursor::new(0, Part::Code, offset.min(new_source.len())),
+            Mode::Source | Mode::LivePreview => {
+                Cursor::new(0, Part::Code, offset.min(new_source.len()))
+            }
             Mode::Blocks => {
                 let marks = <App as markdown::AppExt>::marks(cx);
                 markdown::parse_at(&new_source, offset.min(new_source.len()), &marks).1
@@ -1029,12 +1032,15 @@ impl NotesApp {
             return;
         };
         if open.view.mode.is_reading() {
-            self.show_notice("Switch to live preview to format", cx);
+            self.show_notice("Switch to the block editor or live preview to format", cx);
             return;
         }
         let editor = open.editor.clone();
         if editor.read(cx).mode() == Mode::Source {
-            self.show_notice("Formatting applies in live preview, not source mode", cx);
+            self.show_notice(
+                "Formatting applies in the block editor and live preview, not source mode",
+                cx,
+            );
             return;
         }
         let mark = match id {

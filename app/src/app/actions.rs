@@ -470,9 +470,17 @@ impl NotesApp {
             return Vec::new();
         };
         let document = open.document.read(cx);
-        document
-            .doc()
-            .blocks
+        // In a text-buffer mode the document is one fence; the outline
+        // reads the source as parsed, whose block indices
+        // `jump_to` resolves back into the buffer.
+        let parsed;
+        let blocks = if open.editor.read(cx).is_text_buffer() {
+            parsed = markdown::parse(&document.source());
+            &parsed.blocks
+        } else {
+            &document.doc().blocks
+        };
+        blocks
             .iter()
             .enumerate()
             .filter_map(|(index, block)| {

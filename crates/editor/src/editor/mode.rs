@@ -1,12 +1,13 @@
-//! Source mode and the switch between it and blocks.
+//! The text-buffer modes — source and live preview — and the switch
+//! between them and blocks.
 
 use super::*;
 
 impl Editor {
     /// The document as markdown. In [`Mode::Blocks`] it is the text the
     /// document was read from, with every block edited since written again
-    /// in normalized form. In [`Mode::Source`] it is the text being edited,
-    /// exactly as it stands.
+    /// in normalized form. In a text-buffer mode ([`Mode::LivePreview`],
+    /// [`Mode::Source`]) it is the text being edited, exactly as it stands.
     pub fn source(&self) -> String {
         source(&self.doc, self.mode, &self.synced)
     }
@@ -49,9 +50,11 @@ impl Editor {
         }
     }
 
-    /// Switch between the document and its markdown, carrying the caret across.
-    /// A caret with no place in the other form lands at the end of the source,
-    /// or at the start of the document.
+    /// Switch between the document and its markdown, carrying the selection
+    /// across. A caret with no place in the other form lands at the end of
+    /// the source, or at the start of the document. Between the two
+    /// text-buffer modes nothing is converted at all: the same buffer,
+    /// selection and anchors stand, byte for byte.
     ///
     /// One undo step, and one the history knows the mode of: stepping back
     /// over a switch puts the document back in the form it was edited in.
@@ -87,25 +90,64 @@ impl Editor {
     /// Turn the document into the other form, caret and all. The half of
     /// [`Self::set_mode`] that needs no window.
     pub(super) fn switch(&mut self, mode: Mode) {
-        let caret = self.cursor();
-        let caret = switch(
+        // Folds cross with the caret: block roots become line roots
+        // going into a text buffer, and line roots become block roots
+        // coming back, so a folded section stays folded in every form.
+        let from = self.mode;
+        if from == Mode::Blocks && mode.is_text_buffer() && !self.folded.is_empty() {
+            let mut synced = self.synced.borrow_mut();
+            synced.set_doc(self.doc.shared());
+            let at: Vec<Cursor> = self
+                .folded
+                .iter()
+                .map(|root| Cursor::new(*root, Part::Body, 0))
+                .collect();
+            let offsets = synced.offsets(&at);
+            let text = synced.text().to_string();
+            drop(synced);
+            self.folded_lines = offsets
+                .into_iter()
+                .filter_map(|offset| offset.map(|offset| super::folding::line_of(&text, offset)))
+                .filter(|line| markdown::live_fold_range(&text, *line).is_some())
+                .collect();
+        }
+        let selection = switch(
             &mut self.doc,
             &mut self.synced.borrow_mut(),
             &mut self.anchors,
+            self.mode,
             mode,
-            caret,
+            self.selection,
         );
-        self.selection = Selection::at(caret);
+        self.selection = selection;
         self.mode = mode;
+        if from.is_text_buffer() && mode == Mode::Blocks && !self.folded_lines.is_empty() {
+            let source = {
+                let synced = self.synced.borrow();
+                synced.text().to_string()
+            };
+            let offsets: Vec<usize> = self
+                .folded_lines
+                .iter()
+                .map(|line| super::folding::root_offset(&source, *line))
+                .collect();
+            let at = self.synced.borrow().cursors(&offsets);
+            self.folded = at
+                .into_iter()
+                .filter_map(|at| at.map(|at| at.block))
+                .filter(|root| markdown::fold::fold_range(&self.doc.blocks, *root).is_some())
+                .collect();
+        }
     }
 
     /// [`Mode::Source`] if the document is in blocks, and back again — what a
-    /// toggle in the app's own chrome calls.
+    /// toggle in the app's own chrome calls. Live preview is not part of
+    /// the cycle: from there the toggle lands in blocks, as from source.
     pub fn toggle_source(&mut self, cx: &mut Context<Self>) {
         self.set_mode(
             match self.mode {
                 Mode::Blocks => Mode::Source,
-                Mode::Source => Mode::Blocks,
+                Mode::LivePreview | Mode::Source => Mode::Blocks,
             },
             cx,
         );
@@ -113,12 +155,18 @@ impl Editor {
 
     /// Whether the document is the thing being edited, rather than its source.
     ///
-    /// Every operation that acts on *blocks* asks this: in source mode there is
-    /// one block, it is a fence holding a string, and turning it into a heading
-    /// or dragging it somewhere would edit the markup rather than the document
-    /// the markup spells.
+    /// Every operation that acts on *blocks* asks this: in a text-buffer mode
+    /// there is one block, it is a fence holding a string, and turning it into
+    /// a heading or dragging it somewhere would edit the markup rather than
+    /// the document the markup spells.
     pub(super) fn blocks(&self) -> bool {
         self.mode == Mode::Blocks
+    }
+
+    /// Whether the document is one text buffer of markdown — live preview
+    /// or source. See [`Mode::is_text_buffer`].
+    pub fn is_text_buffer(&self) -> bool {
+        self.mode.is_text_buffer()
     }
 
     /// Bring the source view's text up to the document. A first build
@@ -178,7 +226,7 @@ impl Editor {
     }
 
     /// Lines in the source, counting the empty one after a trailing newline.
-    /// Only meaningful in [`Mode::Source`], as [`Self::source_text`] is.
+    /// Only meaningful in a text-buffer mode, as [`Self::source_text`] is.
     pub fn source_lines(&self) -> usize {
         match &self.source_view {
             Some((built, view)) if *built == self.doc.revision() => view.lines(),
@@ -193,7 +241,7 @@ impl Editor {
     }
 
     /// The text of the fence the source is held in — what is being edited in
-    /// [`Mode::Source`]. Only meaningful there; in [`Mode::Blocks`] the
+    /// a text-buffer mode. Only meaningful there; in [`Mode::Blocks`] the
     /// document is the truth and this is whatever block zero happens to be.
     pub(super) fn source_text(&self) -> &str {
         source_of(&self.doc)
@@ -261,41 +309,56 @@ pub(crate) fn source(doc: &Tracked, mode: Mode, synced: &RefCell<Synced>) -> Str
             synced.set_doc(doc.shared());
             synced.text().to_owned()
         }
-        Mode::Source => source_of(doc).to_string(),
+        Mode::LivePreview | Mode::Source => source_of(doc).to_string(),
     }
 }
 
-/// Turn `doc` into `mode`, carrying `anchors` into the coordinates of the
-/// form switched to, and hand back where `caret` lands. An anchor with an end
-/// that cannot be placed there comes out detached.
+/// Turn `doc` from `from` into `mode`, carrying `selection` and `anchors`
+/// into the coordinates of the form switched to, and hand back where the
+/// selection lands. An anchor with an end that cannot be placed there
+/// comes out detached.
 ///
-/// `synced` is brought up to `doc` first. The markdown it holds is then the
-/// source, and its blocks the document, so neither is converted whole.
+/// Between the two text-buffer modes the document is already the one
+/// fence both edit, so nothing moves: the text, the selection and the
+/// anchors stand exactly as they were.
+///
+/// Otherwise `synced` is brought up to `doc` first. The markdown it holds
+/// is then the source, and its blocks the document, so neither is
+/// converted whole.
 pub(crate) fn switch(
     doc: &mut Tracked,
     synced: &mut Synced,
     anchors: &mut [Anchor],
+    from: Mode,
     mode: Mode,
-    caret: Cursor,
-) -> Cursor {
+    selection: Selection,
+) -> Selection {
+    if from == mode || (from.is_text_buffer() && mode.is_text_buffer()) {
+        return selection.clamp(doc);
+    }
     let ends: Vec<(Cursor, Cursor)> = anchors
         .iter()
         .map(|anchor| anchor.range.ordered())
         .collect();
     match mode {
-        Mode::Source => {
+        Mode::LivePreview | Mode::Source => {
             synced.set_doc(doc.shared());
-            let mut at = vec![caret];
+            let mut at = vec![selection.head, selection.anchor];
             at.extend(ends.iter().flat_map(|(start, end)| [*start, *end]));
             let offsets = synced.offsets(&at);
             let source = synced.text();
             doc.set(source_doc(source));
             let place = |ix: usize| offsets[ix].map(|offset| Cursor::new(0, Part::Code, offset));
-            place_anchors(anchors, |ix| place(ix + 1));
-            place(0).unwrap_or(Cursor::new(0, Part::Code, source.len()))
+            place_anchors(anchors, |ix| place(ix + 2));
+            let head = place(0).unwrap_or(Cursor::new(0, Part::Code, source.len()));
+            Selection {
+                anchor: place(1).unwrap_or(head),
+                head,
+                affinity: selection.affinity,
+            }
         }
         Mode::Blocks => {
-            let mut offsets = vec![caret.offset];
+            let mut offsets = vec![selection.head.offset, selection.anchor.offset];
             offsets.extend(
                 ends.iter()
                     .flat_map(|(start, end)| [start.offset, end.offset]),
@@ -305,10 +368,14 @@ pub(crate) fn switch(
             doc.share(synced.doc().clone());
             doc.ensure_block();
             let place = |ix: usize| at[ix].map(|at: Cursor| at.clamp(doc));
-            let caret = place(0).unwrap_or_else(|| Cursor::default().clamp(doc));
-            let ends: Vec<_> = (1..at.len()).map(place).collect();
+            let head = place(0).unwrap_or_else(|| Cursor::default().clamp(doc));
+            let ends: Vec<_> = (2..at.len()).map(place).collect();
             place_anchors(anchors, |ix| ends[ix]);
-            caret
+            Selection {
+                anchor: place(1).unwrap_or(head),
+                head,
+                affinity: selection.affinity,
+            }
         }
     }
 }
@@ -323,4 +390,148 @@ fn place_anchors(anchors: &mut [Anchor], place: impl Fn(usize) -> Option<Cursor>
             (surviving, other) => Selection::at(surviving.or(other).unwrap_or_default()),
         };
     }
+}
+
+impl Editor {
+    /// Live Preview formatting: the buffer is markdown text, so a
+    /// format command edits the syntax itself (wrap/unwrap a mark,
+    /// rewrite the caret line's prefix) as one undo step.
+    pub(super) fn live_toggle_mark(&mut self, mark: &Mark, cx: &mut Context<Self>) {
+        let delim = match mark {
+            Mark::Bold => "**",
+            Mark::Italic => "*",
+            Mark::Strike => "~~",
+            Mark::Code => "`",
+            Mark::Underline => "<u>",
+            Mark::Custom(name) if name == HIGHLIGHT_MARK => "==",
+            _ => return,
+        };
+        let close = if delim == "<u>" { "</u>" } else { delim };
+        let sel = self.selection.ordered();
+        let (start, end) = (sel.0.offset, sel.1.offset);
+        self.edit(EditKind::Structure, cx, |this| {
+            let Some(text) = this
+                .doc
+                .edit()
+                .blocks
+                .first_mut()
+                .and_then(|b| b.text_at_mut(Part::Code))
+            else {
+                return vec![];
+            };
+            let src = text.text.clone();
+            let (start, end) = (start.min(src.len()), end.min(src.len()));
+            if start == end {
+                // Collapsed: insert the pair, caret between them.
+                text.insert(start, &format!("{delim}{close}"));
+                this.selection = Selection::at(Cursor::new(0, Part::Code, start + delim.len()));
+            } else if src[..start].ends_with(delim) && src[end..].starts_with(close) {
+                text.remove(end..end + close.len());
+                text.remove(start - delim.len()..start);
+                this.selection = Selection::new(
+                    Cursor::new(0, Part::Code, start - delim.len()),
+                    Cursor::new(0, Part::Code, end - delim.len()),
+                );
+            } else if src[start..end].starts_with(delim)
+                && src[start..end].ends_with(close)
+                && end - start >= delim.len() + close.len()
+            {
+                text.remove(end - close.len()..end);
+                text.remove(start..start + delim.len());
+                this.selection = Selection::new(
+                    Cursor::new(0, Part::Code, start),
+                    Cursor::new(0, Part::Code, end - delim.len() - close.len()),
+                );
+            } else {
+                text.insert(end, close);
+                text.insert(start, delim);
+                this.selection = Selection::new(
+                    Cursor::new(0, Part::Code, start + delim.len()),
+                    Cursor::new(0, Part::Code, end + delim.len()),
+                );
+            }
+            vec![]
+        });
+    }
+
+    /// Rewrite the caret line's block prefix in Live Preview
+    /// (heading/list/task/quote/plain), preserving indent+content.
+    pub(super) fn live_set_line_kind(
+        &mut self,
+        kind: Option<&BlockKind>,
+        quote: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let caret = self.selection.head.offset;
+        self.edit(EditKind::Structure, cx, |this| {
+            let Some(text) = this
+                .doc
+                .edit()
+                .blocks
+                .first_mut()
+                .and_then(|b| b.text_at_mut(Part::Code))
+            else {
+                return vec![];
+            };
+            let src = text.text.clone();
+            let caret = caret.min(src.len());
+            let line_start = src[..caret].rfind('\n').map_or(0, |at| at + 1);
+            let line_end = src[caret..].find('\n').map_or(src.len(), |at| caret + at);
+            let line = &src[line_start..line_end];
+            let indent_len = line.len() - line.trim_start().len();
+            let indent = &line[..indent_len];
+            let mut rest = &line[indent_len..];
+            // Strip an existing quote then block prefix.
+            let quoted = rest.starts_with("> ");
+            if quoted {
+                rest = &rest[2..];
+            }
+            let content = if kind.is_some() {
+                strip_line_prefix(rest)
+            } else {
+                rest
+            };
+            let prefix = match kind {
+                Some(BlockKind::Heading { level, .. }) => {
+                    format!("{} ", "#".repeat((*level).clamp(1, 6) as usize))
+                }
+                Some(BlockKind::Bullet(_)) => "- ".to_string(),
+                Some(BlockKind::Ordered { number, .. }) => format!("{number}. "),
+                Some(BlockKind::Task { checked, .. }) => {
+                    format!("- [{}] ", if *checked { "x" } else { " " })
+                }
+                _ => String::new(),
+            };
+            let want_quote = if quote { !quoted } else { quoted };
+            let new_line = format!(
+                "{indent}{}{prefix}{content}",
+                if want_quote { "> " } else { "" }
+            );
+            if new_line != line {
+                text.remove(line_start..line_end);
+                text.insert(line_start, &new_line);
+            }
+            let at = (line_start + new_line.len()).min(text.text.len());
+            this.selection = Selection::at(Cursor::new(0, Part::Code, at));
+            vec![]
+        });
+    }
+}
+
+/// A line's content with its block prefix (heading/list/task) removed.
+fn strip_line_prefix(rest: &str) -> &str {
+    let hashes = rest.bytes().take_while(|b| *b == b'#').count();
+    if (1..=6).contains(&hashes) && rest[hashes..].starts_with(' ') {
+        return &rest[hashes + 1..];
+    }
+    for marker in ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "+ "] {
+        if let Some(content) = rest.strip_prefix(marker) {
+            return content;
+        }
+    }
+    let digits = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits > 0 && (rest[digits..].starts_with(". ") || rest[digits..].starts_with(") ")) {
+        return &rest[digits + 2..];
+    }
+    rest
 }

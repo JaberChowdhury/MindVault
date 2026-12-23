@@ -203,30 +203,39 @@ struct Shown {
     diagram: Entity<Diagram>,
 }
 
-/// A drawn diagram: its SVG parsed, its size, and its last raster with the
-/// device scale that was made at.
+/// A drawn diagram: its SVG parsed, its size, and its last rasters with
+/// the device scales they were made at. A few scales are kept, not one:
+/// the same diagram can stand in a block fence and in live preview at
+/// once (a split view), each at its own scale, and a single slot would
+/// re-rasterize on every frame the two alternate.
 struct Diagram {
     svg: usvg::Tree,
     natural: (f32, f32),
-    raster: Option<(f32, Arc<RenderImage>)>,
+    rasters: Vec<(f32, Arc<RenderImage>)>,
 }
 
+/// Rasters kept per diagram, most recently used last.
+const RASTERS: usize = 3;
+
 impl Diagram {
-    /// The diagram at `scale` device pixels to its own, made again only when
-    /// the scale moves.
+    /// The diagram at `scale` device pixels to its own, made again only
+    /// when that scale has not been made lately.
     fn raster(
         &mut self,
         scale: f32,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Arc<RenderImage>> {
-        if let Some((at, image)) = &self.raster
-            && *at == scale
-        {
-            return Some(image.clone());
+        if let Some(index) = self.rasters.iter().position(|(at, _)| *at == scale) {
+            let entry = self.rasters.remove(index);
+            let image = entry.1.clone();
+            self.rasters.push(entry);
+            return Some(image);
         }
         let image = rasterize(&self.svg, scale)?;
-        if let Some((_, old)) = self.raster.replace((scale, image.clone())) {
+        self.rasters.push((scale, image.clone()));
+        while self.rasters.len() > RASTERS {
+            let (_, old) = self.rasters.remove(0);
             cx.drop_image(old, Some(window));
         }
         Some(image)
@@ -794,7 +803,7 @@ fn drawn(
             let drawing = result.map(|(svg, natural)| {
                 cx.new(|cx| {
                     cx.on_release(|diagram: &mut Diagram, cx| {
-                        if let Some((_, image)) = diagram.raster.take() {
+                        for (_, image) in diagram.rasters.drain(..) {
                             cx.drop_image(image, None);
                         }
                     })
@@ -802,7 +811,7 @@ fn drawn(
                     Diagram {
                         svg,
                         natural,
-                        raster: None,
+                        rasters: Vec::new(),
                     }
                 })
             });
@@ -996,6 +1005,139 @@ pub(crate) fn render(
                 .child(LANGUAGE),
         )
         .child(viewport)
+        .children(expand)
+        .child(copy_button(code, key as usize, &theme, window, cx))
+        .into_any_element())
+}
+
+/// The largest scale a live-preview diagram opens at: a small diagram
+/// scales up to fill the column, but not past this. The block fence's
+/// readable band caps its opening scale the same way.
+const MAX_SCALE_UP: f32 = 1.6;
+
+/// The natural size of `code`'s diagram when it has already been drawn —
+/// what a caller guessing the fence's height before building it (live
+/// preview's column) can stand it at. `None` while it is still drawing,
+/// or when it did not draw.
+pub(crate) fn cached_natural(code: &str, cx: &mut App) -> Option<(f32, f32)> {
+    let size = TextStyle::Callout.painted();
+    let theme = Theme::of(cx).clone();
+    let fonts = ui::fonts::database();
+    let families = Families::resolve(&theme.font_sans, &theme.font_mono, &fonts);
+    let colors = colors(&theme);
+    let mut hasher = DefaultHasher::new();
+    (code, size.to_bits(), &colors, &families, fonts.generation).hash(&mut hasher);
+    let key = hasher.finish();
+    let drawing = cx.default_global::<Cache>().get(key)?;
+    match drawing {
+        Ok(diagram) => Some(diagram.read(cx).natural),
+        Err(_) => None,
+    }
+}
+
+/// The diagram `code` describes at its full height, for live preview:
+/// scaled to the column's width (small diagrams up to [`MAX_SCALE_UP`]),
+/// the box exactly as tall as the scaled diagram, nothing clipped and
+/// nothing to pan — a press on it belongs to the editor, which reveals
+/// the source. A stated `height` is the whole box's, band included, and
+/// the diagram fits inside it. `line` is the fence's place in its
+/// document, keying its drawing state apart from a block fence's.
+/// Source that does not draw answers the note, as [`render`] does.
+pub(crate) fn render_full(
+    code: &str,
+    height: Option<u32>,
+    line: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<AnyElement, SharedString> {
+    let size = TextStyle::Callout.painted();
+    let theme = Theme::of(cx).clone();
+    let fence = window.use_keyed_state(ElementId::named_usize("mermaid-live", line), cx, |_, _| {
+        Fence::default()
+    });
+    let (key, drawing) = drawn(code, size, &theme, &fence, cx);
+    let diagram = match drawing {
+        Some(drawing) => drawing?,
+        None => match fence.read(cx).last.clone() {
+            Some(shown) => shown.diagram,
+            None => {
+                return Ok(fence_panel(&theme)
+                    .w_full()
+                    .when_some(height, |el, height| el.h(px(height as f32)))
+                    .child(
+                        fence_band(&theme)
+                            .flex_none()
+                            .text_color(theme.text_muted)
+                            .child(LANGUAGE),
+                    )
+                    .child(
+                        div()
+                            .h(px(160.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(theme.text_muted)
+                            .child("Drawing diagram…"),
+                    )
+                    .into_any_element());
+            }
+        },
+    };
+    let natural = diagram.read(cx).natural;
+    // Rasterized once at the largest scale it can stand at on this
+    // display, longest side capped so a huge diagram's raster stays a
+    // sane bitmap; the element scales it down to the column.
+    let longest = natural.0.max(natural.1).max(1.0);
+    let raster_scale = (MAX_SCALE_UP * window.scale_factor())
+        .min(4096.0 / longest)
+        .max(0.05);
+    let image = diagram
+        .update(cx, |diagram, cx| diagram.raster(raster_scale, window, cx))
+        .ok_or_else(|| SharedString::from("The diagram could not be drawn."))?;
+    let picture = img(ImageSource::Render(image));
+    let viewport = div()
+        .debug_selector(|| LANGUAGE.into())
+        .relative()
+        .flex()
+        .flex_col()
+        .items_center()
+        .w_full()
+        .min_w_0()
+        .when(height.is_some(), |el| el.h_full())
+        .child(match height {
+            Some(_) => div()
+                .debug_selector(|| DIAGRAM_SELECTOR.into())
+                .flex()
+                .items_center()
+                .justify_center()
+                .size_full()
+                .child(picture.max_w_full().max_h_full())
+                .into_any_element(),
+            None => div()
+                .debug_selector(|| DIAGRAM_SELECTOR.into())
+                .mx_auto()
+                .w_full()
+                .max_w(px(natural.0 * MAX_SCALE_UP))
+                .aspect_ratio((natural.0 / natural.1.max(1.0)).max(0.01))
+                .child(picture.size_full().object_fit(gpui::ObjectFit::Contain))
+                .into_any_element(),
+        });
+    let expand = expand_button(code, key as usize, &theme, window, cx);
+    Ok(fence_panel(&theme)
+        .w_full()
+        .when_some(height, |el, height| {
+            el.h(px(height as f32)).flex().flex_col()
+        })
+        .child(
+            fence_band(&theme)
+                .flex_none()
+                .text_color(theme.text_muted)
+                .child(LANGUAGE),
+        )
+        .child(match height {
+            Some(_) => div().flex_1().min_h_0().child(viewport).into_any_element(),
+            None => viewport.into_any_element(),
+        })
         .children(expand)
         .child(copy_button(code, key as usize, &theme, window, cx))
         .into_any_element())

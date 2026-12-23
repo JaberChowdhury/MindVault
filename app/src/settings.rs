@@ -336,11 +336,49 @@ choice_enum!(
     (Editing, "editing", "Editing view"),
     (Reading, "reading", "Reading view"),
 );
-choice_enum!(
-    DefaultEditingMode,
-    (LivePreview, "live-preview", "Live Preview"),
-    (Source, "source", "Source mode"),
-);
+/// The editing face new tabs open in (and leaving reading
+/// returns to). Hand-written rather than `choice_enum!` because
+/// of the legacy id: before the block/live split the blocks face
+/// was persisted as `live-preview`, so that stored id must keep
+/// meaning the block editor, while true Live preview persists
+/// under the new id `live` (see `reading.rs` module docs). An
+/// Obsidian import writes `live` for Obsidian's Live Preview.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DefaultEditingMode {
+    #[default]
+    Blocks,
+    LivePreview,
+    Source,
+}
+impl Choice for DefaultEditingMode {
+    const ALL: &'static [Self] = &[Self::Blocks, Self::LivePreview, Self::Source];
+    fn id(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::LivePreview => "live",
+            Self::Source => "source",
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::Blocks => "Block editor",
+            Self::LivePreview => "Live preview",
+            Self::Source => "Source mode",
+        }
+    }
+    fn from_id(id: &str) -> Self {
+        match id {
+            // Legacy: `live-preview` in a pre-split state file
+            // named the blocks face, not true Live preview.
+            "live-preview" => Self::Blocks,
+            _ => Self::ALL
+                .iter()
+                .copied()
+                .find(|choice| choice.id() == id)
+                .unwrap_or(Self::Blocks),
+        }
+    }
+}
 choice_enum!(
     PropertiesDisplay,
     (Visible, "visible", "Visible"),
@@ -3807,7 +3845,7 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 setting_row(
                     theme,
                     "Show editing mode in status bar",
-                    "Name the current face (Live preview, Source, Reading) at the right of the status bar.",
+                    "Name the current face (Block editor, Live preview, Source, Reading) at the right of the status bar. Clicking it cycles through all four.",
                     toggle_switch(
                         theme,
                         settings.show_editing_mode_status,
@@ -3837,7 +3875,7 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 setting_row(
                     theme,
                     "Properties in document",
-                    "Frontmatter at the top of the document: a property list, raw YAML, or hidden.",
+                    "Frontmatter at the top of the document: as a property list, as raw YAML source, or hidden. The Properties pane edits them either way.",
                     choice_control(
                         theme,
                         "properties-in-document",
@@ -3904,7 +3942,7 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 setting_row(
                     theme,
                     "Indent using tabs",
-                    "Tab indents with a tab character. Off indents with spaces, tab size at a time.",
+                    "Tab indents with a tab character. Off indents with spaces, tab size at a time. In live preview Tab nests list items either way.",
                     toggle_switch(
                         theme,
                         app.settings().indent_use_tabs,
@@ -3921,7 +3959,7 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 setting_row(
                     theme,
                     "Auto pair brackets and markdown syntax",
-                    "Typing (, [, {, quotes, **, [[ and friends inserts the closing half automatically.",
+                    "Typing (, [, {, quotes, **, [[, ==, $ and friends inserts the closing half; typing over it steps over it, typing one over a selection wraps it, and backspace in an empty pair takes both halves.",
                     toggle_switch(
                         theme,
                         app.settings().auto_pair,
@@ -3932,7 +3970,7 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 setting_row(
                     theme,
                     "Strict line breaks",
-                    "A single newline is a space, as in standard Markdown. Off, a single newline breaks the line.",
+                    "A single newline is a space, as in standard Markdown; a line break needs a blank line, two trailing spaces, or a trailing backslash. Off, a single newline breaks the line, as in Obsidian by default.",
                     toggle_switch(
                         theme,
                         app.settings().strict_line_breaks,
@@ -3976,7 +4014,7 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 setting_row(
                     theme,
                     "Vim key bindings",
-                    "Modal editing with normal, insert and visual modes (hjkl, dd/yy/p, counts, u and Ctrl+R).",
+                    "Modal editing in the editor: normal, insert and visual modes (hjkl, w/b/e, gg/G, dd/yy/p, counts, u and Ctrl+R). Esc returns to normal mode; the current mode shows in the status bar.",
                     toggle_switch(
                         theme,
                         app.vim_enabled(),
@@ -7244,7 +7282,7 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         SettingsTab::Editor,
         "Editor",
         "Default editing mode",
-        "live preview source default",
+        "block editor live preview source default",
     ),
     entry(
         SettingsTab::Editor,
@@ -7962,6 +8000,38 @@ mod tests {
         );
         assert_eq!(DeleteAttachments::from_id("bogus"), DeleteAttachments::Ask);
         assert_eq!(LinkPathStyle::from_id("relative"), LinkPathStyle::Relative);
+        // Default editing mode: three faces, block editor by
+        // default, true Live preview under the new `live` id, and
+        // the legacy `live-preview` id (the pre-split name of the
+        // blocks face) still reading as the block editor.
+        assert_eq!(DefaultEditingMode::default(), DefaultEditingMode::Blocks);
+        assert_eq!(
+            DefaultEditingMode::ALL,
+            [
+                DefaultEditingMode::Blocks,
+                DefaultEditingMode::LivePreview,
+                DefaultEditingMode::Source,
+            ]
+            .as_slice()
+        );
+        for choice in DefaultEditingMode::ALL {
+            assert_eq!(DefaultEditingMode::from_id(choice.id()), *choice);
+        }
+        assert_eq!(DefaultEditingMode::LivePreview.id(), "live");
+        assert_eq!(
+            DefaultEditingMode::from_id("live"),
+            DefaultEditingMode::LivePreview
+        );
+        assert_eq!(
+            DefaultEditingMode::from_id("live-preview"),
+            DefaultEditingMode::Blocks
+        );
+        assert_eq!(
+            DefaultEditingMode::from_id("bogus"),
+            DefaultEditingMode::Blocks
+        );
+        assert_eq!(DefaultEditingMode::Blocks.label(), "Block editor");
+        assert_eq!(DefaultEditingMode::LivePreview.label(), "Live preview");
         for tab in SettingsTab::ALL {
             assert_eq!(SettingsTab::from_id(tab.id()), Some(tab));
         }

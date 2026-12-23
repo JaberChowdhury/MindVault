@@ -599,7 +599,7 @@ impl NotesApp {
         let open = self.open.get(&note)?;
         let selection = open.editor.read(cx).selection();
         match open.editor.read(cx).mode() {
-            editor::Mode::Source => {
+            editor::Mode::Source | editor::Mode::LivePreview => {
                 let source = open.document.read(cx).source();
                 let (start, end) = (
                     selection.anchor.offset.min(selection.head.offset),

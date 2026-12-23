@@ -2743,7 +2743,7 @@ impl NotesApp {
                 bar.child(
                     shell::item(theme, "status-mode")
                         .tooltip(shell::command_tip(
-                            "View mode — click to cycle reading / live preview / source",
+                            "View mode — click to cycle block editor / live preview / source / reading",
                             "toggle-reading-view",
                             &self.hotkey_overrides,
                         ))
