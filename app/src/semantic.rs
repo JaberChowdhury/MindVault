@@ -26,6 +26,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// One note handed to [`SemanticIndex::build`], borrowed from wherever
 /// the caller keeps it (the vault index, in-memory buffers).
@@ -34,9 +35,41 @@ pub(crate) struct SemanticDoc<'a> {
     /// Vault-relative path with `/` separators (`Projects/Plan.md`).
     pub(crate) rel_path: &'a str,
     pub(crate) title: &'a str,
-    pub(crate) body: &'a str,
+    pub(crate) body: BodyRef<'a>,
     /// Tags without `#`, nested tags keep their `/`.
     pub(crate) tags: &'a [String],
+}
+
+/// A note body handed to the index: shared with the vault index
+/// when it comes from there (no copy retained), borrowed from a
+/// live buffer otherwise (copied once, open notes only). Wave 16:
+/// the index previously cloned every body in the vault.
+#[derive(Clone, Copy)]
+pub(crate) enum BodyRef<'a> {
+    Shared(&'a Arc<str>),
+    Borrowed(&'a str),
+}
+
+impl BodyRef<'_> {
+    fn as_str(&self) -> &str {
+        match self {
+            BodyRef::Shared(body) => body,
+            BodyRef::Borrowed(body) => body,
+        }
+    }
+
+    fn to_arc(&self) -> Arc<str> {
+        match self {
+            BodyRef::Shared(body) => (*body).clone(),
+            BodyRef::Borrowed(body) => Arc::from(*body),
+        }
+    }
+}
+
+impl<'a> From<&'a str> for BodyRef<'a> {
+    fn from(body: &'a str) -> Self {
+        BodyRef::Borrowed(body)
+    }
 }
 
 /// One ranked result of [`SemanticIndex::search`] / [`SemanticIndex::related`].
@@ -68,17 +101,25 @@ struct IndexedDoc {
     path: PathBuf,
     rel_path: String,
     title: String,
-    body: String,
+    /// Shared with the vault index where possible (see [`BodyRef`]).
+    body: Arc<str>,
     tags: Vec<String>,
-    /// Sparse L2-normalised TF-IDF vector: stem → weight.
-    vector: HashMap<String, f32>,
+    /// Sparse L2-normalised TF-IDF vector: (term id, weight),
+    /// sorted by term id. Interned (Wave 16): a
+    /// `HashMap<String, f32>` per document re-allocated every stem
+    /// once per document containing it.
+    vector: Vec<(u32, f32)>,
 }
 
 /// The in-memory semantic index over one vault snapshot.
 #[derive(Default)]
 pub(crate) struct SemanticIndex {
     docs: Vec<IndexedDoc>,
-    idf: HashMap<String, f32>,
+    /// Interned stems: term id → stem; `term_ids` shares the
+    /// allocation, `idf` is parallel to `vocab`.
+    vocab: Vec<Arc<str>>,
+    term_ids: HashMap<Arc<str>, u32>,
+    idf: Vec<f32>,
 }
 
 const TITLE_WEIGHT: f32 = 3.0;
@@ -93,7 +134,7 @@ impl SemanticIndex {
         let mut df: HashMap<String, usize> = HashMap::new();
         for doc in docs {
             let mut count: HashMap<String, f32> = HashMap::new();
-            for token in tokenize(doc.body) {
+            for token in tokenize(doc.body.as_str()) {
                 *count.entry(token).or_insert(0.0) += 1.0;
             }
             for token in tokenize(doc.title) {
@@ -110,13 +151,19 @@ impl SemanticIndex {
             counts.push(count);
         }
         let total = docs.len() as f32;
-        let idf: HashMap<String, f32> = df
-            .into_iter()
-            .map(|(term, freq)| {
-                let idf = ((total + 1.0) / (freq as f32 + 1.0)).ln() + 1.0;
-                (term, idf)
-            })
-            .collect();
+        // Deterministic term ids (sorted stems), so vectors are
+        // reproducible across builds.
+        let mut stems: Vec<(String, usize)> = df.into_iter().collect();
+        stems.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut vocab: Vec<Arc<str>> = Vec::with_capacity(stems.len());
+        let mut term_ids: HashMap<Arc<str>, u32> = HashMap::with_capacity(stems.len());
+        let mut idf: Vec<f32> = Vec::with_capacity(stems.len());
+        for (stem, freq) in stems {
+            let term: Arc<str> = Arc::from(stem.as_str());
+            term_ids.insert(term.clone(), vocab.len() as u32);
+            vocab.push(term);
+            idf.push(((total + 1.0) / (freq as f32 + 1.0)).ln() + 1.0);
+        }
         let docs = docs
             .iter()
             .zip(counts)
@@ -124,12 +171,17 @@ impl SemanticIndex {
                 path: doc.path.to_path_buf(),
                 rel_path: doc.rel_path.to_string(),
                 title: doc.title.to_string(),
-                body: doc.body.to_string(),
+                body: doc.body.to_arc(),
                 tags: doc.tags.to_vec(),
-                vector: vectorize(&count, &idf),
+                vector: vectorize(&count, &term_ids, &idf),
             })
             .collect();
-        Self { docs, idf }
+        Self {
+            docs,
+            vocab,
+            term_ids,
+            idf,
+        }
     }
 
     pub(crate) fn doc_count(&self) -> usize {
@@ -158,7 +210,7 @@ impl SemanticIndex {
         if count.is_empty() {
             return Vec::new();
         }
-        let query_vector = vectorize(&count, &self.idf);
+        let query_vector = vectorize_query(&count, &self.term_ids, &self.idf);
         self.rank(&query_vector, None, limit)
     }
 
@@ -167,7 +219,7 @@ impl SemanticIndex {
         let Some(doc) = self.docs.iter().find(|doc| doc.path == path) else {
             return Vec::new();
         };
-        self.rank(&doc.vector.clone(), Some(path), limit)
+        self.rank(&doc.vector, Some(path), limit)
     }
 
     /// Tag suggestions for one note: tags carried by its nearest
@@ -180,7 +232,7 @@ impl SemanticIndex {
         let existing: HashSet<String> = doc.tags.iter().map(|tag| tag.to_lowercase()).collect();
         // Lowercased tag → (display tag, weighted vote, supporting notes).
         let mut votes: HashMap<String, (String, f32, usize)> = HashMap::new();
-        for neighbour in self.rank(&doc.vector.clone(), Some(path), 12) {
+        for neighbour in self.rank(&doc.vector, Some(path), 12) {
             let Some(other) = self.docs.iter().find(|d| d.path == neighbour.path) else {
                 continue;
             };
@@ -211,7 +263,7 @@ impl SemanticIndex {
 
     fn rank(
         &self,
-        query: &HashMap<String, f32>,
+        query: &[(u32, f32)],
         exclude: Option<&Path>,
         limit: usize,
     ) -> Vec<SemanticHit> {
@@ -223,32 +275,26 @@ impl SemanticIndex {
             .iter()
             .filter(|doc| Some(doc.path.as_path()) != exclude)
             .filter_map(|doc| {
-                let mut matched: Vec<(String, f32)> = Vec::new();
+                let mut matched: Vec<(u32, f32)> = Vec::new();
                 let mut score = 0.0f32;
-                // Iterate the smaller side of the dot product.
-                if query.len() <= doc.vector.len() {
-                    for (term, weight) in query {
-                        if let Some(doc_weight) = doc.vector.get(term) {
-                            let contribution = weight * doc_weight;
-                            score += contribution;
-                            matched.push((term.clone(), contribution));
-                        }
-                    }
-                } else {
-                    for (term, doc_weight) in &doc.vector {
-                        if let Some(weight) = query.get(term) {
-                            let contribution = weight * doc_weight;
-                            score += contribution;
-                            matched.push((term.clone(), contribution));
-                        }
+                // Query vectors are small; binary-search each term
+                // in the document's sorted vector.
+                for &(term, weight) in query {
+                    if let Ok(at) = doc.vector.binary_search_by_key(&term, |(id, _)| *id) {
+                        let contribution = weight * doc.vector[at].1;
+                        score += contribution;
+                        matched.push((term, contribution));
                     }
                 }
                 if score < MIN_SCORE {
                     return None;
                 }
                 matched.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-                let matched_terms: Vec<String> =
-                    matched.into_iter().take(6).map(|(term, _)| term).collect();
+                let matched_terms: Vec<String> = matched
+                    .into_iter()
+                    .take(6)
+                    .map(|(id, _)| self.vocab[id as usize].to_string())
+                    .collect();
                 Some(SemanticHit {
                     path: doc.path.clone(),
                     rel_path: doc.rel_path.clone(),
@@ -267,27 +313,91 @@ impl SemanticIndex {
         hits.truncate(limit);
         hits
     }
+
+    /// Approximate bytes retained (shared bodies counted once per
+    /// document reference at pointer size, not per copy — there is
+    /// no copy): the Wave 16 memory audit yardstick.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        let docs: usize = self
+            .docs
+            .iter()
+            .map(|doc| {
+                doc.path.as_os_str().len()
+                    + doc.rel_path.capacity()
+                    + doc.title.capacity()
+                    + doc.tags.iter().map(|t| t.capacity() + 24).sum::<usize>()
+                    + doc.vector.capacity() * size_of::<(u32, f32)>()
+                    + 96
+            })
+            .sum();
+        let vocab: usize = self.vocab.capacity() * size_of::<Arc<str>>()
+            + self.vocab.iter().map(|t| t.len() + 16).sum::<usize>()
+            + self.term_ids.capacity() * 32
+            + self.idf.capacity() * size_of::<f32>();
+        docs + vocab
+    }
 }
 
-/// Sublinear TF × IDF, L2-normalised. Terms unseen in the corpus get a
-/// neutral IDF so a query-only term still normalises sensibly (it simply
-/// matches nothing).
-fn vectorize(count: &HashMap<String, f32>, idf: &HashMap<String, f32>) -> HashMap<String, f32> {
-    let mut vector: HashMap<String, f32> = count
+/// Sublinear TF × IDF, L2-normalised, as interned (term id,
+/// weight) pairs sorted by id. Every counted term is in the
+/// vocabulary by construction (document path).
+fn vectorize(
+    count: &HashMap<String, f32>,
+    term_ids: &HashMap<Arc<str>, u32>,
+    idf: &[f32],
+) -> Vec<(u32, f32)> {
+    let mut vector: Vec<(u32, f32)> = count
         .iter()
-        .map(|(term, freq)| {
+        .filter_map(|(term, freq)| {
+            let id = *term_ids.get(term.as_str())?;
             let tf = 1.0 + freq.max(1.0).ln();
-            let idf = idf.get(term).copied().unwrap_or(1.0);
-            (term.clone(), tf * idf)
+            Some((id, tf * idf[id as usize]))
         })
         .collect();
-    let norm = vector.values().map(|w| w * w).sum::<f32>().sqrt();
+    vector.sort_by_key(|(id, _)| *id);
+    vector.shrink_to_fit();
+    normalise(&mut vector);
+    vector
+}
+
+/// Query form: terms unseen in the corpus get a neutral IDF so a
+/// query-only term still normalises sensibly (it simply matches
+/// nothing) — they count toward the norm, then drop out.
+fn vectorize_query(
+    count: &HashMap<String, f32>,
+    term_ids: &HashMap<Arc<str>, u32>,
+    idf: &[f32],
+) -> Vec<(u32, f32)> {
+    let mut vector: Vec<(u32, f32)> = Vec::new();
+    let mut norm_sq = 0.0f32;
+    for (term, freq) in count {
+        let tf = 1.0 + freq.max(1.0).ln();
+        match term_ids.get(term.as_str()) {
+            Some(id) => {
+                let weight = tf * idf[*id as usize];
+                norm_sq += weight * weight;
+                vector.push((*id, weight));
+            }
+            None => norm_sq += tf * tf,
+        }
+    }
+    vector.sort_by_key(|(id, _)| *id);
+    let norm = norm_sq.sqrt();
     if norm > 0.0 {
-        for weight in vector.values_mut() {
+        for weight in vector.iter_mut().map(|(_, w)| w) {
             *weight /= norm;
         }
     }
     vector
+}
+
+fn normalise(vector: &mut [(u32, f32)]) {
+    let norm = vector.iter().map(|(_, w)| w * w).sum::<f32>().sqrt();
+    if norm > 0.0 {
+        for weight in vector.iter_mut().map(|(_, w)| w) {
+            *weight /= norm;
+        }
+    }
 }
 
 /// Lowercase alphanumeric tokens, stopwords dropped, lightly stemmed.
@@ -586,7 +696,7 @@ mod tests {
                 path,
                 rel_path: rel,
                 title,
-                body,
+                body: BodyRef::Borrowed(body),
                 tags,
             })
             .collect();
