@@ -80,7 +80,7 @@ jobs:
         if: runner.os == 'Windows'
         run: git config --global core.longpaths true
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # Full history so the tag-on-main ancestry check can run.
           fetch-depth: 0
@@ -331,7 +331,7 @@ jobs:
             -OutputDir dist
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mindvault-${{ matrix.name }}
           path: |
@@ -441,7 +441,7 @@ jobs:
       # changes since the last release, categorised) become the
       # release body; if generation fails for any reason the publish
       # step falls back to GitHub's --generate-notes.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -466,7 +466,7 @@ jobs:
       - name: Download all artifacts
         id: download
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: mindvault-*
           path: dist
@@ -475,7 +475,7 @@ jobs:
       - name: Retry artifact download
         if: steps.download.outcome == 'failure'
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: mindvault-*
           path: dist
