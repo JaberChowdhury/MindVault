@@ -24,7 +24,15 @@ impl Render for Page {
 }
 
 fn open(source: &str, cx: &mut TestAppContext) -> (gpui::Entity<Page>, VisualTestContext) {
-    cx.update(|cx| theme::Theme::install(theme::Appearance::Dark, cx));
+    cx.update(|cx| {
+        theme::Theme::install(theme::Appearance::Dark, cx);
+        // Line numbers are off by default (editor-left); these tests
+        // exercise the gutter, so opt in explicitly.
+        cx.set_source_style(|_| markdown::SourceStyle {
+            line_numbers: true,
+            ..Default::default()
+        });
+    });
     let window = cx.add_window(|_, _| Page {
         source: source.into(),
         layouts: BlockLayouts::default(),
