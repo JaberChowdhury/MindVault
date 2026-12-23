@@ -34,7 +34,7 @@
 //! disk, rename + link rewrite) is `NotesApp`'s job in `app.rs`.
 //!
 //! Settings UI: [`settings_section`] renders Settings → Linter with
-//! a toggle per rule and a cycle button per enum setting; every
+//! a toggle per rule and a segmented control per enum setting; every
 //! control writes through immediately via
 //! `NotesApp::update_linter` (per-vault `.mindvault/state.json`).
 
@@ -68,13 +68,6 @@ impl HeadingCapitalization {
             Self::Sentence => "Sentence case",
         }
     }
-
-    fn next(self) -> Self {
-        match self {
-            Self::Title => Self::Sentence,
-            Self::Sentence => Self::Title,
-        }
-    }
 }
 
 /// Which delimiter emphasis/strong use when the rule is on.
@@ -93,13 +86,6 @@ impl EmphasisStyle {
         match self {
             Self::Asterisk => "*asterisk*",
             Self::Underscore => "_underscore_",
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            Self::Asterisk => Self::Underscore,
-            Self::Underscore => Self::Asterisk,
         }
     }
 
@@ -132,14 +118,6 @@ impl FileNameHeading {
             Self::Off => "Off",
             Self::HeadingFromFileName => "Heading = file name",
             Self::FileNameFromHeading => "File name = heading",
-        }
-    }
-
-    fn next(self) -> Self {
-        match self {
-            Self::Off => Self::HeadingFromFileName,
-            Self::HeadingFromFileName => Self::FileNameFromHeading,
-            Self::FileNameFromHeading => Self::Off,
         }
     }
 }
@@ -1483,53 +1461,45 @@ pub(crate) fn settings_section(
     let mut col = stack::column().gap(px(0.0));
 
     col = col
-        .child(crate::settings::group_header(theme, "Linter", None, None))
-        .child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(
-                    "Formatting rules for this vault, stored in .mindvault/state.json. \
-                 Code blocks and existing frontmatter are never rewritten beyond \
-                 the YAML keys you enable; linting is idempotent, so running it \
-                 twice changes nothing the second time. Kanban boards are skipped.",
-                ),
-        );
-
-    col = col.child(rule_row(
+        .child(crate::settings::group_header(
+            theme,
+            "Linter",
+            None,
+            Some("Formatting rules for this vault. Formatting is opt-in."),
+        ))
+        .child(crate::settings::group_card(theme, [
+            rule_row(
         theme,
         "Format on save",
-        "Run the enabled rules whenever a note is saved (manual save, autosave, \
-         tab close). Off by default — formatting is opt-in.",
+        "Run the enabled rules whenever a note is saved. Off by default.",
         LinterRule::FormatOnSave,
         &config,
         cx,
-    ));
-
-    col = col.child(
-        stack::row()
-            .items_center()
-            .gap(px(8.0))
-            .py(px(8.0))
-            .child(action_button(
+            ),
+            crate::settings::group_actions_row(theme, [
+                action_button(
                 theme,
                 "linter-lint-current",
                 "Lint current file",
                 cx.listener(|this, _, _, cx| this.lint_current_file(cx)),
-            ))
-            .child(action_button(
+            ),
+                action_button(
                 theme,
                 "linter-lint-vault",
                 "Lint whole vault",
                 cx.listener(|this, _, _, cx| this.lint_vault(cx)),
-            ))
-            .child(
+            ),
                 gpui::div()
                     .text_size(crate::ui_tokens::TEXT_SMALL)
                     .text_color(theme.text_faint)
-                    .child("Also in the command palette; bind keys in Settings \u{2192} Hotkeys."),
-            ),
-    );
+                    .child("Also in the command palette; bind keys in Settings \u{2192} Hotkeys.")
+                    .into_any_element(),
+            ]),
+        ]))
+        .child(crate::settings::group_footnote(
+            theme,
+            "Stored in .mindvault/state.json. Code blocks and existing frontmatter are never rewritten beyond the YAML keys you enable; linting is idempotent, and Kanban boards are skipped. Format on save also runs on autosave and tab close.",
+        ));
 
     col = col
         .child(crate::settings::group_header(
@@ -1538,174 +1508,236 @@ pub(crate) fn settings_section(
             None,
             None,
         ))
-        .child(rule_row(
+        .child(crate::settings::group_card(theme, [
+        rule_row(
             theme,
             "YAML title",
             "Keep title: in sync with the file name, creating frontmatter when a note has none.",
             LinterRule::YamlTitle,
             &config,
             cx,
-        ))
-        .child(rule_row(
+        ),
+        rule_row(
             theme,
             "YAML date",
             "Add date: (today) when missing. An existing date is never overwritten.",
             LinterRule::YamlDate,
             &config,
             cx,
-        ))
-        .child(rule_row(
+        ),
+        rule_row(
             theme,
             "YAML tags",
             "Add tags: [] when missing. Existing tags are never touched.",
             LinterRule::YamlTags,
             &config,
             cx,
-        ));
+        ),
+        ]));
 
     col = col
         .child(crate::settings::group_header(theme, "Headings", None, None))
-        .child(rule_row(
+        .child(crate::settings::group_card(theme, [
+        rule_row(
             theme,
             "Heading spacing",
             "Exactly one space after the #s of a heading.",
             LinterRule::HeadingSpacing,
             &config,
             cx,
-        ))
-        .child(rule_row(
+        ),
+        rule_row(
             theme,
             "Blank lines around headings",
             "One empty line before and after every heading.",
             LinterRule::BlankAroundHeadings,
             &config,
             cx,
-        ))
-        .child(rule_row(
+        ),
+        rule_row(
             theme,
             "Heading capitalization",
-            "Capitalize heading text. Acronyms and mixed-case words (GPUI, iPhone) are preserved.",
+            "Capitalize heading text. Acronyms and mixed-case words are preserved.",
             LinterRule::HeadingCapitalization,
             &config,
             cx,
-        ))
-        .child(crate::settings::setting_row(
+        ),
+        crate::settings::setting_row(
             theme,
             "Capitalization style",
             "Title Case capitalizes every major word; Sentence case only the first.",
-            cycle_button(
+            crate::settings::segmented(
                 theme,
-                "linter-capitalization-style",
-                config.heading_capitalization_style.label(),
-                cx.listener(|this, _, _, cx| {
-                    this.update_linter(cx, |config| {
-                        config.heading_capitalization_style =
-                            config.heading_capitalization_style.next();
-                    });
-                }),
+                [HeadingCapitalization::Title, HeadingCapitalization::Sentence]
+                    .into_iter()
+                    .map(|style| {
+                        crate::settings::segment(
+                            theme,
+                            SharedString::from(format!(
+                                "linter-capitalization-{}",
+                                style.label()
+                            )),
+                            style.label(),
+                            config.heading_capitalization_style == style,
+                            cx.listener(move |this, _, _, cx| {
+                                this.update_linter(cx, |config| {
+                                    config.heading_capitalization_style = style;
+                                });
+                            }),
+                        )
+                    })
+                    .collect(),
             ),
-        ))
-        .child(crate::settings::setting_row(
+        ),
+        crate::settings::setting_row(
             theme,
             "File name and first heading",
-            "Keep the file name and the first # heading equal, in either direction. \
-             Renaming happens on Lint current file / Lint whole vault (never on save), \
-             rewrites links like a manual rename, and is skipped on a name collision.",
-            cycle_button(
+            "Keep the file name and the first # heading equal. Runs on Lint, never on save.",
+            crate::settings::segmented(
                 theme,
-                "linter-file-name-heading",
-                config.file_name_heading.label(),
-                cx.listener(|this, _, _, cx| {
-                    this.update_linter(cx, |config| {
-                        config.file_name_heading = config.file_name_heading.next();
-                    });
-                }),
+                [
+                    FileNameHeading::Off,
+                    FileNameHeading::HeadingFromFileName,
+                    FileNameHeading::FileNameFromHeading,
+                ]
+                .into_iter()
+                .map(|mode| {
+                    crate::settings::segment(
+                        theme,
+                        SharedString::from(format!("linter-file-name-heading-{}", mode.label())),
+                        mode.label(),
+                        config.file_name_heading == mode,
+                        cx.listener(move |this, _, _, cx| {
+                            this.update_linter(cx, |config| {
+                                config.file_name_heading = mode;
+                            });
+                        }),
+                    )
+                })
+                .collect(),
             ),
-        ));
+        ),
+        ]));
 
     col = col
+        .child(crate::settings::group_footnote(
+            theme,
+            "Renaming for \u{201c}File name and first heading\u{201d} rewrites links like a manual rename and is skipped on a name collision.",
+        ))
         .child(crate::settings::group_header(theme, "Spacing", None, None))
-        .child(rule_row(
+        .child(crate::settings::group_card(theme, [
+        rule_row(
             theme,
             "Blank lines around lists",
             "One empty line before and after every list.",
             LinterRule::BlankAroundLists,
             &config,
             cx,
-        ))
-        .child(rule_row(
+        ),
+        rule_row(
             theme,
             "Blank lines around code blocks",
             "One empty line before and after every fenced code block. Code itself is untouched.",
             LinterRule::BlankAroundCode,
             &config,
             cx,
-        ))
-        .child(rule_row(
+        ),
+        rule_row(
             theme,
             "Trailing spaces",
             "Strip spaces and tabs at line ends (never inside code).",
             LinterRule::TrailingSpaces,
             &config,
             cx,
-        ))
-        .child(rule_row(
+        ),
+        rule_row(
             theme,
             "Multiple blank lines",
             "Collapse blank-line runs, drop blanks at the end, end with one newline.",
             LinterRule::MultipleBlankLines,
             &config,
             cx,
-        ))
-        .child(crate::settings::setting_row(
+        ),
+        crate::settings::setting_row(
             theme,
             "Maximum blank lines",
             "How many consecutive empty lines the rule above allows.",
-            cycle_button(
+            crate::settings::segmented(
                 theme,
-                "linter-max-blank-lines",
-                &config.max_blank_lines.to_string(),
-                cx.listener(|this, _, _, cx| {
-                    this.update_linter(cx, |config| {
-                        config.max_blank_lines = config.max_blank_lines % 3 + 1;
-                    });
-                }),
+                [1u8, 2, 3]
+                    .into_iter()
+                    .map(|max| {
+                        crate::settings::segment(
+                            theme,
+                            SharedString::from(format!("linter-max-blank-lines-{max}")),
+                            max.to_string(),
+                            config.max_blank_lines == max,
+                            cx.listener(move |this, _, _, cx| {
+                                this.update_linter(cx, |config| {
+                                    config.max_blank_lines = max;
+                                });
+                            }),
+                        )
+                    })
+                    .collect(),
             ),
-        ));
-
-    col.child(crate::settings::group_header(theme, "Lists and emphasis", None, None))
-        .child(rule_row(
-            theme,
-            "Ordered list renumbering",
-            "Renumber 1. 1. 1. to 1. 2. 3. A list's first number is kept, so a list starting at 3 stays at 3.",
-            LinterRule::OrderedListRenumber,
-            &config,
-            cx,
-        ))
-        .child(rule_row(
-            theme,
-            "Emphasis style",
-            "Normalize italic/bold delimiters outside code spans and links.",
-            LinterRule::EmphasisStyle,
-            &config,
-            cx,
-        ))
-        .child(crate::settings::setting_row(
-            theme,
-            "Emphasis delimiters",
-            "*asterisk* or _underscore_ for italic and bold.",
-            cycle_button(
+        ),
+        ]));
+    col.child(crate::settings::group_header(
+        theme,
+        "Lists and emphasis",
+        None,
+        None,
+    ))
+    .child(crate::settings::group_card(
+        theme,
+        [
+            rule_row(
                 theme,
-                "linter-emphasis-delimiters",
-                config.emphasis_style.label(),
-                cx.listener(|this, _, _, cx| {
-                    this.update_linter(cx, |config| {
-                        config.emphasis_style = config.emphasis_style.next();
-                    });
-                }),
+                "Ordered list renumbering",
+                "Renumber 1. 1. 1. to 1. 2. 3. A list's first number is kept.",
+                LinterRule::OrderedListRenumber,
+                &config,
+                cx,
             ),
-        ))
-        .into_any_element()
+            rule_row(
+                theme,
+                "Emphasis style",
+                "Normalize italic/bold delimiters outside code spans and links.",
+                LinterRule::EmphasisStyle,
+                &config,
+                cx,
+            ),
+            crate::settings::setting_row(
+                theme,
+                "Emphasis delimiters",
+                "*asterisk* or _underscore_ for italic and bold.",
+                crate::settings::segmented(
+                    theme,
+                    [EmphasisStyle::Asterisk, EmphasisStyle::Underscore]
+                        .into_iter()
+                        .map(|style| {
+                            crate::settings::segment(
+                                theme,
+                                SharedString::from(format!(
+                                    "linter-emphasis-delimiters-{}",
+                                    style.label()
+                                )),
+                                style.label(),
+                                config.emphasis_style == style,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.update_linter(cx, |config| {
+                                        config.emphasis_style = style;
+                                    });
+                                }),
+                            )
+                        })
+                        .collect(),
+                ),
+            ),
+        ],
+    ))
+    .into_any_element()
 }
 
 fn rule_row(
@@ -1752,30 +1784,6 @@ fn action_button(
         .cursor_pointer()
         .on_click(on_click)
         .child(label)
-        .into_any_element()
-}
-
-fn cycle_button(
-    theme: &Theme,
-    id: &'static str,
-    label: &str,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    let hover = theme.element_hover;
-    gpui::div()
-        .id(id)
-        .px(px(12.0))
-        .py(px(6.0))
-        .rounded(px(8.0))
-        .bg(theme.surface_raised)
-        .border_1()
-        .border_color(theme.border_faint)
-        .text_size(crate::ui_tokens::TEXT_BODY)
-        .text_color(theme.text)
-        .hover(move |s| s.bg(hover))
-        .cursor_pointer()
-        .on_click(on_click)
-        .child(label.to_string())
         .into_any_element()
 }
 

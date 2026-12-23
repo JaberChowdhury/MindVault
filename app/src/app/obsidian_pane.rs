@@ -630,14 +630,6 @@ fn section_title(theme: &Theme, title: &str) -> AnyElement {
     crate::settings::group_header(theme, title, None, None)
 }
 
-fn body_text(theme: &Theme, text: impl Into<SharedString>) -> AnyElement {
-    gpui::div()
-        .text_size(crate::ui_tokens::TEXT_SMALL)
-        .text_color(theme.text_muted)
-        .child(text.into())
-        .into_any_element()
-}
-
 fn pane_button(
     theme: &Theme,
     id: impl Into<gpui::ElementId>,
@@ -672,15 +664,6 @@ fn pane_button(
         .into_any_element()
 }
 
-fn status_color(theme: &Theme, status: ReportStatus) -> gpui::Hsla {
-    match status {
-        ReportStatus::Mapped => theme.success,
-        ReportStatus::Partial => theme.warning,
-        ReportStatus::NotMapped => theme.text_faint,
-        ReportStatus::Error => theme.danger,
-    }
-}
-
 /// Settings → Migration: Obsidian config import (dry-run report +
 /// apply) and named hotkey profiles (switch / save / export /
 /// import). Every control writes through immediately on apply;
@@ -691,17 +674,14 @@ pub(crate) fn render_migration(
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let state = &app.obsidian_import;
-    let mut col = stack::column().gap(px(6.0));
-    col = col.child(section_title(theme, "Import Obsidian configuration"));
-    col = col.child(body_text(
+    let mut col = stack::column().gap(px(0.0));
+    col = col.child(crate::settings::group_header(
         theme,
-        "Read an Obsidian vault's .obsidian folder — settings, hotkeys, core-plugin \
-         toggles, daily/template config and bookmarks — and translate what maps onto \
-         MindVault. Planning is a dry run: the report below says what would change, \
-         what only partly carries over, and what does not import at all. Community \
-         plugins are inventoried, never copied or enabled.",
+        "Import Obsidian configuration",
+        None,
+        Some("Translate an Obsidian vault's .obsidian folder onto MindVault. Planning is a dry run; nothing changes until you apply."),
     ));
-    let mut actions = stack::row().flex_wrap().gap(px(6.0)).pt(px(4.0));
+    let mut actions = stack::row().flex_wrap().gap(px(6.0));
     actions = actions.child(pane_button(
         theme,
         "obsidian-pick-source",
@@ -736,21 +716,18 @@ pub(crate) fn render_migration(
             cx.listener(|this, _, _, cx| this.save_migration_report(cx)),
         ));
     }
-    col = col.child(actions);
+    let mut import_rows: Vec<AnyElement> = vec![crate::settings::group_actions_row(
+        theme,
+        [actions.into_any_element()],
+    )];
     if let Some(message) = &state.message {
-        col = col.child(
-            gpui::div()
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
-                .bg(theme.surface_raised)
-                .border_1()
-                .border_color(theme.border_faint)
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text)
-                .child(message.clone()),
-        );
+        import_rows.push(crate::settings::group_text_row(theme, message.clone()));
     }
+    col = col.child(crate::settings::group_card(theme, import_rows));
+    col = col.child(crate::settings::group_footnote(
+        theme,
+        "Reads settings, hotkeys, core-plugin toggles, daily/template config and bookmarks. The report says what would change, what only partly carries over, and what does not import at all. Community plugins are inventoried, never copied or enabled.",
+    ));
     if let Some(plan) = &state.plan {
         col = col.child(section_title(
             theme,
@@ -774,19 +751,20 @@ pub(crate) fn render_migration(
             if entries.is_empty() {
                 continue;
             }
-            col = col.child(
-                gpui::div()
-                    .pt(px(8.0))
-                    .text_size(crate::ui_tokens::TEXT_BODY)
-                    .text_color(status_color(theme, status))
-                    .child(format!("{} ({})", status.label(), entries.len())),
-            );
+            col = col.child(crate::settings::group_header(
+                theme,
+                &format!("{} ({})", status.label(), entries.len()),
+                None,
+                None,
+            ));
+            let mut report_rows: Vec<AnyElement> = Vec::new();
             for entry in entries {
-                col = col.child(
+                report_rows.push(
                     stack::row()
                         .w_full()
                         .gap(px(8.0))
-                        .py(px(3.0))
+                        .px(px(16.0))
+                        .py(px(10.0))
                         .child(
                             gpui::div()
                                 .flex_none()
@@ -812,25 +790,26 @@ pub(crate) fn render_migration(
                                         .text_color(theme.text_muted)
                                         .child(entry.detail.clone()),
                                 ),
-                        ),
+                        )
+                        .into_any_element(),
                 );
             }
+            col = col.child(crate::settings::group_card(theme, report_rows));
         }
     }
 
     // ---- hotkey profiles ----
-    col = col.child(section_title(theme, "Hotkey profiles"));
-    col = col.child(body_text(
+    col = col.child(crate::settings::group_header(
         theme,
-        "Named sets of key bindings. Switching saves your current bindings back into \
-         the profile you leave, so edits belong to the profile you made them in. \
-         Profiles export as MindVault JSON or as Obsidian's hotkeys.json.",
+        "Hotkey profiles",
+        None,
+        Some("Named sets of key bindings. Switching saves your current bindings into the profile you leave."),
     ));
+    let mut profile_rows: Vec<AnyElement> = Vec::new();
     if app.hotkey_profiles.is_empty() {
-        col = col.child(body_text(
+        profile_rows.push(crate::settings::group_text_row(
             theme,
-            "No profiles yet — save the current bindings below, or import an Obsidian \
-             vault above.",
+            "No profiles yet \u{2014} save the current bindings below, or import an Obsidian vault above.",
         ));
     }
     for profile in &app.hotkey_profiles {
@@ -840,12 +819,14 @@ pub(crate) fn render_migration(
         let export_name = name.clone();
         let obsidian_name = name.clone();
         let delete_name = name.clone();
-        col = col.child(
+        profile_rows.push(
             stack::row()
                 .w_full()
                 .items_center()
+                .flex_wrap()
                 .gap(px(8.0))
-                .py(px(4.0))
+                .px(px(16.0))
+                .py(px(10.0))
                 .child(
                     ui::icons::icon(glyph::Keyboard)
                         .size(crate::ui_tokens::ICON_14)
@@ -914,15 +895,18 @@ pub(crate) fn render_migration(
                     "Delete",
                     false,
                     cx.listener(move |this, _, _, cx| this.delete_hotkey_profile(&delete_name, cx)),
-                )),
+                ))
+                .into_any_element(),
         );
     }
-    col = col.child(
+    profile_rows.push(
         stack::row()
             .w_full()
             .items_center()
+            .flex_wrap()
             .gap(px(6.0))
-            .pt(px(6.0))
+            .px(px(16.0))
+            .py(px(12.0))
             .child(
                 gpui::div()
                     .flex_1()
@@ -942,7 +926,13 @@ pub(crate) fn render_migration(
                 "Import profile file…",
                 false,
                 cx.listener(|this, _, _, cx| this.import_hotkey_profile_file(cx)),
-            )),
+            ))
+            .into_any_element(),
     );
+    col = col.child(crate::settings::group_card(theme, profile_rows));
+    col = col.child(crate::settings::group_footnote(
+        theme,
+        "Profiles export as MindVault JSON or as Obsidian's hotkeys.json.",
+    ));
     col.into_any_element()
 }

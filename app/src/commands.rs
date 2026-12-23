@@ -4589,20 +4589,16 @@ pub(crate) fn render_whichkey(app: &NotesApp, theme: &Theme) -> AnyElement {
 /// in the same message line hotkey conflicts use.
 fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let commander = app.commander();
-    let mut col = stack::column().gap(px(6.0)).pt(px(18.0));
-    col = col.child(
-        gpui::div()
-            .pb(px(2.0))
-            .text_size(crate::ui_tokens::TEXT_LABEL)
-            .text_color(theme.text_faint)
-            .child("COMMANDER — PINNED COMMANDS & MACROS"),
-    );
+    let mut col = stack::column().gap(px(0.0));
     for surface in PinSurface::ALL {
         let pins = commander.pins(surface);
         col = col.child(
             gpui::div()
-                .pt(px(8.0))
-                .text_size(crate::ui_tokens::TEXT_BODY)
+                .px(px(16.0))
+                .pt(px(16.0))
+                .pb(px(4.0))
+                .text_size(crate::ui_tokens::TEXT_SUBHEAD)
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(theme.text)
                 .child(format!(
                     "{} ({}/{})",
@@ -4612,18 +4608,10 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 )),
         );
         if pins.is_empty() {
-            col = col.child(
-                gpui::div()
-                    .px(px(10.0))
-                    .py(px(8.0))
-                    .rounded(px(8.0))
-                    .bg(theme.surface_raised)
-                    .border_1()
-                    .border_color(theme.border_faint)
-                    .text_size(crate::ui_tokens::TEXT_SMALL)
-                    .text_color(theme.text_muted)
-                    .child("No commands pinned yet."),
-            );
+            col = col.child(crate::settings::group_text_row(
+                theme,
+                "No commands pinned yet.",
+            ));
         }
         for (index, id) in pins.iter().enumerate() {
             let Some(held) = command(id) else { continue };
@@ -4633,7 +4621,8 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     .w_full()
                     .items_center()
                     .gap(px(8.0))
-                    .py(px(4.0))
+                    .px(px(16.0))
+                    .py(px(8.0))
                     .child(
                         ui::icons::icon(held.icon)
                             .size(crate::ui_tokens::ICON_14)
@@ -4679,33 +4668,24 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
 
     col = col.child(
         gpui::div()
-            .pt(px(14.0))
-            .text_size(crate::ui_tokens::TEXT_BODY)
+            .px(px(16.0))
+            .pt(px(16.0))
+            .pb(px(4.0))
+            .text_size(crate::ui_tokens::TEXT_SUBHEAD)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.text)
             .child(format!("Macros ({}/{MAX_MACROS})", commander.macros.len())),
     );
     col = col.child(
         gpui::div()
+            .px(px(16.0))
+            .pb(px(4.0))
             .text_size(crate::ui_tokens::TEXT_SMALL)
             .text_color(theme.text_muted)
-            .child(
-                "A macro runs its commands in order, from the command palette. \
-                 Steps run immediately — a step that opens a dialog does not pause it.",
-            ),
+            .child("A macro runs its commands in order, from the command palette. Steps run immediately."),
     );
     if commander.macros.is_empty() {
-        col = col.child(
-            gpui::div()
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
-                .bg(theme.surface_raised)
-                .border_1()
-                .border_color(theme.border_faint)
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child("No macros yet."),
-        );
+        col = col.child(crate::settings::group_text_row(theme, "No macros yet."));
     }
     for held in &commander.macros {
         let name = held.name.clone();
@@ -4726,7 +4706,8 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .w_full()
                 .items_center()
                 .gap(px(8.0))
-                .py(px(4.0))
+                .px(px(16.0))
+                .py(px(8.0))
                 .child(
                     ui::icons::icon(glyph::Play)
                         .size(crate::ui_tokens::ICON_14)
@@ -4771,8 +4752,11 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     // Macro draft: name field + steps added with ＋ on the rows below.
     col = col.child(
         gpui::div()
-            .pt(px(10.0))
-            .text_size(crate::ui_tokens::TEXT_BODY)
+            .px(px(16.0))
+            .pt(px(16.0))
+            .pb(px(4.0))
+            .text_size(crate::ui_tokens::TEXT_SUBHEAD)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(theme.text)
             .child("New macro"),
     );
@@ -4780,7 +4764,10 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
         stack::row()
             .w_full()
             .items_center()
+            .flex_wrap()
             .gap(px(8.0))
+            .px(px(16.0))
+            .py(px(8.0))
             .child(
                 gpui::div()
                     .flex_1()
@@ -4806,14 +4793,18 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
     );
     let draft = app.macro_draft_steps();
     if draft.is_empty() {
-        col = col.child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_faint)
-                .child("No steps yet — add commands with ＋ on their rows below."),
-        );
+        col = col.child(crate::settings::group_text_row(
+            theme,
+            "No steps yet \u{2014} add commands with \u{ff0b} on their rows below.",
+        ));
     } else {
-        let mut steps_row = stack::row().w_full().items_center().gap(px(6.0));
+        let mut steps_row = stack::row()
+            .w_full()
+            .items_center()
+            .flex_wrap()
+            .gap(px(6.0))
+            .px(px(16.0))
+            .py(px(8.0));
         for (index, step) in draft.iter().enumerate() {
             let title = command(step)
                 .map(|held| held.title.to_string())
@@ -4863,50 +4854,55 @@ pub(crate) fn render_hotkeys(
     window: &Window,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
-    let mut col = stack::column().gap(px(6.0));
-    col = col.child(
-        gpui::div()
-            .pt(px(8.0))
-            .pb(px(4.0))
-            .text_size(crate::ui_tokens::TEXT_LABEL)
-            .text_color(theme.text_faint)
-            .child("HOTKEYS"),
-    );
-    col = col.child(
-        gpui::div()
-            .text_size(crate::ui_tokens::TEXT_SMALL)
-            .text_color(theme.text_muted)
-            .child(
-                "Click a shortcut (or Tab to it and press Enter), then press \
-                 the new keys (Esc cancels). A chord needs Ctrl/Cmd or Alt, \
-                 or a function key. R / T / S / P pin a command to the \
-                 ribbon, titlebar, status bar or command palette; ＋ adds \
-                 it to a macro.",
-            ),
-    );
-    if let Some(message) = app.hotkey_message() {
-        col = col.child(
-            gpui::div()
-                .px(px(10.0))
-                .py(px(8.0))
-                .rounded(px(8.0))
-                .bg(theme.surface_raised)
-                .border_1()
-                .border_color(theme.border_faint)
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text)
-                .child(message.to_string()),
-        );
-    }
-    col = col.child(stack::row().child(small_button(
-        app,
+    let mut col = stack::column().gap(px(0.0));
+    col = col.child(crate::settings::group_header(
         theme,
-        "hotkeys-reset-all",
-        "Reset all hotkeys",
-        cx,
-        |this, cx| this.reset_all_hotkeys(cx),
-    )));
-    col = col.child(commander_section(app, theme, cx));
+        "Keyboard shortcuts",
+        None,
+        Some("Click a shortcut (or Tab to it and press Enter), then press the new keys. Esc cancels."),
+    ));
+    let mut head_rows: Vec<AnyElement> = vec![crate::settings::group_actions_row(
+        theme,
+        [small_button(
+            app,
+            theme,
+            "hotkeys-reset-all",
+            "Reset all hotkeys",
+            cx,
+            |this, cx| this.reset_all_hotkeys(cx),
+        )],
+    )];
+    if let Some(message) = app.hotkey_message() {
+        head_rows.push(crate::settings::group_text_row(theme, message.to_string()));
+    }
+    col = col.child(crate::settings::group_card(theme, head_rows));
+    col = col.child(crate::settings::group_footnote(
+        theme,
+        "A chord needs Ctrl/Cmd or Alt, or a function key. On each row, R / T / S / P pin the command to the ribbon, titlebar, status bar or command palette; \u{ff0b} adds it to a macro.",
+    ));
+
+    // Commander (pinned commands & macros) is advanced and long:
+    // folded unless something is pinned or the user opened it.
+    let commander_open =
+        !app.commander().is_empty() || crate::settings::disclosure_open(app, "hotkeys-commander");
+    let mut commander_rows: Vec<AnyElement> = vec![crate::settings::disclosure_row(
+        theme,
+        "hotkeys-commander-toggle",
+        "Pinned commands and macros",
+        "Commands pinned to the ribbon, titlebar, status bar and palette, plus macros.",
+        commander_open,
+        cx.listener(|this, _, _, cx| this.toggle_disclosure("hotkeys-commander", cx)),
+    )];
+    if commander_open {
+        commander_rows.push(commander_section(app, theme, cx));
+    }
+    col = col.child(crate::settings::group_header(
+        theme,
+        "Commander",
+        None,
+        None,
+    ));
+    col = col.child(crate::settings::group_card(theme, commander_rows));
 
     // Obsidian's filter chips, with live counts; Conflicts turns red
     // when a chord is claimed twice. Chips are keyboard-focusable
@@ -4916,11 +4912,7 @@ pub(crate) fn render_hotkeys(
     let conflicts = hotkey_conflicts(overrides);
     let active_filter = app.hotkey_filter();
     let query = app.hotkey_filter_query(cx);
-    let mut chips = stack::row()
-        .flex_wrap()
-        .gap(px(6.0))
-        .pt(px(6.0))
-        .pb(px(2.0));
+    let mut chips = stack::row().flex_wrap().gap(px(6.0));
     for filter in HotkeyFilter::ALL {
         let count = hotkey_filter_count(filter, overrides);
         let selected = filter == active_filter;
@@ -4967,28 +4959,39 @@ pub(crate) fn render_hotkeys(
             })),
         );
     }
-    col = col.child(chips);
-    col = col.child(app.hotkey_filter_field());
+    col = col.child(crate::settings::group_header(theme, "Commands", None, None));
+    col = col.child(crate::settings::group_card(
+        theme,
+        [
+            chips.px(px(16.0)).py(px(12.0)).into_any_element(),
+            gpui::div()
+                .w_full()
+                .px(px(16.0))
+                .pb(px(12.0))
+                .child(app.hotkey_filter_field())
+                .into_any_element(),
+        ],
+    ));
 
     let mut shown = 0usize;
     let mut category = "";
+    let mut category_rows: Vec<AnyElement> = Vec::new();
     for command in COMMANDS {
         if !hotkey_matches(command, overrides, active_filter, &query, &conflicts) {
             continue;
         }
         shown += 1;
         if command.category != category {
+            if !category_rows.is_empty() {
+                col = col.child(crate::settings::group_card(
+                    theme,
+                    std::mem::take(&mut category_rows),
+                ));
+            }
             category = command.category;
-            col = col.child(
-                gpui::div()
-                    .pt(px(14.0))
-                    .pb(px(2.0))
-                    .text_size(crate::ui_tokens::TEXT_LABEL)
-                    .text_color(theme.text_faint)
-                    .child(category.to_uppercase()),
-            );
+            col = col.child(crate::settings::group_header(theme, category, None, None));
         }
-        col = col.child(hotkey_row(
+        category_rows.push(hotkey_row(
             app,
             theme,
             command,
@@ -4997,20 +5000,21 @@ pub(crate) fn render_hotkeys(
             cx,
         ));
     }
+    if !category_rows.is_empty() {
+        col = col.child(crate::settings::group_card(theme, category_rows));
+    }
     if shown == 0 {
-        col = col.child(
-            gpui::div()
-                .py(px(16.0))
-                .text_size(crate::ui_tokens::TEXT_BODY)
-                .text_color(theme.text_muted)
-                .child(
-                    if active_filter == HotkeyFilter::Conflicts && query.trim().is_empty() {
-                        "No conflicts \u{2014} every shortcut is unique."
-                    } else {
-                        "No commands match this filter."
-                    },
-                ),
-        );
+        col = col.child(crate::settings::group_card(
+            theme,
+            [crate::settings::group_text_row(
+                theme,
+                if active_filter == HotkeyFilter::Conflicts && query.trim().is_empty() {
+                    "No conflicts \u{2014} every shortcut is unique."
+                } else {
+                    "No commands match this filter."
+                },
+            )],
+        ));
     }
     col.into_any_element()
 }
@@ -5171,11 +5175,11 @@ fn hotkey_row(
 
     stack::row()
         .w_full()
+        .min_h(px(52.0))
         .items_center()
         .gap(px(16.0))
+        .px(px(16.0))
         .py(px(10.0))
-        .border_b_1()
-        .border_color(theme.border_faint)
         .child(
             ui::icons::icon(command.icon)
                 .size(crate::ui_tokens::ICON_15)

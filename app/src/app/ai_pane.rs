@@ -790,37 +790,34 @@ pub(crate) fn render_ai_settings(
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let ai = &app.settings().ai;
-    let mut col = stack::column().gap(px(0.0));
-    col = col
-        .child(crate::settings::group_header(
-            theme,
-            "Semantic search",
-            None,
-            Some(
-                "Semantic search and tag suggestions run fully on-device. They need no account, no key and no network, and are always available from the AI panel.",
-            ),
-        ))
-        .child(crate::settings::group_header(
-            theme,
-            "AI chat (bring your own key)",
-            None,
-            None,
-        ))
-        .child(crate::settings::group_card(
-            theme,
-            [
-                crate::settings::setting_row(
+    let connection_open = ai.enabled || crate::settings::disclosure_open(app, "ai-connection");
+    let mut chat_rows: Vec<AnyElement> = vec![
+        crate::settings::setting_row(
             theme,
             "Enable AI chat",
-            "Off by default. When on, questions send the most relevant note excerpts to your endpoint; the panel names what was sent.",
-            toggle(theme, ai.enabled, "ai-enabled-toggle", cx.listener(|this, _, _, cx| {
-                this.toggle_ai_enabled(cx)
-            })),
+            "Off by default. Questions send the most relevant note excerpts to your endpoint.",
+            toggle(
+                theme,
+                ai.enabled,
+                "ai-enabled-toggle",
+                cx.listener(|this, _, _, cx| this.toggle_ai_enabled(cx)),
+            ),
         ),
+        crate::settings::disclosure_row(
+            theme,
+            "ai-connection-toggle",
+            "Connection",
+            "Endpoint, model and API key.",
+            connection_open,
+            cx.listener(|this, _, _, cx| this.toggle_disclosure("ai-connection", cx)),
+        ),
+    ];
+    if connection_open {
+        chat_rows.extend([
                 crate::settings::setting_row(
             theme,
             "Endpoint",
-            "OpenAI-compatible base URL — https://api.openai.com/v1, or http://localhost:11434/v1 for a local model server.",
+            "OpenAI-compatible base URL for your provider or local model server.",
             stack::column().w(px(320.0)).child(app.ai_endpoint_field.clone()).into_any_element(),
         ),
                 crate::settings::setting_row(
@@ -832,7 +829,7 @@ pub(crate) fn render_ai_settings(
                 crate::settings::setting_row(
             theme,
             "API key",
-            "Stored in the OS keychain only — never in the vault or settings file, and never shown back. Saving replaces any previous key.",
+            "Stored in the OS keychain only, and never shown back. Saving replaces any previous key.",
             stack::row()
                 .items_center()
                 .gap(px(6.0))
@@ -857,9 +854,34 @@ pub(crate) fn render_ai_settings(
                 )
                 .into_any_element(),
                 ),
-            ],
-        ));
-    col.into_any_element()
+        ]);
+    }
+    stack::column()
+        .gap(px(0.0))
+        .child(crate::settings::group_header(
+            theme,
+            "Semantic search",
+            None,
+            Some("Runs fully on-device: no account, no key, no network."),
+        ))
+        .child(crate::settings::group_card(theme, [
+            crate::settings::group_text_row(
+                theme,
+                "Semantic search and tag suggestions are always available from the AI panel.",
+            ),
+        ]))
+        .child(crate::settings::group_header(
+            theme,
+            "AI chat (bring your own key)",
+            None,
+            None,
+        ))
+        .child(crate::settings::group_card(theme, chat_rows))
+        .child(crate::settings::group_footnote(
+            theme,
+            "The panel names what was sent with each question. Endpoint examples: https://api.openai.com/v1, or http://localhost:11434/v1 for a local model server. The API key lives in the OS keychain only \u{2014} never in the vault or settings file.",
+        ))
+        .into_any_element()
 }
 
 fn toggle(

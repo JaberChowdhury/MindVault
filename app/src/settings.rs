@@ -546,6 +546,9 @@ pub struct SettingsState {
     pub locale: Locale,
     /// About → Changelog expanded (session only).
     pub show_changelog: bool,
+    /// Settings disclosure groups expanded by id (session only,
+    /// never persisted): advanced/text-heavy blocks start folded.
+    pub disclosures_open: std::collections::BTreeSet<String>,
 }
 
 impl Default for SettingsState {
@@ -636,6 +639,7 @@ impl Default for SettingsState {
             crash_reporting: false,
             locale: Locale::System,
             show_changelog: false,
+            disclosures_open: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -1739,61 +1743,58 @@ fn font_picker_row(
 
 fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let catalog = app.style_catalog();
-    let mut col = stack::column().gap(px(4.0));
+    let mut col = stack::column().gap(px(0.0));
     col = col
-        .child(group_title_scoped(theme, "User themes", Scope::Vault))
-        .child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(
-                    "Theme files (JSON) from this vault's .mindvault/themes and the global \
-                     themes folder. Vault themes shadow global ones of the same name; \
-                     editing a file reloads it live.",
-                ),
-        )
-        .child(
-            stack::row()
-                .items_center()
-                .gap(px(8.0))
-                .py(px(4.0))
-                .child(action_button(
+        .child(group_header(
+            theme,
+            "User themes",
+            Some(Scope::Vault),
+            Some("Theme files (JSON) from this vault and the global themes folder. Edits reload live."),
+        ))
+        .child(group_card(theme, [group_actions_row(theme, [
+            action_button(
                     theme,
                     "user-theme-install",
                     "Install from file\u{2026}",
                     cx.listener(|this, _, _, cx| this.install_user_theme_from_file(cx)),
-                ))
-                .child(action_button(
+                ),
+            action_button(
                     theme,
                     "user-theme-folder",
                     "Themes folder",
                     cx.listener(|this, _, _, cx| this.open_style_folder("themes", cx)),
-                ))
-                .child(action_button(
+                ),
+            action_button(
                     theme,
                     "style-reload",
                     "Reload",
                     cx.listener(|this, _, _, cx| this.reload_styles_now(cx)),
-                ))
-                .when(app.active_user_theme().is_some(), |row| {
-                    row.child(action_button(
-                        theme,
-                        "user-theme-disable",
-                        "Disable file theme",
-                        cx.listener(|this, _, _, cx| this.disable_user_theme(cx)),
-                    ))
-                }),
-        );
-    if catalog.themes.is_empty() {
-        col = col.child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_faint)
-                .child(
-                    "No user themes yet. Install one from a file, or drop a theme JSON \
-                     into the themes folder.",
                 ),
-        );
+        ])]))
+        .child(group_footnote(
+            theme,
+            "Vault themes shadow global ones of the same name. Files live in .mindvault/themes and the global themes folder.",
+        ));
+    if app.active_user_theme().is_some() {
+        col = col.child(group_card(
+            theme,
+            [group_actions_row(
+                theme,
+                [action_button(
+                    theme,
+                    "user-theme-disable",
+                    "Disable file theme",
+                    cx.listener(|this, _, _, cx| this.disable_user_theme(cx)),
+                )],
+            )],
+        ));
+    }
+    col = col.child(gpui::div().h(px(8.0)));
+    if catalog.themes.is_empty() {
+        col = col.child(group_card(theme, [group_text_row(
+            theme,
+            "No user themes yet. Install one from a file, or drop a theme JSON into the themes folder.",
+        )]));
     }
     for user_theme in &catalog.themes {
         let active = app.active_user_theme() == Some(user_theme.id.as_str());
@@ -1886,9 +1887,10 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
             stack::row()
                 .items_center()
                 .gap(px(10.0))
-                .py(px(8.0))
-                .px(px(12.0))
-                .rounded(px(10.0))
+                .py(px(10.0))
+                .px(px(16.0))
+                .mb(px(8.0))
+                .rounded(px(12.0))
                 .border_1()
                 .border_color(if active {
                     theme.accent
@@ -1943,39 +1945,35 @@ fn user_themes_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>
 
 fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let catalog = app.style_catalog();
-    let mut col = stack::column().gap(px(4.0));
+    let mut col = stack::column().gap(px(0.0));
     col = col
-        .child(group_title_scoped(theme, "CSS snippets", Scope::Vault))
-        .child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(
-                    "Snippet files (.css) from .mindvault/snippets and the global snippets \
-                     folder. A documented subset maps onto theme tokens (variables, \
-                     semantic selectors, radius/font/line-width); unsupported pieces are \
-                     listed per snippet. Edits reload live; toggles save immediately.",
-                ),
-        )
-        .child(
-            stack::row()
-                .items_center()
-                .gap(px(8.0))
-                .py(px(4.0))
-                .child(action_button(
-                    theme,
-                    "snippet-folder",
-                    "Snippets folder",
-                    cx.listener(|this, _, _, cx| this.open_style_folder("snippets", cx)),
-                )),
-        );
+        .child(group_header(
+            theme,
+            "CSS snippets",
+            Some(Scope::Vault),
+            Some("Snippet files (.css) from this vault and the global snippets folder. Edits reload live."),
+        ))
+        .child(group_card(theme, [group_actions_row(theme, [
+            action_button(
+                theme,
+                "snippet-folder",
+                "Snippets folder",
+                cx.listener(|this, _, _, cx| this.open_style_folder("snippets", cx)),
+            ),
+        ])]))
+        .child(group_footnote(
+            theme,
+            "A documented subset maps onto theme tokens (variables, semantic selectors, radius/font/line-width); unsupported pieces are listed per snippet. Toggles save immediately.",
+        ))
+        .child(gpui::div().h(px(8.0)));
     if catalog.snippets.is_empty() {
-        col = col.child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_faint)
-                .child("No snippets yet. Drop a .css file into the snippets folder."),
-        );
+        col = col.child(group_card(
+            theme,
+            [group_text_row(
+                theme,
+                "No snippets yet. Drop a .css file into the snippets folder.",
+            )],
+        ));
     }
     for snippet in &catalog.snippets {
         let enabled = app.snippet_enabled(&snippet.id) && !snippet.shadowed;
@@ -2018,9 +2016,11 @@ fn snippets_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
             stack::row()
                 .items_center()
                 .gap(px(10.0))
-                .py(px(6.0))
-                .px(px(12.0))
-                .rounded(px(10.0))
+                .py(px(10.0))
+                .px(px(16.0))
+                .mb(px(8.0))
+                .rounded(px(12.0))
+                .bg(theme.surface_card)
                 .border_1()
                 .border_color(if enabled {
                     theme.accent
@@ -2061,60 +2061,66 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
     use themes::range;
 
     let custom = app.custom_theme();
-    let mut col = stack::column().gap(px(4.0));
-    col = col.child(group_title_scoped(theme, "Custom theme", Scope::Global)).child(
-        gpui::div()
-            .text_size(crate::ui_tokens::TEXT_SMALL)
-            .text_color(theme.text_muted)
-            .child(match app.active_custom_theme() {
-                Some(name) => format!(
-                    "\u{201c}{name}\u{201d} on {}. Every change previews live and is saved immediately.",
-                    app.theme_name()
-                ),
-                None if custom.is_default() => format!(
-                    "{} family default. Move a slider or pick a colour to customise; \
-                     every change previews live and is saved immediately.",
-                    app.theme_name()
-                ),
-                None => format!(
-                    "Unsaved overrides on {}. Every change previews live and is saved immediately.",
-                    app.theme_name()
-                ),
-            }),
-    );
+    let status = match app.active_custom_theme() {
+        Some(name) => format!(
+            "\u{201c}{name}\u{201d} on {}. Every change previews live and is saved immediately.",
+            app.theme_name()
+        ),
+        None if custom.is_default() => format!(
+            "{} family default. Every change previews live and is saved immediately.",
+            app.theme_name()
+        ),
+        None => format!(
+            "Unsaved overrides on {}. Every change previews live and is saved immediately.",
+            app.theme_name()
+        ),
+    };
+    let mut col = stack::column().gap(px(0.0));
+    col = col.child(group_header(
+        theme,
+        "Custom theme",
+        Some(Scope::Global),
+        Some(&status),
+    ));
 
     // Save under a name.
-    col = col.child(
-        stack::row()
-            .items_center()
-            .gap(px(8.0))
-            .py(px(4.0))
-            .child(gpui::div().w(px(240.0)).child(app.theme_name_field()))
-            .child(action_button(
-                theme,
-                "theme-save",
-                "Save theme",
-                cx.listener(|this, _, _, cx| this.save_custom_theme(cx)),
-            ))
-            .child(action_button(
-                theme,
-                "theme-export",
-                "Export JSON\u{2026}",
-                cx.listener(|this, _, _, cx| this.export_custom_theme(cx)),
-            ))
-            .child(action_button(
-                theme,
-                "theme-import",
-                "Import JSON\u{2026}",
-                cx.listener(|this, _, _, cx| this.import_custom_theme(cx)),
-            ))
-            .child(action_button(
-                theme,
-                "theme-reset",
-                "Reset to family default",
-                cx.listener(|this, _, _, cx| this.reset_custom_theme(cx)),
-            )),
-    );
+    col = col.child(group_card(
+        theme,
+        [group_actions_row(
+            theme,
+            [
+                gpui::div()
+                    .w(px(240.0))
+                    .child(app.theme_name_field())
+                    .into_any_element(),
+                action_button(
+                    theme,
+                    "theme-save",
+                    "Save theme",
+                    cx.listener(|this, _, _, cx| this.save_custom_theme(cx)),
+                ),
+                action_button(
+                    theme,
+                    "theme-export",
+                    "Export JSON\u{2026}",
+                    cx.listener(|this, _, _, cx| this.export_custom_theme(cx)),
+                ),
+                action_button(
+                    theme,
+                    "theme-import",
+                    "Import JSON\u{2026}",
+                    cx.listener(|this, _, _, cx| this.import_custom_theme(cx)),
+                ),
+                action_button(
+                    theme,
+                    "theme-reset",
+                    "Reset to family default",
+                    cx.listener(|this, _, _, cx| this.reset_custom_theme(cx)),
+                ),
+            ],
+        )],
+    ));
+    col = col.child(gpui::div().h(px(8.0)));
 
     // Saved themes: load / delete.
     for saved in app.saved_themes() {
@@ -2147,9 +2153,11 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
             stack::row()
                 .items_center()
                 .gap(px(8.0))
-                .py(px(4.0))
-                .px(px(10.0))
-                .rounded(px(8.0))
+                .py(px(10.0))
+                .px(px(16.0))
+                .mb(px(8.0))
+                .rounded(px(12.0))
+                .bg(theme.surface_card)
                 .border_1()
                 .border_color(if active {
                     theme.accent
@@ -2197,22 +2205,32 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
         );
     }
     if let Some(message) = app.theme_message() {
-        col = col.child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(message.to_string()),
-        );
+        col = col.child(group_footnote(theme, message));
     }
 
+    // Fine-tune disclosure: presets, sliders and exact colours are
+    // power-user controls; a family default never needs them open.
+    let fine_open = !custom.is_default()
+        || app.active_custom_theme().is_some()
+        || app.theme_open_slot().is_some()
+        || disclosure_open(app, "theme-fine-tune");
+    let mut fine = stack::column().w_full().gap(px(0.0));
+
     // Brand base-colour presets (theme::BASE_COLORS).
-    let mut presets = stack::row().items_center().gap(px(6.0)).py(px(4.0)).child(
-        gpui::div()
-            .w(px(180.0))
-            .text_size(crate::ui_tokens::TEXT_BODY)
-            .text_color(theme.text)
-            .child("Base colour"),
-    );
+    let mut presets = stack::row()
+        .w_full()
+        .items_center()
+        .flex_wrap()
+        .gap(px(6.0))
+        .px(px(16.0))
+        .py(px(12.0))
+        .child(
+            gpui::div()
+                .w(px(180.0))
+                .text_size(crate::ui_tokens::TEXT_BODY)
+                .text_color(theme.text)
+                .child("Base colour"),
+        );
     for (label, tint) in theme::BASE_COLORS {
         let selected = (custom.tint_hue - tint.hue).abs() < 0.01
             && (custom.tint_chroma - tint.chroma).abs() < 0.001;
@@ -2229,9 +2247,9 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
             }),
         ));
     }
-    col = col.child(presets);
+    fine = fine.child(presets);
 
-    col = col
+    fine = fine
         .child(theme_slider(
             theme,
             "theme-tint-hue",
@@ -2274,64 +2292,73 @@ fn theme_editor(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> An
         ));
 
     for slot in themes::ColorSlot::ALL {
-        col = col.child(color_row(app, theme, slot, cx));
+        fine = fine.child(color_row(app, theme, slot, cx));
     }
 
-    col.child(theme_slider(
-        theme,
-        "theme-radius",
-        "Corner radius",
-        (custom.radius - range::RADIUS.0) / (range::RADIUS.1 - range::RADIUS.0),
-        format!("{:.0}px", custom.radius),
-        cx,
-        |this, f, cx| {
-            this.update_custom_theme(cx, |c| {
-                c.radius = (range::RADIUS.0 + f * (range::RADIUS.1 - range::RADIUS.0)).round()
-            })
-        },
-    ))
-    .child(theme_slider(
-        theme,
-        "theme-font-size",
-        "Interface font size",
-        (custom.font_size - range::FONT_SIZE.0) / (range::FONT_SIZE.1 - range::FONT_SIZE.0),
-        format!("{:.1}pt", custom.font_size),
-        cx,
-        |this, f, cx| {
-            this.update_custom_theme(cx, |c| {
-                c.font_size = ((range::FONT_SIZE.0 + f * (range::FONT_SIZE.1 - range::FONT_SIZE.0))
-                    * 2.0)
-                    .round()
-                    / 2.0
-            })
-        },
-    ))
-    .child(theme_slider(
-        theme,
-        "theme-line-width",
-        "Line width",
-        (custom.line_width - range::LINE_WIDTH.0) / (range::LINE_WIDTH.1 - range::LINE_WIDTH.0),
-        format!("{:.0}px", custom.line_width),
-        cx,
-        |this, f, cx| {
-            this.update_custom_theme(cx, |c| {
-                c.line_width =
-                    ((range::LINE_WIDTH.0 + f * (range::LINE_WIDTH.1 - range::LINE_WIDTH.0)) / 10.0)
+    fine = fine
+        .child(theme_slider(
+            theme,
+            "theme-radius",
+            "Corner radius",
+            (custom.radius - range::RADIUS.0) / (range::RADIUS.1 - range::RADIUS.0),
+            format!("{:.0}px", custom.radius),
+            cx,
+            |this, f, cx| {
+                this.update_custom_theme(cx, |c| {
+                    c.radius = (range::RADIUS.0 + f * (range::RADIUS.1 - range::RADIUS.0)).round()
+                })
+            },
+        ))
+        .child(theme_slider(
+            theme,
+            "theme-font-size",
+            "Interface font size",
+            (custom.font_size - range::FONT_SIZE.0) / (range::FONT_SIZE.1 - range::FONT_SIZE.0),
+            format!("{:.1}pt", custom.font_size),
+            cx,
+            |this, f, cx| {
+                this.update_custom_theme(cx, |c| {
+                    c.font_size =
+                        ((range::FONT_SIZE.0 + f * (range::FONT_SIZE.1 - range::FONT_SIZE.0)) * 2.0)
+                            .round()
+                            / 2.0
+                })
+            },
+        ))
+        .child(theme_slider(
+            theme,
+            "theme-line-width",
+            "Line width",
+            (custom.line_width - range::LINE_WIDTH.0) / (range::LINE_WIDTH.1 - range::LINE_WIDTH.0),
+            format!("{:.0}px", custom.line_width),
+            cx,
+            |this, f, cx| {
+                this.update_custom_theme(cx, |c| {
+                    c.line_width = ((range::LINE_WIDTH.0
+                        + f * (range::LINE_WIDTH.1 - range::LINE_WIDTH.0))
+                        / 10.0)
                         .round()
                         * 10.0
-            })
-        },
-    ))
-    .child(
-        gpui::div()
-            .text_size(crate::ui_tokens::TEXT_LABEL)
-            .text_color(theme.text_faint)
-            .child(
-                "Line width caps the editor column while Readable line length is on \
-                 (Editor tab). An exact colour wins over its hue/strength sliders.",
-            ),
-    )
-    .into_any_element()
+                })
+            },
+        ));
+    let mut fine_rows: Vec<AnyElement> = vec![disclosure_row(
+        theme,
+        "theme-fine-tune-toggle",
+        "Fine-tune",
+        "Base colour, tint and accent sliders, exact colours, radius and sizes.",
+        fine_open,
+        cx.listener(|this, _, _, cx| this.toggle_disclosure("theme-fine-tune", cx)),
+    )];
+    if fine_open {
+        fine_rows.push(fine.into_any_element());
+    }
+    col.child(group_card(theme, fine_rows))
+        .child(group_footnote(
+            theme,
+            "Line width caps the editor column while Readable line length is on (Editor tab). An exact colour wins over its hue/strength sliders.",
+        ))
+        .into_any_element()
 }
 
 fn theme_slider(
@@ -2360,9 +2387,13 @@ fn theme_slider(
             },
         ));
     stack::row()
+        .w_full()
+        .min_h(px(52.0))
         .items_center()
+        .flex_wrap()
         .gap(px(12.0))
-        .py(px(5.0))
+        .px(px(16.0))
+        .py(px(10.0))
         .child(
             gpui::div()
                 .w(px(180.0))
@@ -2401,9 +2432,13 @@ fn color_row(
     let hover = theme.element_hover;
     let mut col = stack::column().gap(px(6.0)).child(
         stack::row()
+            .w_full()
+            .min_h(px(52.0))
             .items_center()
+            .flex_wrap()
             .gap(px(12.0))
-            .py(px(5.0))
+            .px(px(16.0))
+            .py(px(10.0))
             .child(
                 gpui::div()
                     .w(px(180.0))
@@ -4024,27 +4059,28 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
     let update_status = app.update_status_text();
     let show_changelog = app.settings().show_changelog;
     let mut column = stack::column()
-        .gap(px(6.0))
-        .child(group_title(theme, t("about.app")))
-        .child(info_row(
+        .gap(px(0.0))
+        .child(group_header(theme, t("about.app"), None, None))
+        .child(group_card(theme, [
+        info_row(
             theme,
             t("about.name"),
             t("about.name.desc"),
             "MindVault",
-        ))
-        .child(info_row(
+        ),
+        info_row(
             theme,
             t("about.version"),
             t("about.version.desc"),
             &version,
-        ))
-        .child(info_row(
+        ),
+        info_row(
             theme,
             t("about.engine"),
             t("about.engine.desc"),
             "GPUI + Bezel",
-        ))
-        .child(info_row(
+        ),
+        info_row(
             theme,
             t("about.last_startup"),
             t("about.last_startup.desc"),
@@ -4053,15 +4089,21 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
             } else {
                 format!("{} ms", i18n::format_integer(locale, startup as i64))
             },
-        ))
-        .child(info_row(
+        ),
+        info_row(
             theme,
             "Startup breakdown",
-            "Where this session's startup time went, slowest first. No hardware-acceleration toggle by design: GPUI picks the GPU with software fallback and exposes no switch; the performance overlay (View) shows the live GPU/CPU split.",
+            "Where this session's startup time went, slowest first.",
             &crate::diagnostics::startup_breakdown_line(&app.settings().startup_breakdown),
+        ),
+        ]))
+        .child(group_footnote(
+            theme,
+            "No hardware-acceleration toggle by design: GPUI picks the GPU with software fallback. The performance overlay (General \u{2192} Developer) shows the live GPU/CPU split.",
         ))
-        .child(group_title(theme, t("about.updates")))
-        .child(setting_row(
+        .child(group_header(theme, t("about.updates"), None, None))
+        .child(group_card(theme, [
+        setting_row(
             theme,
             t("about.update_status"),
             &update_status,
@@ -4075,8 +4117,8 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 },
                 cx.listener(|this, _, _, cx| this.check_for_updates(cx)),
             ),
-        ))
-        .child(setting_row(
+        ),
+        setting_row(
             theme,
             t("about.changelog"),
             t("about.changelog.desc"),
@@ -4090,30 +4132,32 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                 },
                 cx.listener(|this, _, _, cx| this.toggle_changelog(cx)),
             ),
-        ));
+        ),
+        ]));
     if show_changelog {
         column = column.child(changelog_section(app, theme));
     }
     column
         .child(data_safety_section(app, theme))
-        .child(group_title(theme, t("about.diagnostics")))
-        .child(info_row(
+        .child(group_header(theme, t("about.diagnostics"), None, None))
+        .child(group_card(theme, [
+        info_row(
             theme,
             t("about.log_file"),
-            "Errors and warnings are logged here (tracing, rotated at 2 MB). Open the folder to read or attach it to a bug report.",
+            "Errors and warnings are logged here, rotated at 2 MB.",
             &crate::diagnostics::log_file()
                 .map(|path| path.display().to_string())
                 .unwrap_or_else(|| format!("{} (no config directory)", t("about.unavailable"))),
-        ))
-        .child(info_row(
+        ),
+        info_row(
             theme,
             t("about.crash_log"),
-            "Written only while crash reporting is on (General \u{2192} Advanced, off by default). Local only \u{2014} MindVault never uploads it.",
+            "Written only while crash reporting is on (General \u{2192} Advanced). Local only; never uploaded.",
             &crate::diagnostics::crash_file()
                 .map(|path| path.display().to_string())
                 .unwrap_or_else(|| format!("{} (no config directory)", t("about.unavailable"))),
-        ))
-        .child(info_row(
+        ),
+        info_row(
             theme,
             t("about.windows"),
             "Open windows sharing this vault model/index (multi-window hub).",
@@ -4128,11 +4172,11 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                     ),
                 )],
             ),
-        ))
-        .child(setting_row(
+        ),
+        setting_row(
             theme,
             t("about.diagnostics_actions"),
-            "Open the log folder, or copy a short summary (version, platform, log locations, last error, recent log lines \u{2014} no note names or contents) to paste into a bug report.",
+            "Open the log folder, or copy a summary to paste into a bug report. No note names or contents.",
             stack::row()
                 .items_center()
                 .gap(px(8.0))
@@ -4149,15 +4193,17 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                     cx.listener(|this, _, _, cx| this.copy_diagnostics(cx)),
                 ))
                 .into_any_element(),
-        ))
-        .child(group_title(theme, t("about.config_locations")))
-        .child(info_row(
+        ),
+        ]))
+        .child(group_header(theme, t("about.config_locations"), None, None))
+        .child(group_card(theme, [
+        info_row(
             theme,
             t("about.all_vaults_settings"),
             "Global preferences: theme, fonts, editor and interface settings, hotkeys.",
             &global_path,
-        ))
-        .child(setting_row(
+        ),
+        setting_row(
             theme,
             t("about.this_vault_settings"),
             "Per-vault state: tabs, bookmarks, files & links behaviour, plugin decisions. Travels with the vault folder.",
@@ -4183,20 +4229,12 @@ fn about_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyEl
                     cx.listener(|this, _, _, cx| this.open_vault_config_folder(cx)),
                 ))
                 .into_any_element(),
+        ),
+        ]))
+        .child(group_footnote(
+            theme,
+            "Hardware acceleration is not a switch MindVault can offer: GPUI renders on the GPU where one is available and falls back to software rendering where it is not. The performance overlay (General \u{2192} Developer) shows which you got.",
         ))
-        .child(
-            gpui::div()
-                .py(px(8.0))
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(
-                    "Hardware acceleration is not a switch MindVault can offer: \
-                     GPUI renders on the GPU where one is available and falls back \
-                     to software rendering where it is not, with no setting in \
-                     between. The performance overlay (General \u{2192} Developer) \
-                     shows which you got.",
-                ),
-        )
         .into_any_element()
 }
 
@@ -4208,9 +4246,9 @@ fn changelog_section(app: &NotesApp, theme: &Theme) -> AnyElement {
     let locale = app.settings().locale;
     let mut column = stack::column()
         .gap(px(10.0))
-        .py(px(8.0))
-        .px(px(14.0))
-        .rounded(px(10.0))
+        .py(px(12.0))
+        .px(px(16.0))
+        .rounded(px(12.0))
         .bg(theme.surface_raised)
         .border_1()
         .border_color(theme.border_faint);
@@ -4316,30 +4354,38 @@ fn data_safety_section(app: &NotesApp, theme: &Theme) -> AnyElement {
     } else {
         format!("{} unsaved buffer(s) held", status.recovery_entries)
     };
-    let mut column = stack::column()
-        .gap(px(6.0))
-        .child(group_title(theme, i18n::t(app.settings().locale, "about.data_safety")))
-        .child(info_row(
+    let mut rows: Vec<AnyElement> = vec![
+        info_row(
             theme,
             "Snapshot status",
-            "Previous versions kept in this vault's .mindvault/snapshots/              (plain markdown, at most 50 per note / 30 days). Restore from              a note's file-recovery dialog.",
+            "Previous versions in .mindvault/snapshots/ (at most 50 per note / 30 days). Restore from a note's file-recovery dialog.",
             &snapshot_value,
-        ))
-        .child(info_row(
+        ),
+        info_row(
             theme,
             "Crash recovery",
-            "Unsaved buffers held for this vault so a crash cannot lose              them. Empty is normal: a clean shutdown clears recovery.",
+            "Unsaved buffers held so a crash cannot lose them. Empty is normal.",
             &recovery_value,
-        ));
+        ),
+    ];
     for guarantee in crate::data_safety::GUARANTEES {
-        column = column.child(info_row(
+        rows.push(info_row(
             theme,
             guarantee.title,
             guarantee.detail,
             "Guaranteed \u{b7} test-backed",
         ));
     }
-    column.into_any_element()
+    stack::column()
+        .gap(px(0.0))
+        .child(group_header(
+            theme,
+            i18n::t(app.settings().locale, "about.data_safety"),
+            None,
+            None,
+        ))
+        .child(group_card(theme, rows))
+        .into_any_element()
 }
 
 // ---- grouped settings primitives (Apple HIG pass) ---------------------------
@@ -4397,17 +4443,6 @@ pub(crate) fn group_header(
         );
     }
     col.into_any_element()
-}
-
-fn group_title(theme: &Theme, title: &str) -> AnyElement {
-    group_header(theme, title, None, None)
-}
-
-/// A group heading that says where its settings live: this vault's
-/// `.mindvault/state.json`, or the global config for every vault.
-/// Per-vault settings UI is only honest if the scope is visible.
-fn group_title_scoped(theme: &Theme, title: &str, scope: Scope) -> AnyElement {
-    group_header(theme, title, Some(scope), None)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -4478,6 +4513,101 @@ pub(crate) fn group_footnote(theme: &Theme, text: &str) -> AnyElement {
         .text_size(crate::ui_tokens::TEXT_SMALL)
         .text_color(theme.text_muted)
         .child(text.to_string())
+        .into_any_element()
+}
+
+/// A disclosure row inside a group card: label + short description
+/// and a chevron; the caller renders the revealed rows after it in
+/// the same card when `open`. Session-only state lives in
+/// `SettingsState::disclosures_open` (see `toggle_disclosure`).
+pub(crate) fn disclosure_row(
+    theme: &Theme,
+    id: &'static str,
+    title: &str,
+    description: &str,
+    open: bool,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    let hover = theme.element_hover;
+    stack::row()
+        .id(id)
+        .w_full()
+        .min_h(px(52.0))
+        .items_center()
+        .gap(px(12.0))
+        .px(px(16.0))
+        .py(px(12.0))
+        .hover(move |style| style.bg(hover))
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(
+            stack::column()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.0))
+                .child(
+                    gpui::div()
+                        .text_size(crate::ui_tokens::TEXT_SUBHEAD)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.text)
+                        .child(title.to_string()),
+                )
+                .when(!description.is_empty(), |col| {
+                    col.child(
+                        gpui::div()
+                            .text_size(crate::ui_tokens::TEXT_SMALL)
+                            .text_color(theme.text_muted)
+                            .child(description.to_string()),
+                    )
+                }),
+        )
+        .child(
+            ui::icons::icon(if open {
+                glyph::ChevronDown
+            } else {
+                glyph::ChevronRight
+            })
+            .size(crate::ui_tokens::ICON_14)
+            .text_color(theme.text_faint),
+        )
+        .into_any_element()
+}
+
+/// Whether a named settings disclosure is expanded this session.
+pub(crate) fn disclosure_open(app: &NotesApp, id: &str) -> bool {
+    app.settings().disclosures_open.contains(id)
+}
+
+/// A padded, wrapping row of controls inside a group card (button
+/// rows, field+button rows) — the card-row counterpart of a bare
+/// button strip.
+pub(crate) fn group_actions_row(
+    _theme: &Theme,
+    children: impl IntoIterator<Item = AnyElement>,
+) -> AnyElement {
+    let mut row = stack::row()
+        .w_full()
+        .items_center()
+        .flex_wrap()
+        .gap(px(8.0))
+        .px(px(16.0))
+        .py(px(12.0));
+    for child in children {
+        row = row.child(child);
+    }
+    row.into_any_element()
+}
+
+/// A padded muted text row inside a group card: empty states and
+/// status lines that belong to the group.
+pub(crate) fn group_text_row(theme: &Theme, text: impl Into<SharedString>) -> AnyElement {
+    gpui::div()
+        .w_full()
+        .px(px(16.0))
+        .py(px(12.0))
+        .text_size(crate::ui_tokens::TEXT_SMALL)
+        .text_color(theme.text_muted)
+        .child(text.into())
         .into_any_element()
 }
 
@@ -4637,46 +4767,56 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
 
     let template_count = app.template_list().len();
     let mut col = stack::column()
-        .gap(px(6.0))
-        .child(group_title_scoped(theme, "Templates", Scope::Vault))
-        .child(setting_row(
+        .gap(px(0.0))
+        .child(group_section(
             theme,
-            "Templates folder",
-            "Folder inside the vault holding template notes, relative to the vault root. \
-             Insert a template from the ribbon (or the editor menu); {{title}}, {{date}}, \
-             {{time}}, {{date:FORMAT}}, {{time:FORMAT}} and {{cursor}} are expanded, \
-             as are dynamic <% tp.* %> blocks (tp.file, tp.date, tp.frontmatter, \
-             tp.system.prompt/suggester, tp.file.cursor).",
-            gpui::div()
-                .w(px(220.0))
-                .child(app.templates_field())
-                .into_any_element(),
+            "Templates",
+            Some(Scope::Vault),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Templates folder",
+                    "Folder holding template notes, relative to the vault root. Insert one from the ribbon or the editor menu.",
+                    gpui::div()
+                        .w(px(220.0))
+                        .child(app.templates_field())
+                        .into_any_element(),
+                ),
+                group_text_row(
+                    theme,
+                    match template_count {
+                        0 => "No templates found in that folder yet.".to_string(),
+                        1 => "1 template found.".to_string(),
+                        n => format!("{n} templates found."),
+                    },
+                ),
+            ],
         ))
-        .child(
-            gpui::div()
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(match template_count {
-                    0 => "No templates found in that folder yet.".to_string(),
-                    1 => "1 template found.".to_string(),
-                    n => format!("{n} templates found."),
-                }),
-        );
-
-    col = col
-        .child(group_title_scoped(theme, "Dynamic templates", Scope::Vault))
-        .child(setting_row(
+        .child(group_footnote(
             theme,
-            "Allow system commands in templates",
-            "Off by default. Dynamic templates (<% tp.* %>) never run arbitrary code; \
-             turning this on additionally lets tp.system.command run shell commands \
-             from templates in this vault. Only enable it for templates you trust.",
-            toggle_switch(
+            "Placeholders expanded on insert: {{title}}, {{date}}, {{time}}, {{date:FORMAT}}, {{time:FORMAT}} and {{cursor}}, plus dynamic <% tp.* %> blocks (tp.file, tp.date, tp.frontmatter, tp.system.prompt/suggester, tp.file.cursor).",
+        ))
+        .child(group_section(
+            theme,
+            "Dynamic templates",
+            Some(Scope::Vault),
+            None,
+            [setting_row(
                 theme,
-                app.templater_allow_execution(),
-                "templater-allow-execution-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_templater_execution(cx)),
-            ),
+                "Allow system commands in templates",
+                "Let tp.system.command run shell commands from templates in this vault. Only enable it for templates you trust.",
+                toggle_switch(
+                    theme,
+                    app.templater_allow_execution(),
+                    "templater-allow-execution-toggle",
+                    cx.listener(|this, _, _, cx| this.toggle_templater_execution(cx)),
+                ),
+            )],
+        ))
+        .child(group_footnote(
+            theme,
+            "Off by default. Dynamic templates (<% tp.* %>) never run arbitrary code; this only adds shell commands.",
         ));
 
     for period in Period::ALL {
@@ -4688,67 +4828,80 @@ fn templates_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
             Period::Quarterly => ("periodic-quarterly-toggle", "periodic-quarterly-open"),
             Period::Yearly => ("periodic-yearly-toggle", "periodic-yearly-open"),
         };
-        col = col
-            .child(group_title(theme, &format!("{} notes", period.label())))
-            .child(setting_row(
-                theme,
-                &format!("Enable {} notes", period.noun()),
-                "Disabled periods are hidden from the calendar shortcuts; daily notes \
-                 stay reachable from the ribbon and the calendar grid.",
-                toggle_switch(
+        col = col.child(group_section(
+            theme,
+            &format!("{} notes", period.label()),
+            None,
+            None,
+            [
+                setting_row(
                     theme,
-                    config.enabled,
-                    toggle_id,
-                    cx.listener(move |this, _, _, cx| this.toggle_period_enabled(period, cx)),
+                    &format!("Enable {} notes", period.noun()),
+                    "Disabled periods are hidden from the calendar shortcuts.",
+                    toggle_switch(
+                        theme,
+                        config.enabled,
+                        toggle_id,
+                        cx.listener(move |this, _, _, cx| {
+                            this.toggle_period_enabled(period, cx)
+                        }),
+                    ),
                 ),
-            ))
-            .child(setting_row(
-                theme,
-                "Folder",
-                if period == Period::Daily {
-                    "Where daily notes live, relative to the vault root. Empty keeps the \
-                     classic rule: the Daily folder when the vault has one, else the root."
-                } else {
-                    "Where these notes live, relative to the vault root. Empty is the root."
-                },
-                gpui::div()
-                    .w(px(220.0))
-                    .child(app.periodic_field(period, PeriodField::Folder))
-                    .into_any_element(),
-            ))
-            .child(setting_row(
-                theme,
-                "Filename format",
-                &format!(
-                    "Moment-style format; empty uses {}. May contain / for subfolders.",
-                    period.default_format()
-                ),
-                gpui::div()
-                    .w(px(220.0))
-                    .child(app.periodic_field(period, PeriodField::Format))
-                    .into_any_element(),
-            ))
-            .child(setting_row(
-                theme,
-                "Template",
-                "Template used for new notes of this period, picked from the templates \
-                 folder. (none) starts from a plain heading.",
-                gpui::div()
-                    .w(px(220.0))
-                    .child(app.periodic_template_combobox(period))
-                    .into_any_element(),
-            ))
-            .child(setting_row(
-                theme,
-                &format!("Current {} note", period.noun()),
-                "Open (creating if needed) the current period's note.",
-                action_button(
+                setting_row(
                     theme,
-                    open_id,
-                    "Open",
-                    cx.listener(move |this, _, _, cx| this.open_period_note_current(period, cx)),
+                    "Folder",
+                    if period == Period::Daily {
+                        "Where daily notes live, relative to the vault root. Empty: the Daily folder if the vault has one, else the root."
+                    } else {
+                        "Where these notes live, relative to the vault root. Empty is the root."
+                    },
+                    gpui::div()
+                        .w(px(220.0))
+                        .child(app.periodic_field(period, PeriodField::Folder))
+                        .into_any_element(),
                 ),
+                setting_row(
+                    theme,
+                    "Filename format",
+                    &format!(
+                        "Moment-style format; empty uses {}. May contain / for subfolders.",
+                        period.default_format()
+                    ),
+                    gpui::div()
+                        .w(px(220.0))
+                        .child(app.periodic_field(period, PeriodField::Format))
+                        .into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Template",
+                    "Template for new notes of this period. (none) starts from a plain heading.",
+                    gpui::div()
+                        .w(px(220.0))
+                        .child(app.periodic_template_combobox(period))
+                        .into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    &format!("Current {} note", period.noun()),
+                    "Open (creating if needed) the current period's note.",
+                    action_button(
+                        theme,
+                        open_id,
+                        "Open",
+                        cx.listener(move |this, _, _, cx| {
+                            this.open_period_note_current(period, cx)
+                        }),
+                    ),
+                ),
+            ],
+        ));
+        if period == Period::Daily {
+            col = col.child(group_footnote(
+                theme,
+                "Daily notes stay reachable from the ribbon and the calendar grid even when disabled here.",
             ));
+        }
     }
     col.into_any_element()
 }
@@ -4766,70 +4919,48 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
     let settings = app.plugin_settings();
     let entries = app.plugin_entries();
     let busy = app.plugin_registry_busy();
-    let mut col = stack::column().gap(px(6.0));
+    let mut col = stack::column().gap(px(0.0));
 
     col = col
-        .child(group_title(theme, "Plugin safety"))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Safe mode",
-            "Run no plugin code at all in this vault, whatever is enabled below. \
-             The escape hatch for a misbehaving plugin: turn it on, then re-enable \
-             plugins one at a time.",
-            toggle_switch(
+            "Plugin safety",
+            None,
+            None,
+            [setting_row(
                 theme,
-                settings.safe_mode,
-                "plugins-safe-mode-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_plugin_safe_mode(cx)),
-            ),
-        ))
-        .child(
-            gpui::div()
-                .py(px(4.0))
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(
-                    "Plugins live in this vault's .mindvault/plugins folder and run \
-                     sandboxed (QuickJS): no filesystem or network access except \
-                     through the permissions you grant. Plugins are disabled by \
-                     default; enabling one grants its declared permissions except \
-                     network and secrets, which always need their own toggles. JavaScript inside \
-                     notes is never executed. Installing or updating a plugin never runs it.",
+                "Safe mode",
+                "Run no plugin code at all in this vault, whatever is enabled below.",
+                toggle_switch(
+                    theme,
+                    settings.safe_mode,
+                    "plugins-safe-mode-toggle",
+                    cx.listener(|this, _, _, cx| this.toggle_plugin_safe_mode(cx)),
                 ),
-        );
+            )],
+        ))
+        .child(group_footnote(
+            theme,
+            "The escape hatch for a misbehaving plugin: turn it on, then re-enable plugins one at a time. Plugins live in .mindvault/plugins and run sandboxed (QuickJS) with no filesystem or network access except through permissions you grant. They are disabled by default; enabling grants declared permissions except network and secrets. JavaScript inside notes is never executed, and installing or updating a plugin never runs it.",
+        ));
 
     if app.vault_path().is_none() {
         return col
-            .child(
-                gpui::div()
-                    .py(px(8.0))
-                    .text_size(crate::ui_tokens::TEXT_SMALL)
-                    .text_color(theme.text_faint)
-                    .child("Open a vault to manage its plugins."),
-            )
+            .child(group_header(theme, "Plugins", Some(Scope::Vault), None))
+            .child(group_card(
+                theme,
+                [group_text_row(theme, "Open a vault to manage its plugins.")],
+            ))
             .into_any_element();
     }
 
     // ---- registry browser -------------------------------------------------
-    col = col
-        .child(group_title_scoped(theme, "Browse plugins", Scope::Vault))
-        .child(setting_row(
+    let registry_open = disclosure_open(app, "plugins-registry");
+    let mut browse_rows: Vec<AnyElement> = vec![
+        group_actions_row(
             theme,
-            "Registry index URL",
-            "A JSON index of plugins ({\"plugins\": [{id, name, version, download_url, \
-             permissions}]}). MindVault ships no default registry yet; point this at one \
-             you trust. Saved for this vault as you type.",
-            gpui::div()
-                .w(px(300.0))
-                .child(app.plugin_registry_url_field())
-                .into_any_element(),
-        ))
-        .child(
-            stack::row()
-                .gap(px(8.0))
-                .py(px(4.0))
-                .flex_wrap()
-                .child(action_button_tip(
+            [
+                action_button_tip(
                     theme,
                     "plugins-registry-refresh",
                     if busy {
@@ -4839,172 +4970,236 @@ fn plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
                     },
                     "Fetch the registry index and check installed plugins for updates",
                     cx.listener(|this, _, _, cx| this.refresh_plugin_registry(cx)),
-                ))
-                .child(gpui::div().w(px(260.0)).child(app.plugin_search_field())),
-        );
+                ),
+                gpui::div()
+                    .w(px(260.0))
+                    .child(app.plugin_search_field())
+                    .into_any_element(),
+            ],
+        ),
+        disclosure_row(
+            theme,
+            "plugins-registry-toggle",
+            "Registry index",
+            "Where the plugin list above comes from.",
+            registry_open,
+            cx.listener(|this, _, _, cx| this.toggle_disclosure("plugins-registry", cx)),
+        ),
+    ];
+    if registry_open {
+        browse_rows.push(setting_row(
+            theme,
+            "Registry index URL",
+            "A JSON index of plugins. MindVault ships no default registry yet; point this at one you trust.",
+            gpui::div()
+                .w(px(300.0))
+                .child(app.plugin_registry_url_field())
+                .into_any_element(),
+        ));
+    }
+    col = col
+        .child(group_header(
+            theme,
+            "Browse plugins",
+            Some(Scope::Vault),
+            Some("Search the registry, then install. Installed plugins start disabled."),
+        ))
+        .child(group_card(theme, browse_rows))
+        .child(group_footnote(
+            theme,
+            "Registry format: {\"plugins\": [{id, name, version, download_url, permissions}]}. The URL is saved for this vault as you type.",
+        ));
     let status = app.plugin_registry_status();
     if !status.is_empty() {
-        col = col.child(
-            gpui::div()
-                .py(px(2.0))
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(status.to_string()),
-        );
+        col = col.child(group_footnote(theme, status));
     }
     let query = app.plugin_search_field().read(cx).content().to_string();
     let registry = crate::plugin_registry::filter_entries(app.plugin_registry_entries(), &query);
     if app.plugin_registry_entries().is_empty() {
-        col = col.child(
-            gpui::div()
-                .py(px(4.0))
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_faint)
-                .child(
-                    "Nothing fetched yet. Refresh the registry, or install a plugin \
-                     directly below.",
-                ),
-        );
+        col = col.child(group_card(
+            theme,
+            [group_text_row(
+                theme,
+                "Nothing fetched yet. Refresh the registry, or install a plugin directly below.",
+            )],
+        ));
     } else if registry.is_empty() {
-        col = col.child(
-            gpui::div()
-                .py(px(4.0))
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_faint)
-                .child(format!("No registry plugins match {query:?}.")),
-        );
+        col = col.child(group_card(
+            theme,
+            [group_text_row(
+                theme,
+                format!("No registry plugins match {query:?}."),
+            )],
+        ));
     }
-    for entry in registry.into_iter().take(50) {
-        col = col.child(registry_card(theme, entry, &entries, cx));
+    let registry_cards: Vec<AnyElement> = registry
+        .into_iter()
+        .take(50)
+        .map(|entry| registry_card(theme, entry, &entries, cx))
+        .collect();
+    if !registry_cards.is_empty() {
+        col = col.child(
+            stack::column()
+                .w_full()
+                .gap(px(8.0))
+                .pt(px(8.0))
+                .children(registry_cards),
+        );
     }
 
     // ---- direct install ---------------------------------------------------
     col = col
-        .child(group_title_scoped(theme, "Install directly", Scope::Vault))
-        .child(
-            stack::row()
-                .gap(px(8.0))
-                .py(px(4.0))
-                .flex_wrap()
-                .child(action_button_tip(
+        .child(group_header(
+            theme,
+            "Install directly",
+            Some(Scope::Vault),
+            None,
+        ))
+        .child(group_card(
+            theme,
+            [
+                group_actions_row(
                     theme,
-                    "plugins-install-local",
-                    "Install from folder or .zip…",
-                    "Pick a plugin folder (manifest.json + main.js) or a .zip package; \
+                    [
+                        action_button_tip(
+                            theme,
+                            "plugins-install-local",
+                            "Install from folder or .zip…",
+                            "Pick a plugin folder (manifest.json + main.js) or a .zip package; \
                      an installed plugin with the same id is updated in place",
-                    cx.listener(|this, _, _, cx| this.install_plugin_from_local(cx)),
-                ))
-                .child(action_button_tip(
+                            cx.listener(|this, _, _, cx| this.install_plugin_from_local(cx)),
+                        ),
+                        action_button_tip(
+                            theme,
+                            "plugins-install-example",
+                            "Install example plugin",
+                            "Copy the bundled Word Count example into this vault (starts disabled)",
+                            cx.listener(|this, _, _, cx| this.install_example_plugin(cx)),
+                        ),
+                        action_button_tip(
+                            theme,
+                            "plugins-rescan",
+                            "Rescan plugins",
+                            "Re-discover plugin folders copied into .mindvault/plugins by hand",
+                            cx.listener(|this, _, _, cx| this.rescan_plugins(cx)),
+                        ),
+                    ],
+                ),
+                group_actions_row(
                     theme,
-                    "plugins-install-example",
-                    "Install example plugin",
-                    "Copy the bundled Word Count example into this vault (starts disabled)",
-                    cx.listener(|this, _, _, cx| this.install_example_plugin(cx)),
-                ))
-                .child(action_button_tip(
-                    theme,
-                    "plugins-rescan",
-                    "Rescan plugins",
-                    "Re-discover plugin folders copied into .mindvault/plugins by hand",
-                    cx.listener(|this, _, _, cx| this.rescan_plugins(cx)),
-                )),
-        )
-        .child(
-            stack::row()
-                .gap(px(8.0))
-                .py(px(4.0))
-                .flex_wrap()
-                .items_center()
-                .child(
-                    gpui::div()
-                        .w(px(380.0))
-                        .child(app.plugin_install_url_field()),
-                )
-                .child(action_button_tip(
-                    theme,
-                    "plugins-install-url",
-                    "Install from URL",
-                    "Download a plugin .zip over https and install it (starts disabled; \
+                    [
+                        gpui::div()
+                            .w(px(380.0))
+                            .child(app.plugin_install_url_field())
+                            .into_any_element(),
+                        action_button_tip(
+                            theme,
+                            "plugins-install-url",
+                            "Install from URL",
+                            "Download a plugin .zip over https and install it (starts disabled; \
                      an installed plugin with the same id is updated)",
-                    cx.listener(|this, _, _, cx| this.install_plugin_from_url_field(cx)),
-                )),
-        );
+                            cx.listener(|this, _, _, cx| this.install_plugin_from_url_field(cx)),
+                        ),
+                    ],
+                ),
+            ],
+        ));
 
     // ---- installed --------------------------------------------------------
-    col = col.child(group_title_scoped(theme, "Installed plugins", Scope::Vault));
+    col = col.child(group_header(
+        theme,
+        "Installed plugins",
+        Some(Scope::Vault),
+        None,
+    ));
     if entries.is_empty() {
+        col = col.child(group_card(theme, [group_text_row(
+            theme,
+            "No plugins in this vault yet. Install one above, or copy a plugin folder into .mindvault/plugins/ and rescan.",
+        )]));
+    } else {
         col = col.child(
-            gpui::div()
-                .py(px(8.0))
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_faint)
-                .child(
-                    "No plugins in this vault yet. Install one above, or copy a plugin \
-                     folder into .mindvault/plugins/ and rescan.",
-                ),
+            stack::column().w_full().gap(px(8.0)).children(
+                entries
+                    .iter()
+                    .map(|entry| plugin_card(app, theme, entry, cx))
+                    .collect::<Vec<_>>(),
+            ),
         );
-    }
-    for entry in &entries {
-        col = col.child(plugin_card(app, theme, entry, cx));
     }
 
     // Secrets: OS-keychain backend status + stored key names.
     // Values never enter the vault and are never shown; the index
     // holds names only so they can be listed and deleted here.
-    col = col.child(group_title_scoped(
+    col = col.child(group_header(
         theme,
         "Secrets (OS keychain)",
-        Scope::Global,
+        Some(Scope::Global),
+        None,
     ));
     let (status_text, status_color) = match app.plugin_secrets_status() {
         Ok(()) => (
-            "OS keychain available. Plugin secrets (API keys, tokens) are stored              there, namespaced per plugin and vault \u{2014} never in the vault.              A plugin needs the secrets permission, which is never granted              automatically."
+            "OS keychain available. Secrets are namespaced per plugin and vault \u{2014} never stored in the vault. The secrets permission is never granted automatically."
                 .to_string(),
             theme.text_muted,
         ),
         Err(error) => (
             format!(
-                "OS keychain unavailable ({error}). Plugins cannot store secrets                  until a credential store is available; MindVault does not fall                  back to storing secrets in the vault or in a plain file."
+                "OS keychain unavailable ({error}). Plugins cannot store secrets until a credential store is available; there is no plain-file fallback."
             ),
             theme.warning,
         ),
     };
-    col = col.child(
-        gpui::div()
-            .py(px(4.0))
-            .text_size(crate::ui_tokens::TEXT_SMALL)
-            .text_color(status_color)
-            .child(status_text),
-    );
+    let secrets_open = disclosure_open(app, "plugins-secrets");
+    let mut secret_rows: Vec<AnyElement> = vec![disclosure_row(
+        theme,
+        "plugins-secrets-toggle",
+        "Stored secrets",
+        "API keys and tokens plugins saved in the OS keychain.",
+        secrets_open,
+        cx.listener(|this, _, _, cx| this.toggle_disclosure("plugins-secrets", cx)),
+    )];
+    if secrets_open {
+        secret_rows.push(
+            gpui::div()
+                .w_full()
+                .px(px(16.0))
+                .py(px(12.0))
+                .text_size(crate::ui_tokens::TEXT_SMALL)
+                .text_color(status_color)
+                .child(status_text)
+                .into_any_element(),
+        );
+    }
     let mut any_secrets = false;
     for (plugin_id, keys) in &settings.secret_keys {
         for key in keys {
             any_secrets = true;
             let (pid, key_name) = (plugin_id.clone(), key.clone());
-            col = col.child(setting_row(
-                theme,
-                &format!("{plugin_id}: {key}"),
-                "Stored in the OS keychain. Deleting removes the value; the plugin will need it entered again.",
-                action_button(
+            if secrets_open {
+                secret_rows.push(setting_row(
                     theme,
-                    SharedString::from(format!("plugin-secret-delete-{plugin_id}-{key}")),
-                    "Delete secret",
-                    cx.listener(move |this, _, _, cx| {
-                        this.delete_plugin_secret(&pid, &key_name, cx)
-                    }),
-                ),
-            ));
+                    &format!("{plugin_id}: {key}"),
+                    "Stored in the OS keychain. Deleting removes the value.",
+                    action_button(
+                        theme,
+                        SharedString::from(format!("plugin-secret-delete-{plugin_id}-{key}")),
+                        "Delete secret",
+                        cx.listener(move |this, _, _, cx| {
+                            this.delete_plugin_secret(&pid, &key_name, cx)
+                        }),
+                    ),
+                ));
+            }
         }
     }
-    if !any_secrets {
-        col = col.child(
-            gpui::div()
-                .py(px(4.0))
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_faint)
-                .child("No plugin secrets stored for this vault."),
-        );
+    if secrets_open && !any_secrets {
+        secret_rows.push(group_text_row(
+            theme,
+            "No plugin secrets stored for this vault.",
+        ));
     }
+    col = col.child(group_card(theme, secret_rows));
     col.into_any_element()
 }
 
@@ -5116,9 +5311,9 @@ fn registry_card(
     let mut card = stack::column()
         .w_full()
         .gap(px(2.0))
-        .py(px(10.0))
-        .px(px(12.0))
-        .rounded(px(10.0))
+        .py(px(12.0))
+        .px(px(16.0))
+        .rounded(px(12.0))
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.surface_card)
@@ -5240,9 +5435,9 @@ fn plugin_card(
     let mut card = stack::column()
         .w_full()
         .gap(px(2.0))
-        .py(px(10.0))
-        .px(px(12.0))
-        .rounded(px(10.0))
+        .py(px(12.0))
+        .px(px(16.0))
+        .rounded(px(12.0))
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.surface_card);
@@ -5544,155 +5739,199 @@ fn plugin_card(
 fn files_links_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
     let settings = app.settings();
     stack::column()
-        .gap(px(6.0))
-        .child(group_title_scoped(theme, "New files", Scope::Vault))
-        .child(setting_row(
+        .gap(px(0.0))
+        .child(group_section(
             theme,
-            "Default file to open",
-            "What opening this vault lands on: the tabs and note you left, or a fresh empty tab. Your tabs are still saved either way.",
-            choice_control(
-                theme,
-                "default-file-to-open",
-                settings.default_file_to_open,
-                cx,
-                |this, choice, cx| this.set_default_file_to_open(choice, cx),
-            ),
+            "New files",
+            Some(Scope::Vault),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Default file to open",
+                    "What opening this vault lands on. Your tabs are saved either way.",
+                    choice_control(
+                        theme,
+                        "default-file-to-open",
+                        settings.default_file_to_open,
+                        cx,
+                        |this, choice, cx| this.set_default_file_to_open(choice, cx),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Always focus new tabs",
+                    "Background tabs (quick switcher Ctrl+Enter, Open in new tab) take focus instead of opening behind the current tab.",
+                    toggle_switch(
+                        theme,
+                        settings.always_focus_new_tabs,
+                        "always-focus-new-tabs-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_always_focus_new_tabs(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Default location for new notes",
+                    "Where a new note's file is created when it is first saved.",
+                    choice_control(
+                        theme,
+                        "new-notes-location",
+                        settings.new_notes_location,
+                        cx,
+                        |this, choice, cx| this.set_new_notes_location(choice, cx),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "New notes folder",
+                    "Folder for the \u{201c}specified folder\u{201d} choice above, relative to the vault root. Created on first use.",
+                    gpui::div()
+                        .w(px(220.0))
+                        .child(app.new_notes_folder_field())
+                        .into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Attachments folder",
+                    "Where pasted and dropped images are stored, relative to the vault root. Empty means the vault root.",
+                    gpui::div()
+                        .w(px(220.0))
+                        .child(app.attachments_field())
+                        .into_any_element(),
+                ),
+                setting_row(
+                    theme,
+                    "Drawings folder",
+                    "Where new drawings (.excalidraw.md files) are created, relative to the vault root. Empty means the vault root.",
+                    gpui::div()
+                        .w(px(220.0))
+                        .child(app.drawings_field())
+                        .into_any_element(),
+                ),
+            ],
         ))
-        .child(setting_row(
+        .child(group_footnote(
             theme,
-            "Always focus new tabs",
-            "Tabs opened in the background (quick switcher Ctrl+Enter, Open in new tab) take focus. Off: they open behind the current tab.",
-            toggle_switch(
-                theme,
-                settings.always_focus_new_tabs,
-                "always-focus-new-tabs-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_always_focus_new_tabs(cx)),
-            ),
+            "Folder paths that escape the vault fall back to a safe folder inside it (attachments use \u{201c}attachments\u{201d}).",
         ))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Default location for new notes",
-            "Where a new note's file is created when it is first saved.",
-            choice_control(
-                theme,
-                "new-notes-location",
-                settings.new_notes_location,
-                cx,
-                |this, choice, cx| this.set_new_notes_location(choice, cx),
-            ),
+            "Links",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Use [[Wikilinks]]",
+                    "New links are written as [[wikilinks]]. Off: standard Markdown links, [title](path.md).",
+                    toggle_switch(
+                        theme,
+                        settings.use_wikilinks,
+                        "use-wikilinks-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_use_wikilinks(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "New link format",
+                    "How much path a new link carries: bare title, relative to the current note, or the full vault path.",
+                    choice_control(
+                        theme,
+                        "link-path-style",
+                        settings.link_path_style,
+                        cx,
+                        |this, choice, cx| this.set_link_path_style(choice, cx),
+                    ),
+                ),
+            ],
         ))
-        .child(setting_row(
+        .child(group_footnote(
             theme,
-            "New notes folder",
-            "Folder inside the vault for the \u{201c}specified folder\u{201d} choice above, relative to the vault root. Created on first use if missing.",
-            gpui::div()
-                .w(px(220.0))
-                .child(app.new_notes_folder_field())
-                .into_any_element(),
+            "Existing links are never rewritten. The shortest format uses the bare title unless another note shares it.",
         ))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Attachments folder",
-            "Folder inside the vault where pasted and dropped images are stored, relative to the vault root. Leave empty to store them at the vault root. A path that escapes the vault falls back to \u{201c}attachments\u{201d}.",
-            gpui::div()
-                .w(px(220.0))
-                .child(app.attachments_field())
-                .into_any_element(),
+            "Link maintenance",
+            Some(Scope::Vault),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Automatically update internal links",
+                    "Renaming or moving a file rewrites links to it across the vault.",
+                    toggle_switch(
+                        theme,
+                        settings.auto_update_links,
+                        "auto-update-links-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_auto_update_links(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Show all file types",
+                    "Show files MindVault cannot open itself in the explorer; clicking one opens your system's default app.",
+                    toggle_switch(
+                        theme,
+                        app.show_unsupported_files(),
+                        "show-unsupported-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_show_unsupported_files(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Excluded files",
+                    "Comma-separated patterns, e.g. \u{201c}archive, *.tmp, drafts/**\u{201d}. Matches are hidden and left out of search.",
+                    gpui::div()
+                        .w(px(220.0))
+                        .child(app.excluded_field())
+                        .into_any_element(),
+                ),
+            ],
         ))
-        .child(setting_row(
+        .child(group_footnote(
             theme,
-            "Drawings folder",
-            "Folder inside the vault where new drawings (Excalidraw-compatible .excalidraw.md files) are created, relative to the vault root. Leave empty to create them at the vault root.",
-            gpui::div()
-                .w(px(220.0))
-                .child(app.drawings_field())
-                .into_any_element(),
+            "With link updating off, links keep the old spelling and may break. Notes, canvases, bases, images, PDFs, audio and video always show. In excluded patterns a plain name matches at any depth; * stays within one path segment, ** spans segments.",
         ))
-        .child(group_title_scoped(theme, "Links", Scope::Global))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Use [[Wikilinks]]",
-            "New links from the [[ menu and explorer drags are written as [[wikilinks]]. Off: standard Markdown links, [title](path.md). Existing links are never rewritten.",
-            toggle_switch(
-                theme,
-                settings.use_wikilinks,
-                "use-wikilinks-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_use_wikilinks(cx)),
-            ),
+            "Trash",
+            Some(Scope::Vault),
+            None,
+            [
+                setting_row(
+                    theme,
+                    "Confirm before deleting",
+                    "Ask before a file or folder is moved to the trash.",
+                    toggle_switch(
+                        theme,
+                        settings.confirm_before_delete,
+                        "confirm-before-delete-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_confirm_before_delete(cx)),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Delete attachments when deleting",
+                    "What happens to attachments only the deleted note used: ask, trash them with it, or keep them.",
+                    choice_control(
+                        theme,
+                        "delete-attachments",
+                        settings.delete_attachments,
+                        cx,
+                        |this, choice, cx| this.set_delete_attachments(choice, cx),
+                    ),
+                ),
+                info_row(
+                    theme,
+                    "Deleted files",
+                    "Where deleted files go. There is no permanent-delete mode.",
+                    "Move to system trash",
+                ),
+            ],
         ))
-        .child(setting_row(
+        .child(group_footnote(
             theme,
-            "New link format",
-            "How much path a new link carries. Shortest uses the bare title unless another note shares it; relative is spelled from the current note's folder; absolute is the full vault path.",
-            choice_control(
-                theme,
-                "link-path-style",
-                settings.link_path_style,
-                cx,
-                |this, choice, cx| this.set_link_path_style(choice, cx),
-            ),
-        ))
-        .child(group_title_scoped(theme, "Link maintenance", Scope::Vault))
-        .child(setting_row(
-            theme,
-            "Automatically update internal links",
-            "Renaming or moving a file rewrites links to it across the vault. Off: links keep the old spelling and may break.",
-            toggle_switch(
-                theme,
-                settings.auto_update_links,
-                "auto-update-links-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_auto_update_links(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-                "Show all file types",
-            "Show files MindVault cannot open itself (archives and unknown types) in the explorer. Clicking one opens it in the system's default application. Notes, canvases, bases, images, PDFs, audio and video always show.",
-            toggle_switch(
-                theme,
-                app.show_unsupported_files(),
-                "show-unsupported-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_show_unsupported_files(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Excluded files",
-            "Comma-separated patterns for this vault, e.g. \u{201c}archive, *.tmp, drafts/**\u{201d}. Matching files and folders are hidden from the explorer and left out of the index and search. A plain name matches at any depth; * stays within one path segment, ** spans segments.",
-            gpui::div()
-                .w(px(220.0))
-                .child(app.excluded_field())
-                .into_any_element(),
-        ))
-        .child(group_title_scoped(theme, "Trash", Scope::Vault))
-        .child(setting_row(
-            theme,
-            "Confirm before deleting",
-            "Ask before a file or folder is moved to the trash. Off: explorer and menu deletes happen immediately (they still go to the system trash, never a permanent delete).",
-            toggle_switch(
-                theme,
-                settings.confirm_before_delete,
-                "confirm-before-delete-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_confirm_before_delete(cx)),
-            ),
-        ))
-        .child(setting_row(
-            theme,
-            "Delete attachments when deleting",
-            "Attachments embedded only by the note being deleted: ask in the delete dialog, always move them to the trash with it, or always keep them. Attachments another note still uses are never touched.",
-            choice_control(
-                theme,
-                "delete-attachments",
-                settings.delete_attachments,
-                cx,
-                |this, choice, cx| this.set_delete_attachments(choice, cx),
-            ),
-        ))
-        .child(info_row(
-            theme,
-            "Deleted files",
-            "Where deleted files go. MindVault has no permanent-delete mode: recovery from the system trash is always possible.",
-            "Move to system trash",
+            "Deletes always go to the system trash, so recovery is always possible. Attachments another note still uses are never touched.",
         ))
         .into_any_element()
 }
@@ -5703,82 +5942,95 @@ fn canvas_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
     let settings = app.settings();
     let threshold = settings.canvas_zoom_threshold;
     stack::column()
-        .gap(px(6.0))
-        .child(group_title_scoped(theme, "Canvas", Scope::Vault))
-        .child(setting_row(
+        .gap(px(0.0))
+        .child(group_section(
             theme,
-            "Default location for new canvas files",
-            "Folder inside the vault where new canvases are created, relative to the vault root. Leave empty for the vault root. Creating a canvas inside a folder from its context menu still uses that folder.",
-            gpui::div()
-                .w(px(220.0))
-                .child(app.canvas_folder_field())
-                .into_any_element(),
-        ))
-        .child(group_title_scoped(theme, "Behaviour", Scope::Global))
-        .child(setting_row(
-            theme,
-            "Snap to objects",
-            "A dragged card catches on other cards' edges and centres. Applies to canvases opened after the change.",
-            toggle_switch(
+            "Canvas",
+            Some(Scope::Vault),
+            None,
+            [setting_row(
                 theme,
-                settings.canvas_snap_objects,
-                "canvas-snap-objects-toggle",
-                cx.listener(|this, _, _, cx| this.toggle_canvas_snap_objects(cx)),
-            ),
+                "Default location for new canvas files",
+                "Folder where new canvases are created, relative to the vault root. Empty means the vault root.",
+                gpui::div()
+                    .w(px(220.0))
+                    .child(app.canvas_folder_field())
+                    .into_any_element(),
+            )],
         ))
-        .child(setting_row(
+        .child(group_footnote(
             theme,
-            "Show card names",
-            "The file name above a note card's content.",
-            choice_control(
-                theme,
-                "canvas-card-names",
-                settings.canvas_card_names,
-                cx,
-                |this, choice, cx| this.set_canvas_card_names(choice, cx),
-            ),
+            "Creating a canvas inside a folder from its context menu still uses that folder.",
         ))
-        .child(setting_row(
+        .child(group_section(
             theme,
-            "Zoom threshold for hiding card content",
-            "Below this zoom, note cards show only their name — large boards stay fast. 0% never hides content.",
-            stack::row()
-                .items_center()
-                .gap(px(6.0))
-                .child(small_button(
+            "Behaviour",
+            Some(Scope::Global),
+            None,
+            [
+                setting_row(
                     theme,
-                    SharedString::from("canvas-threshold-down"),
-                    "\u{2212}",
-                    threshold == 0,
-                    cx.listener(|this, _, _, cx| this.step_canvas_zoom_threshold(-10, cx)),
-                ))
-                .child(
-                    gpui::div()
-                        .min_w(px(48.0))
-                        .text_size(crate::ui_tokens::TEXT_SMALL)
-                        .text_color(theme.text)
-                        .child(format!("{threshold}%")),
-                )
-                .child(small_button(
-                    theme,
-                    SharedString::from("canvas-threshold-up"),
-                    "+",
-                    threshold >= 100,
-                    cx.listener(|this, _, _, cx| this.step_canvas_zoom_threshold(10, cx)),
-                ))
-                .into_any_element(),
-        ))
-        .child(
-            gpui::div()
-                .py(px(8.0))
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(
-                    "Mouse wheel zooms and dragging the background pans; that is the \
-                     canvas engine's one gesture set, so there is no wheel/Ctrl-drag \
-                     switch to offer here.",
+                    "Snap to objects",
+                    "A dragged card catches on other cards' edges and centres.",
+                    toggle_switch(
+                        theme,
+                        settings.canvas_snap_objects,
+                        "canvas-snap-objects-toggle",
+                        cx.listener(|this, _, _, cx| this.toggle_canvas_snap_objects(cx)),
+                    ),
                 ),
-        )
+                setting_row(
+                    theme,
+                    "Show card names",
+                    "The file name above a note card's content.",
+                    choice_control(
+                        theme,
+                        "canvas-card-names",
+                        settings.canvas_card_names,
+                        cx,
+                        |this, choice, cx| this.set_canvas_card_names(choice, cx),
+                    ),
+                ),
+                setting_row(
+                    theme,
+                    "Zoom threshold for hiding card content",
+                    "Below this zoom, note cards show only their name. 0% never hides content.",
+                    stack::row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(small_button(
+                            theme,
+                            SharedString::from("canvas-threshold-down"),
+                            "\u{2212}",
+                            threshold == 0,
+                            cx.listener(|this, _, _, cx| {
+                                this.step_canvas_zoom_threshold(-10, cx)
+                            }),
+                        ))
+                        .child(
+                            gpui::div()
+                                .min_w(px(48.0))
+                                .text_size(crate::ui_tokens::TEXT_SMALL)
+                                .text_color(theme.text)
+                                .child(format!("{threshold}%")),
+                        )
+                        .child(small_button(
+                            theme,
+                            SharedString::from("canvas-threshold-up"),
+                            "+",
+                            threshold >= 100,
+                            cx.listener(|this, _, _, cx| {
+                                this.step_canvas_zoom_threshold(10, cx)
+                            }),
+                        ))
+                        .into_any_element(),
+                ),
+            ],
+        ))
+        .child(group_footnote(
+            theme,
+            "Snap applies to canvases opened after the change. Mouse wheel zooms and dragging the background pans; that is the canvas engine's one gesture set, so there is no wheel/Ctrl-drag switch to offer here.",
+        ))
         .into_any_element()
 }
 
@@ -6037,21 +6289,7 @@ pub fn core_plugin_for_command(command_id: &str) -> Option<&'static CorePlugin> 
 }
 
 fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
-    let mut col = stack::column()
-        .gap(px(6.0))
-        .child(group_title_scoped(theme, "Core plugins", Scope::Global))
-        .child(
-            gpui::div()
-                .py(px(4.0))
-                .text_size(crate::ui_tokens::TEXT_SMALL)
-                .text_color(theme.text_muted)
-                .child(
-                    "Built-in feature modules. Turning one off removes its commands \
-                     from the palette, hides its ribbon buttons, and refuses its \
-                     shortcuts with a notice — nothing is deleted, and turning it \
-                     back on restores it exactly.",
-                ),
-        );
+    let mut rows: Vec<AnyElement> = Vec::new();
     for plugin in CORE_PLUGINS {
         let enabled = app.core_plugin_enabled(plugin.id);
         let id = plugin.id;
@@ -6086,14 +6324,27 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
             SharedString::from(format!("core-plugin-{id}-toggle")),
             cx.listener(move |this, _, _, cx| this.toggle_core_plugin(id, cx)),
         ));
-        col = col.child(setting_row(
+        rows.push(setting_row(
             theme,
             plugin.name,
             plugin.description,
             controls.into_any_element(),
         ));
     }
-    col.into_any_element()
+    stack::column()
+        .gap(px(0.0))
+        .child(group_section(
+            theme,
+            "Core plugins",
+            Some(Scope::Global),
+            Some("Built-in feature modules. The gear opens a module's own settings."),
+            rows,
+        ))
+        .child(group_footnote(
+            theme,
+            "Turning a module off removes its commands from the palette, hides its ribbon buttons, and refuses its shortcuts with a notice. Nothing is deleted; turning it back on restores it exactly.",
+        ))
+        .into_any_element()
 }
 
 // ---- Settings search registry -----------------------------------------------
