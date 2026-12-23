@@ -1870,7 +1870,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Navigate",
         "Back to the previously visited note",
         "history previous",
-        Some("primary-alt-left"),
+        Some("alt-left"),
         glyph::ArrowLeft,
         CmdGoBack
     ),
@@ -1880,7 +1880,7 @@ pub(crate) const COMMANDS: &[Command] = &[
         "Navigate",
         "Forward to the next visited note",
         "history next",
-        Some("primary-alt-right"),
+        Some("alt-right"),
         glyph::ArrowRight,
         CmdGoForward
     ),
@@ -5563,8 +5563,8 @@ mod tests {
             ("find-in-note", Some("primary-f")),
             ("replace-in-note", Some("primary-h")),
             ("open-settings", Some("primary-,")),
-            ("go-back", Some("primary-alt-left")),
-            ("go-forward", Some("primary-alt-right")),
+            ("go-back", Some("alt-left")),
+            ("go-forward", Some("alt-right")),
             ("toggle-reading-view", Some("primary-e")),
             ("insert-link", Some("primary-k")),
             ("toggle-comment", Some("primary-/")),
