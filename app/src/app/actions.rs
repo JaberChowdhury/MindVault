@@ -121,34 +121,110 @@ impl NotesApp {
 
     // ---- back and forward ------------------------------------------------
 
+    /// The focused pane's back/forward trail. Each pane owns one
+    /// (the unfocused pane's swaps in on focus), entries are note
+    /// ids, and the tab's own editor state carries caret/scroll/
+    /// mode — so landing back on a tab restores where you were.
+    pub(super) fn history_destination(&self, back: bool) -> Option<(usize, String)> {
+        let at = crate::breadcrumb::history_target(&self.history, self.history_at, back, |id| {
+            self.note_index(*id).is_some()
+        })?;
+        let note = self.note_index(self.history[at])?;
+        Some((at, self.notes[note].title.clone()))
+    }
+
     pub(super) fn back(&mut self, cx: &mut Context<Self>) {
-        while self.history_at > 0 {
-            self.history_at -= 1;
-            if let Some(note) = self
-                .history
-                .get(self.history_at)
-                .copied()
-                .and_then(|id| self.note_index(id))
-            {
-                self.activate(note, cx);
-                return;
-            }
+        if let Some((at, _)) = self.history_destination(true) {
+            self.history_jump(at, cx);
         }
     }
 
     pub(super) fn forward(&mut self, cx: &mut Context<Self>) {
-        while self.history_at + 1 < self.history.len() {
-            self.history_at += 1;
-            if let Some(note) = self
-                .history
-                .get(self.history_at)
-                .copied()
-                .and_then(|id| self.note_index(id))
-            {
-                self.activate(note, cx);
-                return;
+        if let Some((at, _)) = self.history_destination(false) {
+            self.history_jump(at, cx);
+        }
+    }
+
+    /// Jump straight to a history entry (dropdown pick).
+    pub(super) fn history_jump(&mut self, at: usize, cx: &mut Context<Self>) {
+        let Some(note) = self
+            .history
+            .get(at)
+            .copied()
+            .and_then(|id| self.note_index(id))
+        else {
+            return;
+        };
+        self.history_at = at;
+        self.activate(note, cx);
+    }
+
+    /// Breadcrumb folder click: open the explorer on that folder —
+    /// expand the chain, select it, scroll it into view.
+    pub(super) fn reveal_folder_in_tree(&mut self, rel: &Path, cx: &mut Context<Self>) {
+        let abs = match &self.vault_path {
+            Some(vault) => vault.join(rel),
+            None => rel.to_path_buf(),
+        };
+        let Some(folder) = self
+            .folders
+            .iter()
+            .position(|f| f.path.as_deref() == Some(abs.as_path()))
+        else {
+            return;
+        };
+        self.left_open = true;
+        self.left_view = LeftView::Files;
+        let mut chain = Some(folder);
+        while let Some(f) = chain {
+            self.expanded.insert(f);
+            chain = self.folders.get(f).and_then(|f| f.parent);
+        }
+        let rows = self.tree_rows();
+        if let Some(index) = rows
+            .iter()
+            .position(|r| matches!(r.kind, TreeKind::Folder(f) if f == folder))
+        {
+            self.tree_cursor = index;
+            self.file_list_scroll
+                .scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
+    /// Direct children of a vault-relative folder, for the
+    /// breadcrumb segment menu: (label, note index or folder rel).
+    pub(super) fn folder_children(&self, rel: &Path) -> Vec<(String, Option<usize>, PathBuf)> {
+        let abs = match &self.vault_path {
+            Some(vault) => vault.join(rel),
+            None => rel.to_path_buf(),
+        };
+        let folder = self
+            .folders
+            .iter()
+            .position(|f| f.path.as_deref() == Some(abs.as_path()));
+        let mut out: Vec<(String, Option<usize>, PathBuf)> = Vec::new();
+        for (i, f) in self.folders.iter().enumerate() {
+            if f.parent == folder && Some(i) != folder {
+                let child_rel = match f.path.as_deref().and_then(|p| {
+                    self.vault_path
+                        .as_deref()
+                        .and_then(|v| p.strip_prefix(v).ok())
+                }) {
+                    Some(r) => r.to_path_buf(),
+                    None => rel.join(&f.name),
+                };
+                out.push((format!("{}/", f.name), None, child_rel));
             }
         }
+        for (i, note) in self.notes.iter().enumerate() {
+            if note.folder == folder {
+                out.push((note.title.clone(), Some(i), rel.to_path_buf()));
+            }
+        }
+        out.sort_by_key(|a| a.0.to_lowercase());
+        out.truncate(30);
+        out
     }
 
     // ---- queries ---------------------------------------------------------

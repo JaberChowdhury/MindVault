@@ -135,6 +135,8 @@ impl NotesApp {
             focused_second: true,
             other,
             other_state,
+            other_history: Vec::new(),
+            other_history_at: 0,
         });
         self.graph = None;
         self.attachment_preview = None;
@@ -200,6 +202,8 @@ impl NotesApp {
                     focused_second: dest_second,
                     other: remaining,
                     other_state: remaining_state,
+                    other_history: Vec::new(),
+                    other_history_at: 0,
                 });
                 self.finish_tab_drop(id, note, cx);
                 Some(dest_second)
@@ -281,6 +285,8 @@ impl NotesApp {
                     focused_second,
                     other: source,
                     other_state: source_state,
+                    other_history: Vec::new(),
+                    other_history_at: 0,
                 });
                 self.finish_tab_drop(id, note, cx);
                 Some(focused_second)
@@ -314,6 +320,8 @@ impl NotesApp {
         }
         std::mem::swap(&mut self.tabs, &mut split.other);
         std::mem::swap(&mut self.tab_state, &mut split.other_state);
+        std::mem::swap(&mut self.history, &mut split.other_history);
+        std::mem::swap(&mut self.history_at, &mut split.other_history_at);
         split.focused_second = second;
         self.pane_close_guard_armed = false;
         self.pending_focus = self.tabs.active().copied();
@@ -716,6 +724,8 @@ impl NotesApp {
                     focused_second: true,
                     other: first,
                     other_state: first_state,
+                    other_history: Vec::new(),
+                    other_history_at: 0,
                 });
             }
             Some((second, second_state)) => {
@@ -727,6 +737,8 @@ impl NotesApp {
                     focused_second: false,
                     other: second,
                     other_state: second_state,
+                    other_history: Vec::new(),
+                    other_history_at: 0,
                 });
             }
             None => {

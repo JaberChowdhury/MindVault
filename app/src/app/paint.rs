@@ -3993,248 +3993,45 @@ impl NotesApp {
             .into_any_element()
     }
 
-    pub(super) fn editor_nav(
-        &self,
-        theme: &Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        // Nav squeeze: nine 32px controls need ~320px, but a split
-        // pane can be 220. Estimate this pane's width; when narrow,
-        // graph/mind-map/slides (ribbon + palette) step aside so
-        // back/forward, view mode and the menu never clip.
-        let (effective_left, effective_right) = self.effective_sidebars(window);
-        let editor_width = f32::from(window.bounds().size.width)
-            - RIBBON_WIDTH
-            - effective_left.unwrap_or(0.0)
-            - effective_right.unwrap_or(0.0);
-        let pane_width = match &self.split {
-            Some(split) if split.axis == crate::layout::SplitAxis::Right => {
-                let share = if split.focused_second {
-                    1.0 - split.ratio
-                } else {
-                    split.ratio
-                };
-                editor_width * share
-            }
-            _ => editor_width,
-        };
-        let roomy = pane_width >= 400.0;
-        let back = self.history_at > 0;
-        let forward = self.history_at + 1 < self.history.len();
-        let view_mode = self.active_view_mode();
-        let painter = self.painter;
-
-        let more_button = ContextMenu::trigger(
-            shell::icon(
-                theme,
-                painter,
-                "editor-more",
-                glyph::EllipsisVertical,
-                false,
-            )
-            .id("editor-more")
-            .tooltip(|window, cx| Tooltip::text("More options", window, cx))
-            .on_click(cx.listener(|this, _, window, cx| {
-                ContextMenu::toggle(
-                    this,
-                    |this: &mut NotesApp| &mut this.editor_menu,
-                    (),
-                    Place::BelowEnd,
-                    |this, _, cx| {
-                        (
-                            this.editor_menu_items(cx),
-                            move |this: &mut NotesApp, path: &[usize], window, cx| {
-                                this.handle_editor_menu(path, window, cx);
-                            },
-                        )
-                    },
-                    window,
-                    cx,
-                );
-            })),
-            |this: &mut NotesApp| &mut this.editor_menu,
-            (),
-            cx,
-        );
-
-        let kanban_toggle = self
-            .kanban_active()
-            .then(|| crate::kanban::nav_toggle(self, theme, cx));
-        let more = gpui::div()
-            .relative()
-            .child(more_button)
-            .children(self.editor_menu.render_for(
-                &(),
-                "editor-more-menu",
-                |this: &mut NotesApp| &mut this.editor_menu,
-                window,
-                cx,
-            ));
-
-        let mut bar = shell::bar()
-            .overflow_hidden()
-            .h(px(36.0))
-            .gap(px(2.0))
-            .px(px(8.0))
-            .child(
-                shell::icon(theme, painter, "history-back", glyph::ArrowLeft, back)
-                    .id("history-back")
-                    .tooltip(shell::command_tip(
-                        "Navigate back",
-                        "go-back",
-                        &self.hotkey_overrides,
-                    ))
-                    .when(back, |button| {
-                        button.on_click(cx.listener(|this, _, _, cx| this.back(cx)))
-                    }),
-            )
-            .child(
-                shell::icon(
-                    theme,
-                    painter,
-                    "history-forward",
-                    glyph::ArrowRight,
-                    forward,
-                )
-                .id("history-forward")
-                .tooltip(shell::command_tip(
-                    "Navigate forward",
-                    "go-forward",
-                    &self.hotkey_overrides,
-                ))
-                .when(forward, |button| {
-                    button.on_click(cx.listener(|this, _, _, cx| this.forward(cx)))
-                }),
-            )
-            .child(shell::spacer());
-        if roomy {
-            bar = bar.child(
-                shell::icon(
-                    theme,
-                    painter,
-                    "tab-local-graph",
-                    glyph::GitGraph,
-                    matches!(
-                        self.graph.as_ref().map(|state| state.mode),
-                        Some(crate::graph_view::GraphMode::Local)
-                    ),
-                )
-                .id("tab-local-graph")
-                .tooltip(shell::command_tip(
-                    "Local graph",
-                    "graph-local",
-                    &self.hotkey_overrides,
-                ))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.open_graph(crate::graph_view::GraphMode::Local, cx)
-                })),
-            );
-        }
-        bar = bar
-            .child(
-                shell::icon(
-                    theme,
-                    painter,
-                    "tab-reading",
-                    glyph::BookOpen,
-                    view_mode.is_reading(),
-                )
-                .id("tab-reading")
-                .tooltip(shell::command_tip(
-                    if view_mode.is_reading() {
-                        "Reading view — click to edit"
-                    } else {
-                        "Reading view"
-                    },
-                    "toggle-reading-view",
-                    &self.hotkey_overrides,
-                ))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_reading(cx))),
-            )
-            .child(
-                shell::icon(
-                    theme,
-                    painter,
-                    "tab-source",
-                    glyph::Code,
-                    view_mode == crate::reading::ViewMode::Source,
-                )
-                .id("tab-source")
-                .tooltip(shell::command_tip(
-                    "Toggle source mode",
-                    "toggle-source-mode",
-                    &self.hotkey_overrides,
-                ))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_source(cx))),
-            );
-        if roomy {
-            bar = bar
-                .child(
-                    shell::icon(
-                        theme,
-                        painter,
-                        "tab-mindmap",
-                        glyph::Network,
-                        self.mindmap.is_some(),
-                    )
-                    .id("tab-mindmap")
-                    .tooltip(shell::command_tip(
-                        "Mind map",
-                        "open-mind-map",
-                        &self.hotkey_overrides,
-                    ))
-                    .on_click(cx.listener(|this, _, _, cx| this.mindmap_toggle(cx))),
-                )
-                .child(
-                    shell::icon(theme, painter, "tab-slides", glyph::Presentation, false)
-                        .id("tab-slides")
-                        .tooltip(shell::command_tip(
-                            "Start presentation",
-                            "start-presentation",
-                            &self.hotkey_overrides,
-                        ))
-                        .on_click(cx.listener(|this, _, _, cx| this.slides_start(cx))),
-                );
-        }
-        bar.children(kanban_toggle).child(more).into_any_element()
-    }
-
     pub(super) fn editor_area(
         &self,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.web_pane.is_some() {
-            return self.render_web_pane(theme, cx);
-        }
-        if self.canvas_pane.is_some() {
-            return crate::canvas_pane::render(self, theme, window, cx);
-        }
-        if self.drawing_pane.is_some() {
-            return crate::excalidraw::render(self, theme, window, cx);
-        }
-        if self.kanban_showing() {
-            return crate::kanban::render(self, theme, window, cx);
-        }
-        if self.base_pane.is_some() {
-            return crate::bases::render(self, theme, window, cx);
-        }
-        if self.graph.is_some() {
-            return crate::graph_view::render(self, theme, window, cx);
-        }
-        if self.mindmap.is_some() {
-            return crate::mindmap_view::render(self, theme, window, cx);
-        }
-        if self.git_panel.diff.is_some() {
-            return self.render_git_diff(theme, cx);
-        }
-        if self.history_tab_active && self.version_history.is_some() {
-            return self.render_version_history(theme, window, cx);
-        }
-        if self.attachment_preview.is_some() {
-            return self.render_attachment_preview(theme, window, cx);
+        // Non-note surfaces keep the same breadcrumb header
+        // (graph/canvas/base/… name themselves there), so
+        // back/forward + path never vanish between tab types.
+        let surface: Option<AnyElement> = if self.web_pane.is_some() {
+            Some(self.render_web_pane(theme, cx))
+        } else if self.canvas_pane.is_some() {
+            Some(crate::canvas_pane::render(self, theme, window, cx))
+        } else if self.drawing_pane.is_some() {
+            Some(crate::excalidraw::render(self, theme, window, cx))
+        } else if self.kanban_showing() {
+            Some(crate::kanban::render(self, theme, window, cx))
+        } else if self.base_pane.is_some() {
+            Some(crate::bases::render(self, theme, window, cx))
+        } else if self.graph.is_some() {
+            Some(crate::graph_view::render(self, theme, window, cx))
+        } else if self.mindmap.is_some() {
+            Some(crate::mindmap_view::render(self, theme, window, cx))
+        } else if self.git_panel.diff.is_some() {
+            Some(self.render_git_diff(theme, cx))
+        } else if self.history_tab_active && self.version_history.is_some() {
+            Some(self.render_version_history(theme, window, cx))
+        } else if self.attachment_preview.is_some() {
+            Some(self.render_attachment_preview(theme, window, cx))
+        } else {
+            None
+        };
+        if let Some(surface) = surface {
+            return shell::page(theme)
+                .when(self.settings.show_tab_title_bar, |page| {
+                    page.child(self.editor_nav(theme, window, cx))
+                })
+                .child(surface)
+                .into_any_element();
         }
         let find_bar = (self.find.open && self.find.note == self.active_note())
             .then(|| crate::find_replace::render_bar(self, theme, cx));
@@ -4261,7 +4058,7 @@ impl NotesApp {
                     false,
                     px(40.0),
                     shell::page(theme)
-                        .when(self.settings.show_tab_title_bar && !stats_active, |page| {
+                        .when(self.settings.show_tab_title_bar, |page| {
                             page.child(self.editor_nav(theme, window, cx))
                         })
                         .when_some(
@@ -4389,13 +4186,25 @@ impl NotesApp {
             .when(!focused, |body| {
                 body.on_click(cx.listener(move |this, _, _, cx| this.focus_pane(visual_second, cx)))
             })
-            .when(
-                focused && self.settings.show_tab_title_bar && !stats_active,
-                |body| {
-                    body.child(self.editor_nav(theme, window, cx))
-                        .when_some(self.formatting_bar(theme, cx), |body, bar| body.child(bar))
-                },
-            )
+            .when(self.settings.show_tab_title_bar, |body| {
+                body.child(self.editor_nav_pane(
+                    theme,
+                    window,
+                    cx,
+                    note,
+                    visual_second,
+                    focused,
+                    stats_active,
+                ))
+                .when_some(
+                    if focused && !stats_active {
+                        self.formatting_bar(theme, cx)
+                    } else {
+                        None
+                    },
+                    |body, bar| body.child(bar),
+                )
+            })
             .when_some(banner, |body, banner| body.child(banner))
             .child(if self.tab_state_for(visual_second).stacked {
                 self.stacked_area(theme, window, cx, strip, focused, visual_second)
