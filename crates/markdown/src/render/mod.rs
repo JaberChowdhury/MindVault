@@ -2244,15 +2244,15 @@ mod tests {
     #[test]
     fn ordered_marker_column_grows_with_font_and_digits() {
         // Default body size, single digit: the standing column.
-        assert_eq!(ordered_marker_width(1, 14.0), MARKER_WIDTH);
-        assert_eq!(ordered_marker_width(9, 14.0), MARKER_WIDTH);
+        assert_eq!(ordered_marker_width(1, 14.0, 17.5), 17.5);
+        assert_eq!(ordered_marker_width(9, 14.0, 17.5), 17.5);
         // Two digits at default size already outgrow the fixed column
         // that used to wrap the period onto its own line.
-        assert!(ordered_marker_width(10, 14.0) > MARKER_WIDTH);
-        assert!(ordered_marker_width(100, 14.0) > ordered_marker_width(10, 14.0));
+        assert!(ordered_marker_width(10, 14.0, 17.5) > 17.5);
+        assert!(ordered_marker_width(100, 14.0, 17.5) > ordered_marker_width(10, 14.0, 17.5));
         // A larger font or document zoom: even one wide digit plus its
         // period needs more than the fixed column.
-        assert!(ordered_marker_width(2, 20.0) > MARKER_WIDTH);
-        assert!(ordered_marker_width(8, 22.0) > ordered_marker_width(8, 20.0));
+        assert!(ordered_marker_width(2, 20.0, 25.0) > 25.0);
+        assert!(ordered_marker_width(8, 22.0, 27.5) > ordered_marker_width(8, 20.0, 25.0));
     }
 }
