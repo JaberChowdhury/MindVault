@@ -85,7 +85,8 @@ impl Default for Zoom {
     fn default() -> Self {
         Self {
             min: 0.5,
-            max: 2.0,
+            // 500% inline too, on top of document zoom.
+            max: 5.0,
             step: 1.25,
         }
     }
@@ -133,6 +134,28 @@ pub(crate) fn set_zoom(cx: &mut App, zoom: Zoom) {
 /// The tallest the diagram stands on its own, whatever its height. A height
 /// the fence states is the whole box's, band included, taken as it is.
 const MAX_HEIGHT: f32 = 480.0;
+
+/// Raster ceilings: a 500%-zoomed diagram stays crisp without an
+/// unbounded bitmap (8192px a side, 32M pixels ≈ 128MiB worst case,
+/// reached only by a huge diagram at full zoom).
+pub const MAX_RASTER_SIDE: f32 = 8192.0;
+pub const MAX_RASTER_PIXELS: f32 = 32_000_000.0;
+
+/// The raster scale for a diagram displayed at `display_scale`
+/// (device pixels per SVG unit): supersampled 1.5x for crisp
+/// edges, quantized up to quarter steps so small zoom changes
+/// reuse the cached raster, and capped memory-safe above.
+pub fn raster_scale(display_scale: f32, natural: (f32, f32)) -> f32 {
+    if !display_scale.is_finite() || display_scale <= 0.0 {
+        return 1.0;
+    }
+    let wanted = (display_scale * 1.5 * 4.0).ceil() / 4.0;
+    let longest = natural.0.max(natural.1).max(1.0);
+    let by_side = MAX_RASTER_SIDE / longest;
+    let area = (natural.0 * natural.1).max(1.0);
+    let by_area = (MAX_RASTER_PIXELS / area).sqrt();
+    wanted.min(by_side).min(by_area).max(0.05)
+}
 
 /// A drawn diagram, or the error's text for source that did not draw, so a
 /// fence being typed is not parsed again every frame.
@@ -340,6 +363,13 @@ pub fn svg(code: &str, size: f32, theme: &Theme) -> Option<(String, f32, f32)> {
 }
 
 pub fn png(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<Vec<u8>> {
+    png_scaled(code, size, theme, scale).map(|(bytes, _)| bytes)
+}
+
+/// [`png`] plus the raster scale actually used after the memory
+/// caps, so a viewer displaying at a zoom can size the image by
+/// the real pixels it got.
+pub fn png_scaled(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<(Vec<u8>, f32)> {
     let fonts = ui::fonts::database();
     let families = Families::resolve(&theme.font_sans, &theme.font_mono, &fonts);
     let parsing = usvg::Options {
@@ -357,14 +387,13 @@ pub fn png(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<Vec<u8>> 
     let shaper = Shaper { families, fonts };
     let drawing = ::mermaid::render(code, &options, &shaper).ok()?;
     let svg = usvg::Tree::from_data(drawing.svg.as_bytes(), &parsing).ok()?;
-    // A bitmap this size is a few hundred megabytes at worst; keep the
-    // longest side under the same ceiling the PDF renderer enforces.
-    let longest = svg.size().width().max(svg.size().height());
-    let scale = if longest > 4000.0 {
-        (4000.0 / longest).min(scale)
-    } else {
-        scale
-    };
+    // Memory-safe caps (see `raster_scale`); the requested scale
+    // already carries any supersampling the caller wants.
+    let natural = (svg.size().width(), svg.size().height());
+    let scale = scale
+        .min(MAX_RASTER_SIDE / natural.0.max(natural.1).max(1.0))
+        .min((MAX_RASTER_PIXELS / (natural.0 * natural.1).max(1.0)).sqrt())
+        .max(0.05);
     let size = svg.size().to_int_size().scale_by(scale)?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())?;
     resvg::render(
@@ -388,7 +417,7 @@ pub fn png(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<Vec<u8>> 
     image::DynamicImage::ImageRgba8(buffer)
         .write_to(&mut out, image::ImageFormat::Png)
         .ok()?;
-    Some(out.into_inner())
+    Some((out.into_inner(), scale))
 }
 
 fn drawn(
@@ -497,9 +526,19 @@ pub(crate) fn render(
     code: &str,
     height: Option<u32>,
     block: usize,
+    doc_scale: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> Result<AnyElement, SharedString> {
+    // Document zoom (Ctrl/Cmd +/-): the whole box — viewport
+    // height, diagram, stated fence height — scales with the
+    // text around it, panning when wider than the column.
+    let doc = if doc_scale.is_finite() {
+        doc_scale.clamp(0.1, 10.0)
+    } else {
+        1.0
+    };
+    let height = height.map(|height| (height as f32 * doc).round() as u32);
     let size = TextStyle::Callout.painted();
     let theme = Theme::of(cx).clone();
     let fence = window.use_keyed_state(
@@ -551,13 +590,30 @@ pub(crate) fn render(
     );
     let view = *state.read(cx);
     let zoom = Zoom::of(cx);
-    let fit = view.frame.map_or(1.0, |frame| fit(natural, frame));
+    // Fit is measured against the unzoomed box, then the document
+    // zoom multiplies it: at 500% the diagram is 5x its fitted
+    // size and pans inside the column instead of shrinking back.
+    let fit = view.frame.map_or(1.0, |frame| {
+        fit(
+            natural,
+            Size {
+                width: frame.width,
+                height: px(MAX_HEIGHT),
+            },
+        )
+    });
     let floor = zoom.min.min(fit);
-    // Until a press, a diagram larger than its box opens fitted to it.
-    let scale = view.zoom.unwrap_or(fit).clamp(floor, zoom.max);
+    // `view.zoom` is relative to the document zoom, so Ctrl/Cmd +/-
+    // rescales an already-zoomed diagram proportionally.
+    let relative = view.zoom.unwrap_or(fit).clamp(floor, zoom.max);
+    let scale = relative * doc;
     let image = diagram
         .update(cx, |diagram, cx| {
-            diagram.raster(scale * window.scale_factor(), window, cx)
+            diagram.raster(
+                raster_scale(scale * window.scale_factor(), natural),
+                window,
+                cx,
+            )
         })
         .ok_or_else(|| SharedString::from("The diagram could not be drawn."))?;
 
@@ -575,7 +631,7 @@ pub(crate) fn render(
         .w_full()
         .map(|el| match height {
             Some(_) => el.flex_1().min_h_0(),
-            None => el.h(px(natural.1.min(MAX_HEIGHT))),
+            None => el.h(px((natural.1 * fit * doc).min(MAX_HEIGHT * doc))),
         })
         .overflow_hidden()
         .map(|el| match view.held {
@@ -632,7 +688,7 @@ pub(crate) fn render(
                         .h(px(natural.1 * scale)),
                 ),
         )
-        .child(controls(&id, &state, view, scale, floor, zoom, &theme));
+        .child(controls(&id, &state, view, relative, floor, zoom, &theme));
 
     let expand = expand_button(code, key as usize, &theme, window, cx);
     Ok(fence_panel(&theme)
