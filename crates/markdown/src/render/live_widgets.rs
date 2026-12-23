@@ -198,8 +198,19 @@ impl Widget {
         // padded one its bounds would start at the content edge and
         // run a padding's width past the widget's foot, into the line
         // below.
+        // A flex column at the column's full width, so the widget
+        // stretches to the readable column instead of shrink-wrapping
+        // its panel to the diagram's (or chart canvas's) min-content
+        // inside the gutter's flex row — the band, Expand and Copy
+        // then sit at the panel's real edges, and a diagram centres
+        // in the room it has. A picture still hugs its stated width
+        // (`self_start` in `image_element`).
         div()
             .relative()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
             .opacity(opacity)
             // The painted block's key context, as in blocks: a control
             // the widget paints (a dataview input, a tasks checkbox)
@@ -213,7 +224,16 @@ impl Widget {
                 .absolute()
                 .size_full(),
             )
-            .child(div().px(px(CODE_PADDING_X)).py(px(4.0)).child(element))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .px(px(CODE_PADDING_X))
+                    .py(px(4.0))
+                    .child(div().w_full().min_w_0().child(element)),
+            )
             .into_any_element()
     }
 }

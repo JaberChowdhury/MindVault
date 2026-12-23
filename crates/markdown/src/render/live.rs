@@ -1094,11 +1094,7 @@ fn multiline_marks(lines: &[&str], ctxs: &[Ctx], infos: &mut [LineInfo]) {
                 // Skip the escaped character whole: stepping one byte
                 // into a multi-byte character would leave `pos` off a
                 // char boundary for the slices below.
-                pos += 1
-                    + text[pos + 1..]
-                        .chars()
-                        .next()
-                        .map_or(0, char::len_utf8);
+                pos += 1 + text[pos + 1..].chars().next().map_or(0, char::len_utf8);
                 continue;
             }
             if byte == b'`' {
@@ -4179,6 +4175,151 @@ fn typo_key(typography: &Typography) -> u64 {
     hasher.finish()
 }
 
+/// What a visible line is, for spacing: the block it belongs to, at the
+/// grain the gap above it is decided. Internal lines of a multi-line
+/// block (a fence's body, math, frontmatter) and transparent slivers
+/// (a comment, a setext underline) carry no gap and do not move the
+/// previous-block marker, so the block after them spaces from the
+/// block they belong to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Role {
+    Blank,
+    Heading(u8),
+    List,
+    Para,
+    /// An indented continuation of the paragraph or item above.
+    Continuation,
+    Quote,
+    /// A block that stands alone: a widget, a table grid, a fence, a
+    /// rule, display math, an indented code block.
+    Block,
+    Frontmatter,
+    Internal,
+    Transparent,
+}
+
+fn role_of(line: &str, ctx: &Ctx, widget: bool, table: bool) -> Role {
+    if widget || table {
+        return Role::Block;
+    }
+    match ctx {
+        Ctx::FenceOpen(_) | Ctx::MathOpen | Ctx::IndentedCode => return Role::Block,
+        Ctx::FenceBody(_)
+        | Ctx::FenceClose
+        | Ctx::MathBody(_)
+        | Ctx::MathClose
+        | Ctx::Frontmatter
+        | Ctx::FrontClose
+        | Ctx::TableDelim
+        | Ctx::TableRow(..) => return Role::Internal,
+        Ctx::FrontOpen => return Role::Frontmatter,
+        Ctx::SetextHeading(level) => return Role::Heading(*level),
+        Ctx::SetextUnderline | Ctx::CommentBody | Ctx::HtmlHidden | Ctx::FootnoteBody => {
+            return Role::Transparent;
+        }
+        Ctx::TableHeader(_) => return Role::Block,
+        Ctx::QuoteLazy(_) => return Role::Quote,
+        Ctx::Normal | Ctx::CalloutBody(_) => {}
+    }
+    // Past any quote bars: a quoted heading or list spaces as itself,
+    // a quoted paragraph as a quote.
+    let mut rest = line.trim_start_matches(' ');
+    let mut quoted = matches!(ctx, Ctx::CalloutBody(_));
+    while let Some(after) = rest.strip_prefix('>') {
+        quoted = true;
+        rest = after.strip_prefix(' ').unwrap_or(after);
+    }
+    if rest.trim().is_empty() {
+        return Role::Blank;
+    }
+    if let Some(level) = heading_level(line) {
+        return Role::Heading(level);
+    }
+    let indent = rest.len() - rest.trim_start_matches(' ').len();
+    let content = &rest[indent..];
+    if indent <= 3 && is_rule(content) {
+        return Role::Block;
+    }
+    if list_item(rest, indent..rest.len()).is_some() {
+        return Role::List;
+    }
+    if quoted {
+        return Role::Quote;
+    }
+    if indent >= 2 {
+        return Role::Continuation;
+    }
+    Role::Para
+}
+
+/// The gap above each line, in the typography's em tokens — Obsidian's
+/// rhythm in live preview. Blank lines keep their own row height (the
+/// caret still lands on them, row mapping is untouched: these are
+/// column gaps, not fake rows) and the token gap for the boundary
+/// they separate is added above the next block, as Obsidian keeps
+/// both. Consecutive lines of one paragraph or quote, and a block's
+/// internal lines, get nothing; list items get `list_gap`; a heading
+/// gets `heading_top` above and `heading_bottom` below; everything
+/// else that starts a block — a paragraph after a blank, a widget, a
+/// table, a fence — gets `block_gap`. Hidden lines get nothing and do
+/// not break the boundary they sit inside. The tokens are em of the
+/// body size, so zoom scales the gaps with the type at any scale.
+fn column_gaps(
+    lines: &[&str],
+    ctxs: &[Ctx],
+    hidden: &[bool],
+    widgets: &[bool],
+    tables: &[bool],
+    typography: &Typography,
+) -> Vec<f32> {
+    let mut gaps = vec![0.0; lines.len()];
+    let mut previous: Option<Role> = None;
+    let mut blank_between = false;
+    for index in 0..lines.len() {
+        if hidden.get(index).copied().unwrap_or(false) {
+            continue;
+        }
+        let role = role_of(
+            lines[index],
+            &ctxs[index],
+            widgets.get(index).copied().unwrap_or(false),
+            tables.get(index).copied().unwrap_or(false),
+        );
+        match role {
+            Role::Blank => {
+                blank_between = true;
+                continue;
+            }
+            Role::Internal | Role::Transparent => continue,
+            _ => {}
+        }
+        if let Some(prev) = previous {
+            gaps[index] = match (prev, role) {
+                (_, Role::Heading(level)) if prev != Role::Frontmatter => {
+                    typography.heading_top(level)
+                }
+                (Role::Heading(_), _) => typography.heading_bottom(),
+                (Role::List, Role::List) => typography.list_gap(),
+                (Role::List, Role::Continuation) | (Role::Para, Role::Continuation) => {
+                    if blank_between {
+                        typography.list_gap()
+                    } else {
+                        0.0
+                    }
+                }
+                (Role::Para, Role::List) | (Role::List, Role::Para) if !blank_between => {
+                    typography.list_gap()
+                }
+                (Role::Para, Role::Para) | (Role::Quote, Role::Quote) if !blank_between => 0.0,
+                _ => typography.block_gap(),
+            };
+        }
+        previous = Some(role);
+        blank_between = false;
+    }
+    gaps
+}
+
 /// The frame tables for `source` as it stands, from its cache where
 /// the text, type size, gutter and revealed lines are unchanged.
 /// `reveal` is the caret/selection's source range before math
@@ -4406,6 +4547,20 @@ fn live_frame(
             }
         })
         .collect();
+    let gaps: Rc<[Pixels]> = column_gaps(
+        &lines,
+        &ctxs,
+        &hidden,
+        &plan.widgets.iter().map(Option::is_some).collect::<Vec<_>>(),
+        &(0..lines.len())
+            .map(|index| group_of[index].is_some_and(|group| groups[group].lines.start == index))
+            .collect::<Vec<_>>(),
+        typography,
+    )
+    .into_iter()
+    .map(px)
+    .collect::<Vec<_>>()
+    .into();
     let frame = LiveFrame {
         generation: source.generation(),
         typo_key: typo,
@@ -4422,7 +4577,7 @@ fn live_frame(
         reveal_lines,
         keys,
         guesses,
-        gaps: vec![px(0.0); lines.len()].into(),
+        gaps,
         hidden,
         widget_hidden: plan.hidden.into(),
         item_of,
@@ -4585,6 +4740,8 @@ fn table_element(
     let inner = match gutter {
         Some(gutter) if gutter.shown() => div()
             .flex()
+            .w_full()
+            .min_w_0()
             .items_start()
             .child(gutter.numbers(&numbers))
             .child(div().flex_1().min_w_0().child(scrolled))
@@ -4838,7 +4995,8 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         let items = (0..ranges.len())
             .filter(|index| !frame.hidden[*index] || frame.widget_hidden[*index])
             .map(|index| {
-                build_item(
+                let gap = frame.gaps[index];
+                let item = build_item(
                     &frame,
                     index,
                     code,
@@ -4854,7 +5012,8 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
                     base,
                     Some(&syntax),
                     None,
-                )
+                );
+                div().w_full().mt(gap).child(item).into_any_element()
             })
             .collect::<Vec<_>>();
         return div()
@@ -6006,5 +6165,118 @@ mod tests {
             live_prose_ranges(&text).len()
         });
         println!("prose segments: {}", prose.len());
+    }
+    fn gaps(lines: &[&str]) -> Vec<f32> {
+        gaps_with(lines, &[], &[], &Typography::default())
+    }
+
+    fn gaps_with(
+        lines: &[&str],
+        widget_lines: &[usize],
+        hidden_lines: &[usize],
+        typography: &Typography,
+    ) -> Vec<f32> {
+        let analysis = analyze(lines);
+        let widgets: Vec<bool> = (0..lines.len())
+            .map(|ix| widget_lines.contains(&ix))
+            .collect();
+        let tables: Vec<bool> = analysis
+            .ctxs
+            .iter()
+            .map(|ctx| matches!(ctx, Ctx::TableHeader(_)))
+            .collect();
+        let hidden: Vec<bool> = (0..lines.len())
+            .map(|ix| hidden_lines.contains(&ix))
+            .collect();
+        column_gaps(
+            lines,
+            &analysis.ctxs,
+            &hidden,
+            &widgets,
+            &tables,
+            typography,
+        )
+    }
+
+    #[test]
+    fn column_gaps_follow_the_obsidian_rhythm() {
+        let t = Typography::default();
+        // Heading, blank, paragraph, blank, paragraph: the blank rows
+        // keep their height and the token gap rides above the block
+        // after them; the first line never gaps.
+        let g = gaps(&["# Title", "", "First para.", "", "Second para."]);
+        assert_eq!(g[0], 0.0);
+        assert_eq!(g[1], 0.0, "blank row itself");
+        assert_eq!(g[2], t.heading_bottom());
+        assert_eq!(g[4], t.block_gap());
+        // A heading after prose takes heading_top, blank or not; its
+        // own following line heading_bottom.
+        let g = gaps(&["Prose.", "", "## Section", "Body."]);
+        assert_eq!(g[2], t.heading_top(2));
+        assert_eq!(g[3], t.heading_bottom());
+        assert!(g[2] > t.block_gap());
+        // One paragraph over two lines is one block: no gap. List
+        // items sit at list_gap, nested included.
+        let g = gaps(&[
+            "wrapped",
+            "paragraph",
+            "- one",
+            "- two",
+            "  - nested",
+            "- [ ] task",
+        ]);
+        assert_eq!(g[1], 0.0);
+        assert_eq!(g[3], t.list_gap());
+        assert_eq!(g[4], t.list_gap());
+        assert_eq!(g[5], t.list_gap());
+        // A fence is one block: gap above its opening and above what
+        // follows its close, nothing inside.
+        let g = gaps(&[
+            "Before.",
+            "",
+            "```rust",
+            "let x = 1;",
+            "",
+            "```",
+            "",
+            "After.",
+        ]);
+        assert_eq!(g[2], t.block_gap());
+        assert_eq!(g[3], 0.0);
+        assert_eq!(g[5], 0.0);
+        assert_eq!(g[7], t.block_gap());
+        // A table grid and a widget likewise stand at block_gap.
+        let g = gaps(&["Before.", "", "| A |", "| --- |", "| 1 |", "", "After."]);
+        assert_eq!(g[2], t.block_gap(), "table header");
+        assert_eq!(g[6], t.block_gap(), "after table");
+        let g = gaps_with(
+            &["Before.", "", "```mermaid", "graph LR", "```", "", "After."],
+            &[2],
+            &[3, 4],
+            &t,
+        );
+        assert_eq!(g[2], t.block_gap(), "widget");
+        assert_eq!(g[3], 0.0, "hidden widget body");
+        assert_eq!(g[6], t.block_gap(), "after widget");
+        // Quote lines are one block; leaving the quote gaps.
+        let g = gaps(&["> one", "> two", "", "After."]);
+        assert_eq!(g[1], 0.0);
+        assert_eq!(g[3], t.block_gap());
+    }
+
+    #[test]
+    fn column_gaps_scale_with_zoom() {
+        // Gaps are em tokens: at 500% zoom every gap is five times
+        // its 100% self, finite and proportional to the type.
+        let lines = ["# Title", "", "Para.", "", "- one", "- two", "", "## Next"];
+        let base = gaps(&lines);
+        let zoomed = gaps_with(&lines, &[], &[], &Typography::default().scaled(5.0));
+        for (base, zoomed) in base.iter().zip(&zoomed) {
+            assert!(zoomed.is_finite());
+            assert!(
+                (zoomed - base * 5.0).abs() < 0.01,
+                "gap {base} at 100% is {zoomed} at 500%"
+            );
+        }
     }
 }

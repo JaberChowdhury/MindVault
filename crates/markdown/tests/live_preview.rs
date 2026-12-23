@@ -400,3 +400,78 @@ fn line_numbers_shift_the_column(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// A widget fence fills the column: a press near the column's right
+/// edge, level with the widget, is the widget's — its panel does not
+/// shrink-wrap to the diagram's natural width inside the gutter row.
+#[gpui::test]
+fn a_widget_fence_fills_the_column_width(cx: &mut TestAppContext) {
+    for language in ["mermaid", "chart"] {
+        let source = format!("before\n\n```{language}\ngraph LR\n  A --> B\n```\n\nafter");
+        let fence_start = source.find("```").unwrap();
+        let (page, mut cx) = open(&source, Some(caret(source.len())), cx);
+        cx.update(|_, cx| {
+            let layouts = &page.read(cx).layouts;
+            let (before, _) = layouts
+                .position(Cursor::new(0, Part::Code, 0), Affinity::Downstream)
+                .unwrap();
+            let _ = before;
+            let middle_y = layouts
+                .top(Cursor::new(0, Part::Code, fence_start))
+                .unwrap()
+                + px(12.0);
+            // The page is 480 wide; near its right edge is inside a
+            // full-width panel and far outside a shrink-wrapped one.
+            assert_eq!(
+                layouts.hit(point(px(450.0), middle_y)),
+                Some((
+                    Cursor::new(0, Part::Code, fence_start),
+                    Affinity::Downstream
+                )),
+                "{language} widget fills the column"
+            );
+        });
+    }
+}
+
+/// Live preview spacing: list items sit a list_gap apart (more than
+/// one line height, less than a paragraph break), and a paragraph
+/// after a blank line carries the blank row plus block_gap.
+#[gpui::test]
+fn live_preview_spacing_separates_blocks(cx: &mut TestAppContext) {
+    let source = "# Title\n\nFirst para.\n\n- one\n- two\n\nSecond para.\nlast";
+    let (page, mut cx) = open(source, Some(caret(source.len())), cx);
+    cx.update(|_, cx| {
+        let layouts = &page.read(cx).layouts;
+        let y_of = |needle: &str| {
+            let offset = source.find(needle).unwrap();
+            layouts
+                .position(Cursor::new(0, Part::Code, offset), Affinity::Downstream)
+                .unwrap_or_else(|| panic!("no position for {needle}"))
+        };
+        let (first, line_h) = y_of("First");
+        let (one, _) = y_of("one");
+        let (two, _) = y_of("two");
+        let (second, _) = y_of("Second");
+        let (last, _) = y_of("last");
+        // Adjacent paragraph lines: exactly one line height.
+        assert!(
+            (last.y - second.y - line_h).abs() < px(1.0),
+            "wrapped paragraph lines stay tight: {:?} vs {line_h:?}",
+            last.y - second.y
+        );
+        // List items: line height plus a list gap.
+        assert!(
+            two.y - one.y > line_h + px(2.0),
+            "list items breathe: {:?} vs line {line_h:?}",
+            two.y - one.y
+        );
+        // Paragraph, blank, list: blank row plus a block gap is more
+        // than two line heights from para to first item.
+        assert!(
+            one.y - first.y > line_h * 2.0 + px(2.0),
+            "block boundary breathes: {:?}",
+            one.y - first.y
+        );
+    });
+}
