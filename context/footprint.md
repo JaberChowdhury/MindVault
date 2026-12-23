@@ -114,3 +114,16 @@ measurement + publication half.
   optimising blind. The persisted search index at 10k notes is
   ~10 MiB on disk (Wave 13); in-memory structures are the suspect,
   not the vault files.
+
+## v0.0.4 update (Wave 15/16, laptop release)
+
+Release build on real hardware (MD's laptop, L1 2,032-note vault):
+idle RSS **112–117 MiB**, idle CPU 0%, shot peak 154 MiB, graph
+182 MiB, cold search p95 0.106 s, scan+index 0.037 s. Shipped
+binaries GUI 113.6 / CLI 19.0 / MCP 3.1 MiB. Wave 16 bundle work
+cut total installed size 142.3 MB → 129.0 MB (**-9.3%**, measured
+on the laptop; see `context/wave16-bundle.md`) and added memory
+caps/interning so large-vault growth is bounded
+(`context/wave16-memory.md`). Still not "tens of MiB" at idle, so
+the roadmap item stays open honestly; the measurement half is done
+in both VM-debug and laptop-release profiles.
