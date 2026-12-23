@@ -516,7 +516,7 @@ fn render_code_chunk(
     let mut options = usvg::Options::default();
     let fonts = ui::fonts::database();
     let font_resolver = {
-        let db = fonts.fonts.clone();
+        let db = fonts.fonts;
         usvg::FontdbResolver::new(move || db)
     };
     let resolvers = usvg::Resolvers {
