@@ -6,32 +6,42 @@
   "html_url": "https://github.com/JaberChowdhury/MindVault/releases/tag/v0.0.4",
   "draft": false,
   "prerelease": false,
-  "notes": "",
+  "notes": "## What's new in v0.0.4\n\nAll changes since v0.0.4 (0 commits).\n\nNo changes since the previous release.\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.4...v0.0.4",
   "assets": [
     {
       "name": "SHA256SUMS",
       "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/SHA256SUMS",
-      "size": 0
+      "size": 618
+    },
+    {
+      "name": "mindvault-v0.0.4-linux-x86_64.AppImage",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-linux-x86_64.AppImage",
+      "size": 55724536
     },
     {
       "name": "mindvault-v0.0.4-linux-x86_64.deb",
       "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-linux-x86_64.deb",
-      "size": 0
+      "size": 46045090
+    },
+    {
+      "name": "mindvault-v0.0.4-linux-x86_64.rpm",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-linux-x86_64.rpm",
+      "size": 46051322
     },
     {
       "name": "mindvault-v0.0.4-linux-x86_64.tar.gz",
       "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-linux-x86_64.tar.gz",
-      "size": 0
+      "size": 59959331
     },
     {
-      "name": "mindvault-v0.0.4-macos-arm64.tar.gz",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-macos-arm64.tar.gz",
-      "size": 0
+      "name": "mindvault-v0.0.4-windows-x86_64-setup.exe",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-windows-x86_64-setup.exe",
+      "size": 39018387
     },
     {
       "name": "mindvault-v0.0.4-windows-x86_64.zip",
       "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-windows-x86_64.zip",
-      "size": 0
+      "size": 55000791
     }
   ]
 }
