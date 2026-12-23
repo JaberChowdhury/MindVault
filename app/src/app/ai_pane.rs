@@ -790,36 +790,46 @@ pub(crate) fn render_ai_settings(
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let ai = &app.settings().ai;
-    let mut col = stack::column().gap(px(6.0));
+    let mut col = stack::column().gap(px(0.0));
     col = col
-        .child(group_title(theme, "Semantic search"))
-        .child(shell::hint(
+        .child(crate::settings::group_header(
             theme,
-            "Semantic search and tag suggestions run fully on-device over a local index. \
-             They need no account, no key and no network, and are always available from the AI panel (ribbon sparkles).",
+            "Semantic search",
+            None,
+            Some(
+                "Semantic search and tag suggestions run fully on-device. They need no account, no key and no network, and are always available from the AI panel.",
+            ),
         ))
-        .child(group_title(theme, "AI chat (bring your own key)"))
-        .child(setting_row(
+        .child(crate::settings::group_header(
+            theme,
+            "AI chat (bring your own key)",
+            None,
+            None,
+        ))
+        .child(crate::settings::group_card(
+            theme,
+            [
+                crate::settings::setting_row(
             theme,
             "Enable AI chat",
             "Off by default. When on, questions send the most relevant note excerpts to your endpoint; the panel names what was sent.",
             toggle(theme, ai.enabled, "ai-enabled-toggle", cx.listener(|this, _, _, cx| {
                 this.toggle_ai_enabled(cx)
             })),
-        ))
-        .child(setting_row(
+        ),
+                crate::settings::setting_row(
             theme,
             "Endpoint",
             "OpenAI-compatible base URL — https://api.openai.com/v1, or http://localhost:11434/v1 for a local model server.",
             stack::column().w(px(320.0)).child(app.ai_endpoint_field.clone()).into_any_element(),
-        ))
-        .child(setting_row(
+        ),
+                crate::settings::setting_row(
             theme,
             "Model",
             "Model name as your endpoint knows it.",
             stack::column().w(px(320.0)).child(app.ai_model_field.clone()).into_any_element(),
-        ))
-        .child(setting_row(
+        ),
+                crate::settings::setting_row(
             theme,
             "API key",
             "Stored in the OS keychain only — never in the vault or settings file, and never shown back. Saving replaces any previous key.",
@@ -846,50 +856,10 @@ pub(crate) fn render_ai_settings(
                         .on_click(cx.listener(|this, _, _, cx| this.delete_ai_key(cx))),
                 )
                 .into_any_element(),
+                ),
+            ],
         ));
     col.into_any_element()
-}
-
-fn group_title(theme: &Theme, title: &str) -> AnyElement {
-    gpui::div()
-        .pt(px(14.0))
-        .pb(px(4.0))
-        .text_size(crate::ui_tokens::TEXT_LABEL)
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(theme.text_faint)
-        .child(title.to_uppercase())
-        .into_any_element()
-}
-
-fn setting_row(theme: &Theme, title: &str, description: &str, control: AnyElement) -> AnyElement {
-    stack::row()
-        .w_full()
-        .items_start()
-        .flex_wrap()
-        .gap(px(16.0))
-        .py(px(12.0))
-        .border_b_1()
-        .border_color(theme.border_faint)
-        .child(
-            stack::column()
-                .flex_1()
-                .min_w(px(220.0))
-                .gap(px(2.0))
-                .child(
-                    gpui::div()
-                        .text_size(crate::ui_tokens::TEXT_BODY)
-                        .text_color(theme.text)
-                        .child(title.to_string()),
-                )
-                .child(
-                    gpui::div()
-                        .text_size(crate::ui_tokens::TEXT_SMALL)
-                        .text_color(theme.text_muted)
-                        .child(description.to_string()),
-                ),
-        )
-        .child(control)
-        .into_any_element()
 }
 
 fn toggle(
