@@ -683,9 +683,9 @@ impl NotesApp {
             "toggle-performance-overlay" => {
                 self.toggle_stats(cx);
                 let state = if self.settings.show_stats {
-                    "Performance overlay on"
+                    "Developer mode on"
                 } else {
-                    "Performance overlay off"
+                    "Developer mode off"
                 };
                 self.show_notice(state, cx);
             }

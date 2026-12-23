@@ -2326,10 +2326,12 @@ impl NotesApp {
         if std::env::var_os("SHOT_FONTS").is_some() {
             this.seed_fonts_shot(cx);
         }
-        // SHOT_STATS=1 shows the performance overlay for its screenshot
-        // without flipping the persisted toggle.
-        if std::env::var_os("SHOT_STATS").is_some() {
+        // SHOT_STATS=1 shows the developer overlay (collapsed) for its
+        // screenshot without flipping the persisted toggle;
+        // SHOT_STATS=expanded seeds demo history + the expanded card.
+        if let Ok(spec) = std::env::var("SHOT_STATS") {
             this.settings.show_stats = true;
+            this.perf.seed_demo(spec == "expanded", cx);
         }
         // SHOT_IMPORT=1 opens the import wizard; SHOT_IMPORT=<path>
         // also seeds that source and runs the dry-run preview, so
