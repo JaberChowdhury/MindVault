@@ -1956,9 +1956,9 @@ pub(crate) const COMMANDS: &[Command] = &[
     ),
     command!(
         "toggle-performance-overlay",
-        "Toggle performance overlay",
+        "Toggle developer mode",
         "View",
-        "Show or hide the FPS / CPU / GPU / memory meter",
+        "Show or hide the bottom-right FPS / CPU / GPU / memory overlay",
         "fps cpu gpu memory stats developer perf meter",
         None,
         glyph::Zap,

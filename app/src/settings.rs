@@ -3171,8 +3171,8 @@ fn general_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> Any
         .child(group_title_scoped(theme, "Developer", Scope::Global))
         .child(setting_row(
             theme,
-            "Performance overlay",
-            "Show a draggable FPS / CPU / GPU / memory meter over the workspace. GPU reads as unavailable where the platform does not measure it. Also available as the Toggle performance overlay command.",
+            "Developer mode",
+            "Show the FPS / frame time / CPU / GPU / memory overlay in the bottom-right corner (60 s sparklines; click it for renderer, 1% low and copy diagnostics). GPU reads \u{2014} where the platform does not measure it. Also available as the Toggle developer mode command.",
             toggle_switch(
                 theme,
                 app.settings().show_stats,
@@ -6249,8 +6249,8 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
     entry(
         SettingsTab::General,
         "Developer",
-        "Performance overlay",
-        "fps stats perf",
+        "Developer mode",
+        "fps cpu gpu memory stats perf developer overlay",
     ),
     entry(
         SettingsTab::General,
