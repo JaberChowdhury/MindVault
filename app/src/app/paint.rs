@@ -1147,7 +1147,7 @@ impl NotesApp {
                     // The view switcher needs ~150px of sidebar
                     // beyond the toggle; below that the ribbon
                     // (always visible) does the switching.
-                    .when(self.left_open && self.left_width >= 240.0, |row| {
+                    .when(effective_left.is_some_and(|width| width >= 240.0), |row| {
                         row.child(
                             self.tab_press(
                                 theme,
