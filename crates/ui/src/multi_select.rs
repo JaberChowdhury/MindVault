@@ -476,7 +476,7 @@ impl MultiSelect {
                             .on_click(cx.listener(move |view, _, _, cx| view.toggle(index, cx)))
                             .child(
                                 icons::icon(icons::glyph::X)
-                                    .size(px(10.0))
+                                    .size(px(theme::icon_scale::size(10.0)))
                                     .text_color(theme.text_muted),
                             ),
                     )
@@ -533,7 +533,7 @@ impl MultiSelect {
                     .on_click(cx.listener(move |view, _, _, cx| view.take(position, cx)))
                     .child(
                         icons::icon(icons::glyph::Plus)
-                            .size(px(13.0))
+                            .size(px(theme::icon_scale::size(13.0)))
                             .text_color(theme.text_muted),
                     )
                     .child("Create")
@@ -579,10 +579,12 @@ impl MultiSelect {
                         .child(
                             div()
                                 .flex_none()
-                                .size(px(13.0))
+                                .size(px(theme::icon_scale::size(13.0)))
                                 .when_some(mark, |slot, mark| {
                                     slot.child(
-                                        icons::icon(mark).size(px(13.0)).text_color(theme.text),
+                                        icons::icon(mark)
+                                            .size(px(theme::icon_scale::size(13.0)))
+                                            .text_color(theme.text),
                                     )
                                 }),
                         )

@@ -909,7 +909,7 @@ fn search_results(
                 }))
                 .child(
                     ui::icons::icon(tab.icon())
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(theme.text_muted),
                 )
                 .child(
@@ -932,7 +932,7 @@ fn search_results(
                 )
                 .child(
                     ui::icons::icon(glyph::ChevronRight)
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(theme.text_faint),
                 ),
         );
@@ -1008,7 +1008,7 @@ fn nav_item(
         }))
         .child(
             ui::icons::icon(tab.icon())
-                .size(crate::ui_tokens::ICON_14)
+                .size(crate::ui_tokens::icon_14())
                 .text_color(icon_color),
         );
     if !narrow {
@@ -1393,6 +1393,59 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                     "Reset",
                     fonts.zoom.abs() < f32::EPSILON,
                     cx.listener(|this, _, _, cx| this.reset_zoom(cx)),
+                ))
+                .into_any_element(),
+        ))
+        .child(setting_row(
+            theme,
+            "Icon size",
+            "Size of the app\u{2019}s icons (ribbon, explorer, tabs, menus). \
+             Icons also scale with zoom above; this setting composes with it. \
+             Icons inside notes do not change.",
+            stack::row()
+                .items_center()
+                .gap(px(6.0))
+                .child(small_button(
+                    theme,
+                    SharedString::from("icon-size-down"),
+                    "\u{2212}",
+                    fonts.icon_scale <= crate::fonts::ICON_SCALE_RANGE.0 + f32::EPSILON,
+                    cx.listener(|this, _, _, cx| {
+                        this.update_fonts(cx, |fonts| fonts.icon_scale -= 0.05);
+                    }),
+                ))
+                .child(
+                    gpui::div()
+                        .min_w(px(120.0))
+                        .text_size(crate::ui_tokens::TEXT_SMALL)
+                        .text_color(theme.text)
+                        .child(if fonts.zoom.abs() < f32::EPSILON {
+                            format!("{:.0}%", fonts.icon_scale * 100.0)
+                        } else {
+                            format!(
+                                "{:.0}% ({:.0}% with zoom)",
+                                fonts.icon_scale * 100.0,
+                                fonts.effective_icon_scale() * 100.0
+                            )
+                        }),
+                )
+                .child(small_button(
+                    theme,
+                    SharedString::from("icon-size-up"),
+                    "+",
+                    fonts.icon_scale >= crate::fonts::ICON_SCALE_RANGE.1 - f32::EPSILON,
+                    cx.listener(|this, _, _, cx| {
+                        this.update_fonts(cx, |fonts| fonts.icon_scale += 0.05);
+                    }),
+                ))
+                .child(small_button(
+                    theme,
+                    SharedString::from("icon-size-reset"),
+                    "Reset",
+                    (fonts.icon_scale - 1.0).abs() < f32::EPSILON,
+                    cx.listener(|this, _, _, cx| {
+                        this.update_fonts(cx, |fonts| fonts.icon_scale = 1.0);
+                    }),
                 ))
                 .into_any_element(),
         ))
@@ -3376,7 +3429,7 @@ fn vault_row(
         })
         .child(
             ui::icons::icon(glyph::Vault)
-                .size(crate::ui_tokens::ICON_16)
+                .size(crate::ui_tokens::icon_16())
                 .text_color(theme.text_muted),
         )
         .child(
@@ -3436,7 +3489,7 @@ fn vault_row(
                 }))
                 .child(
                     ui::icons::icon(glyph::X)
-                        .size(crate::ui_tokens::ICON_12)
+                        .size(crate::ui_tokens::icon_12())
                         .text_color(theme.text_muted),
                 ),
         );
@@ -4058,7 +4111,7 @@ fn spellcheck_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>)
                             }))
                             .child(
                                 ui::icons::icon(glyph::X)
-                                    .size(crate::ui_tokens::ICON_12)
+                                    .size(crate::ui_tokens::icon_12())
                                     .text_color(theme.text_muted),
                             ),
                     ),
@@ -6005,7 +6058,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(28.0))
+                    .size(crate::ui_tokens::icon_box(28.0))
                     .rounded(px(theme::corner::radius(8.0)))
                     .hover(|s| s.bg(theme.element_hover))
                     .cursor_pointer()
@@ -6017,7 +6070,7 @@ fn core_plugins_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -
                     }))
                     .child(
                         ui::icons::icon(glyph::Settings)
-                            .size(crate::ui_tokens::ICON_14)
+                            .size(crate::ui_tokens::icon_14())
                             .text_color(theme.text_muted),
                     ),
             );
@@ -6307,7 +6360,13 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         SettingsTab::Appearance,
         "Fonts",
         "Zoom",
-        "zoom font size ctrl",
+        "zoom font size ctrl icon",
+    ),
+    entry(
+        SettingsTab::Appearance,
+        "Fonts",
+        "Icon size",
+        "icon size scale glyph ribbon toolbar bigger smaller",
     ),
     entry(
         SettingsTab::Appearance,

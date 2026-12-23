@@ -158,11 +158,15 @@ pub fn step(theme: &Theme, icon: impl Into<Icon>, enabled: bool) -> gpui::Div {
     if enabled {
         step.cursor_pointer()
             .hover(|s| s.bg(theme.element_hover))
-            .child(icons::icon(icon).size(px(14.0)).text_color(theme.text))
+            .child(
+                icons::icon(icon)
+                    .size(px(theme::icon_scale::size(14.0)))
+                    .text_color(theme.text),
+            )
     } else {
         step.child(
             icons::icon(icon)
-                .size(px(14.0))
+                .size(px(theme::icon_scale::size(14.0)))
                 .text_color(theme.text_faint),
         )
     }

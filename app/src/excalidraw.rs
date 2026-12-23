@@ -918,7 +918,7 @@ pub(crate) fn render(
                 .tooltip(move |window: &mut Window, cx| Tooltip::text(tip.clone(), window, cx))
                 .child(
                     ui::icons::icon(icon)
-                        .size(crate::ui_tokens::ICON_19)
+                        .size(crate::ui_tokens::icon_19())
                         .text_color(ink),
                 )
                 .when(!letter.is_empty(), |el| {

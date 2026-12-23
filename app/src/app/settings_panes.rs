@@ -176,6 +176,12 @@ impl NotesApp {
     /// Push `self.fonts.zoom` into Bezel's shared editor
     /// adjustment, which is what actually resizes every document.
     pub(super) fn apply_zoom(&self, cx: &mut Context<Self>) {
+        // Icons follow zoom (and the Appearance icon-size setting,
+        // which composes with it): stamp both factors for every
+        // chrome glyph. This is the one funnel Ctrl +/-, Ctrl+0,
+        // the editor's own chords, the Settings slider and restore
+        // all pass through.
+        self.fonts.apply_icon_scale();
         <App as editor::AppExt>::set_editor_text_size(
             cx,
             editor::TextSize {

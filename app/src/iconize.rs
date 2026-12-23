@@ -345,7 +345,7 @@ pub(crate) fn render_overlay(
             .child(
                 theme
                     .icon(glyph::X)
-                    .size(crate::ui_tokens::ICON_12)
+                    .size(crate::ui_tokens::icon_12())
                     .text_color(theme.text_muted),
             ),
     );

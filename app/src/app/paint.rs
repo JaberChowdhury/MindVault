@@ -845,6 +845,7 @@ impl NotesApp {
             mono_family: Some("Geist Mono".into()),
             mono_size: 16.0,
             zoom: 4.0,
+            icon_scale: 1.25,
         };
         self.settings.open = true;
         self.settings.tab = crate::settings::SettingsTab::Appearance;
@@ -2724,7 +2725,7 @@ impl NotesApp {
                                 } else {
                                     glyph::ChevronRight
                                 })
-                                .size(px(12.0))
+                                .size(crate::ui_tokens::icon_12())
                                 .text_color(theme.text_muted),
                         )
                         .into_any_element(),
@@ -2739,7 +2740,7 @@ impl NotesApp {
                         } else {
                             glyph::FolderClosed
                         })
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(if is_selected {
                             theme.accent
                         } else {
@@ -3322,7 +3323,7 @@ impl NotesApp {
                                 .child(
                                     theme
                                         .icon(icon)
-                                        .size(crate::ui_tokens::ICON_14)
+                                        .size(crate::ui_tokens::icon_14())
                                         .text_color(icon_color),
                                 )
                                 .child(
@@ -3338,7 +3339,7 @@ impl NotesApp {
                                     row.child(
                                         theme
                                             .icon(glyph::FileText)
-                                            .size(crate::ui_tokens::ICON_12)
+                                            .size(crate::ui_tokens::icon_12())
                                             .text_color(theme.text_faint),
                                     )
                                 })
@@ -3362,7 +3363,7 @@ impl NotesApp {
                                     row.child(
                                         theme
                                             .icon(glyph::Bookmark)
-                                            .size(crate::ui_tokens::ICON_12)
+                                            .size(crate::ui_tokens::icon_12())
                                             .text_color(theme.text_faint),
                                     )
                                 })
@@ -3379,7 +3380,7 @@ impl NotesApp {
                                     row.child(
                                         theme
                                             .icon(glyph::Circle)
-                                            .size(crate::ui_tokens::ICON_6)
+                                            .size(crate::ui_tokens::icon_6())
                                             .text_color(theme.text_faint),
                                     )
                                 });
@@ -3739,7 +3740,7 @@ impl NotesApp {
                                 crate::search::DocKind::Pdf => glyph::FileText,
                                 crate::search::DocKind::Note => glyph::File,
                             })
-                            .size(px(13.0))
+                            .size(crate::ui_tokens::icon_13())
                             .flex_none()
                             .text_color(theme.text_faint),
                     )
@@ -4747,14 +4748,14 @@ impl NotesApp {
             if pinned {
                 spine = spine.child(
                     ui::icons::icon(glyph::Pin)
-                        .size(crate::ui_tokens::ICON_13)
+                        .size(crate::ui_tokens::icon_13())
                         .text_color(theme.text),
                 );
             }
             if note.is_some_and(|note| self.dirty.contains(&note)) {
                 spine = spine.child(
                     ui::icons::icon(Icon::glyph(glyph::Circle).solid())
-                        .size(crate::ui_tokens::ICON_7)
+                        .size(crate::ui_tokens::icon_7())
                         .text_color(theme.text_muted),
                 );
             }
@@ -5085,7 +5086,7 @@ impl NotesApp {
                     )
                     .child(
                         ui::icons::icon(glyph::LayoutGrid)
-                            .size(crate::ui_tokens::ICON_15)
+                            .size(crate::ui_tokens::icon_15())
                             .text_color(theme.text_muted),
                     )
                     .child(
@@ -5655,7 +5656,7 @@ impl NotesApp {
                             } else {
                                 glyph::ChevronDown
                             })
-                            .size(px(12.0))
+                            .size(crate::ui_tokens::icon_12())
                             .text_color(theme.text_muted),
                     )
                     .into_any_element()
@@ -5813,7 +5814,7 @@ impl NotesApp {
                     } else {
                         glyph::ChevronDown
                     })
-                    .size(px(12.0))
+                    .size(crate::ui_tokens::icon_12())
                     .text_color(theme.text_muted),
             )
             .child(shell::text(TextStyle::Callout, theme.text, label));
@@ -5883,7 +5884,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::FileText)
-                            .size(crate::ui_tokens::ICON_14)
+                            .size(crate::ui_tokens::icon_14())
                             .text_color(theme.text_muted),
                     )
                     .child(shell::line(theme, self.notes[source].title.clone()))
@@ -5967,7 +5968,7 @@ impl NotesApp {
                         .child(
                             theme
                                 .icon(glyph::FileText)
-                                .size(crate::ui_tokens::ICON_14)
+                                .size(crate::ui_tokens::icon_14())
                                 .text_color(theme.text_muted),
                         )
                         .child(shell::line(theme, self.notes[source].title.clone()))
@@ -6095,13 +6096,13 @@ impl NotesApp {
                             } else {
                                 glyph::ChevronDown
                             })
-                            .size(px(14.0))
+                            .size(crate::ui_tokens::icon_14())
                             .text_color(theme.text_muted),
                     )
                     .child(
                         theme
                             .icon(glyph::Link2)
-                            .size(crate::ui_tokens::ICON_14)
+                            .size(crate::ui_tokens::icon_14())
                             .text_color(theme.text_muted),
                     )
                     .child(shell::text(

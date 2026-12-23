@@ -399,7 +399,7 @@ impl NotesApp {
             .child(
                 theme
                     .icon(glyph::SquareTerminal)
-                    .size(crate::ui_tokens::ICON_14)
+                    .size(crate::ui_tokens::icon_14())
                     .text_color(theme.text_muted),
             );
         for tab in &self.terminal.tabs {
@@ -434,7 +434,7 @@ impl NotesApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(16.0))
+                            .size(crate::ui_tokens::icon_box(16.0))
                             .rounded(px(theme::corner::radius(4.0)))
                             .hover(|button| button.bg(theme.element_active))
                             .tooltip(|window, cx| {
@@ -447,7 +447,7 @@ impl NotesApp {
                             .child(
                                 theme
                                     .icon(glyph::X)
-                                    .size(crate::ui_tokens::ICON_11)
+                                    .size(crate::ui_tokens::icon_11())
                                     .text_color(theme.text_muted),
                             ),
                     ),
@@ -460,7 +460,7 @@ impl NotesApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(24.0))
+                    .size(crate::ui_tokens::icon_box(24.0))
                     .rounded(px(theme::corner::radius(6.0)))
                     .cursor_pointer()
                     .hover(|button| button.bg(theme.element_hover))
@@ -469,7 +469,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::Plus)
-                            .size(crate::ui_tokens::ICON_14)
+                            .size(crate::ui_tokens::icon_14())
                             .text_color(theme.text_muted),
                     ),
             )
@@ -480,7 +480,7 @@ impl NotesApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(24.0))
+                    .size(crate::ui_tokens::icon_box(24.0))
                     .rounded(px(theme::corner::radius(6.0)))
                     .cursor_pointer()
                     .hover(|button| button.bg(theme.element_hover))
@@ -491,7 +491,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::ChevronDown)
-                            .size(crate::ui_tokens::ICON_14)
+                            .size(crate::ui_tokens::icon_14())
                             .text_color(theme.text_muted),
                     ),
             );

@@ -956,7 +956,7 @@ pub(crate) fn render_switcher(
                 .on_click(cx.listener(|this, _, _, cx| this.close_switcher(cx)))
                 .child(
                     ui::icons::icon(glyph::X)
-                        .size(crate::ui_tokens::ICON_15)
+                        .size(crate::ui_tokens::icon_15())
                         .text_color(theme.text_muted),
                 ),
         );
@@ -1077,7 +1077,7 @@ fn switcher_row(
         .on_click(cx.listener(move |this, _, window, cx| this.switcher_click(index, window, cx)))
         .child(
             ui::icons::icon(icon)
-                .size(crate::ui_tokens::ICON_15)
+                .size(crate::ui_tokens::icon_15())
                 .flex_none()
                 .text_color(if is_active {
                     theme.accent
