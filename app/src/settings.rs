@@ -1666,7 +1666,7 @@ fn fonts_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> A
                 }),
             ))
             .into_any_element(),
-    );
+    ));
     rows.push(
         stack::row()
             .px(px(16.0))
