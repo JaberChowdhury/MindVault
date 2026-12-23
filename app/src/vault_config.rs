@@ -56,10 +56,10 @@ pub(crate) struct GlobalState {
     /// Recently opened vaults, most recent first.
     #[serde(default)]
     pub(crate) recent_vaults: Vec<String>,
-    /// Readable-width column (Obsidian default on). Alignment of
-    /// that column is `editor_alignment` below: left by default
-    /// (MD 2026-12-23), centred only when the user chooses it.
-    #[serde(default = "default_true")]
+    /// Readable-width column. OFF by default (MD 2026-12-23
+    /// 21:21: left + full width, expand); centred readable
+    /// column remains an option with `editor_alignment`.
+    #[serde(default)]
     pub(crate) readable_line_length: bool,
     /// Editor column alignment id (`left`/`centered`, see
     /// `settings::EditorAlignment`). Left is the default: content
@@ -362,7 +362,7 @@ impl Default for GlobalState {
         Self {
             vault_path: None,
             recent_vaults: Vec::new(),
-            readable_line_length: true,
+            readable_line_length: false,
             editor_alignment: default_editor_alignment(),
             editor_defaults_version: EDITOR_DEFAULTS_VERSION,
             focus_mode: false,
@@ -842,7 +842,7 @@ fn default_true() -> bool {
 
 /// Current editor-defaults version (left alignment, line numbers
 /// off). Bump only with a new one-time defaults migration.
-pub(crate) const EDITOR_DEFAULTS_VERSION: u32 = 1;
+pub(crate) const EDITOR_DEFAULTS_VERSION: u32 = 2;
 
 fn default_editor_alignment() -> String {
     "left".to_string()
@@ -857,11 +857,18 @@ impl GlobalState {
     /// width itself is kept). Afterwards the version marker makes
     /// every later choice, centred or numbers-on included, stick.
     pub(crate) fn migrate_editor_defaults(&mut self) {
-        if self.editor_defaults_version < EDITOR_DEFAULTS_VERSION {
+        if self.editor_defaults_version < 1 {
             self.editor_alignment = default_editor_alignment();
             self.line_numbers = false;
-            self.editor_defaults_version = EDITOR_DEFAULTS_VERSION;
+            self.readable_line_length = false;
+        } else if self.editor_defaults_version < EDITOR_DEFAULTS_VERSION
+            && self.editor_alignment != "centered"
+        {
+            // v2 (MD 21:21): expand to full width unless the user
+            // deliberately chose the centred readable column.
+            self.readable_line_length = false;
         }
+        self.editor_defaults_version = EDITOR_DEFAULTS_VERSION;
         if self.editor_alignment != "centered" {
             self.editor_alignment = default_editor_alignment();
         }
@@ -1416,13 +1423,13 @@ mod tests {
     fn editor_defaults_left_and_no_line_numbers() {
         // MD 2026-12-23: fresh installs start left, no numbers.
         let state = GlobalState::default();
-        assert!(state.readable_line_length);
+        assert!(!state.readable_line_length);
         assert_eq!(state.editor_alignment, "left");
         assert!(!state.line_numbers);
         assert_eq!(state.editor_defaults_version, EDITOR_DEFAULTS_VERSION);
         // Missing fields in an old file deserialize to the same.
         let loaded: GlobalState = serde_json::from_str("{}").unwrap();
-        assert!(loaded.readable_line_length);
+        assert!(!loaded.readable_line_length);
         assert_eq!(loaded.editor_alignment, "left");
         assert!(!loaded.line_numbers);
     }
@@ -1436,14 +1443,16 @@ mod tests {
             serde_json::from_str(r#"{"readable_line_length":true,"line_numbers":true}"#).unwrap();
         assert_eq!(legacy.editor_defaults_version, 0);
         legacy.migrate_editor_defaults();
-        assert!(legacy.readable_line_length);
+        assert!(!legacy.readable_line_length);
         assert_eq!(legacy.editor_alignment, "left");
         assert!(!legacy.line_numbers);
         assert_eq!(legacy.editor_defaults_version, EDITOR_DEFAULTS_VERSION);
         // Deliberate choices after the marker stick exactly.
         legacy.editor_alignment = "centered".to_string();
+        legacy.readable_line_length = true;
         legacy.line_numbers = true;
         legacy.migrate_editor_defaults();
+        assert!(legacy.readable_line_length);
         assert_eq!(legacy.editor_alignment, "centered");
         assert!(legacy.line_numbers);
         // Garbage alignment ids fall back to left, never centre.
