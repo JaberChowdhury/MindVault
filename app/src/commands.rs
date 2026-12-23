@@ -136,6 +136,7 @@ actions!(
         CmdLivePreview,
         CmdSourceMode,
         CmdToggleReadableLength,
+        CmdToggleEditorAlignment,
         CmdToggleFocusMode,
         CmdToggleLineNumbers,
         CmdToggleVimMode,
@@ -1823,6 +1824,16 @@ pub(crate) const COMMANDS: &[Command] = &[
         None,
         glyph::TextWrap,
         CmdToggleReadableLength
+    ),
+    command!(
+        "toggle-editor-alignment",
+        "Toggle editor alignment (left / centered)",
+        "Editor",
+        "Start the readable editor column at the left or centre it",
+        "alignment left centered centre column",
+        None,
+        glyph::TextWrap,
+        CmdToggleEditorAlignment
     ),
     command!(
         "toggle-focus-mode",
@@ -3853,6 +3864,7 @@ where
     let root = on!(root, CmdZoomOut, "zoom-out");
     let root = on!(root, CmdZoomReset, "zoom-reset");
     let root = on!(root, CmdToggleReadableLength, "toggle-readable-line-length");
+    let root = on!(root, CmdToggleEditorAlignment, "toggle-editor-alignment");
     let root = on!(root, CmdToggleFocusMode, "toggle-focus-mode");
     let root = on!(root, CmdToggleLineNumbers, "toggle-line-numbers");
     let root = on!(root, CmdToggleVimMode, "toggle-vim-mode");

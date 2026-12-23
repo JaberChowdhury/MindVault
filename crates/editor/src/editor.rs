@@ -637,7 +637,7 @@ impl Editor {
             folded: std::collections::BTreeSet::new(),
             fold_settings: FoldSettings::default(),
             focus_mode: false,
-            line_numbers: true,
+            line_numbers: false,
             indent_settings: IndentSettings::default(),
             placeholder: None,
             focus_handle: cx.focus_handle(),

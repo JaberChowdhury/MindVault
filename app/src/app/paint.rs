@@ -51,6 +51,30 @@ fn build_layered(
 /// 2026-12-22 screenshot); they only scroll sideways once
 /// `count * min` exceeds the viewport. `viewport <= 0` is the
 /// first frame, before the scroll handle has bounds.
+/// How the document column sits in the pane (MD 2026-12-23):
+/// readable width left-anchored by default, centred only on
+/// request, full width when readable length is off. Named apart
+/// from the source-gutter branch's `document_column` so the two
+/// compose at integration (Source bypasses this entirely there).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DocumentColumn {
+    FullWidth,
+    LeftReadable,
+    CenteredReadable,
+}
+
+fn editor_column_layout(
+    readable: bool,
+    alignment: crate::settings::EditorAlignment,
+) -> DocumentColumn {
+    use crate::settings::EditorAlignment;
+    match (readable, alignment) {
+        (false, _) => DocumentColumn::FullWidth,
+        (true, EditorAlignment::Left) => DocumentColumn::LeftReadable,
+        (true, EditorAlignment::Centered) => DocumentColumn::CenteredReadable,
+    }
+}
+
 fn stacked_column_width(viewport: f32, count: usize) -> f32 {
     const MIN: f32 = 440.0;
     if viewport <= 0.0 || count == 0 {
@@ -4650,22 +4674,31 @@ impl NotesApp {
             .children(header)
             .child(body)
             .children(backlinks_section);
-        // Readable line length caps the column; centre it with a
-        // justify-center wrapper (the stats tab's pattern) —
-        // `mx_auto` on the capped column does not centre it in
-        // this GPUI, it hugged the left edge (MD 2026-12-22).
-        // The inline header rides inside `content`, so it aligns
-        // with the column. Off: full pane width, plain padding.
-        let content: AnyElement = if self.readable_line_length {
-            gpui::div()
-                .flex()
-                .justify_center()
-                .w_full()
-                .child(content.max_w(px(self.effective_line_width())).px(px(34.0)))
-                .into_any_element()
-        } else {
-            content.px(px(24.0)).into_any_element()
-        };
+        // Readable line length caps the column width. Alignment
+        // (Settings -> Editor, MD 2026-12-23): Left is the default
+        // — the capped column starts at the left padding, title /
+        // widgets / tables sharing that edge (they ride inside
+        // `content`); Centered centres it with a justify-center
+        // wrapper (`mx_auto` does not centre in this GPUI).
+        // Readable off: full pane width, plain padding, either way
+        // starting from the left. Source mode is left already; on
+        // the source-gutter branch it bypasses this column entirely.
+        let content: AnyElement =
+            match editor_column_layout(self.readable_line_length, self.settings.editor_alignment) {
+                DocumentColumn::FullWidth => content.px(px(24.0)).into_any_element(),
+                DocumentColumn::LeftReadable => gpui::div()
+                    .flex()
+                    .justify_start()
+                    .w_full()
+                    .child(content.max_w(px(self.effective_line_width())).px(px(34.0)))
+                    .into_any_element(),
+                DocumentColumn::CenteredReadable => gpui::div()
+                    .flex()
+                    .justify_center()
+                    .w_full()
+                    .child(content.max_w(px(self.effective_line_width())).px(px(34.0)))
+                    .into_any_element(),
+            };
         let pane = scroll::pane(scroll_id, Axes::Vertical)
             .flex_1()
             .min_h_0()
@@ -6194,7 +6227,8 @@ impl NotesApp {
 
 #[cfg(test)]
 mod editor_layout_tests {
-    use super::stacked_column_width;
+    use super::{DocumentColumn, editor_column_layout, stacked_column_width};
+    use crate::settings::EditorAlignment;
 
     #[test]
     fn single_stacked_column_fills_the_pane() {
@@ -6208,6 +6242,29 @@ mod editor_layout_tests {
     fn many_stacked_columns_keep_the_minimum_and_scroll() {
         assert_eq!(stacked_column_width(1910.0, 32), 440.0);
         assert_eq!(stacked_column_width(800.0, 2), 440.0);
+    }
+
+    #[test]
+    fn editor_column_starts_left_by_default() {
+        // MD 2026-12-23: left is the default alignment; centred is
+        // opt-in, and readable-off is full width from the left.
+        assert_eq!(EditorAlignment::default(), EditorAlignment::Left);
+        assert_eq!(
+            editor_column_layout(true, EditorAlignment::default()),
+            DocumentColumn::LeftReadable
+        );
+        assert_eq!(
+            editor_column_layout(true, EditorAlignment::Centered),
+            DocumentColumn::CenteredReadable
+        );
+        assert_eq!(
+            editor_column_layout(false, EditorAlignment::Left),
+            DocumentColumn::FullWidth
+        );
+        assert_eq!(
+            editor_column_layout(false, EditorAlignment::Centered),
+            DocumentColumn::FullWidth
+        );
     }
 
     #[test]

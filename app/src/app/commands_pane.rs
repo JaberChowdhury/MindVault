@@ -616,6 +616,7 @@ impl NotesApp {
             "zoom-out" => self.step_zoom(-1.0, cx),
             "zoom-reset" => self.reset_zoom(cx),
             "toggle-readable-line-length" => self.toggle_readable_line_length(cx),
+            "toggle-editor-alignment" => self.toggle_editor_alignment(cx),
             "toggle-focus-mode" => {
                 self.toggle_focus_mode(cx);
                 let state = if self.settings.focus_mode {
