@@ -7,7 +7,7 @@ Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `
 
 > **Status:** v0.0.4 — final wrap-up release: Live Preview editor, `.todo` boards,
 > built-in plugin ribbon, Settings redesign, graph parity, zoom to 500%, developer
-> overlay, memory/FPS/bundle optimisation (Wave 16). 236 of 242 Obsidian-parity
+> overlay, MCP full app control (55 tools), memory/FPS/bundle optimisation (Wave 16). 236 of 242 Obsidian-parity
 > roadmap items done ([roadmap](context/obsidian-parity-roadmap.md)); remaining items
 > are native mobile, signed packaging and multi-window shared model.
 > Early but usable daily — expect rough edges, and keep backups of important vaults.
