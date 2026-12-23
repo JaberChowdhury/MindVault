@@ -207,7 +207,7 @@ def previous_tag(to_ref: str, cwd: Path | None = None) -> str | None:
     tags = git(
         "tag", "--merged", to_ref, "--list", "v*", "--sort=-v:refname", cwd=cwd
     ).split()
-    head = git("rev-parse", to_ref, cwd=cwd).strip()
+    head = git("rev-parse", f"{to_ref}^{{commit}}", cwd=cwd).strip()
     for tag in tags:
         if git("rev-parse", f"{tag}^{{commit}}", cwd=cwd).strip() != head:
             return tag
