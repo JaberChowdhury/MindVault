@@ -1075,6 +1075,7 @@ pub(crate) fn render_full(
     code: &str,
     height: Option<u32>,
     line: usize,
+    doc_scale: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> Result<AnyElement, SharedString> {
@@ -1116,7 +1117,8 @@ pub(crate) fn render_full(
     // display, longest side capped so a huge diagram's raster stays a
     // sane bitmap; the element scales it down to the column.
     let longest = natural.0.max(natural.1).max(1.0);
-    let raster_scale = (MAX_SCALE_UP * window.scale_factor())
+    let doc = if doc_scale.is_finite() { doc_scale.clamp(0.1, 10.0) } else { 1.0 };
+    let raster_scale = (MAX_SCALE_UP * doc * window.scale_factor())
         .min(4096.0 / longest)
         .max(0.05);
     let image = diagram
@@ -1145,7 +1147,7 @@ pub(crate) fn render_full(
                 .debug_selector(|| DIAGRAM_SELECTOR.into())
                 .mx_auto()
                 .w_full()
-                .max_w(px(natural.0 * MAX_SCALE_UP))
+                .max_w(px(natural.0 * MAX_SCALE_UP * doc))
                 .aspect_ratio((natural.0 / natural.1.max(1.0)).max(0.01))
                 .child(picture.size_full().object_fit(gpui::ObjectFit::Contain))
                 .into_any_element(),

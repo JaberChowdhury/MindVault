@@ -267,7 +267,7 @@ fn fence_element(
 ) -> AnyElement {
     #[cfg(feature = "mermaid")]
     if language == fence::mermaid::LANGUAGE {
-        return match fence::mermaid::render_full(code, height, line, window, cx) {
+        return match fence::mermaid::render_full(code, height, line, typography.body.size() / cx.typography().body.size(), window, cx) {
             Ok(element) => element,
             Err(note) => code_panel(language, code, Some(note), theme, *typography),
         };
@@ -283,6 +283,7 @@ fn fence_element(
             rewrite: None,
         },
         line,
+        typography.body.size() / cx.typography().body.size(),
         window,
         cx,
     );
