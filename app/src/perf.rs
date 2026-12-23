@@ -1,46 +1,49 @@
-//! Performance overlay + leak-check support.
+//! Developer mode performance overlay + leak-check support.
 //!
-//! The overlay is Bezel's `ui::stats` meter (FPS / CPU / GPU / MEM) in a
-//! draggable `ui::floating` panel, shown only when the persisted
-//! `show_stats` developer toggle is on (Settings → General, or the
-//! "Toggle performance overlay" command). When it is off the meter is
-//! not mounted at all, so it costs no frames: `Stats` only leases the
-//! painter clock while it renders.
+//! The overlay is Bezel's `ui::stats` meter (FPS + frame ms / CPU / GPU /
+//! memory, 60 s sparklines, click to expand) parked bottom-right above
+//! the status bar (clear of the update pill), shown only while the
+//! persisted developer-mode toggle is on (Settings \u{2192} General \u{2192}
+//! Developer, or the "Toggle developer mode" command). Off = not
+//! mounted = zero cost; on = 2 Hz sampling, honest 0 fps at idle.
 //!
 //! This module also owns the RSS reader the leak-check harness
-//! (`examples/leak_check.rs`) and the notes in `context/perf-notes.md`
-//! are built on.
+//! (`examples/leak_check.rs`) and `context/perf-notes.md` build on.
 
-use gpui::{AnyElement, AppContext as _, Context, Entity, IntoElement as _, Window, point, px};
-use motion::Painter;
+use gpui::{
+    AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
+    Styled as _, Window, div, px,
+};
 
 use crate::app::NotesApp;
 
-/// The overlay's live state: the meter entity plus its drag position.
-/// Created once with the app; mounting is the toggle's business.
+/// The overlay's live state. Created once with the app; mounting is
+/// the toggle's business.
 pub(crate) struct PerfOverlay {
     stats: Entity<ui::stats::Stats>,
-    floating: ui::floating::Floating,
 }
 
 impl PerfOverlay {
     pub(crate) fn new(cx: &mut Context<NotesApp>) -> Self {
         Self {
             stats: cx.new(ui::stats::Stats::new),
-            floating: ui::floating::Floating::new(Painter::of(cx)),
         }
     }
 
-    /// The draggable meter, parked top-right until dragged. `home` is
-    /// recomputed from the viewport every frame so a window resize
-    /// never strands it off-screen (see `ui::floating::panel`).
-    pub(crate) fn render(&self, window: &Window) -> AnyElement {
-        let viewport = window.viewport_size();
-        let home = point(
-            (viewport.width - px(ui::stats::WIDTH + 16.0)).max(px(8.0)),
-            px(48.0),
-        );
-        ui::floating::panel("perf-stats", &self.floating, home, self.stats.clone())
+    /// Screenshot seed (SHOT_STATS): demo history, optionally expanded.
+    pub(crate) fn seed_demo(&self, expanded: bool, cx: &mut Context<NotesApp>) {
+        self.stats.update(cx, |stats, _| stats.seed_demo(expanded));
+    }
+
+    /// Bottom-right, above the status bar / update pill. Width is the
+    /// card's own (collapsed/expanded), so anchoring by the trailing
+    /// edge keeps it in the corner in both states.
+    pub(crate) fn render(&self, _window: &Window) -> AnyElement {
+        div()
+            .absolute()
+            .bottom(px(40.0))
+            .right(px(12.0))
+            .child(self.stats.clone())
             .into_any_element()
     }
 }
