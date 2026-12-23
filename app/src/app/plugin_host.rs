@@ -1193,14 +1193,12 @@ impl NotesApp {
                 }
                 // Opened straight into the time machine (command /
                 // screenshot): preview the newest version at once.
-                if this
+                if this.version_history.as_ref().is_some_and(|state| {
+                    matches!(state.pane, HistoryPane::Preview | HistoryPane::TimeMachine)
+                }) && let Some(index) = this
                     .version_history
                     .as_ref()
-                    .is_some_and(|state| state.pane == HistoryPane::TimeMachine)
-                    && let Some(index) = this
-                        .version_history
-                        .as_ref()
-                        .and_then(|state| state.selected)
+                    .and_then(|state| state.selected)
                 {
                     this.load_time_machine_preview(index, cx);
                 }
@@ -1346,11 +1344,9 @@ impl NotesApp {
             (state.path.clone(), commit.hash.clone(), state.context)
         };
         self.refresh_diff_display();
-        if self
-            .version_history
-            .as_ref()
-            .is_some_and(|state| state.pane == HistoryPane::TimeMachine)
-        {
+        if self.version_history.as_ref().is_some_and(|state| {
+            matches!(state.pane, HistoryPane::Preview | HistoryPane::TimeMachine)
+        }) {
             self.load_time_machine_preview(index, cx);
         }
         cx.notify();
@@ -1421,7 +1417,7 @@ impl NotesApp {
             state.selected
         };
         match pane {
-            HistoryPane::TimeMachine => {
+            HistoryPane::Preview | HistoryPane::TimeMachine => {
                 if let Some(index) = selected {
                     self.load_time_machine_preview(index, cx);
                 }
