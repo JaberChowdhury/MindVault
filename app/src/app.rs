@@ -2171,6 +2171,22 @@ impl NotesApp {
                 this.settings.tab = tab;
             }
         }
+        // SHOT_PLUGIN_PAGE=<plugin id>: Settings → Core plugins
+        // open on that plugin's page. SHOT_PLUGINS_OFF=<id,id>:
+        // those built-in plugins seeded off (ribbon shot). Neither
+        // persists.
+        if let Ok(id) = std::env::var("SHOT_PLUGIN_PAGE") {
+            if let Some(plugin) = crate::builtin_plugins::by_id(&id) {
+                this.settings.open = true;
+                this.settings.tab = crate::settings::SettingsTab::CorePlugins;
+                this.settings.core_plugin_page = Some(plugin.id);
+            }
+        }
+        if let Ok(ids) = std::env::var("SHOT_PLUGINS_OFF") {
+            this.settings.core_disabled = crate::builtin_plugins::sanitize_disabled(
+                ids.split(',').map(|id| id.trim().to_string()),
+            );
+        }
         // SHOT_SETTINGS_WINDOW=<tab>: Settings in its own window
         // (Wave 15), seeded through the standing preference so
         // the render interception opens the real window; shot.rs

@@ -973,38 +973,172 @@ impl NotesApp {
         cx.notify();
     }
 
-    /// Whether a core plugin module is on. Page preview and Git
-    /// keep their long-standing dedicated toggles as the truth;
-    /// the core-plugin switch drives those same fields so the two
-    /// surfaces can never disagree.
+    /// Whether a built-in plugin is on. Page preview and Git keep
+    /// their long-standing dedicated toggles as a second truth;
+    /// the plugin switch drives those same fields so the surfaces
+    /// can never disagree. Essential plugins are always on.
     pub(crate) fn core_plugin_enabled(&self, id: &str) -> bool {
+        if !crate::builtin_plugins::enabled(&self.settings.core_disabled, id) {
+            return false;
+        }
         match id {
             "page-preview" => self.settings.page_preview_enabled,
             "git" => self.settings.git_integration_enabled,
-            _ => !self.settings.core_disabled.contains(id),
+            _ => true,
         }
     }
 
+    /// Open a plugin's settings page inside Settings \u{2192} Core
+    /// plugins (empty id = back to the list).
+    pub(crate) fn open_core_plugin_page(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        self.settings.core_plugin_page = crate::builtin_plugins::by_id(id).map(|plugin| plugin.id);
+        self.jump_to_setting(crate::settings::SettingsTab::CorePlugins, cx);
+    }
+
     pub(crate) fn toggle_core_plugin(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        let Some(plugin) = crate::builtin_plugins::by_id(id) else {
+            return;
+        };
+        if plugin.essential {
+            self.show_notice(format!("{} is always on", plugin.name), cx);
+            return;
+        }
+        let turning_on = !self.core_plugin_enabled(id);
+        if turning_on {
+            self.settings.core_disabled.remove(id);
+        } else {
+            self.settings.core_disabled.insert(id.to_string());
+            self.close_plugin_surfaces(id, cx);
+        }
         match id {
-            "page-preview" => {
-                self.settings.page_preview_enabled = !self.settings.page_preview_enabled;
-            }
+            "page-preview" => self.settings.page_preview_enabled = turning_on,
             "git" => {
-                self.settings.git_integration_enabled = !self.settings.git_integration_enabled;
+                self.settings.git_integration_enabled = turning_on;
                 self.refresh_git_status(cx);
             }
-            _ => {
-                if !self.settings.core_disabled.remove(id) {
-                    self.settings.core_disabled.insert(id.to_string());
-                }
-            }
+            _ => {}
         }
         self.persist_state(cx);
         cx.notify();
     }
 
-    /// The disabled core plugin a command belongs to, if it is off.
+    /// Turning a plugin off closes whatever it had open, landing
+    /// the sidebars back on Files/Outline instead of a dead pane.
+    fn close_plugin_surfaces(&mut self, id: &str, cx: &mut Context<Self>) {
+        let left = match id {
+            "file-explorer" => Some(LeftView::Files),
+            "search" => Some(LeftView::Search),
+            "bookmarks" => Some(LeftView::Bookmarks),
+            "tags" => Some(LeftView::Tags),
+            "calendar" => Some(LeftView::Calendar),
+            "git" => Some(LeftView::Git),
+            "reports" => Some(LeftView::Reports),
+            "ai" => Some(LeftView::Ai),
+            _ => None,
+        };
+        if let Some(view) = left {
+            if self.left_view == view {
+                if id == "file-explorer" {
+                    self.left_open = false;
+                } else {
+                    self.left_view = LeftView::Files;
+                }
+            }
+        }
+        let right = match id {
+            "outline" => Some(RightTab::Outline),
+            "backlinks" => Some(RightTab::Backlinks),
+            "links" => Some(RightTab::Links),
+            "related-notes" => Some(RightTab::Related),
+            "properties" => Some(RightTab::Properties),
+            "tasks" => Some(RightTab::Tasks),
+            _ => None,
+        };
+        if let Some(tab) = right {
+            if self.right_tab == tab {
+                if id == "outline" {
+                    self.right_open = false;
+                } else {
+                    self.right_tab = RightTab::Outline;
+                }
+            }
+        }
+        match id {
+            "graph" => self.graph = None,
+            "canvas" => self.canvas_pane = None,
+            "drawings" => self.drawing_pane = None,
+            "quick-capture" => self.capture.open = false,
+            "command-palette" => self.palette_open = false,
+            "workspaces" => self.workspace_switcher_open = false,
+            "terminal" => self.terminal.open = false,
+            "vault-statistics" => {
+                if self.stats_tab_active() {
+                    self.close_stats_tab(cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Show/hide a plugin's ribbon button without disabling it.
+    pub(crate) fn toggle_plugin_ribbon(&mut self, id: &'static str, cx: &mut Context<Self>) {
+        let key = crate::builtin_plugins::ribbon_key(id);
+        let visible = crate::builtin_plugins::ribbon_visible(&self.settings.plugin_settings, id);
+        self.settings.plugin_settings.insert(key, !visible);
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// A plugin settings-page row's current value. Bindings name
+    /// existing `SettingsState` fields (see `builtin_plugins.rs`).
+    pub(crate) fn plugin_setting(&self, _id: &str, key: &str) -> bool {
+        let settings = &self.settings;
+        match key {
+            "search_show_context" => settings.search_show_context,
+            "search_sort_title" => settings.search_sort_title,
+            "canvas_snap_objects" => settings.canvas_snap_objects,
+            "backlinks_in_document" => settings.backlinks_in_document,
+            "page_preview_require_ctrl" => settings.page_preview_require_ctrl,
+            "web_ctrl_click_viewer" => settings.web_ctrl_click_viewer,
+            "link_previews_enabled" => settings.link_previews_enabled,
+            "local_ai_enabled" => settings.local_ai_enabled,
+            "diff_show_commits" => settings.diff_show_commits,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn toggle_plugin_setting(
+        &mut self,
+        _id: &'static str,
+        key: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = &mut self.settings;
+        match key {
+            "search_show_context" => settings.search_show_context = !settings.search_show_context,
+            "search_sort_title" => settings.search_sort_title = !settings.search_sort_title,
+            "canvas_snap_objects" => settings.canvas_snap_objects = !settings.canvas_snap_objects,
+            "backlinks_in_document" => {
+                settings.backlinks_in_document = !settings.backlinks_in_document
+            }
+            "page_preview_require_ctrl" => {
+                settings.page_preview_require_ctrl = !settings.page_preview_require_ctrl
+            }
+            "web_ctrl_click_viewer" => {
+                settings.web_ctrl_click_viewer = !settings.web_ctrl_click_viewer
+            }
+            "link_previews_enabled" => {
+                settings.link_previews_enabled = !settings.link_previews_enabled
+            }
+            "local_ai_enabled" => settings.local_ai_enabled = !settings.local_ai_enabled,
+            "diff_show_commits" => settings.diff_show_commits = !settings.diff_show_commits,
+            _ => return,
+        }
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// The disabled built-in plugin a command belongs to, if off.
     pub(crate) fn disabled_core_plugin_for(
         &self,
         command_id: &str,

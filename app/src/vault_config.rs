@@ -586,6 +586,15 @@ pub(crate) struct VaultState {
     pub(crate) canvas_folder: String,
     #[serde(default = "default_true")]
     pub(crate) auto_update_links: bool,
+    /// Built-in plugins turned off in this vault (see
+    /// `builtin_plugins.rs`). `None` in state files from before
+    /// per-vault plugins: restore seeds from the legacy global
+    /// list, then the next save writes it here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) core_disabled: Option<Vec<String>>,
+    /// Per-vault built-in plugin tweaks (`"<plugin>.<key>"`).
+    #[serde(default)]
+    pub(crate) plugin_settings: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for VaultState {
@@ -639,6 +648,8 @@ impl Default for VaultState {
             new_notes_folder: String::new(),
             canvas_folder: String::new(),
             auto_update_links: true,
+            core_disabled: None,
+            plugin_settings: std::collections::BTreeMap::new(),
         }
     }
 }
