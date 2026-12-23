@@ -507,9 +507,16 @@ fn render_code_chunk(
 
     let mut options = usvg::Options::default();
     let fonts = ui::fonts::database();
-    options.fontdb = fonts.fonts;
+    let font_resolver = {
+        let db = fonts.fonts.clone();
+        usvg::FontdbResolver::new(move || db)
+    };
+    let resolvers = usvg::Resolvers {
+        font: &font_resolver,
+        ..usvg::Resolvers::default()
+    };
     options.font_family = font_family.to_string();
-    let tree = usvg::Tree::from_data(svg.as_bytes(), &options).ok()?;
+    let tree = usvg::Tree::from_data(svg.as_bytes(), &options, &resolvers).ok()?;
     let size = tree.size().to_int_size();
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size.width(), size.height())?;
     resvg::render(
@@ -1217,9 +1224,9 @@ fn post_process_pdf(bytes: Vec<u8>, replacements: &[Replacement]) -> Vec<u8> {
                     "BBox",
                     lopdf::Object::Array(vec![
                         lopdf::Object::Real(0.0),
-                        lopdf::Object::Real(h * (1.0 - y1)),
-                        lopdf::Object::Real(w),
-                        lopdf::Object::Real(h * (1.0 - y0)),
+                        lopdf::Object::Real(f64::from(h * (1.0 - y1))),
+                        lopdf::Object::Real(f64::from(w)),
+                        lopdf::Object::Real(f64::from(h * (1.0 - y0))),
                     ]),
                 );
                 // Map the slice region onto the unit square the image
@@ -1227,12 +1234,12 @@ fn post_process_pdf(bytes: Vec<u8>, replacements: &[Replacement]) -> Vec<u8> {
                 dict.set(
                     "Matrix",
                     lopdf::Object::Array(vec![
-                        lopdf::Object::Real(1.0 / w),
+                        lopdf::Object::Real(f64::from(1.0 / w)),
                         lopdf::Object::Real(0.0),
                         lopdf::Object::Real(0.0),
-                        lopdf::Object::Real(1.0 / (h * delta)),
+                        lopdf::Object::Real(f64::from(1.0 / (h * delta))),
                         lopdf::Object::Real(0.0),
-                        lopdf::Object::Real(-(1.0 - y1) / delta),
+                        lopdf::Object::Real(f64::from(-(1.0 - y1) / delta)),
                     ]),
                 );
                 dict.set("Resources", resources.clone());
