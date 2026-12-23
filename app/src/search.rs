@@ -2033,7 +2033,7 @@ mod tests {
         drop(docs);
 
         // Edit Ideas.md, delete Journal/Daily.md from the doc set.
-        f.notes[1].body.push_str("\nzzincremental marker\n");
+        f.notes[1].body = format!("{}\nzzincremental marker\n", f.notes[1].body).into();
         let kept: Vec<usize> = vec![0, 1, 2];
         let docs: Vec<DocRef<'_>> = kept
             .iter()
