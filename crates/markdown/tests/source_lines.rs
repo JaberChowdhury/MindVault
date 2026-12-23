@@ -102,8 +102,10 @@ fn gutter_grows_when_line_numbers_gain_a_digit(cx: &mut TestAppContext) {
             .position(Cursor::new(0, Part::Code, 0), Affinity::Downstream)
             .unwrap()
             .0;
+        // A later visible line (the column virtualises, so line 100
+        // itself may not be laid out).
         let last = layouts
-            .position(Cursor::new(0, Part::Code, 198), Affinity::Downstream)
+            .position(Cursor::new(0, Part::Code, 10), Affinity::Downstream)
             .unwrap()
             .0;
         assert!(first.x > before);
