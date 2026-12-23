@@ -299,33 +299,15 @@ fn strong(theme: &Theme, hex: &str) -> Option<gpui::Hsla> {
     Some(gpui::hsla(color.h, color.s.max(0.35), l, 1.0))
 }
 
-fn priority_color(theme: &Theme, priority: Priority) -> gpui::Hsla {
-    let (h, s) = match priority {
-        Priority::Urgent => (0.0, 0.75),
-        Priority::High => (0.07, 0.85),
-        Priority::Medium => (0.58, 0.70),
-        Priority::Low => (0.38, 0.45),
-        Priority::None => (0.0, 0.0),
-    };
-    let l = match theme.appearance {
-        Appearance::Dark => 0.68,
-        Appearance::Light => 0.42,
-    };
-    gpui::hsla(h, s, l, 1.0)
-}
-
-/// Deterministic label hue so a label keeps its colour everywhere.
-fn label_color(theme: &Theme, label: &str) -> gpui::Hsla {
-    let mut hash = 0u32;
-    for byte in label.bytes() {
-        hash = hash.wrapping_mul(31).wrapping_add(u32::from(byte));
+/// Priority tint, from theme state tokens only: urgent/high carry
+/// a muted danger/warning tint, medium/low stay neutral like the
+/// rest of the app chrome (no rainbow chips).
+fn priority_tint(theme: &Theme, priority: Priority) -> Option<gpui::Hsla> {
+    match priority {
+        Priority::Urgent => Some(theme.danger),
+        Priority::High => Some(theme.warning),
+        Priority::Medium | Priority::Low | Priority::None => None,
     }
-    let h = (hash % 360) as f32 / 360.0;
-    let l = match theme.appearance {
-        Appearance::Dark => 0.70,
-        Appearance::Light => 0.40,
-    };
-    gpui::hsla(h, 0.55, l, 1.0)
 }
 
 /// `2026-12-24` → `Thu 24 Dec` (falls back to the raw string).
@@ -1051,7 +1033,9 @@ fn chip(theme: &Theme, id: SharedString, label: String, active: bool) -> gpui::S
         .bg(if active {
             theme.element_active
         } else {
-            theme.surface_raised
+            // Settings-card surface, not the opaque-pill tone:
+            // surface_raised read as grey slabs on the board.
+            theme.surface_card
         })
         .text_color(if active { theme.text } else { theme.text_muted })
         .hover(move |style| style.bg(hover))
@@ -1090,23 +1074,32 @@ fn menu_panel(theme: &Theme) -> gpui::Div {
         .p(px(6.0))
 }
 
-fn pill(theme: &Theme, label: String, color: gpui::Hsla) -> AnyElement {
+/// Card chip: monochrome theme wash by default (tags, future due
+/// dates, archived); a state tint only where the state matters
+/// (urgent/high priority, overdue/today/done due).
+fn pill(theme: &Theme, label: String, tint: Option<gpui::Hsla>) -> AnyElement {
+    let (bg, border, text) = match tint {
+        Some(color) => (
+            color.opacity(match theme.appearance {
+                Appearance::Dark => 0.12,
+                Appearance::Light => 0.10,
+            }),
+            color.opacity(0.28),
+            color,
+        ),
+        None => (theme.element_hover, theme.border_faint, theme.text_muted),
+    };
     div()
         .flex_none()
-        .px(px(8.0))
-        .py(px(2.0))
-        // G2 curve from the central theme token (corner::radius
-        // routes this on the g2-corners branch).
+        .px(px(7.0))
+        .py(px(1.0))
         .rounded(px(Theme::control_radius()))
         .border_1()
-        .border_color(color.opacity(0.45))
-        .bg(color.opacity(match theme.appearance {
-            Appearance::Dark => 0.16,
-            Appearance::Light => 0.12,
-        }))
+        .border_color(border)
+        .bg(bg)
         .text_size(crate::ui_tokens::TEXT_CAPTION_PLUS)
         .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(color)
+        .text_color(text)
         .child(label)
         .into_any_element()
 }
@@ -1755,7 +1748,7 @@ fn render_column(
         .items_center()
         .gap(px(7.0))
         .px(px(2.0))
-        .child(div().flex_none().size(px(10.0)).rounded(px(999.0)).bg(dot));
+        .child(div().flex_none().size(px(8.0)).rounded(px(999.0)).bg(dot));
     if pane.inline == Some(Inline::RenameColumn(column.id.clone())) {
         head = head.child(div().flex_1().min_w_0().child(pane.field.clone()));
     } else {
@@ -1792,7 +1785,7 @@ fn render_column(
                 }),
         );
         if column.wip_limit.is_some_and(|limit| active_count > limit) {
-            head = head.child(pill(theme, "Over WIP".into(), theme.danger));
+            head = head.child(pill(theme, "Over WIP".into(), Some(theme.danger)));
         }
         if column.done {
             head = head.child(
@@ -1849,8 +1842,8 @@ fn render_column(
         .border_1()
         .border_color(theme.border_faint)
         .bg(theme.sidebar_bg())
-        .p(px(10.0))
-        .gap(px(10.0))
+        .p(px(8.0))
+        .gap(px(8.0))
         .child(head);
 
     if pane.menu == Menu::Column(column.id.clone()) {
@@ -1861,7 +1854,7 @@ fn render_column(
     }
 
     let cap = pane.shown.get(&column.id).copied().unwrap_or(CARD_CAP);
-    let mut cards = stack::column().gap(px(10.0)).w_full().min_h(px(56.0));
+    let mut cards = stack::column().gap(px(8.0)).w_full().min_h(px(56.0));
     for card in sorted.iter().take(cap) {
         cards = cards.child(render_card(
             app, theme, pane, board, column, card, window, cx,
@@ -2304,15 +2297,27 @@ fn render_card(
     // Accent is an extra UI element only (left stripe + hover
     // border); the card body stays a neutral theme surface so
     // bright/custom colours never flood the card.
-    let accent_hex = card.color.as_deref().or(column.color.as_deref());
-    let accent = accent_hex.and_then(|hex| strong(theme, hex));
-    let bg = theme.surface_raised;
+    // Custom colour is the card's own only — the column colour
+    // already shows as the header dot, so falling back to it put
+    // a bright stripe on every card. It paints as one 3px bar.
+    let accent = card.color.as_deref().and_then(|hex| strong(theme, hex));
+    // Same surface as Settings grouped cards / plugin cards:
+    // `surface_card` (#0e dark, white light) sits one hairline
+    // step over the column's sidebar tone. `surface_raised` is
+    // the opaque-pill tone (0.235 lightness) — as a card body it
+    // read as a light-grey slab against the near-black app.
+    // Glass themes take the section-card glass fill instead.
+    let bg = if theme.glass {
+        theme.card_glass_bg()
+    } else {
+        theme.surface_card
+    };
     let border = theme.border_faint;
 
-    let mut body = stack::column().gap(px(7.0));
+    let mut body = stack::column().gap(px(5.0));
     body = body.child(
         div()
-            .text_size(crate::ui_tokens::TEXT_BODY)
+            .text_size(crate::ui_tokens::TEXT_SUBHEAD)
             .line_height(px(18.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(if card.archived {
@@ -2338,7 +2343,7 @@ fn render_card(
                 .child(
                     div()
                         .flex_1()
-                        .h(px(4.0))
+                        .h(px(3.0))
                         .rounded(px(999.0))
                         .bg(theme.element_hover)
                         .child(
@@ -2346,11 +2351,7 @@ fn render_card(
                                 .h_full()
                                 .w(gpui::relative(fraction))
                                 .rounded(px(999.0))
-                                .bg(if done == total {
-                                    theme.success
-                                } else {
-                                    theme.accent
-                                }),
+                                .bg(theme.accent),
                         ),
                 )
                 .child(
@@ -2370,30 +2371,30 @@ fn render_card(
         chips = chips.child(pill(
             theme,
             card.priority.label().to_string(),
-            priority_color(theme, card.priority),
+            priority_tint(theme, card.priority),
         ));
     }
     if let Some(due) = &card.due {
         has_chips = true;
         let today = todo_format::today();
         let (label, color) = if card.completed.is_some() {
-            (format!("✓ {}", due_label(due)), theme.success)
+            (format!("✓ {}", due_label(due)), Some(theme.success))
         } else if due.as_str() < today.as_str() {
-            (format!("⚠ {}", due_label(due)), theme.danger)
+            (format!("⚠ {}", due_label(due)), Some(theme.danger))
         } else if due == &today {
-            (format!("Today · {}", due_label(due)), theme.warning)
+            (format!("Today · {}", due_label(due)), Some(theme.warning))
         } else {
-            (due_label(due), theme.text_muted)
+            (due_label(due), None)
         };
         chips = chips.child(pill(theme, label, color));
     }
     for label in &card.labels {
         has_chips = true;
-        chips = chips.child(pill(theme, format!("#{label}"), label_color(theme, label)));
+        chips = chips.child(pill(theme, format!("#{label}"), None));
     }
     if card.archived {
         has_chips = true;
-        chips = chips.child(pill(theme, "Archived".into(), theme.text_muted));
+        chips = chips.child(pill(theme, "Archived".into(), None));
     }
     if has_chips {
         body = body.child(chips);
@@ -2547,6 +2548,7 @@ fn render_card(
         .group_hover(group.clone(), |el| el.visible())
         .child(actions);
 
+    let hover_bg = theme.element_active;
     let element = div()
         .id(SharedString::from(format!("todo-card-{}", card.id)))
         .group(group)
@@ -2562,32 +2564,16 @@ fn render_card(
                     .left(px(0.0))
                     .top(px(10.0))
                     .bottom(px(10.0))
-                    .w(px(4.0))
+                    .w(px(3.0))
                     .rounded(px(999.0))
                     .bg(color),
             )
-            .child(
-                // Soft accent glow along the bottom edge.
-                div()
-                    .absolute()
-                    .left(px(14.0))
-                    .right(px(14.0))
-                    .bottom(px(0.0))
-                    .h(px(2.0))
-                    .rounded(px(999.0))
-                    .bg(color.opacity(0.35)),
-            )
         })
         .bg(bg)
-        .px(px(14.0))
-        .py(px(12.0))
+        .px(px(12.0))
+        .py(px(10.0))
         .cursor_pointer()
-        .shadow_sm()
-        .hover(|style| {
-            style
-                .border_color(accent.map(|c| c.opacity(0.55)).unwrap_or(theme.border))
-                .shadow_md()
-        })
+        .hover(move |style| style.bg(hover_bg).border_color(theme.border))
         .child(body)
         .child(actions)
         .on_mouse_down(
