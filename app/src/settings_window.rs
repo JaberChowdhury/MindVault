@@ -321,10 +321,7 @@ mod tests {
         }
         let titlebar = frame.titlebar.expect("native frame has a titlebar");
         assert!(!titlebar.appears_transparent);
-        assert_eq!(
-            titlebar.title.as_deref(),
-            Some("Settings")
-        );
+        assert_eq!(titlebar.title.as_deref(), Some("Settings"));
     }
 
     #[test]

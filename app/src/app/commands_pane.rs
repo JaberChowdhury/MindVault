@@ -912,12 +912,12 @@ impl NotesApp {
         let mode = editor.read(cx).mode();
         let selection = editor.read(cx).selection();
         let (source, start, end) = match mode {
-            Mode::Source => (
+            Mode::Source | Mode::LivePreview => (
                 document.read(cx).source(),
                 selection.anchor.offset,
                 selection.head.offset,
             ),
-            Mode::Blocks | Mode::LivePreview => {
+            Mode::Blocks => {
                 let marks = <App as markdown::AppExt>::marks(cx);
                 let (source, offsets) = markdown::serialize_at_many(
                     document.read(cx).doc(),
@@ -959,8 +959,10 @@ impl NotesApp {
             low + select.end.min(text.len()),
         );
         let cursor_at = |offset: usize, cx: &App| match mode {
-            Mode::Source => Cursor::new(0, Part::Code, offset.min(new_source.len())),
-            Mode::Blocks | Mode::LivePreview => {
+            Mode::Source | Mode::LivePreview => {
+                Cursor::new(0, Part::Code, offset.min(new_source.len()))
+            }
+            Mode::Blocks => {
                 let marks = <App as markdown::AppExt>::marks(cx);
                 markdown::parse_at(&new_source, offset.min(new_source.len()), &marks).1
             }

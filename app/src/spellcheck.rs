@@ -33,7 +33,6 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use editor::Mode;
 use gpui::{App, Context, Entity, Global, WeakEntity};
 use markdown::{Annotation, BlockKind, Cursor, Doc, Mark, Selection, Text};
 
@@ -534,7 +533,7 @@ impl NotesApp {
             let editor = editor.read(cx);
             (editor.mode(), editor.doc().clone())
         };
-        let washes: Vec<(Selection, Annotation)> = if mode == Mode::Source {
+        let washes: Vec<(Selection, Annotation)> = if mode.is_text_buffer() {
             Vec::new()
         } else {
             let ignored = self.ignored_set();

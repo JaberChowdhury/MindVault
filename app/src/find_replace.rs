@@ -599,7 +599,7 @@ impl NotesApp {
         let open = self.open.get(&note)?;
         let selection = open.editor.read(cx).selection();
         match open.editor.read(cx).mode() {
-            editor::Mode::Source => {
+            editor::Mode::Source | editor::Mode::LivePreview => {
                 let source = open.document.read(cx).source();
                 let (start, end) = (
                     selection.anchor.offset.min(selection.head.offset),
@@ -607,7 +607,7 @@ impl NotesApp {
                 );
                 Some((source, start..end))
             }
-            editor::Mode::Blocks | editor::Mode::LivePreview => {
+            editor::Mode::Blocks => {
                 let marks = <gpui::App as markdown::AppExt>::marks(cx);
                 let (source, offsets) = markdown::serialize_at_many(
                     open.document.read(cx).doc(),
