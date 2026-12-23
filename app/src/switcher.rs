@@ -83,6 +83,7 @@ pub(crate) enum Kind {
     Drawing,
     Canvas,
     Base,
+    Todo,
     Image,
     Pdf,
     Audio,
@@ -98,6 +99,7 @@ impl Kind {
             Kind::Drawing => glyph::Pencil,
             Kind::Canvas => glyph::SquareDashed,
             Kind::Base => glyph::Table,
+            Kind::Todo => glyph::ListTodo,
             Kind::Image => glyph::FileImage,
             Kind::Pdf => glyph::FileType,
             Kind::Audio => glyph::FileMusic,
@@ -114,6 +116,7 @@ impl Kind {
             Kind::Note | Kind::Drawing => None,
             Kind::Canvas => Some("CANVAS"),
             Kind::Base => Some("BASE"),
+            Kind::Todo => Some("TODO"),
             Kind::Image => Some("IMAGE"),
             Kind::Pdf => Some("PDF"),
             Kind::Audio => Some("AUDIO"),
@@ -491,6 +494,7 @@ pub(crate) fn display_rel_path(vault: Option<&Path>, path: &Path, kind: Kind) ->
             .to_string(),
         Kind::Canvas
         | Kind::Base
+        | Kind::Todo
         | Kind::Image
         | Kind::Pdf
         | Kind::Audio
@@ -701,6 +705,7 @@ impl NotesApp {
             let kind = match attachment.kind {
                 crate::attachments::Kind::Canvas => Kind::Canvas,
                 crate::attachments::Kind::Base => Kind::Base,
+                crate::attachments::Kind::Todo => Kind::Todo,
                 crate::attachments::Kind::Image => Kind::Image,
                 crate::attachments::Kind::Pdf => Kind::Pdf,
                 crate::attachments::Kind::Audio => Kind::Audio,

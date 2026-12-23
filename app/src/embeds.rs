@@ -699,6 +699,7 @@ fn attachment_element(
             }
             crate::attachments::Kind::Canvas
             | crate::attachments::Kind::Base
+            | crate::attachments::Kind::Todo
             | crate::attachments::Kind::Image
             | crate::attachments::Kind::Pdf
             | crate::attachments::Kind::Archive

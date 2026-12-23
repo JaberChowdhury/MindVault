@@ -51,6 +51,8 @@ pub enum Kind {
     Canvas,
     /// An Obsidian `.base` database view: opens in the base pane.
     Base,
+    /// A MindVault `.todo` board: opens in the todo board pane.
+    Todo,
     Image,
     Pdf,
     Audio,
@@ -75,6 +77,7 @@ impl Kind {
         match self {
             Kind::Canvas => "Canvas",
             Kind::Base => "Base",
+            Kind::Todo => "Todo board",
             Kind::Image => "Image",
             Kind::Pdf => "PDF",
             Kind::Audio => "Audio",
@@ -94,6 +97,7 @@ pub fn classify(path: &Path) -> Kind {
     match extension.to_ascii_lowercase().as_str() {
         "canvas" => Kind::Canvas,
         "base" => Kind::Base,
+        "todo" => Kind::Todo,
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff" | "avif"
         | "svg" => Kind::Image,
         "pdf" => Kind::Pdf,
@@ -563,6 +567,7 @@ mod tests {
         assert_eq!(classify(Path::new("a/pic.PNG")), Kind::Image);
         assert_eq!(classify(Path::new("a/diagram.svg")), Kind::Image);
         assert_eq!(classify(Path::new("a/paper.pdf")), Kind::Pdf);
+        assert_eq!(classify(Path::new("a/Board.TODO")), Kind::Todo);
         assert_eq!(classify(Path::new("a/song.flac")), Kind::Audio);
         assert_eq!(classify(Path::new("a/clip.webm")), Kind::Video);
         assert_eq!(classify(Path::new("a/bundle.zip")), Kind::Archive);

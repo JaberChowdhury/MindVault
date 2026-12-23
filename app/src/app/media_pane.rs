@@ -379,7 +379,7 @@ impl NotesApp {
         match pane.kind {
             Kind::Image => self.render_image_viewer(theme, window, cx),
             Kind::Audio | Kind::Video => self.render_media_player(theme, cx),
-            Kind::Canvas | Kind::Base | Kind::Pdf | Kind::Archive | Kind::Other => {
+            Kind::Canvas | Kind::Base | Kind::Todo | Kind::Pdf | Kind::Archive | Kind::Other => {
                 gpui::div().into_any_element()
             }
         }

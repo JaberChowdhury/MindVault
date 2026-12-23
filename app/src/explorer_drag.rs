@@ -21,7 +21,7 @@ pub(crate) fn note_markdown(title: &str, relative: Option<&str>, wikilinks: bool
 }
 
 /// The markdown a dragged attachment inserts, by what it is: pictures,
-/// PDFs, audio, video, canvases and bases embed (`![[name]]` — the
+/// PDFs, audio, video, canvases, bases and todo boards embed (`![[name]]` — the
 /// embed painter resolves by name, as Obsidian does); anything else
 /// links. Duplicate attachment names in different folders resolve to
 /// whichever the embed painter finds first — the same ambiguity a
@@ -30,14 +30,14 @@ pub(crate) fn attachment_markdown(name: &str, kind: Kind, wikilinks: bool) -> St
     if !wikilinks {
         let path = name.replace(' ', "%20");
         return match kind {
-            Kind::Image | Kind::Pdf | Kind::Audio | Kind::Video | Kind::Canvas | Kind::Base => {
+            Kind::Image | Kind::Pdf | Kind::Audio | Kind::Video | Kind::Canvas | Kind::Base | Kind::Todo => {
                 format!("![{name}]({path})")
             }
             Kind::Archive | Kind::Other => format!("[{name}]({path})"),
         };
     }
     match kind {
-        Kind::Image | Kind::Pdf | Kind::Audio | Kind::Video | Kind::Canvas | Kind::Base => {
+        Kind::Image | Kind::Pdf | Kind::Audio | Kind::Video | Kind::Canvas | Kind::Base | Kind::Todo => {
             format!("![[{name}]]")
         }
         Kind::Archive | Kind::Other => format!("[[{name}]]"),
