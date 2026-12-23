@@ -50,7 +50,7 @@ fn every_glyph_renders_through_the_parser_gpui_uses() {
         // geometry is legitimately zero-height before the stroke is applied.
         let box_ = tree.root().abs_bounding_box();
         assert!(
-            box_.width() > 0.0 || box_.height() > 0.0,
+            box_.is_some_and(|b| b.width() > 0.0 || b.height() > 0.0),
             "{name} renders to nothing",
         );
     }
