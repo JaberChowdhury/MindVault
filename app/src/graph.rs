@@ -1865,6 +1865,35 @@ mod tests {
         }
     }
 
+    /// Frame-budget bench (Wave 16): per-tick sim cost at MD's vault
+    /// size (233), the drawn cap (500) and the uncapped stress size
+    /// (2,000). Ignored: run explicitly in release —
+    /// `cargo test -p markdown-editor --release graph_step_bench --
+    /// --ignored --nocapture`. Reports the median tick over a full
+    /// settle, so the number is what one frame's step chunk pays.
+    #[test]
+    #[ignore = "bench; run in release with --nocapture"]
+    #[allow(clippy::print_stdout)] // bench output is the point
+    fn graph_step_bench() {
+        for n in [233usize, 500, 2000] {
+            let graph = synthetic_graph(n);
+            let mut sim = Simulation::new(&graph, None);
+            let mut ticks = Vec::new();
+            while !sim.settled() {
+                let started = std::time::Instant::now();
+                sim.step(&graph, 1);
+                ticks.push(started.elapsed().as_secs_f64() * 1000.0);
+            }
+            ticks.sort_by(f64::total_cmp);
+            let median = ticks[ticks.len() / 2];
+            let p95 = ticks[(ticks.len() * 95 / 100).min(ticks.len() - 1)];
+            println!(
+                "graph_step n={n} edges={} tick_ms median={median:.3} p95={p95:.3}",
+                graph.edges.len()
+            );
+        }
+    }
+
     #[test]
     fn drag_holds_node_and_reheats() {
         let graph = synthetic_graph(50);
