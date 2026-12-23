@@ -1023,24 +1023,105 @@ impl NotesApp {
         cx.notify();
     }
 
-    /// The sidebar widths to paint at this window size (see
-    /// `layout::effective_sidebars`): stored widths shrink, then
-    /// auto-hide right-then-left, before the editor is squeezed
-    /// below its minimum. Paint-only — stored state is untouched,
-    /// so widening restores the user's layout exactly.
-    pub(super) fn effective_sidebars(&self, window: &Window) -> (Option<f32>, Option<f32>) {
-        let editor_min = match &self.split {
+    /// Sync the sidebar slide animations with `left_open` /
+    /// `right_open` and lease frames while either is mid-flight.
+    /// Runs once per render, so every toggle entry point (titlebar
+    /// button, shortcut, palette, ribbon, focus mode) animates
+    /// through here. The first render snaps to the restored layout
+    /// instead of animating from the constructor defaults, and
+    /// applies the SHOT_SIDEBAR_ANIM=<left|right|both>:<0..1> seed
+    /// that freezes a mid-animation frame for screenshots.
+    pub(super) fn sync_sidebar_anims(&mut self, cx: &mut Context<Self>) {
+        if !self.sidebar_anim_ready {
+            self.sidebar_anim_ready = true;
+            self.left_anim.borrow_mut().snap(self.left_open);
+            self.right_anim.borrow_mut().snap(self.right_open);
+            if let Ok(seed) = std::env::var("SHOT_SIDEBAR_ANIM")
+                && let Some((side, fraction)) = seed.split_once(':')
+                && let Ok(fraction) = fraction.parse::<f32>()
+            {
+                if side == "left" || side == "both" {
+                    self.left_open = true;
+                    self.left_anim.borrow_mut().hold(fraction, true);
+                }
+                if side == "right" || side == "both" {
+                    self.right_open = true;
+                    self.right_anim.borrow_mut().hold(fraction, true);
+                }
+            }
+            return;
+        }
+        let now = std::time::Instant::now();
+        let reduced = self.settings.reduce_motion;
+        let left = self
+            .left_anim
+            .borrow_mut()
+            .set_target(self.left_open, now, reduced);
+        let right = self
+            .right_anim
+            .borrow_mut()
+            .set_target(self.right_open, now, reduced);
+        if left || right {
+            // 60fps for the 220ms run; the lease lapses on its own
+            // once settled, so idle costs nothing.
+            self.painter
+                .lease(60.0, std::time::Duration::from_millis(300), cx);
+        }
+    }
+
+    /// Snap both sidebar animations to the current open state:
+    /// layout/vault restore, where sliding would fight the state
+    /// being applied.
+    pub(super) fn snap_sidebar_anims(&self) {
+        self.left_anim.borrow_mut().snap(self.left_open);
+        self.right_anim.borrow_mut().snap(self.right_open);
+    }
+
+    fn editor_min_width(&self) -> f32 {
+        match &self.split {
             Some(split) if split.axis == crate::layout::SplitAxis::Right => {
                 2.0 * crate::layout::PANE_MIN_WIDTH + 12.0
             }
             _ => crate::layout::EDITOR_MIN_WIDTH,
-        };
+        }
+    }
+
+    /// The sidebar widths to paint at this window size (see
+    /// `layout::effective_sidebars`): stored widths shrink, then
+    /// auto-hide right-then-left, before the editor is squeezed
+    /// below its minimum. Paint-only — stored state is untouched,
+    /// so widening restores the user's layout exactly. The stored
+    /// width is scaled by the slide-animation fraction, so a
+    /// closing panel stays painted (shrinking) until it lands and
+    /// an opening one grows from the ribbon; the responsive
+    /// auto-hide itself stays instant.
+    pub(super) fn effective_sidebars(&self, window: &Window) -> (Option<f32>, Option<f32>) {
+        let now = std::time::Instant::now();
+        let left_fraction = self.left_anim.borrow().fraction(now);
+        let right_fraction = self.right_anim.borrow().fraction(now);
         crate::layout::effective_sidebars(
             f32::from(window.bounds().size.width),
             RIBBON_WIDTH,
-            self.left_open.then_some(self.left_width),
-            self.right_open.then_some(self.right_width),
-            editor_min,
+            (left_fraction > 0.001).then_some(self.left_width * left_fraction),
+            (right_fraction > 0.001).then_some(self.right_width * right_fraction),
+            self.editor_min_width(),
+        )
+    }
+
+    /// The widths the sidebar *contents* lay out at: the settled
+    /// effective widths, so during the slide the panel is clipped
+    /// by its animated outer width instead of its text reflowing
+    /// or squishing every frame.
+    pub(super) fn sidebar_content_widths(&self, window: &Window) -> (Option<f32>, Option<f32>) {
+        let now = std::time::Instant::now();
+        let left_present = self.left_open || self.left_anim.borrow().fraction(now) > 0.001;
+        let right_present = self.right_open || self.right_anim.borrow().fraction(now) > 0.001;
+        crate::layout::effective_sidebars(
+            f32::from(window.bounds().size.width),
+            RIBBON_WIDTH,
+            left_present.then_some(self.left_width),
+            right_present.then_some(self.right_width),
+            self.editor_min_width(),
         )
     }
 
@@ -2307,6 +2388,7 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (effective_left, effective_right) = self.effective_sidebars(window);
+        let (content_left, content_right) = self.sidebar_content_widths(window);
         // Keep the docking ghost's title map fresh (see `dock`).
         {
             let mut titles = self.tab_titles.borrow_mut();
@@ -2351,6 +2433,8 @@ impl NotesApp {
                 |this, event: &DragMoveEvent<LeftDrag>, _, cx| {
                     let pointer = f32::from(event.event.position.x - event.bounds.origin.x);
                     this.left_width = pointer.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                    // Dragging wins over any slide still in flight.
+                    this.left_anim.borrow_mut().snap(true);
                     this.persist_state(cx);
                     cx.notify();
                 },
@@ -2360,21 +2444,29 @@ impl NotesApp {
                     let right = event.bounds.origin.x + event.bounds.size.width;
                     let pointer = f32::from(right - event.event.position.x);
                     this.right_width = pointer.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                    this.right_anim.borrow_mut().snap(true);
                     this.persist_state(cx);
                     cx.notify();
                 },
             ))
             .when_some(effective_left, |row, width| {
-                row.child(self.file_explorer(theme, window, cx, width))
-                    .child(
-                        theme
-                            .split_handle(
-                                gpui::Axis::Horizontal,
-                                SplitStyle::Line { dragging: false },
-                            )
-                            .id("left-divider")
-                            .on_drag(LeftDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
-                    )
+                // Animated outer width clips the settled-width
+                // content: the panel slides, its text never reflows.
+                let content = content_left.unwrap_or(width).max(width);
+                row.child(
+                    gpui::div()
+                        .flex_none()
+                        .w(px(width))
+                        .h_full()
+                        .overflow_hidden()
+                        .child(self.file_explorer(theme, window, cx, content)),
+                )
+                .child(
+                    theme
+                        .split_handle(gpui::Axis::Horizontal, SplitStyle::Line { dragging: false })
+                        .id("left-divider")
+                        .on_drag(LeftDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
+                )
             })
             .child(
                 gpui::div()
@@ -2391,7 +2483,20 @@ impl NotesApp {
                         .id("right-divider")
                         .on_drag(RightDrag, |_, _, _, cx| cx.new(|_| gpui::Empty)),
                 )
-                .child(self.inspector(theme, cx, width))
+                .child({
+                    // Right-anchored clip: content stays put against
+                    // the window edge while the panel edge slides.
+                    let content = content_right.unwrap_or(width).max(width);
+                    gpui::div()
+                        .flex_none()
+                        .w(px(width))
+                        .h_full()
+                        .overflow_hidden()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .child(self.inspector(theme, cx, content))
+                })
             })
             .into_any_element()
     }

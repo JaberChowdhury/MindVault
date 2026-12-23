@@ -74,6 +74,7 @@ mod semantic;
 mod settings;
 pub mod settings_window;
 mod shell;
+mod sidebar_anim;
 pub mod single_instance;
 mod slides;
 mod spellcheck;
