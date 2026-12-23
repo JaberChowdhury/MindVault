@@ -372,7 +372,7 @@ pub(crate) fn to_svg(placed: &[Placed]) -> String {
 
 /// Rasterise an SVG to PNG bytes at `scale`× (mind-map export).
 pub(crate) fn svg_to_png(svg: &str, scale: f32) -> Option<Vec<u8>> {
-    let tree = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
     let size = tree.size().to_int_size().scale_by(scale)?;
     // Bound the raster: a 600-node map at 2× is already large.
     if size.width() > 16000 || size.height() > 16000 {

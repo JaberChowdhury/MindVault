@@ -79,9 +79,9 @@ tree-sitter-css = "0.25"
 # Lucide. `bezel-icons` names 84 of its 1834 statics; the linker drops the rest.
 # The parser gpui paints SVGs with, used by the icon tests to prove a generated
 # document renders rather than merely looking like markup.
-usvg = "0.49"
+usvg = "0.51"
 # gpui's rasterizer, at its version: a mermaid fence draws with it.
-resvg = { version = "0.49", default-features = false, features = [
+resvg = { version = "0.51", default-features = false, features = [
     "text",
     "raster-images",
 ] }

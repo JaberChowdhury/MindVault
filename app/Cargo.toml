@@ -69,7 +69,7 @@ syntax = { workspace = true, features = [
     "yaml", "html", "css", "xml", "java", "csharp", "lua", "ruby", "php",
 ] }
 svg2pdf = "0.13"
-lopdf = "0.44"
+lopdf = "0.48"
 # In-app PDF viewer: pure-Rust PDF rasterizer (no pdfium/native lib).
 # Default features embed the standard-14 fonts + predefined CMaps so
 # unembedded-font PDFs still paint offline.
