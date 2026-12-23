@@ -1865,59 +1865,126 @@ impl NotesApp {
         }
     }
 
+    /// Directory a folder entry names on disk. Virtual folders
+    /// (no path yet) resolve through their parent chain under the
+    /// vault, so creating inside one lands in the right place
+    /// instead of silently falling back to the vault root.
+    pub(super) fn folder_dir(&self, folder: usize) -> Option<PathBuf> {
+        let mut chain = Vec::new();
+        let mut current = Some(folder);
+        while let Some(index) = current {
+            let entry = self.folders.get(index)?;
+            chain.push((entry.name.clone(), entry.path.clone()));
+            current = entry.parent;
+        }
+        crate::explorer_ops::folder_chain_dir(self.vault_path.as_deref(), &chain)
+    }
+
+    /// The single selected explorer folder, if any (toolbar
+    /// create actions land inside it, Obsidian-style).
+    pub(super) fn selected_folder(&self) -> Option<usize> {
+        if self.explorer_selected.len() != 1 {
+            return None;
+        }
+        let key = self.explorer_selected.iter().next()?;
+        let vault = self.vault_path.as_ref()?;
+        let path = vault.join(key);
+        self.folders
+            .iter()
+            .position(|f| f.path.as_deref() == Some(path.as_path()))
+    }
+
+    /// Toolbar / palette / Ctrl+N new note: inside the selected
+    /// explorer folder when there is one, else the Files & links
+    /// default location.
     pub(super) fn add_note(&mut self, cx: &mut Context<Self>) {
-        // Default location for new notes (Files & links): the
-        // note is placed in that folder in the explorer and its
-        // file lands there on first save. No vault: an in-memory
-        // buffer at the root, as before.
-        let dir = self
-            .vault_path
-            .clone()
-            .map(|vault| match self.settings.new_notes_location {
-                crate::settings::NewNotesLocation::VaultRoot => vault,
-                crate::settings::NewNotesLocation::SameFolder => self
-                    .active_note()
-                    .and_then(|note| self.notes.get(note))
-                    .and_then(|note| note.path.as_ref())
-                    .and_then(|path| path.parent().map(Path::to_path_buf))
-                    .unwrap_or(vault),
-                crate::settings::NewNotesLocation::SpecifiedFolder => {
-                    let folder = self.settings.new_notes_folder.trim();
-                    if folder.is_empty() {
-                        vault
-                    } else {
-                        crate::quick_capture::resolve_in_vault(&vault, folder).unwrap_or(vault)
+        match self.selected_folder() {
+            Some(folder) => self.add_note_in(Some(folder), cx),
+            None => self.add_note_in(None, cx),
+        }
+    }
+
+    /// New note, optionally inside `folder` (explorer context
+    /// menu). The file is created on disk immediately in that
+    /// folder, opened, and its title focused for naming — title
+    /// is the file name, so typing renames it.
+    pub(super) fn add_note_in(&mut self, folder: Option<usize>, cx: &mut Context<Self>) {
+        let dir = match folder {
+            Some(folder) => self.folder_dir(folder).or_else(|| self.vault_path.clone()),
+            None => self
+                .vault_path
+                .clone()
+                .map(|vault| match self.settings.new_notes_location {
+                    crate::settings::NewNotesLocation::VaultRoot => vault,
+                    crate::settings::NewNotesLocation::SameFolder => self
+                        .active_note()
+                        .and_then(|note| self.notes.get(note))
+                        .and_then(|note| note.path.as_ref())
+                        .and_then(|path| path.parent().map(Path::to_path_buf))
+                        .unwrap_or(vault),
+                    crate::settings::NewNotesLocation::SpecifiedFolder => {
+                        let folder = self.settings.new_notes_folder.trim();
+                        if folder.is_empty() {
+                            vault
+                        } else {
+                            crate::quick_capture::resolve_in_vault(&vault, folder).unwrap_or(vault)
+                        }
                     }
-                }
+                }),
+        };
+        if let Some(folder) = folder {
+            self.expanded.insert(folder);
+        }
+        let Some(dir) = dir else {
+            // No vault: an in-memory buffer, as before.
+            let title = self.free_untitled_title(None);
+            let id = self.notes.len();
+            self.notes.push(Note {
+                id: NoteId::next(),
+                title: title.clone(),
+                source: format!("# {title}\n\n"),
+                frontmatter: None,
+                folder: None,
+                path: None,
             });
+            self.show(id, cx);
+            self.start_rename_title(id, cx);
+            return;
+        };
+        match self.create_note_file(&dir, cx, |attempt| {
+            let title = match attempt {
+                0 => "Untitled".to_string(),
+                n => format!("Untitled {}", n + 1),
+            };
+            let contents = format!("# {title}\n\n");
+            (title, contents)
+        }) {
+            Ok((note, _)) => {
+                self.show(note, cx);
+                self.reveal_note_in_tree(note);
+                // Focus the title for immediate naming.
+                self.start_rename_title(note, cx);
+            }
+            Err(error) => {
+                self.set_status(error, true);
+                cx.notify();
+            }
+        }
+    }
+
+    fn free_untitled_title(&self, dir: Option<&Path>) -> String {
         let mut n = 1;
-        let title = loop {
+        loop {
             let title = match n {
                 1 => "Untitled".to_string(),
                 n => format!("Untitled {n}"),
             };
-            let path_taken = dir
-                .as_ref()
-                .is_some_and(|dir| dir.join(format!("{title}.md")).exists());
+            let path_taken = dir.is_some_and(|dir| dir.join(format!("{title}.md")).exists());
             if !path_taken && !self.notes.iter().any(|note| note.title == title) {
-                break title;
+                return title;
             }
             n += 1;
-        };
-        let path = dir.as_ref().map(|dir| dir.join(format!("{title}.md")));
-        let folder = path
-            .as_deref()
-            .and_then(|path| self.ensure_folder_for_path(path));
-        let id = self.notes.len();
-        self.notes.push(Note {
-            id: NoteId::next(),
-            title: title.clone(),
-            source: format!("# {title}\n\n"),
-            frontmatter: None,
-            folder,
-            path,
-        });
-        self.show(id, cx);
+        }
     }
 
     /// Open `note` in a new tab honouring Always focus new tabs
@@ -1947,21 +2014,51 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// Toolbar new folder: inside the selected folder, else root.
     pub(super) fn add_folder(&mut self, cx: &mut Context<Self>) {
+        let parent = self.selected_folder();
+        self.add_folder_in(parent, cx);
+    }
+
+    /// New folder inside `parent` (context menu), created on disk
+    /// immediately and renamed inline.
+    pub(super) fn add_folder_in(&mut self, parent: Option<usize>, cx: &mut Context<Self>) {
+        let parent_dir = match parent {
+            Some(folder) => self.folder_dir(folder).or_else(|| self.vault_path.clone()),
+            None => self.vault_path.clone(),
+        };
         let mut name = "New folder".to_string();
         let mut n = 1;
-        while self.folders.iter().any(|folder| folder.name == name) {
+        while self
+            .folders
+            .iter()
+            .any(|folder| folder.parent == parent && folder.name == name)
+            || parent_dir
+                .as_ref()
+                .is_some_and(|dir| dir.join(&name).exists())
+        {
             n += 1;
             name = format!("New folder {n}");
         }
+        let path = parent_dir.as_ref().map(|dir| dir.join(&name));
+        if let Some(path) = &path
+            && let Err(error) = std::fs::create_dir_all(path)
+        {
+            self.set_status(
+                format!("Could not create folder {}: {error}", path.display()),
+                true,
+            );
+            cx.notify();
+            return;
+        }
         let id = self.folders.len();
-        self.folders.push(Folder {
-            name,
-            path: None,
-            parent: None,
-        });
+        self.folders.push(Folder { name, path, parent });
+        if let Some(parent) = parent {
+            self.expanded.insert(parent);
+        }
         self.expanded.insert(id);
-        cx.notify();
+        self.persist_state(cx);
+        self.start_rename_folder(id, cx);
     }
 
     pub(super) fn toggle_folder(&mut self, folder: usize, cx: &mut Context<Self>) {

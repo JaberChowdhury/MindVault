@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyElement, Context, PathPromptOptions, SharedString, prelude::*, px};
+use gpui::{AnyElement, Context, SharedString, prelude::*, px};
 use theme::Theme;
 use ui::stack;
 
@@ -587,23 +587,19 @@ pub(crate) fn run_batch(app: &mut NotesApp, cx: &mut Context<NotesApp>) {
     let st = app.pdf_export_state_mut();
     st.exporting = true;
     st.progress = 5;
-    st.progress_label = "Choosing destination…".to_string();
+    st.progress_label = "Preparing…".to_string();
     st.error = None;
     st.status = None;
     cx.notify();
 
     match mode {
         BatchMode::Book => {
+            // In-app destination: the book lands in the vault
+            // root under a free name — no OS dialog (MD 2026-12-23).
             let suggested = format!("{}.pdf", sanitize_book_name(&book_title));
-            let receiver = cx.prompt_for_new_path(&vault_dir, Some(&suggested));
+            let path =
+                crate::explorer_ops::unique_save_path(&vault_dir, &suggested, |p| p.exists());
             cx.spawn(async move |this, cx| {
-                let Ok(Ok(Some(mut path))) = receiver.await else {
-                    this.update(cx, |this, cx| finish(this, None, cx)).ok();
-                    return;
-                };
-                if path.extension().is_none() {
-                    path.set_extension("pdf");
-                }
                 this.update(cx, |this, cx| {
                     let st = this.pdf_export_state_mut();
                     st.progress = 20;
@@ -626,21 +622,11 @@ pub(crate) fn run_batch(app: &mut NotesApp, cx: &mut Context<NotesApp>) {
             .detach();
         }
         BatchMode::Separate => {
-            let receiver = cx.prompt_for_paths(PathPromptOptions {
-                files: false,
-                directories: true,
-                multiple: false,
-                prompt: Some("Export PDFs into folder".into()),
-            });
+            // In-app destination: a fresh "PDF export" folder in
+            // the vault — no OS folder picker.
+            let dir =
+                crate::explorer_ops::unique_save_path(&vault_dir, "PDF export", |p| p.exists());
             cx.spawn(async move |this, cx| {
-                let Ok(Ok(Some(paths))) = receiver.await else {
-                    this.update(cx, |this, cx| finish(this, None, cx)).ok();
-                    return;
-                };
-                let Some(dir) = paths.into_iter().next() else {
-                    this.update(cx, |this, cx| finish(this, None, cx)).ok();
-                    return;
-                };
                 this.update(cx, |this, cx| {
                     let st = this.pdf_export_state_mut();
                     st.progress = 20;
