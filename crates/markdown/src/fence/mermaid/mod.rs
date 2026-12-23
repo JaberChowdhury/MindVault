@@ -323,8 +323,15 @@ pub fn svg(code: &str, size: f32, theme: &Theme) -> Option<(String, f32, f32)> {
     let families = Families::resolve(&theme.font_sans, &theme.font_mono, &fonts);
     let parsing = usvg::Options {
         font_family: families.sans.clone(),
-        fontdb: fonts.fonts.clone(),
         ..usvg::Options::default()
+    };
+    let font_resolver = {
+        let db = fonts.fonts.clone();
+        usvg::FontdbResolver::new(move || db)
+    };
+    let resolvers = usvg::Resolvers {
+        font: &font_resolver,
+        ..usvg::Resolvers::default()
     };
     let options = Options {
         font_family: Some(families.sans.clone()),
@@ -335,7 +342,7 @@ pub fn svg(code: &str, size: f32, theme: &Theme) -> Option<(String, f32, f32)> {
     };
     let shaper = Shaper { families, fonts };
     let drawing = ::mermaid::render(code, &options, &shaper).ok()?;
-    let tree = usvg::Tree::from_data(drawing.svg.as_bytes(), &parsing).ok()?;
+    let tree = usvg::Tree::from_data(drawing.svg.as_bytes(), &parsing, &resolvers).ok()?;
     Some((drawing.svg, tree.size().width(), tree.size().height()))
 }
 
@@ -344,8 +351,15 @@ pub fn png(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<Vec<u8>> 
     let families = Families::resolve(&theme.font_sans, &theme.font_mono, &fonts);
     let parsing = usvg::Options {
         font_family: families.sans.clone(),
-        fontdb: fonts.fonts.clone(),
         ..usvg::Options::default()
+    };
+    let font_resolver = {
+        let db = fonts.fonts.clone();
+        usvg::FontdbResolver::new(move || db)
+    };
+    let resolvers = usvg::Resolvers {
+        font: &font_resolver,
+        ..usvg::Resolvers::default()
     };
     let options = Options {
         font_family: Some(families.sans.clone()),
@@ -356,7 +370,7 @@ pub fn png(code: &str, size: f32, theme: &Theme, scale: f32) -> Option<Vec<u8>> 
     };
     let shaper = Shaper { families, fonts };
     let drawing = ::mermaid::render(code, &options, &shaper).ok()?;
-    let svg = usvg::Tree::from_data(drawing.svg.as_bytes(), &parsing).ok()?;
+    let svg = usvg::Tree::from_data(drawing.svg.as_bytes(), &parsing, &resolvers).ok()?;
     // A bitmap this size is a few hundred megabytes at worst; keep the
     // longest side under the same ceiling the PDF renderer enforces.
     let longest = svg.size().width().max(svg.size().height());
@@ -429,8 +443,11 @@ fn drawn(
     }
     let parsing = usvg::Options {
         font_family: families.sans.clone(),
-        fontdb: fonts.fonts.clone(),
         ..usvg::Options::default()
+    };
+    let font_resolver = {
+        let db = fonts.fonts.clone();
+        usvg::FontdbResolver::new(move || db)
     };
     let options = Options {
         font_family: Some(families.sans.clone()),
@@ -443,7 +460,11 @@ fn drawn(
     let code = code.to_string();
     let job = cx.background_executor().spawn(async move {
         let drawing = ::mermaid::render(&code, &options, &shaper).map_err(|error| note(&error))?;
-        let svg = usvg::Tree::from_data(drawing.svg.as_bytes(), &parsing)
+        let resolvers = usvg::Resolvers {
+            font: &font_resolver,
+            ..usvg::Resolvers::default()
+        };
+        let svg = usvg::Tree::from_data(drawing.svg.as_bytes(), &parsing, &resolvers)
             .map_err(|error| SharedString::from(error.to_string()))?;
         Ok((svg, (drawing.width as f32, drawing.height as f32)))
     });

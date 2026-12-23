@@ -44,7 +44,7 @@ fn every_glyph_is_a_rooted_document() {
 #[test]
 fn every_glyph_renders_through_the_parser_gpui_uses() {
     for (name, bytes) in ported() {
-        let tree = usvg::Tree::from_data(&bytes, &usvg::Options::default())
+        let tree = usvg::Tree::from_data(&bytes, &usvg::Options::default(), &usvg::Resolvers::default())
             .unwrap_or_else(|e| panic!("{name} does not parse: {e}"));
         // Either axis, not both: `minus` is one horizontal stroke, so its
         // geometry is legitimately zero-height before the stroke is applied.

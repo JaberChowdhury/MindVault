@@ -44,7 +44,7 @@ fn every_entry_draws_without_css_variables() {
             let at = format!("{} #{i}", path.display());
             assert!(!drawing.svg.contains("var("), "{at}: {}", drawing.svg);
             assert!(!drawing.svg.contains("color-mix"), "{at}");
-            usvg::Tree::from_str(&drawing.svg, &usvg_options)
+            usvg::Tree::from_str(&drawing.svg, &usvg_options, &usvg::Resolvers::default())
                 .unwrap_or_else(|error| panic!("{at}: {error}"));
             drawn += 1;
         }

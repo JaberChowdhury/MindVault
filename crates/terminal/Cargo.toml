@@ -27,7 +27,7 @@ gpui.workspace = true
 # crate gpui decodes its own images with, so the pinned version is shared.
 image = { workspace = true, features = ["default"] }
 # Inflates `o=z` graphics payloads. Already in the tree under `png`.
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 # `shm_open` and `mmap`, for kitty graphics sent through shared memory.

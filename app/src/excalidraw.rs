@@ -722,7 +722,7 @@ fn render_preview(file_text: &str) -> Option<(Arc<gpui::RenderImage>, (f32, f32)
         return None;
     }
     let svg = export_svg(&drawing.scene_json()).ok()?;
-    let tree = usvg::Tree::from_data(&svg, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(&svg, &usvg::Options::default(), &usvg::Resolvers::default()).ok()?;
     let size = tree.size();
     let scale = (1200.0 / size.width().max(1.0)).clamp(0.25, 2.0);
     let int_size = size.to_int_size().scale_by(scale)?;
