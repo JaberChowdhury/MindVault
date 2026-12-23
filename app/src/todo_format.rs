@@ -1341,6 +1341,7 @@ mod tests {
     /// checklists, priorities, dues, labels) in every candidate
     /// encoding. Prints the numbers; asserts only sanity bounds.
     #[test]
+    #[allow(clippy::print_stderr)]
     fn thousand_card_size_benchmark() {
         use std::io::Write as _;
         const WORDS: &[&str] = &[
@@ -1446,7 +1447,6 @@ mod tests {
         assert_eq!(reparsed.cards.len(), 1000);
         assert_eq!(reparsed, board);
 
-        #[allow(clippy::print_stderr)]
         eprintln!(
             "todo-format 1000-card sizes: pretty={} minified={} gzip={} gzip+b64-envelope~={} zlib(pretty)~git-loose={} parse={parse_elapsed:?}",
             pretty.len(),
