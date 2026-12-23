@@ -959,9 +959,10 @@ fn the_handle_moves_in_with_an_indented_block(cx: &mut TestAppContext) {
         .debug_bounds(editor::BLOCK_HANDLE)
         .expect("still a handle")
         .origin;
+    // One indent level is 1.5em of the 13px test body (spacing tokens).
     assert_eq!(
         after.x - before.x,
-        px(22.0),
+        px(19.5),
         "the handle followed the block in by one indent"
     );
     assert_eq!(after.y, before.y, "and stayed on the same row");
