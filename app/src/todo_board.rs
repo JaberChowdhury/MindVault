@@ -65,7 +65,9 @@ pub(crate) const TODO_CONTEXT: &str = "MindVaultTodo";
 
 /// Column width: roomy enough for a markdown preview, narrow
 /// enough that four columns fit a laptop pane.
-const COLUMN_W: f32 = 300.0;
+/// Minimum column width; columns flex to fill the pane (full
+/// width board) and only scroll sideways past this floor.
+const COLUMN_MIN_W: f32 = 280.0;
 /// Cards painted per column before "Show more" (virtualisation-
 /// lite: the scroll region only ever holds this many card
 /// elements, however large the board).
@@ -148,6 +150,8 @@ pub(crate) struct CardModal {
     due_text: Entity<TextField>,
     due_picker: Entity<ui::date::Calendar>,
     hex: Entity<TextField>,
+    color_picker: Entity<ui::color::ColorPicker>,
+    color_open: bool,
     priority: Priority,
     color: Option<String>,
     preview: bool,
@@ -282,19 +286,6 @@ impl TodoPane {
 
 fn parse_hex(text: &str) -> Option<gpui::Hsla> {
     crate::chart::parse_color(text).map(|color| color.to_hsla())
-}
-
-/// A stored colour as a surface tint for this appearance: the hue
-/// survives, lightness is pinned to a readable wash (dark boards
-/// get a deep tint, light/glass a pastel one) instead of painting
-/// the raw hex under theme text.
-fn tint(theme: &Theme, hex: &str) -> Option<gpui::Hsla> {
-    let color = parse_hex(hex)?;
-    let (l, s) = match theme.appearance {
-        Appearance::Dark => (0.17, color.s.min(0.55)),
-        Appearance::Light => (0.93, color.s.min(0.75)),
-    };
-    Some(gpui::hsla(color.h, s, l, 1.0))
 }
 
 /// The full-strength colour, lightness-clamped for dots/bars/pills
@@ -799,6 +790,26 @@ impl NotesApp {
             }
         })
         .detach();
+        // Real Bezel ColorPicker beside the preset swatches;
+        // dragging it writes modal colour + hex field live.
+        let initial = color
+            .as_deref()
+            .and_then(parse_hex)
+            .unwrap_or(gpui::hsla(0.6, 0.7, 0.55, 1.0));
+        let color_picker = cx.new(|cx| ui::color::ColorPicker::new(initial, false, cx));
+        let hex_for_picker = hex_field.clone();
+        cx.subscribe(&color_picker, move |this, _, event, cx| {
+            let ui::color::ColorPickerEvent::Changed(color) = event;
+            let hex = crate::themes::to_hex(*color);
+            hex_for_picker.update(cx, |field, cx| field.set_content(hex.clone(), cx));
+            if let Some(pane) = &mut this.todo_pane
+                && let Some(modal) = &mut pane.modal
+            {
+                modal.color = Some(hex);
+            }
+            cx.notify();
+        })
+        .detach();
         if let Some(pane) = &mut self.todo_pane {
             pane.menu = Menu::None;
             pane.modal = Some(CardModal {
@@ -810,6 +821,8 @@ impl NotesApp {
                 due_text: due_field,
                 due_picker: picker,
                 hex: hex_field,
+                color_picker,
+                color_open: false,
                 priority,
                 color,
                 preview: false,
@@ -1080,9 +1093,11 @@ fn menu_panel(theme: &Theme) -> gpui::Div {
 fn pill(theme: &Theme, label: String, color: gpui::Hsla) -> AnyElement {
     div()
         .flex_none()
-        .px(px(7.0))
+        .px(px(8.0))
         .py(px(2.0))
-        .rounded(px(999.0))
+        // G2 curve from the central theme token (corner::radius
+        // routes this on the g2-corners branch).
+        .rounded(px(Theme::control_radius()))
         .border_1()
         .border_color(color.opacity(0.45))
         .bg(color.opacity(match theme.appearance {
@@ -1579,6 +1594,8 @@ pub(crate) fn render(
         .items_start()
         .gap(px(14.0))
         .p(px(14.0))
+        .w_full()
+        .min_w_full()
         .h_full();
     for column in &board.columns {
         row = row.child(render_column(
@@ -1588,8 +1605,8 @@ pub(crate) fn render(
     if pane.inline == Some(Inline::NewColumn) {
         row = row.child(
             stack::column()
-                .w(px(COLUMN_W))
-                .flex_none()
+                .flex_1()
+                .min_w(px(COLUMN_MIN_W))
                 .gap(px(8.0))
                 .rounded(px(Theme::panel_radius()))
                 .border_1()
@@ -1765,7 +1782,7 @@ fn render_column(
                 .flex_none()
                 .px(px(7.0))
                 .py(px(1.0))
-                .rounded(px(999.0))
+                .rounded(px(Theme::control_radius()))
                 .bg(theme.element_hover)
                 .text_size(crate::ui_tokens::TEXT_LABEL)
                 .text_color(theme.text_muted)
@@ -1824,8 +1841,8 @@ fn render_column(
     }
 
     let mut col = stack::column()
-        .w(px(COLUMN_W))
-        .flex_none()
+        .flex_1()
+        .min_w(px(COLUMN_MIN_W))
         .h_full()
         .min_h_0()
         .rounded(px(Theme::panel_radius()))
@@ -2284,21 +2301,20 @@ fn render_card(
 ) -> AnyElement {
     let painter = app.painter();
     let id = card.id.clone();
+    // Accent is an extra UI element only (left stripe + hover
+    // border); the card body stays a neutral theme surface so
+    // bright/custom colours never flood the card.
     let accent_hex = card.color.as_deref().or(column.color.as_deref());
-    let bg = accent_hex
-        .and_then(|hex| tint(theme, hex))
-        .unwrap_or(theme.surface_raised);
-    let border = accent_hex
-        .and_then(|hex| strong(theme, hex))
-        .map(|color| color.opacity(0.45))
-        .unwrap_or(theme.border_faint);
+    let accent = accent_hex.and_then(|hex| strong(theme, hex));
+    let bg = theme.surface_raised;
+    let border = theme.border_faint;
 
     let mut body = stack::column().gap(px(7.0));
     body = body.child(
         div()
             .text_size(crate::ui_tokens::TEXT_BODY)
             .line_height(px(18.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
+            .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(if card.archived {
                 theme.text_muted
             } else {
@@ -2539,25 +2555,39 @@ fn render_card(
         .rounded(px(Theme::panel_radius()))
         .border_1()
         .border_color(border)
-        .when_some(
-            accent_hex.and_then(|hex| strong(theme, hex)),
-            |el, color| {
-                el.border_l(px(3.0)).border_color(border).child(
-                    div()
-                        .absolute()
-                        .left(px(0.0))
-                        .top(px(8.0))
-                        .bottom(px(8.0))
-                        .w(px(3.0))
-                        .rounded(px(999.0))
-                        .bg(color),
-                )
-            },
-        )
+        .when_some(accent, |el, color| {
+            el.child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(10.0))
+                    .bottom(px(10.0))
+                    .w(px(4.0))
+                    .rounded(px(999.0))
+                    .bg(color),
+            )
+            .child(
+                // Soft accent glow along the bottom edge.
+                div()
+                    .absolute()
+                    .left(px(14.0))
+                    .right(px(14.0))
+                    .bottom(px(0.0))
+                    .h(px(2.0))
+                    .rounded(px(999.0))
+                    .bg(color.opacity(0.35)),
+            )
+        })
         .bg(bg)
-        .p(px(12.0))
+        .px(px(14.0))
+        .py(px(12.0))
         .cursor_pointer()
         .shadow_sm()
+        .hover(|style| {
+            style
+                .border_color(accent.map(|c| c.opacity(0.55)).unwrap_or(theme.border))
+                .shadow_md()
+        })
         .child(body)
         .child(actions)
         .on_mouse_down(
@@ -2962,7 +2992,35 @@ pub(crate) fn render_modal(
         );
     }
     swatches = swatches.child(div().w(px(110.0)).flex_none().child(modal.hex.clone()));
+    swatches = swatches.child(
+        chip(
+            theme,
+            "todo-modal-color-custom".into(),
+            "Custom…".into(),
+            modal.color_open,
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            if let Some(pane) = &mut this.todo_pane
+                && let Some(modal) = &mut pane.modal
+            {
+                modal.color_open = !modal.color_open;
+            }
+            cx.notify();
+        })),
+    );
     body = body.child(field_label(theme, "Colour")).child(swatches);
+    if modal.color_open {
+        body = body.child(
+            div()
+                .w(px(320.0))
+                .p(px(12.0))
+                .rounded(px(Theme::panel_radius()))
+                .border_1()
+                .border_color(theme.border_faint)
+                .bg(theme.surface_card)
+                .child(modal.color_picker.clone()),
+        );
+    }
 
     // Column select.
     if let Some(board) = board {
@@ -3083,7 +3141,7 @@ impl NotesApp {
             return;
         }
         self.open_todo_path(path, cx);
-        if mode == "modal"
+        if (mode == "modal" || mode == "modal-color")
             && let Some(pane) = &self.todo_pane
             && let Some(board) = &pane.board
             && let Some(card) = board
@@ -3093,6 +3151,12 @@ impl NotesApp {
                 .map(|card| (card.id.clone(), card.column_id.clone()))
         {
             self.todo_open_modal(Some(card.0), card.1, cx);
+            if mode == "modal-color"
+                && let Some(pane) = &mut self.todo_pane
+                && let Some(modal) = &mut pane.modal
+            {
+                modal.color_open = true;
+            }
         }
         self.left_open = false;
         self.right_open = false;
