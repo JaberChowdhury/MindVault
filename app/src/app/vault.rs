@@ -367,7 +367,11 @@ impl NotesApp {
             return;
         };
         let path = attachment.path.clone();
-        if attachment.kind == crate::attachments::Kind::Canvas {
+        // Route by extension first: a stale stored kind must
+        // never send a `.todo` board to the default app/note.
+        if crate::todo_format::is_todo_path(&path) {
+            self.open_todo_path(path, cx);
+        } else if attachment.kind == crate::attachments::Kind::Canvas {
             self.open_canvas_path(path, cx);
         } else if attachment.kind == crate::attachments::Kind::Base {
             self.open_base_path(path, cx);
@@ -571,6 +575,17 @@ impl NotesApp {
     }
 
     pub(crate) fn show(&mut self, note: usize, cx: &mut Context<Self>) {
+        // A `.todo` path is a board, never a note editor —
+        // whatever stale entry named it a note.
+        if let Some(path) = self
+            .notes
+            .get(note)
+            .and_then(|note| note.path.clone())
+            .filter(|path| crate::todo_format::is_todo_path(path))
+        {
+            self.open_todo_path(path, cx);
+            return;
+        }
         // A drawing note opens as a drawing, not as markdown, unless
         // the pane's Markdown button asked for the markdown face.
         if !std::mem::take(&mut self.drawing_markdown_bypass)
@@ -618,6 +633,15 @@ impl NotesApp {
     }
 
     pub(super) fn activate(&mut self, note: usize, cx: &mut Context<Self>) {
+        if let Some(path) = self
+            .notes
+            .get(note)
+            .and_then(|note| note.path.clone())
+            .filter(|path| crate::todo_format::is_todo_path(path))
+        {
+            self.open_todo_path(path, cx);
+            return;
+        }
         if let Some(path) = self
             .notes
             .get(note)
@@ -1771,7 +1795,11 @@ impl NotesApp {
     /// taken — the note keeps its name rather than overwriting.
     pub(super) fn lint_rename(&mut self, note: usize, stem: &str, cx: &mut Context<Self>) -> bool {
         let Some(old_path) = self.notes.get(note).and_then(|entry| entry.path.clone()) else {
-            // Untitled note: the title is its name.
+            // Untitled note: the title is its name (a `.todo`
+            // heading does not turn it into a board via lint).
+            if crate::todo_format::is_todo_name(stem) {
+                return false;
+            }
             if let Some(entry) = self.notes.get_mut(note) {
                 entry.title = stem.to_string();
             }
@@ -1780,7 +1808,11 @@ impl NotesApp {
         let Some(parent) = old_path.parent() else {
             return false;
         };
-        let new_path = parent.join(format!("{stem}.md"));
+        let new_path = if crate::todo_format::is_todo_name(stem) {
+            parent.join(stem)
+        } else {
+            parent.join(format!("{stem}.md"))
+        };
         if new_path == old_path {
             return true;
         }
@@ -2140,6 +2172,15 @@ impl NotesApp {
     /// Open `note` in a new tab honouring Always focus new tabs
     /// (Files & links): focused, or behind the current tab.
     pub(crate) fn open_note_new_tab(&mut self, note: usize, cx: &mut Context<Self>) {
+        if let Some(path) = self
+            .notes
+            .get(note)
+            .and_then(|note| note.path.clone())
+            .filter(|path| crate::todo_format::is_todo_path(path))
+        {
+            self.open_todo_path(path, cx);
+            return;
+        }
         if self.settings.always_focus_new_tabs {
             self.show(note, cx);
             return;

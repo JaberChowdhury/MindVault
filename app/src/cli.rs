@@ -37,7 +37,7 @@ use crate::periodic::{self, Period};
 use crate::quick_capture::{self, CapturePosition};
 use crate::save;
 use crate::templates;
-use crate::todo_format::TodoBoard;
+use crate::todo_format::{self, TodoBoard};
 use crate::vault_config::{self, VaultState};
 use crate::vault_index::{IndexedNote, VaultIndex};
 
@@ -594,9 +594,9 @@ fn resolve_open_request(
         });
     }
     if candidate.is_file() {
-        if !target.to_lowercase().ends_with(".md") {
+        if !target.to_lowercase().ends_with(".md") && !todo_format::is_todo_name(target) {
             return Err(fail(format!(
-                "open target {} is not a markdown note",
+                "open target {} is not a markdown note or .todo board",
                 candidate.display()
             )));
         }
@@ -630,6 +630,20 @@ fn resolve_open_request(
         Some(vault) => vault,
         None => resolve_vault(context, None)?,
     };
+    // A `.todo` name opens the board, never a note.
+    if todo_format::is_todo_name(target) {
+        let file = vault.join(target.trim_start_matches('/'));
+        if file.is_file() {
+            return Ok(LaunchRequest {
+                file: Some(relative(&vault, &file)),
+                vault: Some(vault),
+            });
+        }
+        return Err(fail(format!(
+            "todo board not found: {target} (in vault {})",
+            vault.display()
+        )));
+    }
     let index = VaultIndex::build(&vault);
     match resolve_note(&index, &vault, target) {
         Resolution::One { path, .. } => Ok(LaunchRequest {
@@ -861,7 +875,13 @@ fn new_note_path(vault: &Path, title: &str) -> CliResult<PathBuf> {
     if components == 0 {
         return Err(usage("a note title is required".to_string()));
     }
-    path.set_extension("md");
+    // A `.todo` title names a board: keep its extension (the
+    // caller writes board JSON, never markdown, there).
+    if todo_format::is_todo_name(title) {
+        // Keep the typed extension case (`Release.TODO`).
+    } else {
+        path.set_extension("md");
+    }
     Ok(path)
 }
 
@@ -1219,6 +1239,35 @@ fn cmd_create(
             relative(vault, &path)
         )));
     }
+    if todo_format::is_todo_path(&path) {
+        // Creating `name.todo` creates a board with the basic
+        // JSON, never a markdown note in board clothing.
+        if parsed.value("content").is_some() {
+            return Err(usage(
+                "a .todo board is created with the default columns; --content does not apply (use `mindvault todo add`)".to_string(),
+            ));
+        }
+        let board = TodoBoard::new(todo_format::todo_title_for_path(&path));
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| fail(format!("could not create {}: {error}", parent.display())))?;
+        }
+        save_todo(&path, &board)?;
+        if parsed.json {
+            print_json(
+                out,
+                &serde_json::json!({
+                    "path": relative(vault, &path),
+                    "title": board.title,
+                    "created": true,
+                    "todo": true,
+                }),
+            );
+        } else {
+            let _ = writeln!(out, "{}", relative(vault, &path));
+        }
+        return Ok(EXIT_OK);
+    }
     let contents = match parsed.value("content") {
         Some("-") => context.read_stdin()?,
         Some(text) => text.to_string(),
@@ -1441,6 +1490,11 @@ fn cmd_capture(
     };
 
     let (path, created) = match parsed.value("note") {
+        Some(query) if todo_format::is_todo_name(query) => {
+            return Err(usage(format!(
+                "'{query}' is a .todo board, not a note; use `mindvault todo add`"
+            )));
+        }
         Some(query) => {
             let index = VaultIndex::build(vault);
             match resolve_note(&index, vault, query) {
@@ -2387,8 +2441,15 @@ fn load_todo(context: &Context, parsed: &Parsed, file: &str) -> CliResult<(PathB
             fail(format!("could not read {}: {error}", path.display()))
         }
     })?;
-    let board =
-        TodoBoard::parse(&bytes).map_err(|error| fail(format!("{}: {error}", path.display())))?;
+    // Open validation: empty/whitespace auto-initialises to
+    // the basic board JSON on disk; corrupt non-empty errors
+    // and is left exactly as found.
+    let (board, init) = TodoBoard::parse_or_init(&bytes, todo_format::todo_title_for_path(&path))
+        .map_err(|error| fail(format!("{}: {error}", path.display())))?;
+    if let Some(init) = init {
+        save::atomic_write_bytes(&path, &init)
+            .map_err(|error| fail(format!("could not initialise {}: {error}", path.display())))?;
+    }
     Ok((path, board))
 }
 
@@ -3852,5 +3913,37 @@ mod tests {
         assert_eq!(code, EXIT_ERROR);
         assert!(err.contains("invalid JSON"), "{err}");
         assert_eq!(dir.read("Broken.todo"), "{not json");
+    }
+
+    #[test]
+    fn todo_empty_auto_inits_and_create_name_is_board() {
+        let dir = TempDir::new("todo-empty");
+        let ctx = context(&dir.0);
+        // External empty/whitespace .todo: opening (list)
+        // auto-initialises basic JSON with 3 columns on disk.
+        dir.write("Empty.todo", "");
+        dir.write("Space.TODO", "  \n\t");
+        for name in ["Empty.todo", "Space.TODO"] {
+            let (code, out, err) = run_cli(&ctx, &["todo", "list", name, "--json"]);
+            assert_eq!(code, EXIT_OK, "{err}");
+            let board: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(board["version"], 1);
+            assert_eq!(board["columns"].as_array().unwrap().len(), 3);
+            let on_disk: serde_json::Value = serde_json::from_str(&dir.read(name)).unwrap();
+            assert_eq!(on_disk["columns"].as_array().unwrap().len(), 3);
+        }
+        // `create name.todo` makes a board, never name.todo.md.
+        let (code, out, err) = run_cli(&ctx, &["create", "Release.TODO", "--json"]);
+        assert_eq!(code, EXIT_OK, "{err}");
+        assert!(out.contains("Release.TODO"), "{out}");
+        assert!(!dir.0.join("Release.TODO.md").exists());
+        let board: serde_json::Value = serde_json::from_str(&dir.read("Release.TODO")).unwrap();
+        assert_eq!(board["title"], "Release");
+        assert_eq!(board["columns"].as_array().unwrap().len(), 3);
+        // Capture into a board is refused, not written as markdown.
+        assert_eq!(
+            run_cli(&ctx, &["capture", "--note", "Release.TODO", "hi"]).0,
+            EXIT_USAGE
+        );
     }
 }

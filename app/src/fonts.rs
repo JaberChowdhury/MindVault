@@ -40,6 +40,12 @@ pub(crate) const ZOOM_STEP_FACTOR: f32 = 1.10;
 /// size instead — see [`FontSettings::from_legacy_base`].
 pub(crate) const DEFAULT_SIZE: f32 = 16.0;
 pub(crate) const DEFAULT_MONO_SIZE: f32 = 14.0;
+/// The pre-font-settings document size: Bezel's 13pt ladder body,
+/// which the first legacy migration pinned into persisted font
+/// settings (mono a step under it). See
+/// [`FontSettings::migrate_legacy_default_sizes`].
+pub(crate) const LEGACY_DEFAULT_SIZE: f32 = 13.0;
+pub(crate) const LEGACY_DEFAULT_MONO_SIZE: f32 = 11.5;
 /// Settings range for the chrome icon size, as a factor of the
 /// nominal glyph sizes (Settings -> Appearance -> Icon size).
 /// Mirrors `theme::icon_scale::USER_RANGE`.
@@ -162,10 +168,19 @@ impl Default for FontSettings {
 impl FontSettings {
     /// Migration for state files written before font settings
     /// existed: the custom-theme font size was the one knob that
-    /// sized the document, so the document keeps exactly that size
-    /// (code a step under it, as the type ladder had it) until the
-    /// user picks something in Settings → Appearance → Fonts.
+    /// sized the document. A base away from the old default was a
+    /// deliberate choice and is kept exactly (code a step under
+    /// it, as the type ladder had it); the old default itself
+    /// (13pt, Bezel's ladder body) was never a document-size
+    /// choice, so it lands on Obsidian's default instead —
+    /// 16pt at 1.5 line height (24pt lines) in every face,
+    /// rather than pinning existing installs at 13pt/19.5pt
+    /// lines forever (MD 2026-12-24: the Obsidian line height
+    /// never showed up on his install).
     pub(crate) fn from_legacy_base(base: f32) -> Self {
+        if (base - LEGACY_DEFAULT_SIZE).abs() < f32::EPSILON {
+            return Self::default();
+        }
         let mut settings = Self {
             editor_size: base,
             reading_size: base,
@@ -174,6 +189,28 @@ impl FontSettings {
         };
         settings.sanitize();
         settings
+    }
+
+    /// One-time migration for installs whose first font-settings
+    /// persist already pinned the legacy-migrated sizes
+    /// (13/13/11.5 — see [`Self::from_legacy_base`]): exactly
+    /// that triple was the old default, not a choice, so it
+    /// moves to Obsidian's 16/16/14. Any other triple is a
+    /// deliberate pick and is kept exactly; families, zoom and
+    /// icon scale are untouched either way. Returns whether it
+    /// moved. Gated by the editor-defaults version marker at
+    /// the call site, so re-picking 13/13/11.5 afterwards
+    /// sticks.
+    pub(crate) fn migrate_legacy_default_sizes(&mut self) -> bool {
+        let legacy = (self.editor_size - LEGACY_DEFAULT_SIZE).abs() < f32::EPSILON
+            && (self.reading_size - LEGACY_DEFAULT_SIZE).abs() < f32::EPSILON
+            && (self.mono_size - LEGACY_DEFAULT_MONO_SIZE).abs() < f32::EPSILON;
+        if legacy {
+            self.editor_size = DEFAULT_SIZE;
+            self.reading_size = DEFAULT_SIZE;
+            self.mono_size = DEFAULT_MONO_SIZE;
+        }
+        legacy
     }
 
     /// Clamp every value into range; blank or control-character
@@ -505,13 +542,65 @@ mod tests {
 
     #[test]
     fn legacy_base_migration_keeps_document_size() {
+        // The old default (13) was never a document-size choice:
+        // it lands on Obsidian's 16/16/14, i.e. 24pt lines at
+        // the 1.5 line-height token, not 19.5pt.
         let migrated = FontSettings::from_legacy_base(13.0);
-        assert_eq!(migrated.editor_size, 13.0);
-        assert_eq!(migrated.reading_size, 13.0);
-        assert_eq!(migrated.mono_size, 11.5);
+        assert_eq!(migrated.editor_size, DEFAULT_SIZE);
+        assert_eq!(migrated.reading_size, DEFAULT_SIZE);
+        assert_eq!(migrated.mono_size, DEFAULT_MONO_SIZE);
+        assert_eq!(migrated.effective_size(FontSlot::Reading) * 1.5, 24.0);
+        assert_eq!(migrated.effective_size(FontSlot::Editor) * 1.5, 24.0);
         assert_eq!(migrated.zoom, 0.0);
         assert_eq!(migrated.icon_scale, 1.0);
         assert_eq!(migrated.editor_family, None);
+        // A base away from the old default was deliberate: kept.
+        let deliberate = FontSettings::from_legacy_base(15.0);
+        assert_eq!(deliberate.editor_size, 15.0);
+        assert_eq!(deliberate.reading_size, 15.0);
+        assert_eq!(deliberate.mono_size, 13.0);
+    }
+
+    #[test]
+    fn pinned_legacy_sizes_migrate_to_obsidian_default() {
+        // Regression (MD 2026-12-24): an existing install's first
+        // font persist pinned 13/13/11.5, so every face painted
+        // 19.5pt lines and the Obsidian 1.5-on-16 default never
+        // applied. Exactly that triple migrates; families, zoom
+        // and icon scale survive.
+        let mut pinned = FontSettings {
+            editor_family: Some("Georgia".into()),
+            editor_size: LEGACY_DEFAULT_SIZE,
+            reading_size: LEGACY_DEFAULT_SIZE,
+            mono_size: LEGACY_DEFAULT_MONO_SIZE,
+            zoom: 2.0,
+            icon_scale: 1.2,
+            ..FontSettings::default()
+        };
+        assert!(pinned.migrate_legacy_default_sizes());
+        assert_eq!(pinned.editor_size, DEFAULT_SIZE);
+        assert_eq!(pinned.reading_size, DEFAULT_SIZE);
+        assert_eq!(pinned.mono_size, DEFAULT_MONO_SIZE);
+        assert_eq!(pinned.editor_family.as_deref(), Some("Georgia"));
+        assert_eq!(pinned.zoom, 2.0);
+        assert_eq!(pinned.icon_scale, 1.2);
+        // Any other triple is a deliberate pick: untouched.
+        let mut deliberate = FontSettings {
+            editor_size: 13.0,
+            reading_size: 15.0,
+            mono_size: 11.5,
+            ..FontSettings::default()
+        };
+        assert!(!deliberate.migrate_legacy_default_sizes());
+        assert_eq!(deliberate.reading_size, 15.0);
+        let mut small = FontSettings {
+            editor_size: 12.0,
+            reading_size: 12.0,
+            mono_size: 10.5,
+            ..FontSettings::default()
+        };
+        assert!(!small.migrate_legacy_default_sizes());
+        assert_eq!(small.reading_size, 12.0);
     }
 
     #[test]
@@ -576,10 +665,16 @@ mod tests {
         assert_eq!(settings.zoom_factor(), 5.0);
         assert!((theme::icon_scale::clamp_user(settings.icon_scale) - 1.2).abs() < 1e-6);
         settings.icon_scale = ICON_SCALE_RANGE.1;
-        assert_eq!(theme::icon_scale::clamp_user(settings.icon_scale), ICON_SCALE_RANGE.1);
+        assert_eq!(
+            theme::icon_scale::clamp_user(settings.icon_scale),
+            ICON_SCALE_RANGE.1
+        );
         // Ctrl+0 likewise leaves icons at the user's chosen size.
         assert!(settings.reset_zoom());
-        assert_eq!(theme::icon_scale::clamp_user(settings.icon_scale), ICON_SCALE_RANGE.1);
+        assert_eq!(
+            theme::icon_scale::clamp_user(settings.icon_scale),
+            ICON_SCALE_RANGE.1
+        );
         // Sanitize steps to 5% and drops non-finite.
         settings.icon_scale = 1.13;
         settings.sanitize();

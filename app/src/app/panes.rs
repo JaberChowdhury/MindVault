@@ -570,6 +570,11 @@ impl NotesApp {
             if self.is_stats_tab(id) {
                 return Some(crate::layout::STATS_TAB_PATH.to_string());
             }
+            // Board tabs persist by their `.todo` path and
+            // restore as board tabs, never notes.
+            if let Some(path) = self.todo_tab_path(id) {
+                return Some(relativize(&path));
+            }
             self.note_index(id)
                 .and_then(|note| self.notes.get(note))
                 .and_then(|note| note.path.as_deref().map(relativize))
@@ -655,68 +660,90 @@ impl NotesApp {
         let Some(vault) = self.vault_path.clone() else {
             return;
         };
-        let strip_for =
-            |this: &mut Self, pane: &crate::layout::PaneLayout, cx: &mut Context<Self>| {
-                let mut strip = Strip::new();
-                let id_for = |this: &Self, stored: &str| {
-                    if stored == crate::layout::STATS_TAB_PATH {
-                        return Some(this.stats_tab_id);
+        let strip_for = |this: &mut Self,
+                         pane: &crate::layout::PaneLayout,
+                         cx: &mut Context<Self>| {
+            let mut strip = Strip::new();
+            let id_for = |this: &mut Self, stored: &str| {
+                if stored == crate::layout::STATS_TAB_PATH {
+                    return Some(this.stats_tab_id);
+                }
+                let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
+                if crate::todo_format::is_todo_path(&resolved) {
+                    if !resolved.is_file() {
+                        return None;
                     }
-                    let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
-                    this.note_index_for_path(&resolved)
-                        .and_then(|note| this.note_id(note))
-                };
-                for stored in &pane.tabs {
-                    if stored == crate::layout::STATS_TAB_PATH {
-                        strip.open(this.stats_tab_id);
-                        continue;
+                    if let Some((id, _)) = this.todo_tabs.iter().find(|(_, path)| *path == resolved)
+                    {
+                        return Some(*id);
                     }
-                    let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
-                    if let Some(note) = this.note_index_for_path(&resolved) {
-                        this.ensure_open(note, cx);
-                        // Restore the tab's face before it
-                        // paints; the caller persists. A legacy
-                        // `live-preview` spelling parses as the
-                        // block editor (see `reading.rs`).
-                        if let Some(stored) = pane.modes.get(stored) {
-                            let mode = crate::reading::ViewMode::parse(stored);
-                            this.set_view_mode_for(note, mode, cx);
-                        }
-                        if let Some(id) = this.note_id(note) {
+                    let id = NoteId::next();
+                    this.todo_tabs.push((id, resolved));
+                    return Some(id);
+                }
+                this.note_index_for_path(&resolved)
+                    .and_then(|note| this.note_id(note))
+            };
+            for stored in &pane.tabs {
+                if stored == crate::layout::STATS_TAB_PATH {
+                    strip.open(this.stats_tab_id);
+                    continue;
+                }
+                let resolved = crate::vault_config::resolve_stored_path(&vault, stored);
+                if crate::todo_format::is_todo_path(&resolved) {
+                    if resolved.is_file() {
+                        this.register_todo_attachment(&resolved);
+                        if let Some(id) = id_for(this, stored) {
                             strip.open(id);
                         }
                     }
+                    continue;
                 }
-                if let Some(active) = pane.active.as_deref()
-                    && let Some(id) = id_for(this, active)
+                if let Some(note) = this.note_index_for_path(&resolved) {
+                    this.ensure_open(note, cx);
+                    // Restore the tab's face before it
+                    // paints; the caller persists. A legacy
+                    // `live-preview` spelling parses as the
+                    // block editor (see `reading.rs`).
+                    if let Some(stored) = pane.modes.get(stored) {
+                        let mode = crate::reading::ViewMode::parse(stored);
+                        this.set_view_mode_for(note, mode, cx);
+                    }
+                    if let Some(id) = this.note_id(note) {
+                        strip.open(id);
+                    }
+                }
+            }
+            if let Some(active) = pane.active.as_deref()
+                && let Some(id) = id_for(this, active)
+                && strip.contains(&id)
+            {
+                strip.open(id);
+            }
+            // Pin/stack/group state, resolved by path like the
+            // tabs; entries whose note is gone are pruned.
+            let mut state = crate::tab_state::PaneTabState::default();
+            state.stacked = pane.stacked;
+            for group in &pane.groups {
+                state.restore_group(group.clone());
+            }
+            for stored in &pane.pinned {
+                if let Some(id) = id_for(this, stored)
                     && strip.contains(&id)
                 {
-                    strip.open(id);
+                    state.set_pinned(id, true);
                 }
-                // Pin/stack/group state, resolved by path like the
-                // tabs; entries whose note is gone are pruned.
-                let mut state = crate::tab_state::PaneTabState::default();
-                state.stacked = pane.stacked;
-                for group in &pane.groups {
-                    state.restore_group(group.clone());
+            }
+            for (stored, group_id) in &pane.group_assignments {
+                if let Some(id) = id_for(this, stored)
+                    && strip.contains(&id)
+                {
+                    state.assign(id, Some(group_id));
                 }
-                for stored in &pane.pinned {
-                    if let Some(id) = id_for(this, stored)
-                        && strip.contains(&id)
-                    {
-                        state.set_pinned(id, true);
-                    }
-                }
-                for (stored, group_id) in &pane.group_assignments {
-                    if let Some(id) = id_for(this, stored)
-                        && strip.contains(&id)
-                    {
-                        state.assign(id, Some(group_id));
-                    }
-                }
-                state.prune(strip.tabs());
-                (strip, state)
-            };
+            }
+            state.prune(strip.tabs());
+            (strip, state)
+        };
         let (first, first_state) = strip_for(self, &layout.first, cx);
         let second = layout
             .second
@@ -785,6 +812,13 @@ impl NotesApp {
         self.split_editor = None;
         self.pending_focus = self.tabs.active().copied();
         self.ensure_split_editor(cx);
+        // A restored active board tab loads its board pane
+        // (empty file auto-inits there), not a note editor.
+        if let Some(active) = self.tabs.active().copied()
+            && let Some(board) = self.todo_tab_path(active)
+        {
+            self.open_todo_path(board, cx);
+        }
     }
 
     // ---- workspaces ------------------------------------------------------

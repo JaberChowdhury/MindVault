@@ -956,6 +956,17 @@ impl McpServer {
     }
 
     fn create_note(&mut self, args: &Value) -> Result<Value, String> {
+        // A `.todo` path creates a board (basic JSON, default
+        // columns), never a markdown note.
+        if crate::todo_format::is_todo_name(required_str(args, "path")?) {
+            if matches!(args.get("content"), Some(Value::String(text)) if !text.trim().is_empty()) {
+                return Err(
+                    "a .todo board is created with the default columns; content does not apply"
+                        .to_string(),
+                );
+            }
+            return self.todo_create(args);
+        }
         let path = self.validate_relative(required_str(args, "path")?)?;
         if std::fs::symlink_metadata(&path).is_ok() {
             return Err(format!("note already exists: {}", self.relative(&path)));
@@ -2454,7 +2465,25 @@ impl McpServer {
     fn read_todo_json(&self, input: &str) -> Result<Value, String> {
         let path = self.resolve_file(input, &["todo"])?;
         let (content, _) = read_capped(&path)?;
-        serde_json::from_str(&content).map_err(|error| {
+        // Open validation: empty/whitespace auto-initialises
+        // to the basic board JSON; corrupt non-empty errors
+        // and is never overwritten.
+        let (board, init) = crate::todo_format::TodoBoard::parse_or_init(
+            content.as_bytes(),
+            crate::todo_format::todo_title_for_path(&path),
+        )
+        .map_err(|error| {
+            format!(
+                "{} is not a valid .todo board: {error}",
+                self.relative(&path)
+            )
+        })?;
+        if let Some(init) = init {
+            crate::save::atomic_write_bytes(&path, &init).map_err(|error| {
+                format!("could not initialise {}: {error}", self.relative(&path))
+            })?;
+        }
+        serde_json::from_str(&board.to_json_pretty()).map_err(|error| {
             format!(
                 "{} is not a valid .todo board: {error}",
                 self.relative(&path)
@@ -3476,6 +3505,35 @@ impl McpServer {
 
     fn rename_note(&mut self, args: &Value) -> Result<Value, String> {
         let old = self.resolve_existing(required_str(args, "path")?)?;
+        // Renaming to `.todo` converts the note into a board:
+        // the file moves as-is (empty content auto-inits to
+        // the basic board; non-empty markdown stays untouched
+        // and surfaces as a corrupt board, never overwritten),
+        // and it leaves the note index.
+        if crate::todo_format::is_todo_name(required_str(args, "new_path")?) {
+            let new = self.validate_file_relative(required_str(args, "new_path")?, &["todo"])?;
+            if std::fs::symlink_metadata(&new).is_ok() {
+                return Err(format!("target already exists: {}", self.relative(&new)));
+            }
+            ensure_parent_inside(&self.vault, &new)?;
+            std::fs::rename(&old, &new).map_err(|error| {
+                format!(
+                    "cannot rename {} to {}: {error}",
+                    self.relative(&old),
+                    self.relative(&new)
+                )
+            })?;
+            // Blank content becomes the basic board now; corrupt
+            // non-empty content is left exactly as found.
+            let _ = self.read_todo_json(&self.relative(&new));
+            self.index = VaultIndex::build(&self.vault);
+            self.fingerprint = vault_fingerprint(&self.vault);
+            return Ok(json!({
+                "from": self.relative(&old),
+                "to": self.relative(&new),
+                "todo": true,
+            }));
+        }
         let new = self.validate_relative(required_str(args, "new_path")?)?;
         if new == old {
             return Err("new_path is the same as path".to_string());
@@ -3685,7 +3743,8 @@ impl McpServer {
         // Same feed resolution as the GUI pill: env override wins,
         // then the user's custom feed from Settings -> Updates.
         let global = crate::vault_config::load_global();
-        let custom = (global.update_source == "custom").then_some(global.update_custom_url.as_str());
+        let custom =
+            (global.update_source == "custom").then_some(global.update_custom_url.as_str());
         let Some(feed) = crate::update::feed_for(custom)? else {
             return Ok(json!({
                 "current": crate::update::current_version().to_string(),

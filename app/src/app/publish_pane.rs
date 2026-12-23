@@ -270,39 +270,45 @@ impl NotesApp {
                 if self.vault_path.as_deref() != Some(std::path::Path::new(&vault)) {
                     self.load_vault_from_path(PathBuf::from(&vault), cx);
                 }
-                match self.resolve_uri_note(&path) {
-                    Some(note) => {
-                        if let Some(split) = split.as_deref() {
-                            let axis = if split == "down" {
-                                crate::layout::SplitAxis::Down
+                if let Some(board) = self.resolve_uri_todo(&path) {
+                    self.register_todo_attachment(&board);
+                    self.open_todo_path(board, cx);
+                } else {
+                    match self.resolve_uri_note(&path) {
+                        Some(note) => {
+                            if let Some(split) = split.as_deref() {
+                                let axis = if split == "down" {
+                                    crate::layout::SplitAxis::Down
+                                } else {
+                                    crate::layout::SplitAxis::Right
+                                };
+                                self.split_pane(axis, cx);
+                                self.show(note, cx);
+                            } else if new_tab {
+                                self.open_note_new_tab(note, cx);
                             } else {
-                                crate::layout::SplitAxis::Right
-                            };
-                            self.split_pane(axis, cx);
-                            self.show(note, cx);
-                        } else if new_tab {
-                            self.open_note_new_tab(note, cx);
-                        } else {
-                            self.show(note, cx);
+                                self.show(note, cx);
+                            }
+                            if let Some(mode) = mode.as_deref() {
+                                // "block" is the block editor, which this
+                                // build paints as live preview until the
+                                // block-mode branch lands; the other three
+                                // map exactly.
+                                let mode = match mode {
+                                    "reading" => crate::reading::ViewMode::Reading,
+                                    "source" => crate::reading::ViewMode::Source,
+                                    _ => crate::reading::ViewMode::LivePreview,
+                                };
+                                self.set_view_mode(mode, cx);
+                            }
+                            if let Some(heading) = heading.as_deref() {
+                                self.jump_to_heading(note, heading, window, cx);
+                            }
                         }
-                        if let Some(mode) = mode.as_deref() {
-                            // "block" is the block editor, which this
-                            // build paints as live preview until the
-                            // block-mode branch lands; the other three
-                            // map exactly.
-                            let mode = match mode {
-                                "reading" => crate::reading::ViewMode::Reading,
-                                "source" => crate::reading::ViewMode::Source,
-                                _ => crate::reading::ViewMode::LivePreview,
-                            };
-                            self.set_view_mode(mode, cx);
-                        }
-                        if let Some(heading) = heading.as_deref() {
-                            self.jump_to_heading(note, heading, window, cx);
-                        }
-                    }
-                    None => {
-                        self.show_notice(format!("MCP: no note \u{201c}{path}\u{201d} in this vault"), cx)
+                        None => self.show_notice(
+                            format!("MCP: no note \u{201c}{path}\u{201d} in this vault"),
+                            cx,
+                        ),
                     }
                 }
             }
@@ -358,6 +364,15 @@ impl NotesApp {
                 new_tab,
                 ..
             } => {
+                if let Some(board) = self.resolve_uri_todo(file) {
+                    let rel = board
+                        .strip_prefix(self.vault_path.as_deref().unwrap_or(&board))
+                        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                        .ok();
+                    self.register_todo_attachment(&board);
+                    self.open_todo_path(board, cx);
+                    return Ok(rel);
+                }
                 let note = self
                     .resolve_uri_note(file)
                     .ok_or_else(|| format!("URI: no note “{file}” in this vault"))?;
@@ -460,6 +475,31 @@ impl NotesApp {
         }
     }
 
+    /// A `file=` naming a `.todo` board (vault-relative, or a
+    /// bare board file name): its path, when it exists. Boards
+    /// open as board tabs through every URI/single-instance
+    /// route, never as notes.
+    fn resolve_uri_todo(&self, file: &str) -> Option<PathBuf> {
+        if !crate::todo_format::is_todo_name(file) {
+            return None;
+        }
+        let vault = self.vault_path.as_deref()?;
+        let wanted = file.trim().trim_start_matches('/');
+        let direct = vault.join(wanted);
+        if direct.is_file() {
+            return Some(direct);
+        }
+        let mut matches = self
+            .attachments
+            .iter()
+            .filter(|a| a.name.eq_ignore_ascii_case(wanted))
+            .map(|a| a.path.clone());
+        match (matches.next(), matches.next()) {
+            (Some(path), None) => Some(path),
+            _ => None,
+        }
+    }
+
     /// Resolve `file=` : vault-relative path (`.md` optional), then
     /// unique title. Ambiguous titles do not guess.
     fn resolve_uri_note(&self, file: &str) -> Option<usize> {
@@ -529,6 +569,34 @@ impl NotesApp {
             crate::quick_capture::resolve_in_vault(&vault, &dir_rel)
                 .ok_or_else(|| format!("URI: folder “{dir_rel}” is outside the vault"))?
         };
+        // `name=Board.todo` creates/opens a board with the
+        // basic JSON, never `Board.todo.md`.
+        if crate::todo_format::is_todo_name(&stem) {
+            if content.is_some_and(|text| !text.trim().is_empty()) || append {
+                return Err(
+                    "URI: a .todo board is created with the default columns; content/append do not apply"
+                        .to_string(),
+                );
+            }
+            let path = dir.join(&stem);
+            if !path.exists() {
+                std::fs::create_dir_all(&dir)
+                    .map_err(|error| format!("URI: could not create {}: {error}", dir.display()))?;
+                let board = crate::todo_format::TodoBoard::new(
+                    crate::todo_format::todo_title_for_path(&path),
+                );
+                crate::save::atomic_write_bytes(&path, &board.to_bytes())
+                    .map_err(|error| format!("URI: could not write {}: {error}", path.display()))?;
+            }
+            let rel = if dir_rel.is_empty() {
+                stem
+            } else {
+                format!("{dir_rel}/{stem}")
+            };
+            self.register_todo_attachment(&path);
+            self.open_todo_path(path, cx);
+            return Ok(Some(rel));
+        }
         let path = dir.join(format!("{stem}.md"));
         if path.exists() {
             if !append {

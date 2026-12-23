@@ -55,6 +55,35 @@ pub const CURRENT_VERSION: u32 = 1;
 /// File extension (without the dot) of a todo board.
 pub const TODO_EXTENSION: &str = "todo";
 
+/// Whether a typed name/path ends in `.todo`, case-insensitively
+/// (new-note dialog, rename field, wikilink, URI, CLI title).
+pub fn is_todo_name(name: &str) -> bool {
+    let name = name.trim();
+    name.len() > TODO_EXTENSION.len() + 1
+        && name[name.len() - TODO_EXTENSION.len() - 1..].eq_ignore_ascii_case(".todo")
+}
+
+/// Board title for a `.todo` file name: the stem, extension
+/// stripped whatever its case.
+pub fn todo_title_for_path(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.trim().is_empty())
+        .unwrap_or("Board")
+        .to_string()
+}
+
+/// Empty or whitespace-only (BOM tolerated): a board file that
+/// was created but never initialised — `touch x.todo`, an
+/// editor's new-file, a rename of an empty note. Such a file
+/// auto-initialises to the basic board on open/create instead
+/// of erroring (MD 2026-12-24); corrupt *non-empty* content is
+/// still an error and is never overwritten.
+pub fn is_blank_board_bytes(bytes: &[u8]) -> bool {
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    bytes.iter().all(|byte| byte.is_ascii_whitespace())
+}
+
 /// Upper bound on decompressed size accepted from a gzip container,
 /// so a hostile/corrupt `.todo` cannot expand without limit.
 const MAX_DECOMPRESSED: u64 = 64 * 1024 * 1024;
@@ -277,6 +306,25 @@ impl TodoBoard {
             return Self::parse_json(&json);
         }
         Self::parse_json(bytes)
+    }
+
+    /// Open-validation parse: blank bytes initialise to the
+    /// basic board (schema version + the default three
+    /// columns, titled `title`) and the caller writes the
+    /// returned bytes back so the file on disk becomes that
+    /// JSON; valid bytes parse with no write needed; corrupt
+    /// non-empty bytes are an `Err` and must never be
+    /// overwritten (error view / `.bak` copy instead).
+    pub fn parse_or_init(
+        bytes: &[u8],
+        title: impl Into<String>,
+    ) -> Result<(Self, Option<Vec<u8>>), String> {
+        if is_blank_board_bytes(bytes) {
+            let board = Self::new(title);
+            let init = board.to_bytes();
+            return Ok((board, Some(init)));
+        }
+        Self::parse(bytes).map(|board| (board, None))
     }
 
     fn parse_json(bytes: &[u8]) -> Result<Self, String> {
@@ -962,7 +1010,10 @@ pub fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
-/// True when `path` names a todo board (`.todo`, any case).
+/// True when `path` names a todo board (`.todo`, any case:
+/// `Board.TODO` is a board, never a note). The one predicate
+/// every open/create/rename/index path routes by, so a `.todo`
+/// can never slip into the note editor through a side door.
 pub fn is_todo_path(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case(TODO_EXTENSION))
@@ -1119,6 +1170,48 @@ mod tests {
             let error = TodoBoard::parse(bytes).unwrap_err();
             assert!(error.contains(needle), "{error} should mention {needle}");
         }
+    }
+
+    #[test]
+    fn blank_board_auto_inits_basic_json() {
+        // Empty/whitespace (created externally, renamed empty
+        // note): basic schema + default 3 columns, and the
+        // init bytes are exactly what gets written back.
+        for bytes in [&b""[..], b"   \n\t ", &[0xEF, 0xBB, 0xBF][..]] {
+            let (board, init) = TodoBoard::parse_or_init(bytes, "Release").unwrap();
+            assert_eq!(board.version, CURRENT_VERSION);
+            assert_eq!(board.title, "Release");
+            let titles: Vec<&str> = board.columns.iter().map(|c| c.title.as_str()).collect();
+            assert_eq!(titles, ["Todo", "In Progress", "Finished"]);
+            assert!(board.columns[2].done);
+            assert!(board.cards.is_empty());
+            let init = init.expect("blank board yields init bytes");
+            assert_eq!(TodoBoard::parse(&init).unwrap(), board);
+            let json: Value = serde_json::from_slice(&init).unwrap();
+            assert_eq!(json["version"], CURRENT_VERSION);
+            assert_eq!(json["columns"].as_array().unwrap().len(), 3);
+        }
+        // Valid board: no init write. Corrupt non-empty: error,
+        // never an init (the caller must not overwrite it).
+        let board = TodoBoard::new("B");
+        let (_, init) = TodoBoard::parse_or_init(&board.to_bytes(), "B").unwrap();
+        assert!(init.is_none());
+        assert!(TodoBoard::parse_or_init(b"{not json", "B").is_err());
+        assert!(TodoBoard::parse_or_init(b"# markdown note", "B").is_err());
+    }
+
+    #[test]
+    fn todo_path_and_name_are_case_insensitive() {
+        for path in ["Board.todo", "a/b/Board.TODO", "x.ToDo"] {
+            assert!(is_todo_path(Path::new(path)), "{path}");
+            assert!(is_todo_name(path), "{path}");
+        }
+        for path in ["Board.md", "Board.todo.md", "todo", ".todo", "Board.tod"] {
+            assert!(!is_todo_path(Path::new(path)), "{path}");
+        }
+        assert!(!is_todo_name("Board.todo.md"));
+        assert!(!is_todo_name(".todo"));
+        assert_eq!(todo_title_for_path(Path::new("a/Release.TODO")), "Release");
     }
 
     #[test]

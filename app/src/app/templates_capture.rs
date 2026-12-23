@@ -324,6 +324,13 @@ impl NotesApp {
             .filter(|stem| !stem.is_empty())
             .unwrap_or("Untitled")
             .to_string();
+        if crate::todo_format::is_todo_name(&stem) {
+            self.show_notice(
+                format!("\u{201c}{stem}\u{201d} is a todo board name; create it with New todo board instead"),
+                cx,
+            );
+            return;
+        }
         let now = chrono::Local::now().naive_local();
         let (note_path, title) = match self.vault_path.clone() {
             Some(vault) => {
@@ -925,6 +932,25 @@ impl NotesApp {
         expanded: Option<crate::templates::Expanded>,
         cx: &mut Context<Self>,
     ) {
+        // A `.todo` destination opens/creates a board, never a
+        // note (periodic/template paths included).
+        if crate::todo_format::is_todo_path(path) {
+            if !path.is_file() {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let board = crate::todo_format::TodoBoard::new(
+                    crate::todo_format::todo_title_for_path(path),
+                );
+                if let Err(error) = crate::save::atomic_write_bytes(path, &board.to_bytes()) {
+                    self.show_notice(format!("Could not create {title}: {error}"), cx);
+                    return;
+                }
+            }
+            self.register_todo_attachment(path);
+            self.open_todo_path(path.to_path_buf(), cx);
+            return;
+        }
         if let Some(existing) = self.note_index_for_path(path) {
             self.show(existing, cx);
             return;
@@ -1538,6 +1564,15 @@ impl NotesApp {
         }
         for attempt in 0..1000 {
             let (stem, contents) = candidate(attempt);
+            // A `.todo` stem names a board, never a
+            // `name.todo.md` note: capture/template text must
+            // not silently become (or corrupt) a board, so
+            // refuse with the board route named.
+            if crate::todo_format::is_todo_name(&stem) {
+                return Err(format!(
+                    "\u{201c}{stem}\u{201d} is a todo board name; create it with New todo board instead"
+                ));
+            }
             let path = dir.join(format!("{stem}.md"));
             if self.note_index_for_path(&path).is_some() || path.exists() {
                 continue;

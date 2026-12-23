@@ -862,17 +862,44 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) {
         self.settings.default_editing_mode = choice;
-        // Existing tabs must honour it too: leaving reading
-        // returns to the configured face, not the one stamped
-        // when each tab first opened. Faces currently showing
-        // are left alone.
+        // Existing tabs honour it live (MD 2026-12-24): every
+        // tab currently editing — the visible one included —
+        // switches to the new face immediately, editor entity
+        // and font slot with it (the ModeChanged subscription
+        // re-applies fonts); reading tabs keep reading, and
+        // leaving them returns to the new face.
         let (_, edit_mode, _) = self.default_tab_faces();
-        for open in self.open.values_mut() {
-            open.view.apply_default_editing(edit_mode);
+        // `set_view_mode_for` queues focus for the active tab;
+        // a Settings change must not steal focus from Settings.
+        let pending_focus = self.pending_focus;
+        let notes: Vec<usize> = self.open.keys().copied().collect();
+        for note in notes {
+            let editing = self
+                .open
+                .get(&note)
+                .is_some_and(|open| open.view.mode.is_editing());
+            if editing {
+                // Also mirrors the split pane's duplicate of
+                // this note and moves focus bookkeeping.
+                self.set_view_mode_for(note, edit_mode, cx);
+                if let Some(open) = self.open.get_mut(&note) {
+                    open.view.apply_default_editing(edit_mode);
+                }
+            } else if let Some(open) = self.open.get_mut(&note) {
+                open.view.apply_default_editing(edit_mode);
+            }
         }
-        if let Some((_, alt)) = &mut self.split_editor {
-            alt.view.apply_default_editing(edit_mode);
+        // The split duplicate: already mirrored above when its
+        // note switched; this covers a split face that diverged
+        // (editing while its main tab reads, or vice versa).
+        if let Some((_, alt)) = &mut self.split_editor
+            && alt.view.apply_default_editing(edit_mode)
+        {
+            let editor = alt.editor.clone();
+            let target = edit_mode.editor_mode();
+            editor.update(cx, |editor, cx| editor.set_mode(target, cx));
         }
+        self.pending_focus = pending_focus;
         self.persist_state(cx);
         cx.notify();
     }

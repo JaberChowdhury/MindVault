@@ -1001,7 +1001,7 @@ fn plan_markdown_folder(path: &Path) -> Result<ImportPlan, String> {
                 contents: rewritten.into_bytes(),
                 kind: "note",
             });
-        } else if is_asset_ext(&ext) || ext == "base" || ext == "canvas" {
+        } else if is_asset_ext(&ext) || ext == "base" || ext == "canvas" || ext == "todo" {
             plan.items.push(ImportItem {
                 rel_path: rel,
                 contents: bytes,

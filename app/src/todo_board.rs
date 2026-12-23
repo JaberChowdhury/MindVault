@@ -198,12 +198,42 @@ impl TodoPane {
             .and_then(|name| name.to_str())
             .unwrap_or("Board.todo")
             .to_string();
+        // Open validation: an empty/whitespace `.todo` (created
+        // externally, renamed empty note) auto-initialises to
+        // the basic board JSON on disk and renders; corrupt
+        // non-empty content opens the error view and is never
+        // overwritten (the `.bak` copy is the recovery path).
+        let mut init_conflict = None;
         let (board, parse_error, disk_hash) = match std::fs::read(&path) {
             Ok(bytes) => {
-                let hash = crate::watcher::content_hash(&bytes);
-                match TodoBoard::parse(&bytes) {
-                    Ok(board) => (Some(board), None, Some(hash)),
-                    Err(error) => (None, Some(error), Some(hash)),
+                let title = todo_format::todo_title_for_path(&path);
+                match TodoBoard::parse_or_init(&bytes, title) {
+                    Ok((board, Some(init))) => {
+                        let hash = crate::watcher::content_hash(&init);
+                        match crate::save::atomic_write_bytes(&path, &init) {
+                            Ok(()) => (Some(board), None, Some(hash)),
+                            Err(error) => {
+                                init_conflict = Some(format!(
+                                    "This board file was empty and could not be initialised: {error}"
+                                ));
+                                (
+                                    Some(board),
+                                    None,
+                                    Some(crate::watcher::content_hash(&bytes)),
+                                )
+                            }
+                        }
+                    }
+                    Ok((board, None)) => (
+                        Some(board),
+                        None,
+                        Some(crate::watcher::content_hash(&bytes)),
+                    ),
+                    Err(error) => (
+                        None,
+                        Some(error),
+                        Some(crate::watcher::content_hash(&bytes)),
+                    ),
                 }
             }
             Err(error) => (
@@ -245,7 +275,7 @@ impl TodoPane {
             sort: Sort::Manual,
             show_archived: false,
             modal: None,
-            conflict: None,
+            conflict: init_conflict,
             board_scroll: ScrollHandle::new(),
             column_scrolls: RefCell::new(HashMap::new()),
             shown: HashMap::new(),
@@ -259,12 +289,7 @@ impl TodoPane {
             .as_ref()
             .map(|board| board.title.clone())
             .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| {
-                self.name
-                    .strip_suffix(".todo")
-                    .unwrap_or(&self.name)
-                    .to_string()
-            })
+            .unwrap_or_else(|| todo_format::todo_title_for_path(&self.path))
     }
 
     pub(crate) fn has_modal(&self) -> bool {
@@ -399,7 +424,7 @@ impl NotesApp {
         }
         let dir = self.todo_folder_path(folder).unwrap_or(vault);
         let name = todo_format::new_todo_name(|candidate| dir.join(candidate).exists());
-        let title = name.strip_suffix(".todo").unwrap_or(&name).to_string();
+        let title = todo_format::todo_title_for_path(Path::new(&name));
         let board = TodoBoard::new(title);
         let path = dir.join(&name);
         let bytes = board.to_bytes();
@@ -948,11 +973,7 @@ impl NotesApp {
         let Some(board) = &pane.board else {
             return;
         };
-        let stem = pane
-            .name
-            .strip_suffix(".todo")
-            .unwrap_or(&pane.name)
-            .to_string();
+        let stem = todo_format::todo_title_for_path(&pane.path);
         let (file_name, text) = if markdown {
             (format!("{stem}.md"), board.to_markdown())
         } else {
@@ -3112,6 +3133,19 @@ impl NotesApp {
     /// them with SHOT_APPEARANCE/SHOT_WIDTH. `custom` seeds custom
     /// hex colours everywhere.
     pub(crate) fn seed_todo_shot(&mut self, mode: &str, cx: &mut Context<Self>) {
+        // `empty-file`: a zero-byte `.todo` as created externally;
+        // opening it must auto-init the basic board and render
+        // the three default columns (never the note editor).
+        if mode == "empty-file" {
+            let path = std::env::temp_dir().join("mindvault-shot-empty.todo");
+            if std::fs::write(&path, b"").is_err() {
+                return;
+            }
+            self.open_todo_path(path, cx);
+            self.left_open = false;
+            self.right_open = false;
+            return;
+        }
         let path = std::env::temp_dir().join("mindvault-shot-board.todo");
         let mut board = TodoBoard::new("Product launch");
         if mode != "empty" {

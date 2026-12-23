@@ -424,7 +424,10 @@ impl VaultIndex {
     /// read, so a vanished note never lingers in search results.
     pub(crate) fn index_file(&mut self, path: &Path) -> bool {
         self.revision += 1;
-        if self.is_excluded_path(path) {
+        // A `.todo` board is never a note entry, whatever path
+        // asked to index it (rename across the boundary, stale
+        // pending set, external creation).
+        if crate::todo_format::is_todo_path(path) || self.is_excluded_path(path) {
             self.entries.remove(path);
             return false;
         }
@@ -490,7 +493,7 @@ impl VaultIndex {
     /// path when there was no entry to move.
     pub(crate) fn rename(&mut self, from: &Path, to: &Path) {
         self.revision += 1;
-        if self.is_excluded_path(to) {
+        if crate::todo_format::is_todo_path(to) || self.is_excluded_path(to) {
             self.entries.remove(from);
             self.entries.remove(to);
             return;
@@ -1454,6 +1457,20 @@ mod tests {
         let index = VaultIndex::build(&vault);
         assert_eq!(index.len(), 1);
         assert!(index.get(&vault.join("Real.md")).is_some());
+        let _ = std::fs::remove_dir_all(&vault);
+    }
+
+    #[test]
+    fn todo_boards_are_never_indexed_as_notes() {
+        let vault = temp_vault("todo-index");
+        write(&vault.join("Note.md"), "# Note\n");
+        write(&vault.join("Board.todo"), "");
+        write(&vault.join("Upper.TODO"), "{\"version\":1}");
+        let mut index = VaultIndex::build(&vault);
+        assert_eq!(index.len(), 1);
+        assert!(!index.index_file(&vault.join("Board.todo")));
+        index.rename(&vault.join("Note.md"), &vault.join("Renamed.todo"));
+        assert_eq!(index.len(), 0);
         let _ = std::fs::remove_dir_all(&vault);
     }
 

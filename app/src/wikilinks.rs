@@ -293,7 +293,16 @@ pub(crate) fn create_path(vault: &Path, note: &str) -> Option<PathBuf> {
         path.push(part);
         components += 1;
     }
-    (components > 0).then(|| path.with_extension("md"))
+    if components == 0 {
+        return None;
+    }
+    // A `.todo` destination names a board: keep its extension
+    // instead of minting `Board.todo.md`.
+    if crate::todo_format::is_todo_name(&note) {
+        Some(path)
+    } else {
+        Some(path.with_extension("md"))
+    }
 }
 
 /// Whether a destination names an attachment rather than a note: a known
@@ -328,6 +337,8 @@ pub(crate) fn is_attachment(note: &str) -> bool {
             | "csv"
             | "json"
             | "canvas"
+            | "todo"
+            | "base"
             | "excalidraw"
     )
 }
@@ -719,6 +730,11 @@ mod tests {
         );
         assert_eq!(create_path(vault, ""), None);
         assert_eq!(create_path(vault, "a/../../b"), None);
+        // Boards keep their extension, any case, folders too.
+        assert_eq!(
+            create_path(vault, "Plans/Release.TODO"),
+            Some(PathBuf::from("/vault/Plans/Release.TODO"))
+        );
     }
 
     #[test]
@@ -728,5 +744,7 @@ mod tests {
         assert!(!is_attachment("2024.01.01"));
         assert!(!is_attachment("Note.v2"));
         assert!(!is_attachment("Plain Note"));
+        assert!(is_attachment("Release.todo"));
+        assert!(is_attachment("folder/Release.TODO"));
     }
 }

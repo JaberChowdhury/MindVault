@@ -62,9 +62,9 @@ impl NotesApp {
     }
 
     pub(super) fn drain_watcher(&mut self, cx: &mut Context<Self>) {
-        // The watcher only tracks `.md`; the open `.todo` board
-        // polls its own hash on this tick (clean: reload, modal
-        // open: conflict banner). See todo_board.rs.
+        // The watcher tracks `.md` notes and `.todo` boards;
+        // the open board also polls its own hash on this tick
+        // (clean: reload, modal open: conflict banner).
         self.todo_check_external(cx);
         if let Some(watcher) = &self.watcher {
             while let Some(batch) = watcher.try_recv_batch() {
@@ -168,6 +168,103 @@ impl NotesApp {
         cx: &mut Context<Self>,
     ) -> bool {
         use crate::watcher::{ChangeAction, ChangeKind, NoteState, decide_action};
+
+        // `.todo` boards are never notes: external board changes
+        // update the attachment/board tab only, and a rename
+        // across the `.md` <-> `.todo` boundary converts the
+        // entry instead of leaving a board in the note editor
+        // (or a note behind a board tab).
+        if crate::todo_format::is_todo_path(&change.path) {
+            match &change.kind {
+                ChangeKind::Removed => {
+                    let before = self.attachments.len();
+                    self.attachments.retain(|a| a.path != change.path);
+                    // The board tab stays; its pane surfaces the
+                    // missing file instead of silently vanishing.
+                    return self.attachments.len() != before;
+                }
+                ChangeKind::Renamed { from } => {
+                    if let Some(note) = self.note_index_for_path(from) {
+                        // note.md -> board.todo, externally.
+                        self.disk_hashes.remove(from);
+                        self.convert_note_to_board(note, change.path.clone(), cx);
+                        return true;
+                    }
+                    if crate::todo_format::is_todo_path(from) {
+                        // board.todo -> renamed.todo: move the
+                        // attachment, tab mapping and loaded pane.
+                        if self.attachments.iter().any(|a| &a.path == from) {
+                            let folder = self.ensure_folder_for_path(&change.path);
+                            if let Some(existing) =
+                                self.attachments.iter_mut().find(|a| &a.path == from)
+                            {
+                                existing.path = change.path.clone();
+                                existing.name = change
+                                    .path
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| existing.name.clone());
+                                existing.folder = folder;
+                            }
+                        } else {
+                            self.register_todo_attachment(&change.path);
+                        }
+                        for (_, path) in self.todo_tabs.iter_mut() {
+                            if path == from {
+                                *path = change.path.clone();
+                            }
+                        }
+                        if let Some(pane) = &mut self.todo_pane
+                            && &pane.path == from
+                        {
+                            pane.path = change.path.clone();
+                            pane.name = change
+                                .path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().to_string())
+                                .unwrap_or_else(|| pane.name.clone());
+                        }
+                        return true;
+                    }
+                    self.register_todo_attachment(&change.path);
+                    return true;
+                }
+                ChangeKind::Created | ChangeKind::Modified => {
+                    if !change.path.is_file() || self.path_excluded(Some(&change.path)) {
+                        return false;
+                    }
+                    let known = self.attachments.iter().any(|a| a.path == change.path);
+                    self.register_todo_attachment(&change.path);
+                    // An open board reloads via its own hash poll.
+                    return !known;
+                }
+            }
+        }
+        if let ChangeKind::Renamed { from } = &change.kind
+            && crate::todo_format::is_todo_path(from)
+        {
+            // board.todo -> note.md, externally: drop the board
+            // attachment/tab, then fall through to the normal
+            // created-note handling below.
+            self.attachments.retain(|a| &a.path != from);
+            let stale: Vec<NoteId> = self
+                .todo_tabs
+                .iter()
+                .filter(|(_, path)| path == from)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in stale {
+                self.tabs.close(&id);
+                self.todo_tabs.retain(|(tab, _)| *tab != id);
+            }
+            if self
+                .todo_pane
+                .as_ref()
+                .is_some_and(|pane| &pane.path == from)
+            {
+                self.todo_pane = None;
+            }
+        }
 
         if let ChangeKind::Renamed { from } = &change.kind {
             if let Some(note) = self.note_index_for_path(from) {
@@ -3792,6 +3889,37 @@ impl NotesApp {
         if let Some(hash) = crate::watcher::disk_hash(&new_path) {
             self.disk_hashes.insert(new_path.clone(), hash);
         }
+        // Renaming to `.todo` converts the note into a board:
+        // it leaves the note collections and opens as a board
+        // tab. A brand-new note's placeholder heading (or blank
+        // content) becomes the basic board on open; real
+        // markdown content is left untouched and surfaces as
+        // the corrupt-board error view with its `.bak` copy.
+        if crate::todo_format::is_todo_path(&new_path) {
+            let old_stem = old_path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default();
+            let trimmed = source.trim();
+            if trimmed.is_empty() || trimmed == format!("# {old_stem}") {
+                let _ = crate::save::atomic_write(&new_path, "");
+            }
+            let title = crate::todo_format::todo_title_for_path(&new_path);
+            self.convert_note_to_board(note, new_path.clone(), cx);
+            self.schedule_recovery_sync(cx);
+            self.refresh_git_status(cx);
+            self.persist_state(cx);
+            self.show_notice(format!("\u{201c}{title}\u{201d} is now a todo board"), cx);
+            self.broadcast_shared_change(
+                crate::watcher::VaultChange {
+                    path: new_path,
+                    kind: crate::watcher::ChangeKind::Renamed { from: old_path },
+                },
+                cx,
+            );
+            cx.notify();
+            return;
+        }
         self.missing.remove(&note);
         self.notes[note].path = Some(new_path.clone());
         self.notes[note].title = new_path
@@ -4143,46 +4271,16 @@ impl NotesApp {
     /// Delete a confirmed note: move its file to the OS trash (never a
     /// permanent delete), then close its tab and drop it from the vault.
     /// On any failure the note is kept and the error lands in the status bar.
-    pub(super) fn delete_note(&mut self, note: usize, cx: &mut Context<Self>) {
+    /// Drop a note from every in-memory collection (tabs, open
+    /// editors, history, index, index-keyed sets) without
+    /// touching its file. Shared by delete (file trashed by the
+    /// caller) and note -> `.todo` board conversion (file
+    /// renamed by the caller, then opened as a board).
+    pub(super) fn remove_note_entry(&mut self, note: usize, cx: &mut Context<Self>) {
         if note >= self.notes.len() {
             return;
         }
-        let title = self.notes[note].title.clone();
         let path = self.note_path(note);
-        let had_path = path.is_some();
-        self.commit(note, cx);
-        if let Some(path) = path.as_ref() {
-            // Write unsaved changes first so the trashed copy is the latest
-            // version, not the stale one already on disk.
-            if self.dirty.contains(&note) {
-                self.ensure_loaded(note);
-                if let Err(error) = crate::save::atomic_write(path, &self.notes[note].full_source())
-                {
-                    self.set_status(
-                        format!(
-                            "Could not save \u{201c}{title}\u{201d} before deleting it: {error}"
-                        ),
-                        true,
-                    );
-                    cx.notify();
-                    return;
-                }
-                self.dirty.remove(&note);
-            }
-            self.own_writes.record_removal(path);
-            self.disk_hashes.remove(path);
-            // Already gone (external delete via watcher): nothing to trash.
-            if std::fs::symlink_metadata(path).is_ok()
-                && let Err(error) = crate::trash::move_to_trash(path)
-            {
-                self.set_status(
-                    format!("Could not move \u{201c}{title}\u{201d} to the trash: {error}"),
-                    true,
-                );
-                cx.notify();
-                return;
-            }
-        }
         if let Some(path) = path.as_ref() {
             self.index_remove_path(path);
         }
@@ -4248,6 +4346,98 @@ impl NotesApp {
         if let Some(active) = self.tabs.active().copied() {
             self.pending_focus = Some(active);
         }
+        // Indices shifted: a snapshot dialog naming a note index would
+        // now point at a different note. Its snapshots stay on disk.
+        self.snapshot_browser = None;
+    }
+
+    /// Register (or refresh) a `.todo` file as a board attachment
+    /// in the explorer, so it shows with the board icon and
+    /// opens as a board tab — never as a note.
+    pub(super) fn register_todo_attachment(&mut self, path: &Path) {
+        let folder = self.ensure_folder_for_path(path);
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Board.todo".to_string());
+        if let Some(existing) = self.attachments.iter_mut().find(|a| a.path == path) {
+            existing.name = name;
+            existing.folder = folder;
+            existing.kind = crate::attachments::Kind::Todo;
+        } else {
+            self.attachments.push(AttachmentFile {
+                name,
+                path: path.to_path_buf(),
+                folder,
+                kind: crate::attachments::Kind::Todo,
+            });
+        }
+    }
+
+    /// A note whose file now lives at a `.todo` path (renamed in
+    /// the app or externally) becomes a board: drop the note
+    /// entry, register the board attachment, and open the board
+    /// tab. Empty content auto-inits on open; non-empty markdown
+    /// surfaces as the corrupt-board error view, untouched.
+    pub(super) fn convert_note_to_board(
+        &mut self,
+        note: usize,
+        board_path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let was_open = self
+            .notes
+            .get(note)
+            .is_some_and(|entry| self.tabs.contains(&entry.id));
+        self.remove_note_entry(note, cx);
+        self.register_todo_attachment(&board_path);
+        if was_open {
+            self.open_todo_path(board_path, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn delete_note(&mut self, note: usize, cx: &mut Context<Self>) {
+        if note >= self.notes.len() {
+            return;
+        }
+        let title = self.notes[note].title.clone();
+        let path = self.note_path(note);
+        let had_path = path.is_some();
+        self.commit(note, cx);
+        if let Some(path) = path.as_ref() {
+            // Write unsaved changes first so the trashed copy is the latest
+            // version, not the stale one already on disk.
+            if self.dirty.contains(&note) {
+                self.ensure_loaded(note);
+                if let Err(error) = crate::save::atomic_write(path, &self.notes[note].full_source())
+                {
+                    self.set_status(
+                        format!(
+                            "Could not save \u{201c}{title}\u{201d} before deleting it: {error}"
+                        ),
+                        true,
+                    );
+                    cx.notify();
+                    return;
+                }
+                self.dirty.remove(&note);
+            }
+            self.own_writes.record_removal(path);
+            self.disk_hashes.remove(path);
+            // Already gone (external delete via watcher): nothing to trash.
+            if std::fs::symlink_metadata(path).is_ok()
+                && let Err(error) = crate::trash::move_to_trash(path)
+            {
+                self.set_status(
+                    format!("Could not move \u{201c}{title}\u{201d} to the trash: {error}"),
+                    true,
+                );
+                cx.notify();
+                return;
+            }
+        }
+        self.remove_note_entry(note, cx);
         self.set_status(
             if had_path {
                 format!("Moved \u{201c}{title}\u{201d} to the trash")
@@ -4256,9 +4446,6 @@ impl NotesApp {
             },
             false,
         );
-        // Indices shifted: a snapshot dialog naming a note index would
-        // now point at a different note. Its snapshots stay on disk.
-        self.snapshot_browser = None;
         self.schedule_recovery_sync(cx);
         self.refresh_git_status(cx);
         self.persist_state(cx);
@@ -4780,8 +4967,7 @@ impl NotesApp {
     /// user can put it in the client config as MINDVAULT_MCP_TOKEN.
     pub(crate) fn generate_mcp_token(&mut self, cx: &mut Context<Self>) {
         let token = crate::mcp::generate_token();
-        self.settings.mcp_token_hash =
-            Some(crate::sync::sha256_hex(token.as_bytes()));
+        self.settings.mcp_token_hash = Some(crate::sync::sha256_hex(token.as_bytes()));
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(token.clone()));
         self.settings.mcp_token_shown = Some(token);
         self.persist_state(cx);

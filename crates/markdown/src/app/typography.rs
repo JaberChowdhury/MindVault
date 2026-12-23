@@ -160,4 +160,20 @@ mod tests {
         assert!((z.list_gap() / z.body.size() - 0.35).abs() < 0.001);
         assert!(z.heading_top(2) > z.block_gap());
     }
+
+    #[test]
+    fn effective_line_height_is_obsidian_1_5_in_every_face() {
+        // The token every face paints with: Block/Live Preview/
+        // Reading take `body`, Source swaps `code` for `body`
+        // (render_source), fences take `code`. At Obsidian's
+        // 16pt body (ladder 13 scaled by 16/13) lines are 24pt.
+        let t = Typography::default().scaled(16.0 / 13.0);
+        assert!((t.body.size() - 16.0).abs() < 0.01, "{}", t.body.size());
+        assert!((t.body.line_height() - 24.0).abs() < 0.01);
+        assert!((t.body.line_height() / t.body.size() - 1.5).abs() < 0.001);
+        assert!((t.code.line_height() / t.code.size() - 1.5).abs() < 0.001);
+        // Zoom keeps the ratio: 200% body is 32pt on 48pt lines.
+        let z = Typography::default().scaled(32.0 / 13.0);
+        assert!((z.body.line_height() - 48.0).abs() < 0.01);
+    }
 }
