@@ -3003,18 +3003,20 @@ impl NotesApp {
             this.ensure_open(note, cx);
             this.apply_editor_view_settings(cx);
             this.pending_focus = this.note_id(note);
+            if mode == "source" {
+                // Through the view mode, not just the editor, so
+                // the tab is really in source mode (no inline
+                // header, left-edge code-editor layout) in the shot.
+                this.set_view_mode_for(note, crate::reading::ViewMode::Source, cx);
+            }
             if let Some(open) = this.open.get(&note) {
                 let editor = open.editor.clone();
-                let source_mode = mode == "source";
                 editor.update(cx, |editor, cx| {
                     // Caret in a middle paragraph (heading is block 0).
                     editor.select(
                         markdown::Selection::at(markdown::Cursor::new(8, markdown::Part::Body, 12)),
                         cx,
                     );
-                    if source_mode {
-                        editor.set_mode(editor::Mode::Source, cx);
-                    }
                 });
             }
         }
