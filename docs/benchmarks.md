@@ -12,6 +12,22 @@ enforced in CI so they stay true:
 - **Locally**: `script/stress.py perf` adds the GUI surfaces CI cannot
   run headless reliably — main/graph shot wall + peak RSS, parked
   idle CPU, footprint — and prints the table below.
+- **Footprint record (Wave 15)**: `script/stress.py footprint
+  --level L2 --profile release --label laptop --vk-icd system`
+  measures shipped binary sizes (GUI/CLI/MCP, +gzip download proxy),
+  cold CLI start (min/median), 10k open/search/graph, and parked
+  idle RSS/CPU, and writes `footprint.json`/`footprint.md` labelled
+  with host, profile, renderer, rev and load. `--profile` is searched
+  first and a release run *fails* if the shipped binaries found are
+  not release-profile (before Wave 15, debug always won the search,
+  so a "release" run could silently measure debug). Debug/lavapipe/
+  contended runs carry explicit warnings in the output.
+- **Obsidian comparison**: only under
+  [the comparison protocol](obsidian-comparison.md) — same vault
+  copy, same machine/session, release vs release, ≥5 reps.
+  `script/stress.py compare` tabulates a MindVault `footprint.json`
+  against a hand-filled Obsidian record and banners mismatched
+  vault/host or non-release runs NOT PUBLISHABLE.
 - **Visual regression**: `script/visual-regression.py` renders a
   fixed fixture vault per theme/mode (dark/light/glass, palette,
   search) through the same headless `shot` path and diffs against
@@ -33,10 +49,15 @@ enforced in CI so they stay true:
   query, per invocation. It is *not* in-app search latency: in the app
   the index is live and a keystroke only runs the query (warm numbers
   from `scale_bench` below).
-- **Shot wall** = headless GUI (lavapipe software Vulkan) including a
-  1.5 s settle; it is an upper bound on startup-to-first-frame, and
-  its peak RSS is the dev build + software renderer unless labelled
-  release.
+- **Shot wall** = headless GUI (lavapipe software Vulkan unless
+  `--vk-icd system`) including a 1.5 s settle; wall-minus-settle is
+  reported separately and is an upper bound on
+  startup-to-settled-frame, not a first-frame time. Its peak RSS is
+  the measured profile + renderer, labelled as such.
+- **Idle RSS** in the harness is the `leak_check` soak end (40
+  notes, after open/edit/search/graph cycles, ≈ just before the 5 s
+  parked CPU window) — a regression guard, not the 60 s parked
+  real-desktop idle the comparison protocol defines.
 - Every run is labelled with host and profile. VM numbers (shared
   vCPUs, sibling workers) are regression guards, not marketing;
   laptop numbers are the user-facing ones. No Obsidian comparison is
@@ -112,9 +133,48 @@ measured in this run (fat-LTO release build not run on the
 contended VM); no release or Obsidian-comparison claim is made
 from debug numbers.
 
+### Wave 15 footprint prep — VM, **debug** build, lavapipe, contended
+
+`script/stress.py footprint --level L2 --quick --profile debug
+--label VM` at `f93065d` (binaries rebuilt that run), load average
+6.10 on 4 vCPUs at start (sibling workers; 2.83 at end). All L2
+budgets pass. This run exists to prove the new footprint record and
+keep the regression guard current — it is **not** a release
+footprint: a fat-LTO release build was deliberately not run on the
+shared VM (it would monopolise the build lock), and no Obsidian
+comparison is claimed. The release/laptop run under
+[the comparison protocol](obsidian-comparison.md) is still pending,
+so both roadmap items stay open.
+
+| surface (10,036 notes unless stated) | VM debug, lavapipe |
+|---|---|
+| cold CLI start (`--version` min/median) | 0.006 / 0.007 s |
+| vault scan+index (`stats` median) | 1.457 s |
+| cold CLI search p50/p95 | 6.286 / 10.415 s |
+| GUI shot main wall (minus 1.5 s settle) / peak RSS | 23.366 (21.866) s / 435.1 MiB |
+| GUI shot graph wall (minus settle) / peak RSS | 43.1 (41.6) s / 530.8 MiB |
+| parked idle CPU (5 s) / soak RSS start/peak/end (40 notes) | 0.00% of one core / 229.0 / 237.7 / 237.7 MiB, GROWING |
+| shipped binaries GUI/CLI/MCP (debug, total) | 437.1 / 140.3 / 72.6 MiB (649.9 MiB) |
+| same, gzip (download-size proxy) | 91.0 / 30.1 / 13.9 MiB (135.0 MiB) |
+| persisted search index | 10.0 MiB |
+| leak close-all slope (3 rounds) | +0.1 MiB |
+
+Reading it honestly: times are ~2× the Wave 13 L2 run (search p95
+10.4 vs 5.1 s) under higher load — contention, not a proven
+regression. RSS is the number contention should not inflate, and it
+is up vs Wave 13 (shot main 435 vs 400 MiB, graph 531 vs 495 MiB,
+idle soak end 237.7 vs ~226 MiB, verdict GROWING again with
+peak == end and a flat close-all slope). That may be binary growth
+(CLI 140.3 vs 137.6 MiB), lavapipe variance, or real memory growth;
+a quiet-machine release run is needed to tell, and until then this
+is flagged, not explained away. Idle remains hundreds of MiB in
+the measured profile — see `context/footprint.md`.
+
 ### Laptop
 
-TBD — filled from the laptop run of the same harness; until then no
+TBD — filled from the laptop release run of the same harness
+(`footprint --profile release --label laptop --vk-icd system`, then
+the Obsidian side per the comparison protocol); until then no
 release or Obsidian-comparison claim is made.
 
 ## Why it stays fast
@@ -139,5 +199,7 @@ release or Obsidian-comparison claim is made.
   toggle is on; a parked app should burn ~0% CPU. `stress.py perf`
   samples parked CPU/RSS over a settled window (battery proxy) and
   budgets it at 5% of one core.
-- **Footprint**: binary size, persisted search-index size and peak
-  RSS per level are reported by the harness (`footprint` step).
+- **Footprint**: shipped binary sizes (GUI/CLI/MCP + gzip proxy),
+  persisted search-index size, peak RSS and idle RSS/CPU per level
+  are reported by the harness (`footprint` command/step), with
+  host/profile/renderer labels and honesty warnings.
