@@ -446,7 +446,7 @@ pub(crate) fn render_picker(
                 .hover(move |style| style.bg(hover))
                 .child(
                     ui::icons::icon(glyph::FileText)
-                        .size(crate::ui_tokens::ICON_15)
+                        .size(crate::ui_tokens::icon_15())
                         .text_color(theme.text_muted),
                 )
                 .child(

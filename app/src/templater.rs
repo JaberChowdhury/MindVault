@@ -2514,7 +2514,7 @@ pub(crate) fn render_prompt(
                 .gap(px(8.0))
                 .child(
                     ui::icons::icon(glyph::Sparkles)
-                        .size(crate::ui_tokens::ICON_16)
+                        .size(crate::ui_tokens::icon_16())
                         .text_color(theme.accent),
                 )
                 .child(
@@ -2536,7 +2536,7 @@ pub(crate) fn render_prompt(
                         .on_click(cx.listener(|this, _, _, cx| this.abort_template_prompt(cx)))
                         .child(
                             ui::icons::icon(glyph::X)
-                                .size(crate::ui_tokens::ICON_14)
+                                .size(crate::ui_tokens::icon_14())
                                 .text_color(theme.text_muted),
                         ),
                 ),

@@ -143,7 +143,7 @@ impl Editor {
                         .cursor(CursorStyle::OpenHand)
                         .child(
                             ui::icons::icon(glyph)
-                                .size(px(BLOCK_HANDLE_GLYPH))
+                                .size(px(::theme::icon_scale::size(BLOCK_HANDLE_GLYPH)))
                                 .text_color(theme.text_faint)
                                 .group_hover(BLOCK_HANDLE, |el| el.text_color(theme.text_muted)),
                         )
@@ -324,7 +324,7 @@ impl Editor {
                         .cursor(CursorStyle::PointingHand)
                         .child(
                             ui::icons::icon(glyph)
-                                .size(px(TABLE_HANDLE_GLYPH))
+                                .size(px(::theme::icon_scale::size(TABLE_HANDLE_GLYPH)))
                                 .text_color(theme.text_faint)
                                 .group_hover(id, |el| el.text_color(theme.text_muted)),
                         )

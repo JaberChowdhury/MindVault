@@ -126,7 +126,7 @@ impl SearchList {
                     .when(selected == Some(item), |row| {
                         row.child(
                             icons::icon(icons::glyph::Check)
-                                .size(px(13.0))
+                                .size(px(theme::icon_scale::size(13.0)))
                                 .text_color(theme.text),
                         )
                     })

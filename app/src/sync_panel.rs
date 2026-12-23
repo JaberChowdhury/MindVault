@@ -767,7 +767,7 @@ impl NotesApp {
                 .child(
                     theme
                         .icon(glyph::RefreshCw)
-                        .size(crate::ui_tokens::ICON_16)
+                        .size(crate::ui_tokens::icon_16())
                         .text_color(theme.text_muted),
                 )
                 .child(

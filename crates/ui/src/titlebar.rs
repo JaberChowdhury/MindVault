@@ -296,7 +296,7 @@ fn caption_button(button: WindowButton, window: &Window, cx: &App) -> Stateful<D
         .map(|control| match caption_style(cx) {
             CaptionStyle::Rectangular => control.hover(|button| button.bg(hover)).child(
                 icons::icon(glyph)
-                    .size(px(CAPTION_GLYPH))
+                    .size(px(theme::icon_scale::size(CAPTION_GLYPH)))
                     .text_color(theme.text),
             ),
             CaptionStyle::Lights => {

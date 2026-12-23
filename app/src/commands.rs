@@ -1788,8 +1788,8 @@ pub(crate) const COMMANDS: &[Command] = &[
         "zoom-in",
         "Zoom in",
         "View",
-        "Increase the document font size by one point (persisted)",
-        "increase font size bigger larger text",
+        "Increase the document font size by one point; icons scale with it (persisted)",
+        "increase font size bigger larger text icon size",
         Some("primary-="),
         glyph::ZoomIn,
         CmdZoomIn
@@ -1798,8 +1798,8 @@ pub(crate) const COMMANDS: &[Command] = &[
         "zoom-out",
         "Zoom out",
         "View",
-        "Decrease the document font size by one point (persisted)",
-        "decrease font size smaller text",
+        "Decrease the document font size by one point; icons scale with it (persisted)",
+        "decrease font size smaller text icon size",
         Some("primary--"),
         glyph::ZoomOut,
         CmdZoomOut
@@ -4122,7 +4122,7 @@ pub(crate) fn render_palette(
                 .on_click(cx.listener(move |this, _, window, cx| this.palette_run(&id, window, cx)))
                 .child(
                     ui::icons::icon(row.icon)
-                        .size(crate::ui_tokens::ICON_15)
+                        .size(crate::ui_tokens::icon_15())
                         .text_color(if is_active {
                             theme.accent
                         } else {
@@ -4141,7 +4141,7 @@ pub(crate) fn render_palette(
                 .when(row.pinned, |row| {
                     row.child(
                         ui::icons::icon(glyph::Pin)
-                            .size(crate::ui_tokens::ICON_12)
+                            .size(crate::ui_tokens::icon_12())
                             .flex_none()
                             .text_color(theme.accent),
                     )
@@ -4182,7 +4182,7 @@ pub(crate) fn render_palette(
                     })
                     .child(
                         ui::icons::icon(glyph::X)
-                            .size(crate::ui_tokens::ICON_15)
+                            .size(crate::ui_tokens::icon_15())
                             .text_color(theme.text_muted),
                     ),
                 cx,
@@ -4636,7 +4636,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                     .py(px(4.0))
                     .child(
                         ui::icons::icon(held.icon)
-                            .size(crate::ui_tokens::ICON_14)
+                            .size(crate::ui_tokens::icon_14())
                             .flex_none()
                             .text_color(theme.text_muted),
                     )
@@ -4729,7 +4729,7 @@ fn commander_section(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .py(px(4.0))
                 .child(
                     ui::icons::icon(glyph::Play)
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .flex_none()
                         .text_color(theme.text_muted),
                 )
@@ -5102,7 +5102,7 @@ fn hotkey_row(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(24.0))
+                    .size(crate::ui_tokens::icon_box(24.0))
                     .rounded(px(6.0))
                     .border_1()
                     .border_color(gpui::transparent_black())
@@ -5148,7 +5148,7 @@ fn hotkey_row(
                 .flex()
                 .items_center()
                 .justify_center()
-                .size(px(24.0))
+                .size(crate::ui_tokens::icon_box(24.0))
                 .rounded(px(6.0))
                 .border_1()
                 .border_color(gpui::transparent_black())
@@ -5160,7 +5160,7 @@ fn hotkey_row(
                 .on_click(cx.listener(move |this, _, _, cx| this.macro_draft_add(id, cx)))
                 .child(
                     ui::icons::icon(glyph::Plus)
-                        .size(crate::ui_tokens::ICON_13)
+                        .size(crate::ui_tokens::icon_13())
                         .text_color(theme.text_faint),
                 ),
         )
@@ -5178,7 +5178,7 @@ fn hotkey_row(
         .border_color(theme.border_faint)
         .child(
             ui::icons::icon(command.icon)
-                .size(crate::ui_tokens::ICON_15)
+                .size(crate::ui_tokens::icon_15())
                 .text_color(theme.text_muted),
         )
         .child(

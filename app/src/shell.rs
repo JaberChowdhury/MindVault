@@ -81,8 +81,10 @@ pub fn icon(
         // on the control's own edge without moving the glyph.
         .border_1()
         .border_color(gpui::transparent_black())
-        .w(px(32.0))
-        .h(px(32.0))
+        // Hit box follows the icon scale (clamped, so it never
+        // shrinks below a usable target or balloons the ribbon).
+        .w(crate::ui_tokens::icon_box(32.0))
+        .h(crate::ui_tokens::icon_box(32.0))
         .when(active, |button| button.bg(theme.element_hover))
 }
 
@@ -114,7 +116,7 @@ pub fn caption_button(
         .flex()
         .items_center()
         .justify_center()
-        .size(px(24.0))
+        .size(crate::ui_tokens::icon_box(24.0))
         .border_1()
         .border_color(gpui::transparent_black())
         .rounded(px(Theme::control_radius()))
@@ -122,7 +124,7 @@ pub fn caption_button(
         .hover(move |chip| chip.bg(wash))
         .child(
             ui::icons::icon(icon)
-                .size(crate::ui_tokens::ICON_14)
+                .size(crate::ui_tokens::icon_14())
                 .text_color(theme.text),
         )
 }

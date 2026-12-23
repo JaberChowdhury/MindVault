@@ -103,7 +103,11 @@ pub trait Buttons: ThemeExt {
         fade: Option<Fade>,
     ) -> Div {
         let (button, tint) = appearance(self.theme(), square(), style, None, fade, true);
-        button.child(crate::icons::icon(icon).size(px(glyph)).text_color(tint))
+        button.child(
+            crate::icons::icon(icon)
+                .size(px(theme::icon_scale::size(glyph)))
+                .text_color(tint),
+        )
     }
 
     /// [`Self::icon_button`]'s square with its glyph in `tint`, and no hover:
@@ -111,7 +115,7 @@ pub trait Buttons: ThemeExt {
     fn tinted_icon_button(&self, icon: impl Into<Icon>, tint: gpui::Hsla) -> Div {
         square().text_color(tint).child(
             crate::icons::icon(icon)
-                .size(px(ICON_GLYPH))
+                .size(px(theme::icon_scale::size(ICON_GLYPH)))
                 .text_color(tint),
         )
     }
@@ -188,7 +192,7 @@ pub trait Buttons: ThemeExt {
             .hover(|el| el.bg(theme.element_hover))
             .child(
                 crate::icons::icon(crate::icons::arrows::ChevronDown)
-                    .size(px(12.0))
+                    .size(px(theme::icon_scale::size(12.0)))
                     .text_color(theme.text_muted),
             );
         SplitButton {

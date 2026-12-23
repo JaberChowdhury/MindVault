@@ -1573,6 +1573,7 @@ mod tests {
                 mono_family: Some("JetBrains Mono".to_string()),
                 mono_size: 13.0,
                 zoom: 3.0,
+                icon_scale: 1.25,
             }),
             word_goal: 500,
             date_format: "DD MMM YYYY".to_string(),

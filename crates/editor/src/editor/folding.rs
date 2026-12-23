@@ -396,7 +396,7 @@ impl Editor {
                     .hover(|el| el.bg(theme.surface_raised))
                     .child(
                         ui::icons::icon(glyph)
-                            .size(px(CHEVRON_GLYPH))
+                            .size(px(::theme::icon_scale::size(CHEVRON_GLYPH)))
                             .text_color(if folded {
                                 theme.text_muted
                             } else {

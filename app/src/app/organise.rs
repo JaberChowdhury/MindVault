@@ -218,7 +218,7 @@ impl NotesApp {
                                 .child(
                                     theme
                                         .icon(glyph::FileText)
-                                        .size(crate::ui_tokens::ICON_14)
+                                        .size(crate::ui_tokens::icon_14())
                                         .text_color(theme.text_muted),
                                 )
                                 .child(row_label(theme, title.clone()))
@@ -384,7 +384,7 @@ impl NotesApp {
                 .child(
                     theme
                         .icon(glyph::FileText)
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(theme.text_muted),
                 )
                 .child(row_label(theme, title))
@@ -436,7 +436,7 @@ impl NotesApp {
                         .child(
                             theme
                                 .icon(glyph::Unlink)
-                                .size(crate::ui_tokens::ICON_14)
+                                .size(crate::ui_tokens::icon_14())
                                 .text_color(theme.text_muted),
                         )
                         .child(row_label(

@@ -117,7 +117,11 @@ impl RenderOnce for Button {
         frame.style().refine(&self.refinement);
         let frame = frame
             .when_some(self.icon, |el, icon| {
-                el.child(crate::icons::icon(icon).size(px(14.0)).text_color(tint))
+                el.child(
+                    crate::icons::icon(icon)
+                        .size(px(theme::icon_scale::size(14.0)))
+                        .text_color(tint),
+                )
             })
             .when(!self.label_hidden, |el| el.child(self.label.clone()))
             .when(enabled, |el| el.cursor_pointer())

@@ -195,7 +195,7 @@ pub fn search_line(theme: &Theme, input: AnyElement) -> gpui::Div {
         .text_style(TextStyle::Body)
         .child(
             icons::icon(icons::glyph::Search)
-                .size(px(13.0))
+                .size(px(theme::icon_scale::size(13.0)))
                 .text_color(theme.text_faint),
         )
         .child(div().flex_1().child(input))

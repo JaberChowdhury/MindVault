@@ -1194,7 +1194,7 @@ impl NotesApp {
                 .child(
                     theme
                         .icon(glyph::Clock)
-                        .size(crate::ui_tokens::ICON_12)
+                        .size(crate::ui_tokens::icon_12())
                         .text_color(theme.text_faint),
                 )
                 .child(shell::text(TextStyle::Caption, theme.text_faint, auto_text))
@@ -1404,7 +1404,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::GitGraph)
-                            .size(crate::ui_tokens::ICON_15)
+                            .size(crate::ui_tokens::icon_15())
                             .text_color(theme.text_muted),
                     )
                     .child(
