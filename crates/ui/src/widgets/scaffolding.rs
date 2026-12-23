@@ -206,13 +206,13 @@ pub trait Scaffolding: ThemeExt {
         let theme = self.theme();
         div()
             .flex_none()
-            .size(px(ROW_ICON))
+            .size(px(theme::icon_scale::size(ROW_ICON)))
             .flex()
             .items_center()
             .justify_center()
             .child(
                 crate::icons::icon(icon)
-                    .size(px(ROW_ICON))
+                    .size(px(theme::icon_scale::size(ROW_ICON)))
                     .text_color(theme.text_muted),
             )
     }

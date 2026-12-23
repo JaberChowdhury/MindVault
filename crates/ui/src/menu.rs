@@ -1087,7 +1087,7 @@ impl<V: 'static> Tree<V> {
                         .when(*checked, |row| {
                             row.child(
                                 icons::icon(icons::glyph::Check)
-                                    .size(px(GLYPH))
+                                    .size(px(theme::icon_scale::size(GLYPH)))
                                     .text_color(theme.text),
                             )
                         })
@@ -1096,7 +1096,7 @@ impl<V: 'static> Tree<V> {
                         }),
                     _ => row.child(
                         icons::icon(icons::glyph::ChevronRight)
-                            .size(px(GLYPH))
+                            .size(px(theme::icon_scale::size(GLYPH)))
                             .text_color(theme.text_faint),
                     ),
                 })
@@ -1317,7 +1317,7 @@ impl<V: 'static> Tree<V> {
                     })
                     .child(
                         icons::icon(segment.icon.clone())
-                            .size(px(SEGMENT_GLYPH))
+                            .size(px(theme::icon_scale::size(SEGMENT_GLYPH)))
                             .text_color(ink),
                     )
                     .child(div().max_w_full().truncate().child(segment.label.clone()));
@@ -1394,7 +1394,7 @@ fn row_id(id: &SharedString, path: &[usize]) -> SharedString {
 pub fn glyph_slot(theme: &Theme, icon: Option<Icon>, enabled: bool, danger: bool) -> gpui::Div {
     div()
         .flex_none()
-        .size(px(GLYPH))
+        .size(px(theme::icon_scale::size(GLYPH)))
         .flex()
         .items_center()
         .justify_center()
@@ -1406,7 +1406,9 @@ pub fn glyph_slot(theme: &Theme, icon: Option<Icon>, enabled: bool, danger: bool
             } else {
                 theme.text_faint
             };
-            icons::icon(glyph).size(px(GLYPH)).text_color(color)
+            icons::icon(glyph)
+                .size(px(theme::icon_scale::size(GLYPH)))
+                .text_color(color)
         }))
 }
 

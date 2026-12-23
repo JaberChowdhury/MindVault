@@ -2758,7 +2758,11 @@ fn nav_item(
             this.pdf_export_state_mut().tab = tab;
             cx.notify();
         }))
-        .child(ui::icons::icon(icon).size(px(14.0)).text_color(icon_color))
+        .child(
+            ui::icons::icon(icon)
+                .size(crate::ui_tokens::icon_14())
+                .text_color(icon_color),
+        )
         .child(
             gpui::div()
                 .text_size(crate::ui_tokens::TEXT_BODY)

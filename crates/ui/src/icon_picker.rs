@@ -358,12 +358,14 @@ impl IconPicker {
                                             let _ =
                                                 view.update(cx, |view, cx| view.take(position, cx));
                                         })
-                                        .child(icons::icon(glyph).size(px(GLYPH)).text_color(
-                                            match picked {
-                                                true => theme.accent,
-                                                false => theme.text,
-                                            },
-                                        ))
+                                        .child(
+                                            icons::icon(glyph)
+                                                .size(px(theme::icon_scale::size(GLYPH)))
+                                                .text_color(match picked {
+                                                    true => theme.accent,
+                                                    false => theme.text,
+                                                }),
+                                        )
                                 }))
                                 .into_any_element(),
                         })

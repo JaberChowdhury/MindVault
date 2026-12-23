@@ -34,6 +34,10 @@ pub(crate) const ZOOM_RANGE: (f32, f32) = (-8.0, 20.0);
 /// size instead — see [`FontSettings::from_legacy_base`].
 pub(crate) const DEFAULT_SIZE: f32 = 16.0;
 pub(crate) const DEFAULT_MONO_SIZE: f32 = 14.0;
+/// Settings range for the chrome icon size, as a factor of the
+/// nominal glyph sizes (Settings -> Appearance -> Icon size).
+/// Mirrors `theme::icon_scale::USER_RANGE`.
+pub(crate) const ICON_SCALE_RANGE: (f32, f32) = theme::icon_scale::USER_RANGE;
 
 /// Faces bundled with the binary (registered by `ui::register_fonts`),
 /// offered in the picker even where the system has neither.
@@ -114,6 +118,16 @@ pub(crate) struct FontSettings {
     /// `Ctrl/Cmd +/-` and cleared by `Ctrl/Cmd+0`.
     #[serde(default)]
     pub(crate) zoom: f32,
+    /// Chrome icon size as a factor of nominal (1.0 = 100%).
+    /// Composes multiplicatively with the zoom factor: icons grow
+    /// with `Ctrl/Cmd +/-` and with this setting alike (see
+    /// `theme::icon_scale`). Document content icons do not follow.
+    #[serde(default = "default_icon_scale")]
+    pub(crate) icon_scale: f32,
+}
+
+fn default_icon_scale() -> f32 {
+    1.0
 }
 
 fn default_size() -> f32 {
@@ -134,6 +148,7 @@ impl Default for FontSettings {
             mono_family: None,
             mono_size: DEFAULT_MONO_SIZE,
             zoom: 0.0,
+            icon_scale: 1.0,
         }
     }
 }
@@ -170,6 +185,16 @@ impl FontSettings {
         self.editor_size = clamp(self.editor_size, SIZE_RANGE, DEFAULT_SIZE);
         self.reading_size = clamp(self.reading_size, SIZE_RANGE, DEFAULT_SIZE);
         self.mono_size = clamp(self.mono_size, MONO_SIZE_RANGE, DEFAULT_MONO_SIZE);
+        self.icon_scale = if self.icon_scale.is_finite() {
+            (self
+                .icon_scale
+                .clamp(ICON_SCALE_RANGE.0, ICON_SCALE_RANGE.1)
+                * 20.0)
+                .round()
+                / 20.0
+        } else {
+            1.0
+        };
         self.zoom = if self.zoom.is_finite() {
             (self.zoom.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1) * 10.0).round() / 10.0
         } else {
@@ -263,6 +288,28 @@ impl FontSettings {
         (self.effective_size(FontSlot::Reading) / self.reading_size * 100.0).round() as i32
     }
 
+    /// The document zoom as a factor (effective over configured
+    /// reading size) — how far `Ctrl/Cmd +/-` has moved the text,
+    /// and therefore the icons.
+    pub(crate) fn zoom_factor(&self) -> f32 {
+        self.effective_size(FontSlot::Reading) / self.reading_size
+    }
+
+    /// The scale chrome icons paint at: the user's icon size
+    /// composed with the zoom factor, clamped (see
+    /// `theme::icon_scale::compose`).
+    pub(crate) fn effective_icon_scale(&self) -> f32 {
+        theme::icon_scale::compose(self.icon_scale, self.zoom_factor())
+    }
+
+    /// Stamp the icon scale into the theme mirror every chrome
+    /// glyph reads. Called wherever zoom/fonts are applied, so
+    /// Ctrl +/-, Ctrl+0, the Settings slider and restore all land.
+    pub(crate) fn apply_icon_scale(&self) {
+        theme::icon_scale::set_user_scale(self.icon_scale);
+        theme::icon_scale::set_zoom_scale(self.zoom_factor());
+    }
+
     /// Stamp the family choices onto a built theme: reading is the
     /// document body face (embeds, canvas cards and other read-only
     /// renders follow it), monospace is the code face everywhere.
@@ -353,6 +400,7 @@ mod tests {
             mono_family: Some("JetBrains Mono".into()),
             mono_size: 13.0,
             zoom: 3.0,
+            icon_scale: 1.25,
         }
     }
 
@@ -395,6 +443,7 @@ mod tests {
             mono_family: Some("bad\nname".into()),
             mono_size: 1.0,
             zoom: 999.0,
+            icon_scale: 99.0,
         };
         settings.sanitize();
         assert_eq!(settings.editor_family, None);
@@ -404,6 +453,7 @@ mod tests {
         assert_eq!(settings.mono_family, None);
         assert_eq!(settings.mono_size, MONO_SIZE_RANGE.0);
         assert_eq!(settings.zoom, ZOOM_RANGE.1);
+        assert_eq!(settings.icon_scale, ICON_SCALE_RANGE.1);
     }
 
     #[test]
@@ -413,6 +463,7 @@ mod tests {
         assert_eq!(migrated.reading_size, 13.0);
         assert_eq!(migrated.mono_size, 11.5);
         assert_eq!(migrated.zoom, 0.0);
+        assert_eq!(migrated.icon_scale, 1.0);
         assert_eq!(migrated.editor_family, None);
     }
 
@@ -439,6 +490,38 @@ mod tests {
         assert_eq!(settings.zoom, ZOOM_RANGE.1);
         settings.zoom = ZOOM_RANGE.0;
         assert!(!settings.step_zoom(-1.0));
+    }
+
+    #[test]
+    fn icon_scale_composes_with_zoom_and_defaults() {
+        // Legacy JSON without the field defaults to 100%.
+        let legacy: FontSettings = serde_json::from_str(r#"{"zoom":2}"#).unwrap();
+        assert_eq!(legacy.icon_scale, 1.0);
+        let mut settings = FontSettings::default();
+        assert_eq!(settings.effective_icon_scale(), 1.0);
+        // Ctrl+ (zoom) alone grows icons proportionally.
+        settings.zoom = 4.0; // 20/16 = 1.25x text
+        assert!((settings.zoom_factor() - 1.25).abs() < 1e-6);
+        assert!((settings.effective_icon_scale() - 1.25).abs() < 1e-6);
+        // The setting composes multiplicatively, then clamps.
+        settings.icon_scale = 1.2;
+        assert!((settings.effective_icon_scale() - 1.5).abs() < 1e-6);
+        settings.zoom = ZOOM_RANGE.1;
+        settings.icon_scale = ICON_SCALE_RANGE.1;
+        assert_eq!(
+            settings.effective_icon_scale(),
+            theme::icon_scale::TOTAL_RANGE.1
+        );
+        // Ctrl+0 returns icons to the user's chosen size.
+        assert!(settings.reset_zoom());
+        assert_eq!(settings.effective_icon_scale(), ICON_SCALE_RANGE.1);
+        // Sanitize steps to 5% and drops non-finite.
+        settings.icon_scale = 1.13;
+        settings.sanitize();
+        assert_eq!(settings.icon_scale, 1.15);
+        settings.icon_scale = f32::NAN;
+        settings.sanitize();
+        assert_eq!(settings.icon_scale, 1.0);
     }
 
     #[test]

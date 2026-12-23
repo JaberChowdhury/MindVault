@@ -988,7 +988,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 }))
                 .child(
                     ui::icons::icon(if active { glyph::Check } else { glyph::Circle })
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(if active {
                             theme.accent
                         } else {
@@ -1036,7 +1036,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                 .gap(px(8.0))
                 .child(
                     ui::icons::icon(glyph::Zap)
-                        .size(crate::ui_tokens::ICON_16)
+                        .size(crate::ui_tokens::icon_16())
                         .text_color(theme.accent),
                 )
                 .child(
@@ -1061,7 +1061,7 @@ pub(crate) fn render(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) 
                         .on_click(cx.listener(|this, _, _, cx| this.close_quick_capture(cx)))
                         .child(
                             ui::icons::icon(glyph::X)
-                                .size(crate::ui_tokens::ICON_14)
+                                .size(crate::ui_tokens::icon_14())
                                 .text_color(theme.text_muted),
                         ),
                 ),
@@ -1238,7 +1238,7 @@ pub(crate) fn settings_section(
                         }))
                         .child(
                             ui::icons::icon(glyph::Trash)
-                                .size(crate::ui_tokens::ICON_14)
+                                .size(crate::ui_tokens::icon_14())
                                 .text_color(theme.text_muted),
                         ),
                 ),

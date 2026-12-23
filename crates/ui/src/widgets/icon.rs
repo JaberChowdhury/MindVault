@@ -26,7 +26,7 @@ pub trait Icons: ThemeExt {
     /// [`theme::AppExt::set_base_text_size`] does.
     fn icon_at(&self, role: TextStyle, icon: impl Into<Icon>) -> Svg {
         icons::icon(icon)
-            .size(px(role.painted()))
+            .size(px(theme::icon_scale::size(role.painted())))
             .text_color(self.theme().text)
     }
 }

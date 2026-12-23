@@ -152,7 +152,7 @@ pub fn header_cell(theme: &Theme, column: &Column, sorted: Option<bool>) -> gpui
         .when_some(column.icon.clone(), |cell, icon| {
             cell.child(
                 icons::icon(icon)
-                    .size(px(12.0))
+                    .size(px(theme::icon_scale::size(12.0)))
                     .flex_none()
                     .text_color(theme.text_faint),
             )
@@ -165,7 +165,7 @@ pub fn header_cell(theme: &Theme, column: &Column, sorted: Option<bool>) -> gpui
                 } else {
                     icons::glyph::ArrowDown
                 })
-                .size(px(11.0))
+                .size(px(theme::icon_scale::size(11.0)))
                 .flex_none()
                 .text_color(theme.text_muted),
             )

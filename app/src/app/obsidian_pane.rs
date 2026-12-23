@@ -854,7 +854,7 @@ pub(crate) fn render_migration(
                 .py(px(4.0))
                 .child(
                     ui::icons::icon(glyph::Keyboard)
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .flex_none()
                         .text_color(if active {
                             theme.accent

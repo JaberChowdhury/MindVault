@@ -339,7 +339,7 @@ impl NotesApp {
                 .child(
                     theme
                         .icon(glyph::Sparkles)
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(theme.accent),
                 )
                 .child(shell::text(
@@ -405,7 +405,7 @@ impl NotesApp {
                 .child(
                     theme
                         .icon(glyph::FileText)
-                        .size(crate::ui_tokens::ICON_14)
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(theme.text_muted),
                 )
                 .child(shell::line(theme, related.title.clone()))
@@ -525,13 +525,16 @@ impl NotesApp {
                 .h(px(shell::TREE_ROW))
                 .gap(px(6.0))
                 .px(px(6.0))
-                .child(theme.icon(icon).size(crate::ui_tokens::ICON_14).text_color(
-                    if group.kind == OutgoingKind::Unresolved {
-                        theme.text_faint
-                    } else {
-                        theme.text_muted
-                    },
-                ))
+                .child(
+                    theme
+                        .icon(icon)
+                        .size(crate::ui_tokens::icon_14())
+                        .text_color(if group.kind == OutgoingKind::Unresolved {
+                            theme.text_faint
+                        } else {
+                            theme.text_muted
+                        }),
+                )
                 .child(shell::line(theme, group.label.clone()));
             if let Some(detail) = detail {
                 item = item
@@ -582,7 +585,7 @@ impl NotesApp {
                         .child(
                             theme
                                 .icon(glyph::FileText)
-                                .size(crate::ui_tokens::ICON_14)
+                                .size(crate::ui_tokens::icon_14())
                                 .text_color(theme.text_muted),
                         )
                         .child(shell::line(theme, self.notes[source].title.clone()))
@@ -1020,7 +1023,7 @@ impl NotesApp {
                                                 .child(
                                                     theme
                                                         .icon(glyph::FileText)
-                                                        .size(crate::ui_tokens::ICON_14)
+                                                        .size(crate::ui_tokens::icon_14())
                                                         .text_color(if active {
                                                             theme.text
                                                         } else {
@@ -1133,7 +1136,7 @@ impl NotesApp {
                         } else {
                             glyph::ChevronDown
                         })
-                        .size(px(14.0))
+                        .size(crate::ui_tokens::icon_14())
                         .text_color(theme.text_faint),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -1465,7 +1468,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::Plus)
-                            .size(crate::ui_tokens::ICON_14)
+                            .size(crate::ui_tokens::icon_14())
                             .text_color(theme.text_muted),
                     )
                     .child(shell::text(
@@ -2027,7 +2030,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::Vault)
-                            .size(crate::ui_tokens::ICON_12)
+                            .size(crate::ui_tokens::icon_12())
                             .text_color(theme.text_faint),
                     )
                     .child(
@@ -2039,7 +2042,7 @@ impl NotesApp {
                     .child(
                         theme
                             .icon(glyph::ChevronDown)
-                            .size(crate::ui_tokens::ICON_11)
+                            .size(crate::ui_tokens::icon_11())
                             .text_color(theme.text_faint),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -2059,7 +2062,7 @@ impl NotesApp {
                         .child(
                             theme
                                 .icon(glyph::LayoutGrid)
-                                .size(crate::ui_tokens::ICON_12)
+                                .size(crate::ui_tokens::icon_12())
                                 .text_color(theme.text_faint),
                         )
                         .child(gpui::div().max_w(px(140.0)).truncate().child(workspace))
@@ -2125,7 +2128,7 @@ impl NotesApp {
                             .child(
                                 theme
                                     .icon(glyph::Mic)
-                                    .size(crate::ui_tokens::ICON_12)
+                                    .size(crate::ui_tokens::icon_12())
                                     .text_color(theme.danger),
                             )
                             .child(format!(
@@ -2244,7 +2247,7 @@ impl NotesApp {
                             .child(
                                 theme
                                     .icon(glyph::RefreshCw)
-                                    .size(crate::ui_tokens::ICON_12)
+                                    .size(crate::ui_tokens::icon_12())
                                     .text_color(if status.is_error() {
                                         theme.danger
                                     } else {

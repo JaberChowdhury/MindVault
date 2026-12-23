@@ -129,7 +129,7 @@ pub trait Content: ThemeExt {
                     .bg(theme.ink(DECK_FRONT_INK))
                     .child(
                         crate::icons::icon(front)
-                            .size(px(glyph))
+                            .size(px(theme::icon_scale::size(glyph)))
                             .text_color(theme.text),
                     ),
             )
@@ -157,7 +157,7 @@ pub trait Content: ThemeExt {
             .child(label.into())
             .child(
                 crate::icons::icon(crate::icons::glyph::X)
-                    .size(px(10.0))
+                    .size(px(theme::icon_scale::size(10.0)))
                     .text_color(theme.text_faint),
             )
     }
@@ -214,7 +214,7 @@ pub trait Content: ThemeExt {
     fn breadcrumb_separator(&self) -> Svg {
         let theme = self.theme();
         crate::icons::icon(crate::icons::glyph::ChevronRight)
-            .size(px(12.0))
+            .size(px(theme::icon_scale::size(12.0)))
             .text_color(theme.text_faint)
     }
 
@@ -236,7 +236,7 @@ pub trait Content: ThemeExt {
             .py(px(40.0))
             .child(
                 crate::icons::icon(icon)
-                    .size(px(24.0))
+                    .size(px(theme::icon_scale::size(24.0)))
                     .text_color(theme.text_faint),
             )
             .child(
