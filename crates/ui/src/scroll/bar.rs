@@ -102,7 +102,7 @@ pub(crate) fn thumb_element(
     let el = div()
         .id("thumb")
         .absolute()
-        .rounded_full()
+        .rounded(px(theme::corner::radius(999.0)))
         .bg(if dragging { ink(0.38) } else { ink(0.2) })
         .hover(|s| s.bg(ink(0.32)));
     match axis {
@@ -460,7 +460,7 @@ pub fn rail(
                 .id((id.clone(), ix))
                 .w(px(MARK))
                 .h(px(MARK_THICK))
-                .rounded_full()
+                .rounded(px(theme::corner::radius(999.0)))
                 .bg(if ix == at { ink(0.6) } else { ink(0.2) })
                 .cursor_pointer()
                 .hover(|mark| mark.bg(ink(0.32)))

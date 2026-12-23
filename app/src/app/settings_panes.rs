@@ -1380,6 +1380,17 @@ impl NotesApp {
         cx.notify();
     }
 
+    /// Settings → Appearance: corner curvature G0-G3. Applies live
+    /// to every rounded surface (theme::corner) and persists global.
+    pub(crate) fn set_corner_curve(&mut self, curve: theme::CornerCurve, cx: &mut Context<Self>) {
+        if self.settings.corner_curve != curve {
+            self.settings.corner_curve = curve;
+            theme::corner::set_current(curve);
+            self.persist_state(cx);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn pdf_export_state(&self) -> &crate::pdf_export::PdfExportState {
         &self.pdf_export
     }

@@ -1771,7 +1771,7 @@ impl NotesApp {
                         gpui::div()
                             .px(px(8.0))
                             .py(px(4.0))
-                            .rounded(px(6.0))
+                            .rounded(px(theme::corner::radius(6.0)))
                             .bg(theme.surface_raised)
                             .border_1()
                             .border_color(theme.border_faint)
@@ -1784,7 +1784,7 @@ impl NotesApp {
         let card = stack::column()
             .w(px(560.0))
             .max_w(px(560.0))
-            .rounded(px(12.0))
+            .rounded(px(theme::corner::radius(12.0)))
             .border_1()
             .border_color(theme.border)
             .bg(theme.modal_bg())
@@ -2321,13 +2321,13 @@ impl NotesApp {
                             gpui::div()
                                 .w(px(56.0))
                                 .h(px(5.0))
-                                .rounded(px(3.0))
+                                .rounded(px(theme::corner::radius(3.0)))
                                 .bg(theme.border_faint)
                                 .child(
                                     gpui::div()
                                         .w(px(56.0 * fraction))
                                         .h(px(5.0))
-                                        .rounded(px(3.0))
+                                        .rounded(px(theme::corner::radius(3.0)))
                                         .bg(theme.accent),
                                 ),
                         )

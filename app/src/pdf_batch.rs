@@ -716,7 +716,7 @@ fn chip(theme: &Theme, label: &str, active: bool) -> gpui::Div {
     gpui::div()
         .px(px(10.0))
         .py(px(5.0))
-        .rounded(px(7.0))
+        .rounded(px(theme::corner::radius(7.0)))
         .bg(bg)
         .border_1()
         .border_color(border)

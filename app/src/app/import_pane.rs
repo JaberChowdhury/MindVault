@@ -439,7 +439,7 @@ fn chip(
         .id(SharedString::from(id))
         .px(px(10.0))
         .py(px(5.0))
-        .rounded(px(999.0))
+        .rounded(px(theme::corner::radius(999.0)))
         .border_1()
         .border_color(if active { theme.accent } else { theme.border })
         .bg(if active {
@@ -467,7 +467,7 @@ fn overlay_card(
         .w(px(width))
         .h(px(height))
         .max_w(px(1500.0))
-        .rounded(px(14.0))
+        .rounded(px(theme::corner::radius(14.0)))
         .border_1()
         .border_color(theme.border)
         .bg(theme.modal_bg())
@@ -544,7 +544,7 @@ fn header_row(
                 .id(close_id)
                 .px(px(6.0))
                 .py(px(4.0))
-                .rounded(px(6.0))
+                .rounded(px(theme::corner::radius(6.0)))
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
                 .on_click(cx.listener(move |this, _, _, cx| on_close(this, cx)))
@@ -811,13 +811,13 @@ impl NotesApp {
                         col.child(
                             gpui::div()
                                 .h(px(6.0))
-                                .rounded(px(3.0))
+                                .rounded(px(theme::corner::radius(3.0)))
                                 .bg(theme.element_hover)
                                 .child(
                                     gpui::div()
                                         .h_full()
                                         .w(gpui::relative(fraction.clamp(0.0, 1.0)))
-                                        .rounded(px(3.0))
+                                        .rounded(px(theme::corner::radius(3.0)))
                                         .bg(theme.accent),
                                 ),
                         )
@@ -1014,7 +1014,7 @@ impl NotesApp {
                             .id(SharedString::from(format!("diagram-template-{index}")))
                             .px(px(8.0))
                             .py(px(6.0))
-                            .rounded(px(6.0))
+                            .rounded(px(theme::corner::radius(6.0)))
                             .cursor_pointer()
                             .hover(move |style| style.bg(hover))
                             .text_size(crate::ui_tokens::TEXT_SMALL)

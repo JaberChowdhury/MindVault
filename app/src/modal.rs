@@ -115,7 +115,7 @@ pub fn content_header(theme: &Theme, title: &str, description: &str) -> Div {
 pub fn card(theme: &Theme) -> Div {
     stack::column()
         .gap(px(0.0))
-        .rounded(px(RADIUS))
+        .rounded(px(theme::corner::radius(RADIUS)))
         .border_1()
         .border_color(theme.border)
         .overflow_hidden()

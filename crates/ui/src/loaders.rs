@@ -49,7 +49,7 @@ pub fn pulse_loader(
                 .child({
                     let phase = motion::staggered_phase(delta, i, PULSE_STAGGER);
                     div()
-                        .rounded(px(slot / 4.0))
+                        .rounded(px(theme::corner::radius(slot / 4.0)))
                         .bg(color)
                         .opacity(motion::pulse_opacity(phase))
                         .size(px(slot * motion::pulse_scale(phase)))
@@ -89,7 +89,7 @@ pub fn gradient_spinner(
                     let phase = if max == 0.0 { 0.0 } else { d / (max + 1.0) };
                     div()
                         .size(px(cell_px))
-                        .rounded(px(cell_px / 2.0))
+                        .rounded(px(theme::corner::radius(cell_px / 2.0)))
                         .bg(tint)
                         .opacity(motion::gspin_opacity(delta + phase, GSPIN_DIM))
                 }))
@@ -129,7 +129,7 @@ pub fn mini_gradient_spinner(
                     let phase = RING[row][col] as f32 / RING_LEN;
                     div()
                         .size(px(cell_px))
-                        .rounded(px(cell_px / 2.0))
+                        .rounded(px(theme::corner::radius(cell_px / 2.0)))
                         .bg(tint)
                         .opacity(motion::gspin_opacity(delta + phase, GSPIN_DIM))
                 }))
@@ -176,7 +176,7 @@ pub fn orb(
             .left(px(cx - size / 2.0))
             .top(px(cy - size / 2.0))
             .size(px(size))
-            .rounded_full()
+            .rounded(px(theme::corner::radius(999.0)))
             .bg(accent.opacity(opacity))
             .shadow(vec![gpui::BoxShadow {
                 color: accent.opacity(opacity * 0.55),
@@ -248,7 +248,7 @@ pub fn orb(
                     .left(px((size_px - diameter) / 2.0))
                     .top(px((size_px - diameter) / 2.0))
                     .size(px(diameter))
-                    .rounded_full()
+                    .rounded(px(theme::corner::radius(999.0)))
                     .border(px((size_px * 0.05).max(1.0)))
                     .border_color(accent.opacity(opacity))
             })

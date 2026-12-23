@@ -147,7 +147,7 @@ pub fn diff_chip(
         .aria_label(label.clone())
         .px(px(10.0))
         .py(px(5.0))
-        .rounded(px(6.0))
+        .rounded(px(theme::corner::radius(6.0)))
         .border_1()
         .border_color(gpui::transparent_black())
         .text_size(crate::ui_tokens::TEXT_LABEL)
