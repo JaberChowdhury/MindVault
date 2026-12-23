@@ -206,11 +206,10 @@ after it lands on `main`.
   repository, so there are no automatic updates through apt; download
   the new `.deb` per release. It is covered by `SHA256SUMS` like every
   other asset.
-- **AppImage: skipped for now.** Bundling GPUI's Wayland/Vulkan/font
-  stack into a portable AppImage (linuxdeploy + FUSE runtime) is
-  untested and could easily ship a binary that starts on the build
-  runner and nowhere else. TODO: evaluate once the `.deb` and tarball
-  paths are proven on real machines.
+- **AppImage / rpm / Flatpak (Wave 15):** built non-blocking in CI
+  (`packaging/`); AppImage bundles only MindVault binaries (host provides
+  Wayland/Vulkan/fonts), rpm is unsigned, Flatpak bundle needs home access
+  (no portal picking yet). First real pack is in CI.
 - The `.tar.gz` + `install.sh` path remains the primary Linux install.
 
 ## macOS and Windows: unsigned builds
@@ -244,10 +243,8 @@ installed by `install.sh` / `install.ps1`. Expect OS warnings:
 - [ ] Windows: Authenticode signing — an OV/EV code-signing certificate
   or Azure Trusted Signing — applied to all three `.exe`s in the
   workflow, with credentials in Actions secrets. Consider an
-  Inno Setup / NSIS installer at the same time; until then the `.zip`
-  + `install.ps1` is the install path (a Windows installer is
-  intentionally skipped while builds are unsigned, since SmartScreen
-  would flag the installer itself).
+  signing for the Inno Setup installer added in Wave 15 (unsigned until
+  then, SmartScreen will flag it).
 - [ ] Revisit once signed: Gatekeeper/SmartScreen instructions above can
   then be dropped, and auto-update can rely on OS trust in addition to
   `SHA256SUMS`.

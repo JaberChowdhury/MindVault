@@ -5,8 +5,8 @@ Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `
 
 ![MindVault](assets/mindvault.webp)
 
-> **Status:** v0.0.2 with Wave 14
-> (release packaging, docs, final polish). 224 of 242 Obsidian-parity roadmap items
+> **Status:** v0.0.3 with Wave 15
+> (settings window, packaging, footprint harness). 236 of 242 Obsidian-parity roadmap items
 > were done at the Wave 13 close ([roadmap](context/obsidian-parity-roadmap.md)).
 > Early but usable daily — expect rough edges, and keep backups of important vaults.
 
@@ -210,7 +210,7 @@ cargo run -p markdown-editor --example shot -- /tmp/mindvault.png
 ## Roadmap & contributing
 
 Progress lives in [`context/obsidian-parity-roadmap.md`](context/obsidian-parity-roadmap.md)
-(235/242 Wave 14 close) with the wave plan in
+(236/242 Wave 15 close) with the wave plan in
 [`context/waves-plan.md`](context/waves-plan.md). User documentation lives in
 [`docs/`](docs/README.md).
 `main` is the stable branch; releases are cut from `main` only.
