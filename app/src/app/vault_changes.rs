@@ -678,6 +678,7 @@ impl NotesApp {
             ai_enabled: self.settings.ai.enabled,
             ai_endpoint: self.settings.ai.endpoint.clone(),
             ai_model: self.settings.ai.model.clone(),
+            mermaid_background: self.mermaid_viewer_bg.as_str().to_string(),
         });
         // Vault-scoped: workspace + panel state into `<vault>/.mindvault/`.
         if let Some(vault) = self.vault_path.as_deref() {
@@ -1251,6 +1252,8 @@ impl NotesApp {
         self.restoring_state = true;
         // App-level preferences come from the global state file.
         self.readable_line_length = global.readable_line_length;
+        self.mermaid_viewer_bg =
+            markdown::fence::mermaid::DiagramBackground::from_str(&global.mermaid_background);
         self.settings.focus_mode = global.focus_mode;
         self.settings.line_numbers = global.line_numbers;
         self.apply_editor_view_settings(cx);
