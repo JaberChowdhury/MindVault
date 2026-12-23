@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.JaberChowdhury.MindVault</id>
+  <name>MindVault</name>
+  <summary>Obsidian-style markdown vault</summary>
+  <description>
+    <p>
+      MindVault is a local-first markdown vault: your notes are plain
+      .md files in a folder you own, with no account and no lock-in.
+      It ships a GPU-rendered GUI (markdown-editor), a CLI (mindvault)
+      and an MCP server (mindvault-mcp).
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.JaberChowdhury.MindVault.desktop</launchable>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.JaberChowdhury">
+    <name>MindVault Contributors</name>
+  </developer>
+  <url type="homepage">https://github.com/JaberChowdhury/MindVault</url>
+  <url type="bugtracker">https://github.com/JaberChowdhury/MindVault/issues</url>
+  <categories>
+    <category>Office</category>
+    <category>TextEditor</category>
+  </categories>
+  <keywords>
+    <keyword>markdown</keyword>
+    <keyword>notes</keyword>
+    <keyword>vault</keyword>
+  </keywords>
+  <content_rating type="oars-1.1" />
+</component>

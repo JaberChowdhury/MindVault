@@ -15,6 +15,15 @@ name: Release
 # "Verify ref is on main" step, and manual runs from any other branch
 # are rejected by the job guard.
 #
+# Extra formats (packaging/): AppImage, .rpm and a Flatpak bundle on
+# Linux, an Inno Setup installer on Windows. Each is a non-blocking
+# step (continue-on-error) after the core Package/.deb steps: a failure
+# there never blocks the tarball/.deb/.zip/mac publish, and SHA256SUMS
+# covers exactly whatever files exist. All are unsigned. A signed /
+# notarized macOS .dmg is BLOCKED on Apple Developer certificates
+# (none exist yet) and is deliberately not faked; macOS stays a
+# .tar.gz. See packaging/README.md.
+#
 # Partial releases (v0.0.1 lesson): if one platform's runner is cancelled
 # or fails while others succeed, the publish job still runs and publishes
 # whatever archives exist, with SHA256SUMS covering exactly those files
@@ -175,7 +184,7 @@ jobs:
       # /usr/share/doc/mindvault. Runtime Depends mirrors the -dev
       # packages installed above. Not lintian-clean and not in any apt
       # repository; install with: sudo apt install ./mindvault-*.deb
-      # AppImage is intentionally skipped for now (see docs/release.md).
+      # AppImage/.rpm/Flatpak follow as non-blocking steps below.
       - name: Package .deb (Linux)
         if: runner.os == 'Linux'
         shell: bash
@@ -238,6 +247,89 @@ jobs:
           dpkg-deb --info "$DEB"
           ls -lh dist/
 
+      # ---- Extra formats: non-blocking by design -------------------
+      # continue-on-error on every step below: the core archives above
+      # are the release; these are conveniences. A failure (missing
+      # tool, appimagetool download hiccup, flatpak runtime fetch)
+      # leaves that one asset absent, SHA256SUMS simply has no entry
+      # for it, and publish proceeds. Scripts write via a temp file +
+      # rename so a half-written asset is never uploaded.
+
+      - name: Package AppImage (Linux, non-blocking)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.name }}
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VERSION="${{ github.ref_name }}"
+          else
+            VERSION="main-$(git rev-parse --short HEAD)"
+          fi
+          VERSION="$VERSION" PLATFORM="$PLATFORM" \
+            bash packaging/linux/make-appimage.sh
+
+      - name: Package .rpm (Linux, non-blocking)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.name }}
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VERSION="${{ github.ref_name }}"
+          else
+            VERSION="main-$(git rev-parse --short HEAD)"
+          fi
+          sudo apt-get install -y --no-install-recommends rpm
+          VERSION="$VERSION" PLATFORM="$PLATFORM" \
+            bash packaging/linux/make-rpm.sh
+
+      # Repackages the just-built tarball (manifest template in
+      # packaging/flatpak/, hash substituted by the script). Needs the
+      # freedesktop runtime from Flathub, hence the longer timeout.
+      - name: Package Flatpak bundle (Linux, non-blocking)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.name }}
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VERSION="${{ github.ref_name }}"
+          else
+            VERSION="main-$(git rev-parse --short HEAD)"
+          fi
+          sudo apt-get install -y --no-install-recommends \
+            flatpak flatpak-builder
+          VERSION="$VERSION" PLATFORM="$PLATFORM" \
+            bash packaging/flatpak/make-flatpak.sh
+
+      # Unsigned Inno Setup installer (no Authenticode certificate yet;
+      # SmartScreen warning expected, same as the .zip). windows-latest
+      # ships Inno Setup 6; the script fails loudly if ISCC.exe is
+      # absent and this step's failure does not block the .zip.
+      - name: Package Windows installer (non-blocking)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: pwsh
+        env:
+          PLATFORM: ${{ matrix.name }}
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $Version = "${{ github.ref_name }}"
+          } else {
+            $Version = "main-$(git rev-parse --short HEAD)"
+          }
+          ./packaging/windows/make-installer.ps1 -Version $Version `
+            -SourceDir "dist/mindvault-$Version-$env:PLATFORM" `
+            -OutputDir dist
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -246,6 +338,10 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
             dist/*.deb
+            dist/*.AppImage
+            dist/*.rpm
+            dist/*.flatpak
+            dist/*-setup.exe
           if-no-files-found: error
           # Keep artifacts long enough to recover a missing platform by
           # hand from a workflow_dispatch run (see docs/release.md).
@@ -268,7 +364,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           shopt -s nullglob
-          files=(dist/*.tar.gz dist/*.zip dist/*.deb)
+          files=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.AppImage dist/*.rpm dist/*.flatpak dist/*-setup.exe)
           if [ "${#files[@]}" -eq 0 ]; then
             echo "::error::No archive in dist/ to add to release $TAG."
             exit 1
@@ -394,7 +490,7 @@ jobs:
         shell: bash
         run: |
           shopt -s nullglob
-          archives=(dist/*.tar.gz dist/*.zip dist/*.deb)
+          archives=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.AppImage dist/*.rpm dist/*.flatpak dist/*-setup.exe)
           if [ "${#archives[@]}" -eq 0 ]; then
             echo "::error::No platform archives were produced; not publishing $TAG."
             ls -la dist 2>/dev/null || true
@@ -422,7 +518,7 @@ jobs:
           (
             cd dist
             shopt -s nullglob
-            files=(*.tar.gz *.zip *.deb)
+            files=(*.tar.gz *.zip *.deb *.AppImage *.rpm *.flatpak *-setup.exe)
             sha256sum "${files[@]}" | sort -k2,2 > SHA256SUMS
           )
           cat dist/SHA256SUMS
@@ -443,7 +539,7 @@ jobs:
           GENERATED: ${{ steps.changelog.outputs.generated }}
         run: |
           shopt -s nullglob
-          archives=(dist/*.tar.gz dist/*.zip dist/*.deb)
+          archives=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.AppImage dist/*.rpm dist/*.flatpak dist/*-setup.exe)
           if [ "${#archives[@]}" -eq 0 ]; then
             echo "::error::No archives to publish for $TAG."
             exit 1

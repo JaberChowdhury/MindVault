@@ -11,6 +11,19 @@ Stdlib only. See context/stress-report.md for the level/budget rationale
                             [--shots DIR] [--bin-dir DIR]
                             # 10k-note perf budgets: startup/index/search/
                             # graph/RSS/idle-CPU/footprint table (Wave 13)
+    script/stress.py footprint [--level L2] [--quick] [--profile release]
+                            [--label VM|laptop] [--vk-icd system|PATH]
+                            # release-footprint record (Wave 15): shipped
+                            # binary sizes (+gzip), cold CLI start, 10k
+                            # open/search/graph, idle RSS/CPU, with host/
+                            # profile/renderer labels + honesty warnings.
+                            # Writes footprint.json/.md for `compare`.
+    script/stress.py compare --template     # Obsidian-side JSON to fill in
+    script/stress.py compare --mindvault footprint.json \
+                             --obsidian obsidian.json [--out DIR]
+                            # same-vault/same-machine comparison table;
+                            # refuses mismatched vault hash/notes/host.
+                            # Protocol: docs/obsidian-comparison.md
     script/stress.py report --out DIR        # combine *.json in DIR
 
 Levels (deterministic, seeded; cached under /tmp/mv-stress/<level>/
@@ -51,10 +64,13 @@ Exit code: 0 = all budgets pass, 1 = a budget/step failed, 2 = usage.
 from __future__ import annotations
 
 import argparse
+import datetime
+import gzip
 import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import signal
 import stat
@@ -423,7 +439,25 @@ def pct(values, q):
     return s[min(len(s) - 1, int(q * len(s)))]
 
 
-def find_bin(name: str, bin_dir: Path | None) -> Path | None:
+SHIPPED_BINS = ("markdown-editor", "mindvault", "mindvault-mcp")
+EXAMPLE_BINS = ("shot", "leak_check")
+
+
+def infer_profile(path: Path | None) -> str:
+    """Profile from a binary path; bin-dir copies are honestly unknown
+    unless the path itself says debug/release."""
+    if path is None:
+        return "missing"
+    parts = set(path.parts)
+    if "release" in parts:
+        return "release"
+    if "debug" in parts:
+        return "debug"
+    return "unknown (bin-dir copy)"
+
+
+def find_bin(name: str, bin_dir: Path | None,
+             profile: str | None = None) -> Path | None:
     candidates = []
     if bin_dir:
         candidates += [bin_dir / name, bin_dir / "examples" / name]
@@ -432,8 +466,14 @@ def find_bin(name: str, bin_dir: Path | None) -> Path | None:
         candidates += [Path(env_dir) / name, Path(env_dir) / "examples" / name]
     target = Path(os.environ.get(
         "CARGO_TARGET_DIR", REPO / "target"))
-    candidates += [target / "debug" / name, target / "debug" / "examples" / name,
-                    target / "release" / name, target / "release" / "examples" / name]
+    # An explicit --profile searches that profile FIRST: before Wave 15
+    # debug always won, so a "release footprint" run could silently
+    # measure debug binaries. Without a profile, keep the old order.
+    profiles = [profile] if profile in ("debug", "release") else []
+    profiles += [p for p in ("debug", "release") if p not in profiles]
+    for prof in profiles:
+        candidates += [target / prof / name,
+                       target / prof / "examples" / name]
     for c in candidates:
         if c.is_file() and os.access(c, os.X_OK):
             return c
@@ -448,38 +488,139 @@ def check(name, value, budget, unit, results, invert=False):
     return ok
 
 
+_RSS_RE = re.compile(
+    r"rss start ([\d.]+) (B|KiB|MiB|GiB) peak ([\d.]+) (B|KiB|MiB|GiB) "
+    r"end ([\d.]+) (B|KiB|MiB|GiB)\s+slope ([+-]?[\d.]+) KiB/min "
+    r"over (\d+) fitted samples\s+(PLATEAU|GROWING)")
+
+
+def _to_mib(value: str, unit: str) -> float:
+    scale = {"B": 1 / 1048576, "KiB": 1 / 1024, "MiB": 1.0, "GiB": 1024.0}
+    return round(float(value) * scale[unit], 1)
+
+
+def parse_idle_stdout(stdout: str) -> dict:
+    """Idle CPU + soak RSS from leak_check output. The RSS line is the
+    open/edit/search/graph soak (end ~= just before the parked tail),
+    NOT a sample taken inside the parked window; label it as such."""
+    cpu = None
+    for line in stdout.splitlines():
+        if line.startswith("idle cpu ") and "%" in line:
+            try:
+                cpu = float(line.split()[2].rstrip("%"))
+            except (IndexError, ValueError):
+                pass
+    out: dict = dict(cpu_pct=cpu, window_s=5.0)
+    m = _RSS_RE.search(stdout)
+    if m:
+        out.update(
+            rss_start_mib=_to_mib(m.group(1), m.group(2)),
+            rss_peak_mib=_to_mib(m.group(3), m.group(4)),
+            rss_end_mib=_to_mib(m.group(5), m.group(6)),
+            rss_slope_kib_per_min=float(m.group(7)),
+            rss_verdict=m.group(9),
+            rss_note="soak start/peak/end (end ~= pre-park), 40 notes")
+    return out
+
+
+def binary_info(path: Path | None, gzip_size: bool = False) -> dict:
+    if path is None or not path.is_file():
+        return dict(path=str(path) if path else None, bytes=None,
+                    profile=infer_profile(path))
+    info = dict(path=str(path), bytes=path.stat().st_size,
+                profile=infer_profile(path),
+                mtime=datetime.datetime.fromtimestamp(
+                    path.stat().st_mtime, datetime.timezone.utc).isoformat())
+    if gzip_size:
+        info["gzip_bytes"] = _gzip_len(path)
+    return info
+
+
+def _gzip_len(path: Path) -> int:
+    """Compressed size (download-size proxy) without writing a file."""
+    total = 0
+
+    class Sink:
+        def write(self, data):
+            nonlocal total
+            total += len(data)
+            return len(data)
+
+        def flush(self):
+            pass
+
+    with open(path, "rb") as fh, gzip.GzipFile(
+            filename="", mode="wb", compresslevel=6, fileobj=Sink()) as gz:
+        shutil.copyfileobj(fh, gz, 1 << 20)
+    return total
+
+
+def host_info(label: str | None) -> dict:
+    mem = {}
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            k, _, v = line.partition(":")
+            if k in ("MemTotal", "MemAvailable"):
+                mem[k] = int(v.split()[0]) // 1024  # MiB
+    except OSError:
+        pass
+    try:
+        rev = subprocess.run(["git", "-C", str(REPO), "rev-parse",
+                              "--short", "HEAD"], capture_output=True,
+                             text=True, timeout=10).stdout.strip() or None
+    except (OSError, subprocess.TimeoutExpired):
+        rev = None
+    return dict(label=label or "unlabelled",
+                uname=os.uname().sysname + " " + os.uname().machine,
+                cpus=os.cpu_count(),
+                loadavg=[round(x, 2) for x in os.getloadavg()],
+                mem_total_mib=mem.get("MemTotal"),
+                mem_available_mib=mem.get("MemAvailable"),
+                git_rev=rev,
+                timestamp_utc=datetime.datetime.now(
+                    datetime.timezone.utc).isoformat(timespec="seconds"))
+
+
 def measure_idle(args, env: dict) -> dict:
     """Parked idle CPU + RSS (battery proxy) via leak_check's soak
     tail: real app mounted, 20 open/edit/search/graph cycles, then a
     5s parked sleep sampling /proc/self/stat. (Sampling the shot
     example instead would measure its fake-clock settle loop, which
     busy-advances frames — not idle.)"""
-    leak = find_bin("leak_check", Path(args.bin_dir) if args.bin_dir else None)
+    leak = find_bin("leak_check", Path(args.bin_dir) if args.bin_dir else None,
+                    getattr(args, "profile", None))
     if leak is None:
         return dict(error="leak_check example not found", cpu_pct=None)
     r = run_step([str(leak), "--notes", "40", "--kb", "16",
                   "--cycles", "20"], TIMEOUTS["leak"], env=env)
-    cpu = rss = None
-    for line in r["stdout"].splitlines():
-        if line.startswith("idle cpu ") and "%" in line:
-            try:
-                cpu = float(line.split()[2].rstrip("%"))
-            except (IndexError, ValueError):
-                pass
-        if line.startswith("rss start "):
-            rss = line
-    return dict(cpu_pct=cpu, window_s=5.0, rss_line=rss,
-                wall_s=r["wall_s"], exit=r["exit"],
-                stdout_tail=r["stdout"][-800:])
+    rss_line = next((ln for ln in r["stdout"].splitlines()
+                     if ln.startswith("rss start ")), None)
+    return {**parse_idle_stdout(r["stdout"]), "rss_line": rss_line,
+            "wall_s": r["wall_s"], "exit": r["exit"],
+            "stdout_tail": r["stdout"][-800:]}
 
 
-def footprint(vault: Path, cli: Path | None, shot: Path | None) -> dict:
-    """On-disk footprint: binaries, persisted search index, vault bytes."""
+def footprint(vault: Path, cli: Path | None, shot: Path | None,
+              bin_dir: Path | None = None, profile: str | None = None,
+              gzip_sizes: bool = False) -> dict:
+    """On-disk footprint: every shipped binary (GUI/CLI/MCP -- the GUI
+    is the one users install, and was missing before Wave 15), the
+    harness examples, and the persisted search index."""
     def size(p):
         return p.stat().st_size if p and p.is_file() else None
     index = vault / ".mindvault" / "search-index.json"
+    bins = {}
+    for name in SHIPPED_BINS + EXAMPLE_BINS:
+        path = cli if name == "mindvault" and cli else \
+            shot if name == "shot" and shot else \
+            find_bin(name, bin_dir, profile)
+        bins[name] = binary_info(path, gzip_size=gzip_sizes
+                                 and name in SHIPPED_BINS)
+    shipped = [bins[n]["bytes"] for n in SHIPPED_BINS]
     return dict(cli_bin_bytes=size(cli), shot_bin_bytes=size(shot),
-                search_index_bytes=size(index))
+                search_index_bytes=size(index), binaries=bins,
+                shipped_total_bytes=(sum(shipped)
+                                     if all(shipped) else None))
 
 
 def perf_md(result: dict) -> str:
@@ -495,32 +636,52 @@ def perf_md(result: dict) -> str:
     foot = s.get("footprint", {})
     def mib(b):
         return f"{b / 1048576:.1f} MiB" if b else "—"
+    host = result["host"]
     lines = [f"# MindVault perf budgets — {result['level']} "
              f"({v['notes']} notes) — "
              f"{'PASS' if result['passed'] else 'FAIL'}", "",
-             f"Host: {result['host']['uname']}, {result['host']['cpus']} CPUs. "
+             f"Host: **{host.get('label', 'unlabelled')}**, {host['uname']}, "
+             f"{host['cpus']} CPUs, load {host.get('loadavg')}, "
+             f"profile **{result.get('profile') or 'unspecified'}**, "
+             f"renderer {result.get('renderer', '?')}, "
+             f"rev {host.get('git_rev')}, {host.get('timestamp_utc')}. "
              "Cold CLI = process start + scan/index (+ BM25 sync for "
-             "search); shot = headless GUI incl. settle. Label profile "
-             "(debug/release) and host when publishing.", "",
-             "| surface | value |", "|---|---|",
-             f"| process startup (--version median) | {med('cli_startup_version')} |",
+             "search); shot = headless GUI incl. settle (wall-minus-settle "
+             "is an upper bound on startup-to-settled-frame, not a "
+             "first-frame time).", ""]
+    for w in result.get("warnings", []):
+        lines.append(f"> ⚠ {w}")
+    if result.get("warnings"):
+        lines.append("")
+    lines += ["| surface | value |", "|---|---|",
+             f"| process startup, cold CLI (--version min/median) | "
+             f"{s.get('cli_startup_version', {}).get('min_s', '—')}s / "
+             f"{med('cli_startup_version')} |",
              f"| vault scan+index (stats median) | {med('cli_stats_index')} |",
              f"| cold search p50/p95 | {search.get('p50_s', '—')}s / "
              f"{search.get('p95_s', '—')}s |",
              f"| engine+query est | {search.get('engine_plus_query_est_ms', '—')}ms |",
-             f"| GUI shot main wall / peak RSS | {main.get('wall_s', '—')}s / "
+             f"| GUI shot main wall (minus settle) / peak RSS | "
+             f"{main.get('wall_s', '—')}s ({main.get('wall_minus_settle_s', '—')}s) / "
              f"{main.get('peak_rss_mib', '—')} MiB |",
-             f"| GUI shot graph wall / peak RSS | {graph.get('wall_s', '—')}s / "
+             f"| GUI shot graph wall (minus settle) / peak RSS | "
+             f"{graph.get('wall_s', '—')}s ({graph.get('wall_minus_settle_s', '—')}s) / "
              f"{graph.get('peak_rss_mib', '—')} MiB |",
-             f"| idle CPU (% one core, parked) | {idle.get('cpu_pct', '—')}% |",
-             f"| CLI binary / persisted search index | "
-             f"{mib(foot.get('cli_bin_bytes'))} / "
-             f"{mib(foot.get('search_index_bytes'))} |",
+             f"| idle CPU (% one core, parked 5s) | {idle.get('cpu_pct', '—')}% |",
+             f"| idle/soak RSS start/peak/end (40 notes) | "
+             f"{idle.get('rss_start_mib', '—')} / {idle.get('rss_peak_mib', '—')} / "
+             f"{idle.get('rss_end_mib', '—')} MiB ({idle.get('rss_verdict', '—')}) |",
+             f"| shipped binaries GUI/CLI/MCP (total) | "
+             + " / ".join(mib(foot.get("binaries", {}).get(n, {}).get("bytes"))
+                          for n in SHIPPED_BINS)
+             + f" ({mib(foot.get('shipped_total_bytes'))}) |",
+             f"| persisted search index | {mib(foot.get('search_index_bytes'))} |",
              "", md_table(result)]
     return "\n".join(lines) + "\n"
 
 
 def run_level(level, args) -> dict:
+    host = host_info(getattr(args, "label", None))  # load at run START
     vault_info = ensure_vault(level, Path(args.cache), args.force, args.git,
                               args.verify)
     vault = Path(vault_info["vault"])
@@ -533,7 +694,9 @@ def run_level(level, args) -> dict:
     if not vault_info["cache_hit"]:
         check("generation", vault_info["gen_s"], budget["gen"], "s", checks)
 
-    cli = find_bin("mindvault", Path(args.bin_dir) if args.bin_dir else None)
+    bin_dir = Path(args.bin_dir) if args.bin_dir else None
+    profile = getattr(args, "profile", None)
+    cli = find_bin("mindvault", bin_dir, profile)
     stats_median = None
     if args.no_cli:
         steps["cli"] = {"skipped": True}
@@ -548,7 +711,8 @@ def run_level(level, args) -> dict:
         def cli_step(label, argv, repeat=1):
             runs = [run_step(argv, cli_timeout) for _ in range(repeat)]
             walls = [r["wall_s"] for r in runs]
-            entry = dict(median_s=pct(walls, 0.5), p95_s=pct(walls, 0.95),
+            entry = dict(min_s=min(walls), median_s=pct(walls, 0.5),
+                         p95_s=pct(walls, 0.95),
                          max_s=max(walls), walls=walls,
                          peak_rss_mib=max((r["peak_rss_mib"] or 0) for r in runs),
                          exit=runs[-1]["exit"], timeout=any(r["timeout"] for r in runs),
@@ -612,7 +776,7 @@ def run_level(level, args) -> dict:
 
     # GUI shot(s)
     if not args.no_shot:
-        shot = find_bin("shot", Path(args.bin_dir) if args.bin_dir else None)
+        shot = find_bin("shot", bin_dir, profile)
         if shot is None:
             steps["shot"] = {"error": "shot example not found "
                              "(cargo build -p markdown-editor --example shot)"}
@@ -625,10 +789,18 @@ def run_level(level, args) -> dict:
             cfg.mkdir(parents=True, exist_ok=True)
             (cfg / "state.json").write_text(json.dumps({"vault_path": str(vault)}))
             env = dict(os.environ, HOME=str(home),
-                       VK_ICD_FILENAMES="/usr/share/vulkan/icd.d/lvp_icd.json",
                        SHOT_SETTLE_MS="1500", SHOT_STATS="1",
                        SHOT_TABS=str(LEVELS[level]["tabs"]),
                        SHOT_APPEARANCE="dark")
+            # Renderer: lavapipe (software) by default so headless VM/CI
+            # runs work; `--vk-icd system` on a real desktop leaves the
+            # system Vulkan driver in place (hardware GPU numbers).
+            vk_icd = getattr(args, "vk_icd", None)
+            if vk_icd == "system":
+                env.pop("VK_ICD_FILENAMES", None)
+            else:
+                env["VK_ICD_FILENAMES"] = vk_icd or \
+                    "/usr/share/vulkan/icd.d/lvp_icd.json"
             variants = [("main", {})]
             if not args.quick or level in ("L1", "L2"):
                 variants.append(("search", {"SHOT_SEARCH": "quixotic"}))
@@ -648,7 +820,9 @@ def run_level(level, args) -> dict:
                              env={**env, **extra})
                 ok_png = png.is_file() and png.stat().st_size > 10000
                 steps[f"shot_{label}"] = dict(
-                    wall_s=r["wall_s"], peak_rss_mib=r["peak_rss_mib"],
+                    wall_s=r["wall_s"], settle_s=1.5,
+                    wall_minus_settle_s=round(max(0.0, r["wall_s"] - 1.5), 3),
+                    peak_rss_mib=r["peak_rss_mib"],
                     exit=r["exit"], timeout=r["timeout"], png=str(png),
                     png_bytes=png.stat().st_size if png.exists() else 0,
                     stderr_tail=r["stderr"][-500:])
@@ -671,14 +845,16 @@ def run_level(level, args) -> dict:
 
     # leak check (mini-soak; full L5 soak is a separate worker)
     if not args.no_leak:
-        leak = find_bin("leak_check", Path(args.bin_dir) if args.bin_dir else None)
+        leak = find_bin("leak_check", bin_dir, profile)
         if leak is None:
             steps["leak"] = {"error": "leak_check example not found"}
             check("leak_check present", None, 1, "", checks)
         else:
             notes = {"L0": 40, "L1": 100, "L2": 100, "L3": 100, "L4": 40}[level]
-            env = dict(os.environ,
-                       VK_ICD_FILENAMES="/usr/share/vulkan/icd.d/lvp_icd.json")
+            env = dict(os.environ)
+            if getattr(args, "vk_icd", None) != "system":
+                env["VK_ICD_FILENAMES"] = getattr(args, "vk_icd", None) or \
+                    "/usr/share/vulkan/icd.d/lvp_icd.json"
             r = run_step([str(leak), "--notes", str(notes), "--rounds", "3",
                           "--kb", "16"], TIMEOUTS["leak"], env=env)
             rss = []
@@ -699,19 +875,179 @@ def run_level(level, args) -> dict:
                   budget["slope"], "MiB", checks)
 
     steps["footprint"] = footprint(
-        vault,
-        find_bin("mindvault", Path(args.bin_dir) if args.bin_dir else None),
-        find_bin("shot", Path(args.bin_dir) if args.bin_dir else None))
+        vault, cli, find_bin("shot", bin_dir, profile),
+        bin_dir=bin_dir, profile=profile,
+        gzip_sizes=getattr(args, "gzip_sizes", False))
+    # A release-footprint run that found debug/unknown shipped binaries
+    # must fail loudly, not publish debug sizes as release sizes.
+    if profile == "release":
+        bad = [n for n in SHIPPED_BINS
+               if steps["footprint"]["binaries"][n]["profile"] != "release"]
+        check("shipped binaries are release-profile", 0 if bad else 1, 1,
+              "", checks, invert=True)
     hash_after = vault_hash(vault)
     steps["data_loss"] = dict(hash_before=hash_before, hash_after=hash_after,
                               identical=hash_before == hash_after)
     check("vault unchanged by run (excl .mindvault/)",
           1 if hash_before == hash_after else 0, 1, "", checks, invert=True)
 
-    return dict(level=level, quick=args.quick, vault=vault_info, steps=steps,
-                checks=checks, passed=all(c["pass_"] for c in checks),
-                host=dict(uname=os.uname().sysname + " " + os.uname().machine,
-                          cpus=os.cpu_count()))
+    renderer = ("system Vulkan (hardware, --vk-icd system)"
+                if getattr(args, "vk_icd", None) == "system"
+                else "lavapipe software Vulkan (headless)")
+    warnings = []
+    bin_profiles = {n: steps["footprint"]["binaries"][n]["profile"]
+                    for n in SHIPPED_BINS}
+    if "debug" in bin_profiles.values():
+        warnings.append("DEBUG binaries measured: sizes/RSS/times are an "
+                        "upper bound, NOT the shipped release footprint.")
+    if "unknown (bin-dir copy)" in bin_profiles.values():
+        warnings.append("bin-dir copies: profile unknown from path; "
+                        "record how they were built before publishing.")
+    if renderer.startswith("lavapipe"):
+        warnings.append("lavapipe software renderer: GUI RSS/wall include "
+                        "software-Vulkan buffers a hardware GPU would hold "
+                        "in VRAM; not a real-desktop idle number.")
+    if host["loadavg"] and host["cpus"] and host["loadavg"][0] > host["cpus"]:
+        warnings.append(f"host load {host['loadavg'][0]} > {host['cpus']} CPUs "
+                        "at run start: times are contention-inflated.")
+    if host["label"] == "unlabelled":
+        warnings.append("no --label: say VM/laptop/CI before publishing.")
+    return dict(schema=1, level=level, quick=args.quick, vault=vault_info,
+                steps=steps, checks=checks,
+                passed=all(c["pass_"] for c in checks), host=host,
+                profile=profile, binary_profiles=bin_profiles,
+                renderer=renderer, warnings=warnings)
+
+
+# --------------------------------------------------------------------------
+# footprint record + Obsidian comparison (Wave 15)
+# --------------------------------------------------------------------------
+
+# Metric key -> (label, unit, lower_is_better). The Obsidian side fills
+# the same keys by hand per docs/obsidian-comparison.md; `compare`
+# refuses to tabulate runs whose vault/host do not match, so a
+# comparison can never silently mix vaults or machines.
+COMPARE_METRICS = {
+    "cold_start_s": ("cold start (median of reps; methods must match)", "s"),
+    "vault_open_s": ("10k vault open / scan+index (median)", "s"),
+    "search_p50_s": ("search latency p50 (same queries)", "s"),
+    "search_p95_s": ("search latency p95 (same queries)", "s"),
+    "graph_open_s": ("global graph open/render", "s"),
+    "idle_rss_mib": ("idle RSS (methods must match)", "MiB"),
+    "idle_cpu_pct": ("idle CPU (% of one core, parked)", "%"),
+    "install_bytes": ("installed size on disk", "B"),
+}
+
+
+def footprint_record(result: dict) -> dict:
+    """Flat, comparable record from a run_level result. MindVault's
+    GUI numbers here are the headless shot/leak_check proxies; the
+    record says so, and docs/obsidian-comparison.md defines the
+    real-desktop equivalents to measure on the laptop."""
+    st, foot = result["steps"], result["steps"].get("footprint", {})
+    idle = st.get("idle", {})
+    def g(step, key):
+        return st.get(step, {}).get(key)
+    return dict(
+        schema=1, app="MindVault",
+        version=(st.get("cli_startup_version", {})
+                 .get("stdout_tail", "").strip().splitlines() or [None])[0],
+        host_label=result["host"].get("label"),
+        profile=result.get("profile"),
+        binary_profiles=result.get("binary_profiles"),
+        renderer=result.get("renderer"),
+        git_rev=result["host"].get("git_rev"),
+        timestamp_utc=result["host"].get("timestamp_utc"),
+        vault=dict(notes=result["vault"]["notes"],
+                   hash=result["vault"]["hash"],
+                   level=result["level"]),
+        metrics=dict(
+            cold_start_s=g("cli_startup_version", "median_s"),
+            cold_start_min_s=g("cli_startup_version", "min_s"),
+            gui_shot_wall_minus_settle_s=g("shot_main",
+                                           "wall_minus_settle_s"),
+            vault_open_s=g("cli_stats_index", "median_s"),
+            search_p50_s=st.get("cli_search_all", {}).get("p50_s"),
+            search_p95_s=st.get("cli_search_all", {}).get("p95_s"),
+            graph_open_s=g("shot_graph", "wall_minus_settle_s"),
+            graph_peak_rss_mib=g("shot_graph", "peak_rss_mib"),
+            main_peak_rss_mib=g("shot_main", "peak_rss_mib"),
+            idle_rss_mib=idle.get("rss_end_mib"),
+            idle_cpu_pct=idle.get("cpu_pct"),
+            install_bytes=foot.get("shipped_total_bytes"),
+            search_index_bytes=foot.get("search_index_bytes")),
+        binaries=foot.get("binaries", {}),
+        warnings=result.get("warnings", []),
+        passed=result["passed"],
+        method=("cold_start/vault_open/search = cold CLI medians; "
+                "graph = headless shot wall minus 1.5s settle; "
+                "idle RSS = leak_check soak end (40 notes); "
+                "see docs/benchmarks.md"))
+
+
+def obsidian_template() -> dict:
+    return dict(
+        schema=1, app="Obsidian", version="<fill: Obsidian version>",
+        host_label="<fill: same label as the MindVault run, e.g. laptop>",
+        profile="release (installed build)",
+        renderer="<fill: hardware GPU / compositor>",
+        git_rev=None, timestamp_utc="<fill: ISO-8601 UTC>",
+        vault=dict(notes="<fill: must equal MindVault run>",
+                   hash="<fill: copy from MindVault footprint.json; "
+                        "the vault copy must be byte-identical>",
+                   level="L2"),
+        metrics={k: None for k in COMPARE_METRICS},
+        warnings=[], passed=None,
+        method="<fill: reps, queries, settle/idle windows; "
+               "protocol in docs/obsidian-comparison.md>")
+
+
+def compare_records(mv: dict, ob: dict,
+                    allow_different_host: bool = False) -> tuple[str, list[str]]:
+    """Return (markdown, problems). Problems = reasons the comparison
+    is NOT publishable; the table is still rendered, bannered."""
+    problems = []
+    for side, rec in (("MindVault", mv), ("Obsidian", ob)):
+        if rec.get("schema") != 1:
+            problems.append(f"{side}: schema != 1")
+        if not rec.get("vault", {}).get("hash"):
+            problems.append(f"{side}: vault hash missing")
+    if mv.get("vault", {}).get("hash") != ob.get("vault", {}).get("hash"):
+        problems.append("vault hashes differ: not the same vault copy")
+    if mv.get("vault", {}).get("notes") != ob.get("vault", {}).get("notes"):
+        problems.append("note counts differ")
+    if mv.get("host_label") != ob.get("host_label"):
+        problems.append(
+            f"host labels differ ({mv.get('host_label')!r} vs "
+            f"{ob.get('host_label')!r}): not the same machine/session")
+    if mv.get("profile") != "release":
+        problems.append(
+            f"MindVault profile is {mv.get('profile')!r}, not release: "
+            "debug numbers must not be compared against Obsidian")
+    lines = ["# MindVault vs Obsidian — same-vault comparison", ""]
+    if problems:
+        lines += ["> ⛔ NOT PUBLISHABLE — " + "; ".join(problems), ""]
+    lines += [f"Vault: {mv.get('vault', {}).get('notes')} notes, "
+              f"hash `{str(mv.get('vault', {}).get('hash'))[:16]}…`; "
+              f"host {mv.get('host_label')}; MindVault "
+              f"{mv.get('profile')}/{mv.get('renderer')}, Obsidian "
+              f"{ob.get('version')}/{ob.get('renderer')}.", "",
+              "| metric | MindVault | Obsidian |", "|---|---|---|"]
+    for key, (label, unit) in COMPARE_METRICS.items():
+        def fmt(rec):
+            val = rec.get("metrics", {}).get(key)
+            if val is None:
+                return "— (not measured)"
+            if unit == "B":
+                return f"{val / 1048576:.1f} MiB"
+            return f"{val} {unit}"
+        lines.append(f"| {label} | {fmt(mv)} | {fmt(ob)} |")
+    lines += ["", "Method (MindVault): " + str(mv.get("method", "")),
+              "Method (Obsidian): " + str(ob.get("method", "")),
+              "Protocol: docs/obsidian-comparison.md. Lower is better "
+              "for every row; unmeasured rows stay blank, never "
+              "estimated."]
+    return "\n".join(lines) + "\n", problems
 
 
 # --------------------------------------------------------------------------
@@ -747,10 +1083,17 @@ def md_table(result: dict) -> str:
                          f"{step['close_rss_mib']} MiB, slope {step['slope_mib']} MiB |")
         elif label == "idle":
             lines.append(f"| idle | cpu {step.get('cpu_pct')}% of one core "
-                         f"over {step.get('window_s')}s parked |")
+                         f"over {step.get('window_s')}s parked, soak RSS "
+                         f"{step.get('rss_start_mib')}/{step.get('rss_peak_mib')}/"
+                         f"{step.get('rss_end_mib')} MiB "
+                         f"({step.get('rss_verdict')}) |")
         elif label == "footprint":
-            lines.append(f"| footprint | cli bin {step.get('cli_bin_bytes')} B, "
-                         f"search index {step.get('search_index_bytes')} B |")
+            bins = step.get("binaries", {})
+            lines.append("| footprint | " + ", ".join(
+                f"{n} {bins.get(n, {}).get('bytes')} B "
+                f"({bins.get(n, {}).get('profile')})"
+                for n in SHIPPED_BINS)
+                + f", search index {step.get('search_index_bytes')} B |")
         elif label == "data_loss":
             lines.append(f"| data loss | identical={step['identical']} |")
     stats = s.get("cli_stats_index", {}).get("stats")
@@ -770,7 +1113,9 @@ def md_table(result: dict) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("command", choices=["gen", "run", "report", "perf"])
+    ap.add_argument("command",
+                    choices=["gen", "run", "report", "perf",
+                             "footprint", "compare"])
     ap.add_argument("--level", default=None, choices=sorted(LEVELS),
                     help="default L0 (L2 for perf: the 10k-note vault)")
     ap.add_argument("--quick", action="store_true",
@@ -790,11 +1135,52 @@ def main(argv=None) -> int:
     ap.add_argument("--no-leak", action="store_true")
     ap.add_argument("--idle", action="store_true",
                     help="also sample parked idle CPU/RSS (shot, ~9s)")
+    ap.add_argument("--profile", choices=["debug", "release"], default=None,
+                    help="binary profile to measure; searched first and "
+                         "labelled in output (release fails if shipped "
+                         "binaries are not release-profile)")
+    ap.add_argument("--label", default=None,
+                    help="host label for publication, e.g. VM or laptop")
+    ap.add_argument("--vk-icd", default=None,
+                    help="'system' for the real GPU driver (laptop), or "
+                         "an ICD path; default lavapipe software Vulkan")
+    ap.add_argument("--gzip-sizes", action="store_true",
+                    help="also measure gzip size of shipped binaries "
+                         "(download-size proxy; footprint implies it)")
+    ap.add_argument("--mindvault", default=None,
+                    help="compare: MindVault footprint.json")
+    ap.add_argument("--obsidian", default=None,
+                    help="compare: filled Obsidian JSON (see --template)")
+    ap.add_argument("--template", action="store_true",
+                    help="compare: print the Obsidian-side JSON template")
+    ap.add_argument("--allow-different-host", action="store_true",
+                    help="compare: tabulate despite host-label mismatch "
+                         "(still bannered as not publishable)")
     args = ap.parse_args(argv)
     if args.level is None:
-        args.level = "L2" if args.command == "perf" else "L0"
-    if args.command == "perf":
+        args.level = "L2" if args.command in ("perf", "footprint") else "L0"
+    if args.command in ("perf", "footprint"):
         args.idle = True
+    if args.command == "footprint":
+        args.gzip_sizes = True
+    if args.command == "compare":
+        if args.template:
+            print(json.dumps(obsidian_template(), indent=2))
+            return 0
+        if not (args.mindvault and args.obsidian):
+            print("compare needs --mindvault and --obsidian "
+                  "(or --template)", file=sys.stderr)
+            return 2
+        mv = json.loads(Path(args.mindvault).read_text())
+        ob = json.loads(Path(args.obsidian).read_text())
+        md, problems = compare_records(
+            mv, ob, allow_different_host=args.allow_different_host)
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "comparison.md").write_text(md)
+        print(md)
+        print(f"wrote {out / 'comparison.md'}")
+        return 1 if problems else 0
 
     if args.command == "gen":
         info = ensure_vault(args.level, Path(args.cache), args.force,
@@ -816,9 +1202,15 @@ def main(argv=None) -> int:
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{args.level}.json").write_text(json.dumps(result, indent=2))
-    md = perf_md(result) if args.command == "perf" else md_table(result)
+    md = perf_md(result) if args.command in ("perf", "footprint") \
+        else md_table(result)
     if args.command == "perf":
         (out / "perf.md").write_text(md)
+    if args.command == "footprint":
+        record = footprint_record(result)
+        (out / "footprint.json").write_text(json.dumps(record, indent=2))
+        (out / "footprint.md").write_text(md)
+        print(f"wrote {out / 'footprint.json'} and {out / 'footprint.md'}")
     (out / f"{args.level}.md").write_text(md)
     print(md)
     print(f"wrote {out / (args.level + '.json')} and {out / (args.level + '.md')}")
