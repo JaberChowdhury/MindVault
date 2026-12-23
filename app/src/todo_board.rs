@@ -1757,7 +1757,8 @@ fn render_column(
                 .tooltip(|window, cx| Tooltip::text("Rename column", window, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.todo_begin_inline(Inline::RenameColumn(id.clone()), &title, cx)
-                })),
+                }))
+                .child(column.title.clone()),
         );
         head = head.child(
             div()
