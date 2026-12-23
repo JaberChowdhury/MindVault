@@ -296,6 +296,8 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
         scroll,
         focus_line,
         line_numbers,
+        folded,
+        fold_options,
         ..
     } = editing;
     theme.font_mono = theme.font_body.clone();
@@ -407,8 +409,15 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
     let column = Column {
         layouts: layouts.clone(),
         keys: sized.keys,
-        // The source view is one text; folding is a blocks-mode view.
-        hidden: Rc::from([]),
+        // Folded root lines, as live preview reads them.
+        hidden: super::live::source_hidden(
+            &source.code,
+            &source.ranges,
+            folded,
+            fold_options,
+            selection,
+        )
+        .into(),
         gaps: sized.gaps,
         guesses: sized.guesses,
         keep: kept,

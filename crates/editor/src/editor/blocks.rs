@@ -406,11 +406,47 @@ impl Editor {
         self.reveal = None;
     }
 
+    /// Flip the live-preview checkbox whose mark byte (the space or
+    /// `x` between the brackets) stands at source offset `mark`: one
+    /// byte changes, nothing else — the caret, the selection and every
+    /// other byte stand exactly where they were. One undo step, and no
+    /// reveal owed, for the reason [`Self::toggle_task`] gives.
+    pub fn toggle_live_checkbox(&mut self, mark: usize, cx: &mut Context<Self>) {
+        if self.mode != Mode::LivePreview {
+            return;
+        }
+        let source = self.source_text();
+        let flipped = match source.as_bytes().get(mark) {
+            Some(b' ') => "x",
+            Some(b'x' | b'X') => " ",
+            _ => return,
+        };
+        // The brackets must still be there: the offset came from last
+        // frame's paint, and a stale one must not flip a byte of prose.
+        if source.as_bytes().get(mark.wrapping_sub(1)) != Some(&b'[')
+            || source.as_bytes().get(mark + 1) != Some(&b']')
+        {
+            return;
+        }
+        let range = Selection::new(
+            Cursor::new(0, Part::Code, mark),
+            Cursor::new(0, Part::Code, mark + 1),
+        );
+        self.edit(EditKind::Structure, cx, |this| {
+            let splice = this.doc.edit().replace(range, Text::plain(flipped));
+            vec![Delta::Spliced(splice)]
+        });
+        self.reveal = None;
+    }
+
     /// Obsidian's toggle-checkbox (Ctrl/Cmd+L) at the caret: a task
     /// flips checked, a bullet/ordered/paragraph line becomes an
     /// unchecked task. Other blocks (headings, code, tables) are left
     /// alone. One undo step; the caret stays put.
     pub fn toggle_checkbox_at_caret(&mut self, cx: &mut Context<Self>) {
+        if self.is_text_buffer() {
+            return self.toggle_checkbox_on_line(cx);
+        }
         if !self.blocks() {
             return;
         }
@@ -429,6 +465,97 @@ impl Editor {
             }
             _ => {}
         }
+    }
+
+    /// [`Self::toggle_checkbox_at_caret`] in a text-buffer mode: the
+    /// caret's line flips its `[ ]`, or gains one — after a list
+    /// marker where there is one, else a `- [ ] ` of its own. Heading,
+    /// rule, table and code lines are left alone, as in blocks. The
+    /// caret keeps its place in the line's words.
+    fn toggle_checkbox_on_line(&mut self, cx: &mut Context<Self>) {
+        let source = self.source_text().to_string();
+        let caret = self.selection.head.offset.min(source.len());
+        let line_start = source[..caret].rfind('\n').map_or(0, |at| at + 1);
+        let line_end = source[caret..]
+            .find('\n')
+            .map_or(source.len(), |at| caret + at);
+        let line = &source[line_start..line_end];
+        let line_index = source[..line_start].matches('\n').count();
+        if markdown::live_line_is_code(&source, line_index) {
+            return;
+        }
+        // A task already: flip its mark byte, wherever the caret is.
+        for hit in markdown::live_hits(&source) {
+            if hit.source.start >= line_start
+                && hit.source.start < line_end.max(line_start + 1)
+                && let markdown::LiveHitKind::Checkbox { mark, .. } = hit.kind
+            {
+                let flipped = if source.as_bytes()[mark] == b' ' {
+                    "x"
+                } else {
+                    " "
+                };
+                let range = Selection::new(
+                    Cursor::new(0, Part::Code, mark),
+                    Cursor::new(0, Part::Code, mark + 1),
+                );
+                self.edit(EditKind::Structure, cx, |this| {
+                    let splice = this.doc.edit().replace(range, Text::plain(flipped));
+                    vec![Delta::Spliced(splice)]
+                });
+                return;
+            }
+        }
+        // Where the checkbox goes: past indent and quote markers, then
+        // past a list marker if the line has one.
+        let mut at = line_start + (line.len() - line.trim_start_matches(' ').len());
+        while source[at..line_end].starts_with('>') {
+            at += 1;
+            if source[at..line_end].starts_with(' ') {
+                at += 1;
+            }
+        }
+        let rest = &source[at..line_end];
+        if rest.trim().is_empty()
+            || rest.starts_with('#')
+            || rest.starts_with('|')
+            || matches!(rest.trim(), "---" | "***" | "___")
+        {
+            return;
+        }
+        let digits = rest.bytes().take_while(|c| c.is_ascii_digit()).count();
+        let marker = if rest.starts_with(['-', '*', '+']) && rest[1..].starts_with([' ', '\t']) {
+            Some(2)
+        } else if digits > 0
+            && (rest[digits..].starts_with(". ") || rest[digits..].starts_with(") "))
+        {
+            Some(digits + 2)
+        } else {
+            None
+        };
+        let (insert_at, text) = match marker {
+            Some(marker) => (at + marker, "[ ] "),
+            None => (at, "- [ ] "),
+        };
+        let selection = self.selection;
+        self.edit(EditKind::Structure, cx, |this| {
+            let range = Selection::at(Cursor::new(0, Part::Code, insert_at));
+            let splice = this.doc.edit().replace(range, Text::plain(text));
+            // The caret rides past what was inserted before it.
+            let shift = |at: Cursor| {
+                if at.offset >= insert_at {
+                    Cursor::new(0, Part::Code, at.offset + text.len())
+                } else {
+                    at
+                }
+            };
+            this.selection = Selection {
+                anchor: shift(selection.anchor),
+                head: shift(selection.head),
+                affinity: selection.affinity,
+            };
+            vec![Delta::Spliced(splice)]
+        });
     }
 
     /// Obsidian's delete-line (Ctrl/Cmd+Shift+K) at the caret: the

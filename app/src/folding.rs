@@ -44,7 +44,15 @@ fn root_text(block: &Block) -> String {
 
 /// The editor's current folds in persisted form.
 pub(crate) fn capture(editor: &Editor) -> Vec<PersistedFold> {
-    let blocks = &editor.doc().blocks;
+    // In a text-buffer mode `folded_blocks` answers block indices of
+    // the source as parsed, so the root text comes from that parse.
+    let parsed;
+    let blocks = if editor.is_text_buffer() {
+        parsed = markdown::parse(&editor.source());
+        &parsed.blocks
+    } else {
+        &editor.doc().blocks
+    };
     editor
         .folded_blocks()
         .into_iter()

@@ -319,6 +319,8 @@ impl Editor {
         });
         // A list rather than one: Enter clears a selection *and* splits, and an
         // anchor mapped through only half of that lands in the wrong place.
+        let old_source = (!self.blocks() && !self.folded_lines.is_empty())
+            .then(|| self.source_text().to_string());
         let deltas = edit(self);
         for delta in &deltas {
             for anchor in &mut self.anchors {
@@ -328,7 +330,11 @@ impl Editor {
         // Fold roots ride the same deltas anchors do, and an edit that
         // lands the caret inside a fold — Enter at the end of a folded
         // heading — opens it rather than typing into the dark.
-        let folds_changed = self.remap_folds(&deltas) | self.reveal_caret_block();
+        let folds_changed = self.remap_folds(&deltas)
+            | old_source
+                .as_deref()
+                .is_some_and(|old| self.remap_line_folds(&deltas, old))
+            | self.reveal_caret_block();
         // Deleting the last block is the other way to an empty document, and
         // the caret belongs at the start of whatever replaces it.
         let mut replaced = false;

@@ -9,7 +9,9 @@ use crate::{
         ParseOptions, parse_at_many_with_options, parse_ranges_with_options, parse_with_options,
     },
     select::Cursor,
-    serialize::{Layout, sentinel, sentinel_index, write_gap_after, write_one, write_one_as},
+    serialize::{
+        Layout, insert_sentinel, sentinel_index, write_gap_after, write_one, write_one_as,
+    },
 };
 
 /// A document as markdown and as blocks, each kept up with the other.
@@ -456,7 +458,6 @@ impl Synced {
         let mut order = which.to_vec();
         order.sort_by_key(|&ix| std::cmp::Reverse(at[ix]));
         for ix in order {
-            let Some(mark) = sentinel(ix) else { continue };
             let cursor = at[ix];
             let Some(text) = texts[cursor.block - s].text_at_mut(cursor.part) else {
                 continue;
@@ -466,8 +467,7 @@ impl Synced {
             if let Some(mention) = text.mention_around(offset) {
                 offset = mention.end;
             }
-            if text.text.is_char_boundary(offset) {
-                text.insert(offset, mark.encode_utf8(&mut [0; 4]));
+            if insert_sentinel(text, offset, ix) {
                 placed.push(ix);
             }
         }
