@@ -56,15 +56,31 @@ pub(crate) struct GlobalState {
     /// Recently opened vaults, most recent first.
     #[serde(default)]
     pub(crate) recent_vaults: Vec<String>,
-    #[serde(default)]
+    /// Readable-width column (Obsidian default on). Alignment of
+    /// that column is `editor_alignment` below: left by default
+    /// (MD 2026-12-23), centred only when the user chooses it.
+    #[serde(default = "default_true")]
     pub(crate) readable_line_length: bool,
+    /// Editor column alignment id (`left`/`centered`, see
+    /// `settings::EditorAlignment`). Left is the default: content
+    /// starts at the left padding in Block/Live Preview/Reading
+    /// (Source was already left-aligned).
+    #[serde(default = "default_editor_alignment")]
+    pub(crate) editor_alignment: String,
+    /// Versioned editor-defaults migration marker. 0 = state from
+    /// before left-alignment/no-line-numbers defaults existed
+    /// (no explicit-choice marker was stored then, so load applies
+    /// the new defaults once); >=1 = choices below are the user's
+    /// and are kept exactly, including centred / numbers on.
+    #[serde(default)]
+    pub(crate) editor_defaults_version: u32,
     /// Typewriter/focus mode: centred caret line, dim unfocused
     /// paragraphs. Off by default; written through on toggle.
     #[serde(default)]
     pub(crate) focus_mode: bool,
-    /// Line numbers in source mode. On by default (the source view
-    /// has always painted them); written through on toggle.
-    #[serde(default = "default_true")]
+    /// Line numbers. Off by default (MD 2026-12-23); written
+    /// through on toggle, gutter/fold chevrons only when on.
+    #[serde(default)]
     pub(crate) line_numbers: bool,
     /// Typeset math instead of showing its TeX source. On by default.
     #[serde(default = "default_true")]
@@ -319,9 +335,11 @@ impl Default for GlobalState {
         Self {
             vault_path: None,
             recent_vaults: Vec::new(),
-            readable_line_length: false,
+            readable_line_length: true,
+            editor_alignment: default_editor_alignment(),
+            editor_defaults_version: EDITOR_DEFAULTS_VERSION,
             focus_mode: false,
-            line_numbers: true,
+            line_numbers: false,
             render_math: true,
             fold_heading: true,
             fold_indent: true,
@@ -759,6 +777,34 @@ fn default_true() -> bool {
     true
 }
 
+/// Current editor-defaults version (left alignment, line numbers
+/// off). Bump only with a new one-time defaults migration.
+pub(crate) const EDITOR_DEFAULTS_VERSION: u32 = 1;
+
+fn default_editor_alignment() -> String {
+    "left".to_string()
+}
+
+impl GlobalState {
+    /// One-time editor-defaults migration (MD 2026-12-23): state
+    /// written before `editor_defaults_version` existed carries no
+    /// explicit-choice marker — readable-on may be the spacing
+    /// branch's default and line-numbers-on was the old default —
+    /// so apply the new defaults once (left, numbers off; readable
+    /// width itself is kept). Afterwards the version marker makes
+    /// every later choice, centred or numbers-on included, stick.
+    pub(crate) fn migrate_editor_defaults(&mut self) {
+        if self.editor_defaults_version < EDITOR_DEFAULTS_VERSION {
+            self.editor_alignment = default_editor_alignment();
+            self.line_numbers = false;
+            self.editor_defaults_version = EDITOR_DEFAULTS_VERSION;
+        }
+        if self.editor_alignment != "centered" {
+            self.editor_alignment = default_editor_alignment();
+        }
+    }
+}
+
 fn default_publish_theme() -> String {
     "auto".to_string()
 }
@@ -1047,6 +1093,7 @@ fn load_global_from(path: &Path) -> GlobalState {
         state.commander.macros.truncate(256);
         state.saved_themes.truncate(256);
         state.enabled_snippets.truncate(256);
+        state.migrate_editor_defaults();
         if state.hotkey_overrides.len() > 1024 {
             state.hotkey_overrides = state.hotkey_overrides.into_iter().take(1024).collect();
         }
@@ -1299,6 +1346,46 @@ mod tests {
     }
 
     #[test]
+    fn editor_defaults_left_and_no_line_numbers() {
+        // MD 2026-12-23: fresh installs start left, no numbers.
+        let state = GlobalState::default();
+        assert!(state.readable_line_length);
+        assert_eq!(state.editor_alignment, "left");
+        assert!(!state.line_numbers);
+        assert_eq!(state.editor_defaults_version, EDITOR_DEFAULTS_VERSION);
+        // Missing fields in an old file deserialize to the same.
+        let loaded: GlobalState = serde_json::from_str("{}").unwrap();
+        assert!(loaded.readable_line_length);
+        assert_eq!(loaded.editor_alignment, "left");
+        assert!(!loaded.line_numbers);
+    }
+
+    #[test]
+    fn editor_defaults_migration_applies_once_then_keeps_choices() {
+        // Pre-marker state: readable-on (spacing default or old
+        // toggle, indistinguishable) + numbers-on (old default)
+        // migrates to left + numbers off, readable width kept.
+        let mut legacy: GlobalState =
+            serde_json::from_str(r#"{"readable_line_length":true,"line_numbers":true}"#).unwrap();
+        assert_eq!(legacy.editor_defaults_version, 0);
+        legacy.migrate_editor_defaults();
+        assert!(legacy.readable_line_length);
+        assert_eq!(legacy.editor_alignment, "left");
+        assert!(!legacy.line_numbers);
+        assert_eq!(legacy.editor_defaults_version, EDITOR_DEFAULTS_VERSION);
+        // Deliberate choices after the marker stick exactly.
+        legacy.editor_alignment = "centered".to_string();
+        legacy.line_numbers = true;
+        legacy.migrate_editor_defaults();
+        assert_eq!(legacy.editor_alignment, "centered");
+        assert!(legacy.line_numbers);
+        // Garbage alignment ids fall back to left, never centre.
+        legacy.editor_alignment = "diagonal".to_string();
+        legacy.migrate_editor_defaults();
+        assert_eq!(legacy.editor_alignment, "left");
+    }
+
+    #[test]
     fn paths_resolve_under_home_and_vault() {
         assert_eq!(
             global_state_file_in(Path::new("/home/user")),
@@ -1488,6 +1575,8 @@ mod tests {
             vault_path: Some("/vaults/notes".to_string()),
             recent_vaults: vec!["/vaults/notes".to_string()],
             readable_line_length: true,
+            editor_alignment: "centered".to_string(),
+            editor_defaults_version: EDITOR_DEFAULTS_VERSION,
             focus_mode: true,
             line_numbers: false,
             render_math: false,
@@ -1605,6 +1694,8 @@ mod tests {
         assert_eq!(loaded.theme_name.as_deref(), Some("DBDelve Light Glass"));
         assert_eq!(loaded.glass_opacity, 42);
         assert!(loaded.readable_line_length);
+        assert_eq!(loaded.editor_alignment, "centered");
+        assert_eq!(loaded.editor_defaults_version, EDITOR_DEFAULTS_VERSION);
         assert!(loaded.focus_mode);
         assert!(!loaded.line_numbers);
         assert!(!loaded.render_math);
