@@ -123,15 +123,77 @@ pub fn card(theme: &Theme) -> Div {
 }
 
 /// Full-window scrim backdrop centering the card. Caller attaches
-/// the close-on-click listener.
+/// the close-on-click listener. Occludes: overlays render above
+/// the window frame, so without it a click on the scrim (or a
+/// card control near a corner) also hits the caption buttons /
+/// app underneath — the presentation-exit bug. Backdrop-click
+/// dismiss still works: it is this element's own handler.
 pub fn backdrop(theme: &Theme, id: &'static str) -> Stateful<Div> {
     gpui::div()
         .id(id)
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()
         .p(px(24.0))
         .bg(theme.scrim())
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    /// Regression (presentation-exit bug, audited app-wide): every
+    /// full-window scrim overlay renders above the window frame,
+    /// so its root must `.occlude()` or clicks fall through to the
+    /// caption buttons / app underneath. No GPUI click-through
+    /// harness exists, so guard the property at the source, like
+    /// the slides overlay test. The which-key panel is the one
+    /// deliberate exception (passive hint, not a modal).
+    #[test]
+    fn every_scrim_overlay_root_occludes() {
+        let overlays: &[(&str, &str)] = &[
+            (include_str!("modal.rs"), "pub fn backdrop"),
+            (
+                include_str!("app/bases_pane.rs"),
+                "\"mermaid-viewer-backdrop\"",
+            ),
+            (include_str!("app/import_pane.rs"), "fn overlay_backdrop("),
+            (include_str!("app/inspector.rs"), "\"help-overlay\""),
+            (include_str!("app/organise.rs"), "\"tag-rename-overlay\""),
+            (include_str!("app/paint.rs"), "\"tab-group-editor-overlay\""),
+            (
+                include_str!("app/paint.rs"),
+                "\"workspace-switcher-overlay\"",
+            ),
+            (include_str!("app/vault.rs"), "\"snapshot-browser-overlay\""),
+            (
+                include_str!("app/vault_changes.rs"),
+                "\"delete-confirm-overlay\"",
+            ),
+            (include_str!("commands.rs"), "\"command-palette-overlay\""),
+            (include_str!("git_panel.rs"), "\"{id}-overlay\""),
+            (include_str!("iconize.rs"), "\"icon-picker-overlay\""),
+            (
+                include_str!("quick_capture.rs"),
+                "\"quick-capture-overlay\"",
+            ),
+            (include_str!("switcher.rs"), "\"quick-switcher-overlay\""),
+            (include_str!("sync_panel.rs"), "\"sync-dialog-backdrop\""),
+            (include_str!("tasks.rs"), "\"task-dialog-overlay\""),
+            (include_str!("templater.rs"), "\"template-prompt-overlay\""),
+            (
+                include_str!("vault_replace.rs"),
+                "\"vault-replace-overlay\"",
+            ),
+        ];
+        for (source, id) in overlays {
+            let root = source.split(id).nth(1).expect("overlay root present");
+            assert!(
+                root[..root.len().min(400)].contains(".occlude()"),
+                "{id} root must occlude"
+            );
+        }
+    }
 }

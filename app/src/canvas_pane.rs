@@ -428,6 +428,7 @@ pub(crate) fn render(
                 .id("canvas-close")
                 .tooltip(|window: &mut Window, cx| Tooltip::text("Close canvas", window, cx))
                 .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
                     this.canvas_close(cx);
                 })),
         );

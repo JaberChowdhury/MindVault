@@ -651,11 +651,17 @@ fn render(
             visual::chip(theme, "slides-export-pdf", "Export PDF", false)
                 .on_click(cx.listener(|this, _, _, cx| this.export_pdf(cx))),
         )
+        // A labelled Exit chip, never a bare ✕: the ✕ sat exactly
+        // over the window's own caption close button, and without
+        // occlusion (below) one click hit both — exiting the deck
+        // and closing the app. The label also says what it does.
         .child(
-            crate::shell::icon(theme, painter, "slides-close", glyph::X, false)
-                .id("slides-close")
-                .tooltip(|window, cx| Tooltip::text("Close presentation (Esc)", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+            visual::chip(theme, "slides-exit", "Exit presentation (Esc)", false)
+                .tooltip(|window, cx| Tooltip::text("Exit presentation (Esc)", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close(cx);
+                })),
         );
 
     let body: AnyElement = if state.overview {
@@ -861,6 +867,12 @@ fn render(
         .id("slides-overlay")
         .absolute()
         .inset_0()
+        // Occlude: without this, clicks fall through to the app
+        // underneath — the header controls sit over the window's
+        // caption buttons, so the old ✕ also hit window-close and
+        // quit the app. A fullscreen overlay owns every click.
+        .occlude()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         // Opaque, always: the glass content background is
         // translucent, which let the editor bleed through and the
         // slide title float over it. A presentation is fullscreen.
@@ -951,6 +963,24 @@ mod tests {
         assert_eq!(deck.slides.len(), 1);
         assert_eq!(deck.slides[0].markdown, "# My Talk");
         assert_eq!(deck.warnings.len(), 2);
+    }
+
+    /// Regression: the old bare ✕ sat over the window caption
+    /// close button and, with no occlusion, one click exited the
+    /// deck AND closed the app. The overlay must occlude and the
+    /// exit control must be a labelled chip. (No GPUI test
+    /// harness exists to click through, so this guards the two
+    /// properties the fix rests on.)
+    #[test]
+    fn exit_chip_is_labelled_and_overlay_occludes() {
+        let source = include_str!("slides.rs");
+        assert!(source.contains("\"Exit presentation (Esc)\""));
+        assert!(!source.contains("\"slides-close\""));
+        let overlay = source
+            .split("\"slides-overlay\"")
+            .nth(1)
+            .expect("overlay root");
+        assert!(overlay[..overlay.len().min(600)].contains(".occlude()"));
     }
 
     #[test]

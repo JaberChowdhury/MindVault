@@ -2624,6 +2624,7 @@ pub(crate) fn render_prompt(
         .id("template-prompt-overlay")
         .absolute()
         .inset_0()
+        .occlude()
         .flex()
         .items_center()
         .justify_center()
