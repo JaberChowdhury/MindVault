@@ -3682,14 +3682,24 @@ impl McpServer {
     }
 
     fn update_check(&mut self) -> Result<Value, String> {
-        let Some(feed) = crate::update::feed() else {
+        // Same feed resolution as the GUI pill: env override wins,
+        // then the user's custom feed from Settings -> Updates.
+        let global = crate::vault_config::load_global();
+        let custom = (global.update_source == "custom").then_some(global.update_custom_url.as_str());
+        let Some(feed) = crate::update::feed_for(custom)? else {
             return Ok(json!({
                 "current": crate::update::current_version().to_string(),
                 "update_available": false,
                 "note": "update checks are disabled (MINDVAULT_UPDATE_FEED=off)",
             }));
         };
-        let outcome = crate::update::check(&feed)?;
+        let cache = crate::update::FeedCache {
+            etag: global.update_etag.clone(),
+            body: global.update_cached_feed.clone(),
+        };
+        let outcome = crate::update::check_feed(&feed, &cache)
+            .map_err(|error| error.message)?
+            .outcome;
         Ok(json!({
             "current": crate::update::current_version().to_string(),
             "update_available": matches!(
