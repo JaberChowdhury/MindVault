@@ -79,7 +79,8 @@ fn wrapped_and_empty_lines_keep_their_caret_and_hit_positions(cx: &mut TestAppCo
 
 #[gpui::test]
 fn gutter_grows_when_line_numbers_gain_a_digit(cx: &mut TestAppContext) {
-    let (page, mut cx) = open(&["x"; 9].join("\n"), cx);
+    // Gutter reserves two digit slots minimum; growth shows at 99 -> 100.
+    let (page, mut cx) = open(&["x"; 99].join("\n"), cx);
     let before = cx.update(|_, cx| {
         page.read(cx)
             .layouts
@@ -102,7 +103,7 @@ fn gutter_grows_when_line_numbers_gain_a_digit(cx: &mut TestAppContext) {
             .unwrap()
             .0;
         let last = layouts
-            .position(Cursor::new(0, Part::Code, 18), Affinity::Downstream)
+            .position(Cursor::new(0, Part::Code, 198), Affinity::Downstream)
             .unwrap()
             .0;
         assert!(first.x > before);
@@ -124,6 +125,7 @@ fn host_styles_resize_and_hide_the_gutter(cx: &mut TestAppContext) {
     let before = cx.update(|_, cx| x(&page, cx));
     cx.update(|_, cx| {
         cx.set_source_style(|_| markdown::SourceStyle {
+            line_numbers: true,
             gutter_min_digits: 4,
             gutter_gap: 2.0,
             ..Default::default()
