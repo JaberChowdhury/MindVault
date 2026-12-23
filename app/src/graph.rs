@@ -35,7 +35,7 @@ use crate::vault_index::VaultIndex;
 /// O(n²) per iteration and every node is a painted element, so past
 /// this the view keeps the highest-degree notes and says how many it
 /// hid (see [`Graph::capped`]) instead of grinding to a halt.
-pub(crate) const MAX_GRAPH_NODES: usize = 500;
+pub(crate) const MAX_GRAPH_NODES: usize = 2000;
 
 /// What a graph node is. Only `Note` nodes are files in the vault;
 /// the rest are link/tag targets the filters can show or hide.
@@ -703,8 +703,8 @@ pub(crate) struct Relations {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum GroupBy {
-    None,
     #[default]
+    None,
     Folder,
     Tag,
 }
@@ -808,6 +808,19 @@ pub(crate) struct GraphSettings {
     pub(crate) link_thickness: f32,
     /// Label fade threshold, 0 (always labelled) ..= 1 (only zoomed in).
     pub(crate) label_fade: f32,
+    /// Most nodes laid out at once (highest-degree kept past it).
+    #[serde(default = "default_max_nodes")]
+    pub(crate) max_nodes: usize,
+    /// Bumped when the shipped defaults change meaningfully; older
+    /// state files are migrated once (see `sanitized`). Field-level
+    /// default is 0 (NOT the struct default) so state files written
+    /// before this field existed read as version 0 and migrate.
+    #[serde(default)]
+    pub(crate) defaults_version: u32,
+}
+
+fn default_max_nodes() -> usize {
+    MAX_GRAPH_NODES
 }
 
 impl Default for GraphSettings {
@@ -817,7 +830,7 @@ impl Default for GraphSettings {
             show_tags: false,
             show_attachments: false,
             existing_only: false,
-            arrows: true,
+            arrows: false,
             group_by: GroupBy::default(),
             depth: 1,
             center_force: 1.0,
@@ -827,6 +840,8 @@ impl Default for GraphSettings {
             node_size: 1.0,
             link_thickness: 1.0,
             label_fade: 0.45,
+            max_nodes: MAX_GRAPH_NODES,
+            defaults_version: 1,
         }
     }
 }
@@ -869,6 +884,22 @@ impl GraphSettings {
         self.node_size = clamp(self.node_size, defaults.node_size, 0.5, 2.0);
         self.link_thickness = clamp(self.link_thickness, defaults.link_thickness, 0.5, 3.0);
         self.label_fade = clamp(self.label_fade, defaults.label_fade, 0.0, 1.0);
+        self.max_nodes = self.max_nodes.clamp(250, 5000);
+        // One-time migration to the Obsidian-parity defaults
+        // (2026-12-23): state saved by older builds could carry
+        // orphans hidden + existing-only + folder rainbow groups +
+        // arrows, which made a 233-note vault draw 61 giant
+        // coloured blobs instead of Obsidian's full dot field.
+        // Reset exactly those four to the new defaults once; a
+        // user who re-toggles them afterwards keeps their choice
+        // (defaults_version is then 1).
+        if self.defaults_version < 1 {
+            self.show_orphans = true;
+            self.existing_only = false;
+            self.group_by = GroupBy::None;
+            self.arrows = false;
+            self.defaults_version = 1;
+        }
         self
     }
 }
@@ -893,17 +924,22 @@ impl Default for Forces {
     }
 }
 
-/// Label opacity for a node at `zoom`: fades in as you zoom past a
-/// threshold set by the label-fade slider (0 = always visible,
-/// 1 = only deep zoom). Hubs (degree ≥ 6) fade in earlier, the way
-/// Obsidian keeps big nodes labelled.
-pub(crate) fn label_alpha(zoom: f32, fade: f32, degree: usize) -> f32 {
+/// Label opacity for a node at effective `scale` (screen px per
+/// layout unit — NOT the relative zoom factor, which is ~1.0 at
+/// Fit whether the vault has 20 notes or 2,000; keying fade off
+/// zoom labelled every node in the zoomed-out whole-graph view).
+/// Fades in as you zoom past a threshold set by the label-fade
+/// slider (0 = always visible, 1 = only deep zoom). At the
+/// default fade, Fit over a few hundred notes (scale ~0.9) shows
+/// no labels and ~1.6x that shows them, Obsidian-style. Hubs
+/// (degree >= 6) fade in a little earlier.
+pub(crate) fn label_alpha(scale: f32, fade: f32, degree: usize) -> f32 {
     if fade <= 0.0 {
         return 1.0;
     }
-    let threshold = 0.25 + fade.clamp(0.0, 1.0) * 1.75;
-    let hub_bonus = if degree >= 6 { 0.45 } else { 0.0 };
-    ((zoom + hub_bonus - (threshold - 0.35)) / 0.7).clamp(0.0, 1.0)
+    let threshold = 0.7 + fade.clamp(0.0, 1.0) * 1.4;
+    let hub_bonus = if degree >= 6 { 0.18 } else { 0.0 };
+    ((scale + hub_bonus - (threshold - 0.2)) / 0.4).clamp(0.0, 1.0)
 }
 
 /// How a node paints while another (or itself) is hovered:
@@ -942,19 +978,20 @@ impl HoverEmphasis {
         match self {
             Self::Focused | Self::Neighbour => 0.9,
             Self::Dimmed => 0.10,
-            Self::Normal => 0.45,
+            Self::Normal => 0.22,
         }
     }
 }
 
 /// Graph label text: focused nodes show the full title; others cap
-/// at 56 chars (the painter wraps to ~110px / 3 lines) with an
-/// ellipsis so a cut label never reads as the whole name.
+/// at 32 chars on ONE line (never wrapped — Obsidian labels are
+/// single-line) with an ellipsis so a cut label never reads as the
+/// whole name.
 pub(crate) fn label_text(title: &str, focused: bool) -> String {
-    if focused || title.chars().count() <= 56 {
+    if focused || title.chars().count() <= 32 {
         title.to_string()
     } else {
-        let head: String = title.chars().take(55).collect();
+        let head: String = title.chars().take(31).collect();
         format!("{head}\u{2026}")
     }
 }
@@ -1014,17 +1051,17 @@ pub(crate) const WORLD: f32 = 1000.0;
 const MAX_ITERATIONS: usize = 300;
 /// Many-body charge at repel = 1 (d3-force `forceManyBody` form:
 /// acceleration = delta * charge * alpha / max(d^2, d_min^2)).
-const CHARGE: f32 = -60.0;
+const CHARGE: f32 = -85.0;
 /// Repulsion cutoff: beyond this, clusters stop shoving each other
 /// across the canvas (the old sim's long-range push plus bounds
 /// clamping pinned whole clusters in rows along the edges).
-const CHARGE_CUTOFF: f32 = 450.0;
+const CHARGE_CUTOFF: f32 = 600.0;
 /// Preferred link length at link_distance = 1.
-const LINK_LENGTH: f32 = 55.0;
+const LINK_LENGTH: f32 = 64.0;
 /// Centering gravity at center = 1: acceleration toward the origin
 /// proportional to distance, strong enough to keep disconnected
 /// clusters and orphans in frame, weak enough not to collapse them.
-const GRAVITY: f32 = 0.03;
+const GRAVITY: f32 = 0.021;
 /// Velocity retained per tick (d3-force velocityDecay 0.4).
 const VELOCITY_KEEP: f32 = 0.6;
 /// Barnes–Hut opening angle.
@@ -1074,7 +1111,7 @@ impl Simulation {
                 if Some(i) == pinned || n <= 1 {
                     return (0.0, 0.0);
                 }
-                let radius = 12.0 * (i as f32 + 0.5).sqrt();
+                let radius = 15.0 * (i as f32 + 0.5).sqrt();
                 let angle = i as f32 * 2.399_963 + hash_jitter(&node.path) * 0.15;
                 (radius * angle.cos(), radius * angle.sin())
             })
@@ -1082,7 +1119,7 @@ impl Simulation {
         let radii = graph
             .nodes
             .iter()
-            .map(|node| (7.0 + 2.5 * (node.degree as f32).sqrt()).min(20.0))
+            .map(|node| (5.0 + 1.7 * (node.degree as f32).sqrt()).min(13.0))
             .collect();
         Self {
             velocities: vec![(0.0, 0.0); n],
@@ -1842,6 +1879,91 @@ mod tests {
     }
 
     #[test]
+    fn layout_md_vault_233_sparse_spreads_like_obsidian() {
+        // MD's vault shape: 233 notes, only ~61 linked (89 links),
+        // the rest orphans. Obsidian draws an organic circular dot
+        // field; the old tuning collapsed linked clusters into
+        // cramped blobs. Build that shape: 10 small clusters
+        // covering 61 notes + 172 orphans, all shown.
+        let mut edges: Vec<(usize, usize)> = Vec::new();
+        let mut i = 0;
+        for size in [12usize, 10, 8, 7, 6, 5, 5, 4, 2, 2] {
+            for j in (i + 1)..(i + size) {
+                edges.push((i, j));
+                if j > i + 1 {
+                    edges.push((j - 1, j));
+                }
+            }
+            i += size;
+        }
+        assert_eq!(i, 61);
+        let n = 233;
+        let mut degree = vec![0usize; n];
+        for &(a, b) in &edges {
+            degree[a] += 1;
+            degree[b] += 1;
+        }
+        let nodes = (0..n)
+            .map(|k| GraphNode {
+                path: PathBuf::from(format!("note{k}.md")),
+                title: format!("note{k}"),
+                degree: degree[k],
+                kind: NodeKind::Note,
+                tags: Vec::new(),
+                folder: String::new(),
+            })
+            .collect();
+        let graph = Graph {
+            nodes,
+            directed_edges: edges.clone(),
+            edges,
+            adjacency: vec![Vec::new(); n],
+            unresolved: 23,
+            total_notes: n,
+        };
+        // Default filters show every note (orphans included).
+        let shown = graph.filtered_with("", &GraphSettings::default().filters());
+        assert_eq!(shown.nodes.len(), 233);
+        let mut sim = Simulation::new(&graph, None);
+        sim.settle(&graph);
+        let (w, h, edge_median, _center, border) = layout_metrics(&graph, &sim);
+        // Roughly circular, well spread (not a collapsed blob,
+        // not exploded past framing).
+        assert!((550.0..1600.0).contains(&w), "bbox width {w}");
+        assert!((550.0..1600.0).contains(&h), "bbox height {h}");
+        assert!((w / h) > 0.55 && (w / h) < 1.8, "aspect {w}x{h}");
+        assert!((30.0..130.0).contains(&edge_median), "edge {edge_median}");
+        assert!(border < 0.12, "edge-pinned {border}");
+        // Orphans distribute through the field, not one clump:
+        // their mean radius is comparable to linked nodes'.
+        let pos = sim.positions();
+        let mean_radius = |orphans: bool| {
+            let (mut sum, mut count) = (0.0f32, 0usize);
+            for (k, &(x, y)) in pos.iter().enumerate() {
+                if (degree[k] == 0) == orphans {
+                    sum += (x * x + y * y).sqrt();
+                    count += 1;
+                }
+            }
+            sum / count.max(1) as f32
+        };
+        let (orphan_r, linked_r) = (mean_radius(true), mean_radius(false));
+        assert!(
+            orphan_r > linked_r * 0.6,
+            "orphans clumped centre: {orphan_r} vs linked {linked_r}"
+        );
+        // No stacked dots.
+        let mut min_pair = f32::MAX;
+        for a in 0..pos.len() {
+            for b in (a + 1)..pos.len() {
+                let (dx, dy) = (pos[a].0 - pos[b].0, pos[a].1 - pos[b].1);
+                min_pair = min_pair.min((dx * dx + dy * dy).sqrt());
+            }
+        }
+        assert!(min_pair > 5.0, "stacked nodes: {min_pair}");
+    }
+
+    #[test]
     fn layout_50_and_2000_nodes_settle() {
         for n in [50usize, 2000] {
             let graph = synthetic_graph(n);
@@ -2000,12 +2122,19 @@ mod tests {
 
     #[test]
     fn label_alpha_fades_with_zoom_and_hubs() {
+        // Scale is screen px per layout unit: Fit over a few
+        // hundred notes is ~0.9 and must show NO labels at the
+        // default fade (Obsidian zoomed-out); zooming in ~1.7x
+        // (scale ~1.55) shows them.
+        assert_eq!(label_alpha(0.9, 0.45, 0), 0.0);
+        assert_eq!(label_alpha(0.9, 0.45, 9), 0.0);
+        assert!(label_alpha(1.55, 0.45, 0) > 0.9);
         assert_eq!(label_alpha(0.2, 1.0, 0), 0.0);
         assert_eq!(label_alpha(3.0, 1.0, 0), 1.0);
         assert_eq!(label_alpha(0.2, 0.0, 0), 1.0);
-        // Monotonic in zoom; hubs visible earlier than leaves.
+        // Monotonic in scale; hubs visible earlier than leaves.
         assert!(label_alpha(1.0, 0.5, 0) < label_alpha(1.4, 0.5, 0));
-        assert!(label_alpha(0.8, 0.5, 9) > label_alpha(0.8, 0.5, 0));
+        assert!(label_alpha(1.1, 0.5, 9) > label_alpha(1.1, 0.5, 0));
     }
 
     #[test]
@@ -2025,7 +2154,7 @@ mod tests {
         let long = "x".repeat(80);
         assert_eq!(label_text(&long, true), long);
         let capped = label_text(&long, false);
-        assert_eq!(capped.chars().count(), 56);
+        assert_eq!(capped.chars().count(), 32);
         assert!(capped.ends_with('\u{2026}'));
     }
 
@@ -2059,7 +2188,27 @@ mod tests {
         let partial: GraphSettings =
             serde_json::from_str(r#"{"show_tags":true}"#).unwrap_or_default();
         assert!(partial.show_tags);
-        assert!(partial.arrows);
+        // Obsidian defaults: orphans shown, unresolved shown, no
+        // group colours, no arrows.
+        assert!(partial.show_orphans);
+        assert!(!partial.existing_only);
+        assert_eq!(partial.group_by, GroupBy::None);
+        assert!(!partial.arrows);
+        assert_eq!(partial.max_nodes, MAX_GRAPH_NODES);
+        // State saved by pre-parity builds migrates once...
+        let legacy: GraphSettings = serde_json::from_str(
+            r#"{"show_orphans":false,"existing_only":true,"group_by":"folder","arrows":true}"#,
+        )
+        .unwrap_or_default();
+        let migrated = legacy.sanitized();
+        assert!(migrated.show_orphans);
+        assert!(!migrated.existing_only);
+        assert_eq!(migrated.group_by, GroupBy::None);
+        assert!(!migrated.arrows);
+        // ...but a deliberate re-toggle afterwards is kept.
+        let mut retoggled = migrated;
+        retoggled.show_orphans = false;
+        assert!(!retoggled.sanitized().show_orphans);
     }
 
     #[test]

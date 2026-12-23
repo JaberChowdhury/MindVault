@@ -101,6 +101,11 @@ pub(crate) struct GraphState {
     /// Frame the whole graph once the layout settles (fresh open /
     /// mode switch), so Fit's framing is the default view.
     pub(crate) fit_pending: bool,
+    /// Right-click menu: node index + window position.
+    pub(crate) menu: Option<(usize, Point<Pixels>)>,
+    /// Screenshot seed only: keep hover parked on the biggest hub
+    /// across rebuilds (the index-build rebuild would clear it).
+    pub(crate) shot_hover_hub: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -134,6 +139,8 @@ impl GraphState {
             reveal_order: Vec::new(),
             reveal_generation: 0,
             fit_pending: false,
+            menu: None,
+            shot_hover_hub: false,
         }
     }
 
@@ -187,14 +194,16 @@ impl GraphState {
     /// Node radius in screen pixels: grows with degree, gently with
     /// zoom, scaled by the node-size slider. Non-notes are smaller.
     fn radius(&self, node: &GraphNode) -> f32 {
-        let base = (3.5 + 2.0 * (node.degree as f32).sqrt()).min(13.0);
+        // Small, near-uniform dots (Obsidian): degree scaling is
+        // subtle and capped, never giant blobs.
+        let base = (2.3 + 1.15 * (node.degree as f32).sqrt()).min(6.8);
         let kind_factor = match node.kind {
             NodeKind::Note => 1.0,
             NodeKind::Tag => 0.72,
             NodeKind::Attachment => 0.8,
             NodeKind::Unresolved => 0.85,
         };
-        base * kind_factor * self.zoom.sqrt().clamp(0.7, 1.6) * self.settings.node_size
+        base * kind_factor * self.zoom.sqrt().clamp(0.8, 1.35) * self.settings.node_size
     }
 
     /// The node under a screen position, if any (nearest within its
@@ -307,8 +316,8 @@ struct PaintEdge {
 fn kind_color(kind: NodeKind, theme: &Theme) -> gpui::Hsla {
     match kind {
         NodeKind::Note => theme.text_muted,
-        NodeKind::Tag => gpui::hsla(0.36, 0.55, 0.60, 1.0),
-        NodeKind::Attachment => gpui::hsla(0.08, 0.65, 0.62, 1.0),
+        NodeKind::Tag => gpui::hsla(0.36, 0.38, 0.58, 1.0),
+        NodeKind::Attachment => gpui::hsla(0.08, 0.42, 0.58, 1.0),
         NodeKind::Unresolved => theme.text_faint.opacity(0.55),
     }
 }
@@ -322,14 +331,10 @@ pub(crate) fn render(
     let Some(state) = app.graph_state() else {
         return gpui::div().into_any_element();
     };
-    let header = render_header(app, state, theme, cx);
-    let body = render_body(app, state, theme, cx);
-    let footer = render_footer(app, state, theme);
-
+    // Obsidian chrome: the graph fills the tab; controls float
+    // over it (see render_body) instead of header/footer bars.
     shell::page(theme)
-        .child(header)
-        .child(body)
-        .child(footer)
+        .child(render_body(app, state, theme, cx))
         .into_any_element()
 }
 
@@ -368,47 +373,23 @@ fn chip(
         .child(label.into())
 }
 
-fn render_header(
-    app: &NotesApp,
+/// Floating top-left: Global/Local segmented control (+ local
+/// depth). Obsidian keeps graph chrome to small floating controls
+/// over the canvas; the old full-width header/footer bars are gone.
+fn render_mode_controls(
     state: &GraphState,
     theme: &Theme,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
-    let title = match state.mode {
-        GraphMode::Global => "Graph".to_string(),
-        GraphMode::Local => match state
-            .center_index
-            .and_then(|i| state.graph.nodes.get(i))
-            .map(|n| n.title.clone())
-            .or_else(|| {
-                state.center.as_ref().and_then(|path| {
-                    path.file_stem()
-                        .and_then(|s| s.to_str())
-                        .map(str::to_string)
-                })
-            }) {
-            Some(title) => format!("Local graph — {title}"),
-            None => "Local graph".to_string(),
-        },
-    };
-    let painter = app.painter();
     let local = state.mode == GraphMode::Local;
-
     let mut row = stack::row()
-        .flex_none()
         .items_center()
-        .gap(px(6.0))
-        .px(px(12.0))
-        .py(px(8.0))
-        .border_b_1()
+        .gap(px(4.0))
+        .p(px(4.0))
+        .rounded(px(10.0))
+        .bg(theme.sidebar_bg().opacity(0.92))
+        .border_1()
         .border_color(theme.border_faint)
-        .child(
-            gpui::div()
-                .text_size(px(13.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme.text)
-                .child(title),
-        )
         .child(
             chip(theme, "graph-mode-global", "Global", !local)
                 .on_click(cx.listener(|this, _, _, cx| this.graph_set_mode(GraphMode::Global, cx))),
@@ -417,14 +398,7 @@ fn render_header(
             chip(theme, "graph-mode-local", "Local", local)
                 .on_click(cx.listener(|this, _, _, cx| this.graph_set_mode(GraphMode::Local, cx))),
         );
-
     if local {
-        row = row.child(
-            gpui::div()
-                .text_size(px(11.0))
-                .text_color(theme.text_muted)
-                .child("Depth"),
-        );
         for depth in 1..=3usize {
             row = row.child(
                 chip(
@@ -437,59 +411,96 @@ fn render_header(
             );
         }
     }
-
-    row.child(shell::spacer())
-        .child(
-            gpui::div()
-                .w(px(190.0))
-                .flex_none()
-                .child(app.graph_filter_field().clone()),
-        )
-        .child(
-            chip(theme, "graph-controls", "Controls", state.show_controls)
-                .on_click(cx.listener(|this, _, _, cx| this.graph_toggle_controls(cx))),
-        )
-        .child(
-            chip(theme, "graph-animate", "Animate", state.reveal.is_some())
-                .on_click(cx.listener(|this, _, _, cx| this.graph_animate(cx))),
-        )
-        .child(
-            chip(theme, "graph-fit", "Fit", false)
-                .on_click(cx.listener(|this, _, _, cx| this.graph_fit(cx))),
-        )
-        .child(
-            chip(theme, "graph-refresh", "Refresh", false)
-                .on_click(cx.listener(|this, _, _, cx| this.graph_refresh(cx))),
-        )
-        .child(
-            shell::icon(theme, painter, "graph-close", glyph::X, false)
-                .id("graph-close")
-                .tooltip(|window, cx| Tooltip::text("Close graph", window, cx))
-                .on_click(cx.listener(|this, _, _, cx| this.graph_close(cx))),
-        )
+    gpui::div()
+        .absolute()
+        .top(px(10.0))
+        .left(px(10.0))
+        .child(row)
         .into_any_element()
 }
 
-fn render_footer(app: &NotesApp, state: &GraphState, theme: &Theme) -> AnyElement {
+/// Floating top-right icon controls (Obsidian: a small gear that
+/// opens the settings panel; animate/fit/refresh/close beside it).
+fn render_floating_controls(
+    app: &NotesApp,
+    state: &GraphState,
+    theme: &Theme,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
+    let painter = app.painter();
+    let row = stack::row()
+        .items_center()
+        .gap(px(2.0))
+        .p(px(4.0))
+        .rounded(px(10.0))
+        .bg(theme.sidebar_bg().opacity(0.92))
+        .border_1()
+        .border_color(theme.border_faint)
+        .child(
+            shell::icon(
+                theme,
+                painter,
+                "graph-animate",
+                glyph::Play,
+                state.reveal.is_some(),
+            )
+            .tooltip(|window, cx| Tooltip::text("Animate", window, cx))
+            .on_click(cx.listener(|this, _, _, cx| this.graph_animate(cx))),
+        )
+        .child(
+            shell::icon(theme, painter, "graph-fit", glyph::Maximize, false)
+                .tooltip(|window, cx| Tooltip::text("Fit graph", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.graph_fit(cx))),
+        )
+        .child(
+            shell::icon(theme, painter, "graph-refresh", glyph::RefreshCw, false)
+                .tooltip(|window, cx| Tooltip::text("Refresh", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.graph_refresh(cx))),
+        )
+        .child(
+            shell::icon(
+                theme,
+                painter,
+                "graph-controls",
+                glyph::Settings2,
+                state.show_controls,
+            )
+            .tooltip(|window, cx| Tooltip::text("Graph settings", window, cx))
+            .on_click(cx.listener(|this, _, _, cx| this.graph_toggle_controls(cx))),
+        )
+        .child(
+            shell::icon(theme, painter, "graph-close", glyph::X, false)
+                .tooltip(|window, cx| Tooltip::text("Close graph", window, cx))
+                .on_click(cx.listener(|this, _, _, cx| this.graph_close(cx))),
+        );
+    gpui::div()
+        .absolute()
+        .top(px(10.0))
+        .right(px(10.0))
+        .child(row)
+        .into_any_element()
+}
+
+/// Floating bottom-left counts pill (was a full-width footer bar).
+fn render_counts(app: &NotesApp, state: &GraphState, theme: &Theme) -> AnyElement {
     let graph = &state.graph;
     let mut parts: Vec<String> = Vec::new();
     if app.is_index_building() {
         parts.push("Indexing vault…".to_string());
     }
     parts.push(format!(
-        "{} nodes shown · {} notes in vault",
+        "{} nodes · {} notes · {} links",
         graph.nodes.len(),
-        graph.total_notes
+        graph.total_notes,
+        graph.directed_edges.len()
     ));
-    parts.push(format!("{} links", graph.directed_edges.len()));
     if graph.unresolved > 0 {
         parts.push(format!("{} unresolved", graph.unresolved));
     }
     if state.hidden_by_cap > 0 {
         parts.push(format!(
-            "{} hidden by the {}-node cap (highest-degree nodes shown)",
-            state.hidden_by_cap,
-            crate::graph::MAX_GRAPH_NODES
+            "{} hidden by {}-node cap (raise in settings)",
+            state.hidden_by_cap, state.settings.max_nodes
         ));
     }
     if let Some(hovered) = state.hovered.and_then(|i| graph.nodes.get(i)) {
@@ -505,15 +516,16 @@ fn render_footer(app: &NotesApp, state: &GraphState, theme: &Theme) -> AnyElemen
             hovered.degree,
             if hovered.degree == 1 { "" } else { "s" }
         ));
-    } else {
-        parts.push("Drag to pan · scroll to zoom · click a node to open it".to_string());
     }
-
     gpui::div()
-        .flex_none()
-        .px(px(12.0))
-        .py(px(6.0))
-        .border_t_1()
+        .absolute()
+        .bottom(px(10.0))
+        .left(px(10.0))
+        .px(px(10.0))
+        .py(px(5.0))
+        .rounded(px(10.0))
+        .bg(theme.sidebar_bg().opacity(0.92))
+        .border_1()
         .border_color(theme.border_faint)
         .child(shell::text(
             TextStyle::Callout,
@@ -521,6 +533,71 @@ fn render_footer(app: &NotesApp, state: &GraphState, theme: &Theme) -> AnyElemen
             parts.join("  ·  "),
         ))
         .into_any_element()
+}
+
+/// Right-click node menu (Open / Local graph / Relations).
+fn render_node_menu(
+    state: &GraphState,
+    theme: &Theme,
+    cx: &mut Context<NotesApp>,
+) -> Option<AnyElement> {
+    let (index, position) = state.menu?;
+    let node = state.graph.nodes.get(index)?;
+    let bounds = state.bounds.get()?;
+    let (kind, title, path) = (node.kind, node.title.clone(), node.path.clone());
+    let left = f32::from(position.x - bounds.origin.x);
+    let top = f32::from(position.y - bounds.origin.y);
+    let item = |id: &'static str, label: &'static str| {
+        let hover_bg = theme.element_hover;
+        gpui::div()
+            .id(id)
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(6.0))
+            .text_size(px(12.0))
+            .text_color(theme.text)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg))
+            .child(label)
+    };
+    let menu = stack::column()
+        .p(px(4.0))
+        .w(px(180.0))
+        .rounded(px(10.0))
+        .bg(theme.sidebar_bg())
+        .border_1()
+        .border_color(theme.border_faint)
+        .child(
+            gpui::div()
+                .px(px(10.0))
+                .py(px(6.0))
+                .text_size(px(12.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(theme.text)
+                .child(crate::graph::label_text(&title, false)),
+        )
+        .child(
+            item("graph-menu-open", "Open").on_click(cx.listener(move |this, _, _, cx| {
+                this.graph_menu_close(cx);
+                this.graph_open_node(kind, title.clone(), path.clone(), cx);
+            })),
+        )
+        .child(
+            item("graph-menu-local", "Local graph")
+                .on_click(cx.listener(move |this, _, _, cx| this.graph_open_local(index, cx))),
+        )
+        .child(
+            item("graph-menu-relations", "Relations")
+                .on_click(cx.listener(|this, _, _, cx| this.graph_menu_relations(cx))),
+        );
+    Some(
+        gpui::div()
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .child(menu)
+            .into_any_element(),
+    )
 }
 
 fn render_body(
@@ -539,9 +616,15 @@ fn render_body(
         .min_w_0()
         .relative()
         .overflow_hidden()
-        .child(render_canvas(app, state, theme, cx));
+        .child(render_canvas(app, state, theme, cx))
+        .child(render_mode_controls(state, theme, cx))
+        .child(render_floating_controls(app, state, theme, cx))
+        .child(render_counts(app, state, theme));
     if state.show_controls {
-        body = body.child(render_controls(state, theme, cx));
+        body = body.child(render_controls(app, state, theme, cx));
+    }
+    if let Some(menu) = render_node_menu(state, theme, cx) {
+        body = body.child(menu);
     }
     body.into_any_element()
 }
@@ -587,6 +670,14 @@ fn render_canvas(
     let graph = &state.graph;
     let settings = &state.settings;
     let hovered = state.hovered.filter(|&i| i < graph.nodes.len());
+    // Centre emphasis (accent fill, ring, always-on label) is a
+    // local-graph concept; in the global graph the current note is
+    // just another dot, like Obsidian's zoomed-out field.
+    let centre = if state.mode == GraphMode::Local {
+        state.center_index
+    } else {
+        None
+    };
     let neighbours: HashSet<usize> = hovered
         .map(|i| graph.neighbours(i).iter().copied().collect())
         .unwrap_or_default();
@@ -623,7 +714,7 @@ fn render_canvas(
             let (color, width) = if emphasis == HoverEmphasis::Focused {
                 (theme.accent.opacity(emphasis.edge_opacity()), 1.6)
             } else {
-                (theme.border_strong.opacity(emphasis.edge_opacity()), 1.0)
+                (theme.border_strong.opacity(emphasis.edge_opacity()), 0.8)
             };
             Some(PaintEdge {
                 from,
@@ -637,7 +728,67 @@ fn render_canvas(
         })
         .collect();
 
-    let many = graph.nodes.len() > 200;
+    // Effective scale (px per layout unit) drives label fade —
+    // zoom alone is ~1 at Fit for any vault size.
+    let eff_scale = state
+        .bounds
+        .get()
+        .map(|bounds| state.scale(bounds))
+        .unwrap_or(state.zoom * 0.9);
+    // Label collision culling: candidates by priority (hover /
+    // centre / neighbours, then degree); a label whose estimated
+    // single-line rect overlaps an already-kept one is skipped, so
+    // mid-zoom stays readable instead of a text pile-up.
+    let labelled: HashSet<usize> = {
+        let mut candidates: Vec<(usize, usize)> = graph
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(i, node)| {
+                is_revealed(*i)
+                    && (hovered == Some(*i)
+                        || centre == Some(*i)
+                        || neighbours.contains(i)
+                        || label_alpha(eff_scale, settings.label_fade, node.degree) > 0.04)
+            })
+            .map(|(i, node)| {
+                let priority = if hovered == Some(i) || centre == Some(i) {
+                    usize::MAX
+                } else if neighbours.contains(&i) {
+                    usize::MAX - 1
+                } else {
+                    node.degree
+                };
+                (i, priority)
+            })
+            .collect();
+        candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut kept: HashSet<usize> = HashSet::new();
+        let mut rects: Vec<(f32, f32, f32, f32)> = Vec::new();
+        if let Some(bounds) = state.bounds.get() {
+            for (i, _) in candidates {
+                let Some(&pos) = state.sim.positions().get(i) else {
+                    continue;
+                };
+                let (sx, sy) = state.screen(bounds, pos);
+                let width = label_text(&graph.nodes[i].title, hovered == Some(i))
+                    .chars()
+                    .count() as f32
+                    * 5.6;
+                let rect = (sx - width / 2.0, sy + 6.0, sx + width / 2.0, sy + 20.0);
+                let overlaps = rects
+                    .iter()
+                    .any(|r| rect.0 < r.2 && rect.2 > r.0 && rect.1 < r.3 && rect.3 > r.1);
+                if !overlaps {
+                    rects.push(rect);
+                    kept.insert(i);
+                }
+            }
+        } else {
+            kept.extend(candidates.into_iter().map(|(i, _)| i));
+        }
+        kept
+    };
     let nodes: Vec<PaintNode> = graph
         .nodes
         .iter()
@@ -649,7 +800,7 @@ fn render_canvas(
             let pos = *state.sim.positions().get(i)?;
             let is_hovered = hovered == Some(i);
             let is_neighbour = neighbours.contains(&i);
-            let is_center = state.center_index == Some(i);
+            let is_center = centre == Some(i);
             let emphasis = hover_emphasis(hovered, i, is_neighbour);
             let dimmed = emphasis == HoverEmphasis::Dimmed;
             let fill = if is_hovered || is_center {
@@ -659,7 +810,7 @@ fn render_canvas(
             } else if node.kind != NodeKind::Note {
                 kind_color(node.kind, theme)
             } else if let Some(hue) = group_hue(node) {
-                gpui::hsla(hue, 0.55, 0.62, 1.0)
+                gpui::hsla(hue, 0.38, 0.60, 1.0)
             } else if node.degree == 0 {
                 theme.text_faint
             } else {
@@ -679,14 +830,11 @@ fn render_canvas(
             let alpha = if is_hovered || is_center || is_neighbour {
                 1.0
             } else {
-                label_alpha(state.zoom, settings.label_fade, node.degree)
+                label_alpha(eff_scale, settings.label_fade, node.degree)
             };
-            let labelled =
-                alpha > 0.04 && (!many || node.degree >= 2 || state.zoom >= 1.6 || alpha >= 1.0);
-            let label = labelled.then(|| {
+            let label = labelled.contains(&i).then(|| {
                 // Hovered/centre nodes always show the full title;
-                // the rest cap + wrap (painter) with an ellipsis so
-                // a cut label never reads as the whole name.
+                // the rest cap to one line with an ellipsis.
                 let title = label_text(&node.title, is_hovered || is_center);
                 let base = if is_hovered || is_center {
                     theme.text
@@ -778,29 +926,22 @@ fn render_canvas(
                         underline: None,
                         strikethrough: None,
                     };
-                    // Wrap long titles to ~110px (Obsidian wraps
-                    // graph labels instead of one long line).
-                    if let Ok(lines) = window.text_system().shape_text(
-                        label.clone(),
-                        px(11.0),
-                        &[run],
-                        Some(px(110.0)),
-                        None,
-                    ) {
-                        for (index, line) in lines.iter().take(3).enumerate() {
-                            let width = f32::from(line.width());
-                            let _ = line.paint(
-                                gpui::point(
-                                    px(x - width / 2.0),
-                                    px(y + r + 3.0 + index as f32 * 13.0),
-                                ),
-                                px(14.0),
-                                gpui::TextAlign::Left,
-                                None,
-                                window,
-                                cx,
-                            );
-                        }
+                    // Single line, never wrapped (Obsidian).
+                    if let Ok(lines) =
+                        window
+                            .text_system()
+                            .shape_text(label.clone(), px(10.5), &[run], None, None)
+                        && let Some(line) = lines.first()
+                    {
+                        let width = f32::from(line.width());
+                        let _ = line.paint(
+                            gpui::point(px(x - width / 2.0), px(y + r + 3.0)),
+                            px(13.0),
+                            gpui::TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        );
                     }
                 }
             }
@@ -835,7 +976,15 @@ fn render_canvas(
             gpui::MouseButton::Left,
             cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
+                this.graph_menu_close(cx);
                 this.graph_mouse_down(event.position, cx);
+            }),
+        )
+        .on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.graph_context_menu(event.position, cx);
             }),
         )
         .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
@@ -999,9 +1148,18 @@ fn legend_row(theme: &Theme, color: gpui::Hsla, label: String, count: usize) -> 
         .into_any_element()
 }
 
-fn render_controls(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyElement {
+fn render_controls(
+    app: &NotesApp,
+    state: &GraphState,
+    theme: &Theme,
+    cx: &mut Context<NotesApp>,
+) -> AnyElement {
     let settings = &state.settings;
     let mut col = stack::column().px(px(14.0)).pb(px(16.0));
+
+    // Search filter (was in the old header bar).
+    col = col.child(section_title(theme, "Search"));
+    col = col.child(app.graph_filter_field().clone());
 
     // Filters
     col = col.child(section_title(theme, "Filters"));
@@ -1082,7 +1240,7 @@ fn render_controls(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp>
     for group in color_groups(&state.graph, settings.group_by) {
         col = col.child(legend_row(
             theme,
-            gpui::hsla(group.hue, 0.55, 0.62, 1.0),
+            gpui::hsla(group.hue, 0.38, 0.60, 1.0),
             group.key,
             group.count,
         ));
@@ -1145,6 +1303,20 @@ fn render_controls(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp>
         },
     ));
 
+    col = col.child(slider_row(
+        theme,
+        "graph-max-nodes",
+        "Max nodes",
+        fraction_of(settings.max_nodes as f32, 250.0, 5000.0),
+        format!("{}", settings.max_nodes),
+        cx,
+        |this, f, cx| {
+            this.graph_apply_settings(GraphChange::Rebuild, cx, |s| {
+                s.max_nodes = (value_of(f, 250.0, 5000.0) / 250.0).round() as usize * 250;
+            })
+        },
+    ));
+
     // Forces
     col = col.child(section_title(theme, "Forces"));
     col = col.child(slider_row(
@@ -1200,6 +1372,17 @@ fn render_controls(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp>
         },
     ));
 
+    col = col.child(
+        chip(theme, "graph-reset-defaults", "Reset to defaults", false).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.graph_apply_settings(GraphChange::Rebuild, cx, |s| {
+                    *s = GraphSettings::default();
+                });
+                this.graph_fit(cx);
+            },
+        )),
+    );
+
     // Relations for the hovered node, else the local centre.
     col = col.child(section_title(theme, "Relations"));
     col = col.child(render_relations(state, theme, cx));
@@ -1207,13 +1390,14 @@ fn render_controls(state: &GraphState, theme: &Theme, cx: &mut Context<NotesApp>
     gpui::div()
         .id("graph-controls-panel")
         .absolute()
-        .top(px(0.0))
-        .right(px(0.0))
-        .bottom(px(0.0))
+        .top(px(54.0))
+        .right(px(10.0))
+        .bottom(px(10.0))
         .w(px(264.0))
-        .bg(theme.sidebar_bg())
+        .rounded(px(10.0))
+        .bg(theme.sidebar_bg().opacity(0.97))
         .overflow_y_scroll()
-        .border_l_1()
+        .border_1()
         .border_color(theme.border_faint)
         .on_scroll(cx.listener(|_, _, _, cx| cx.stop_propagation()))
         .child(col)
