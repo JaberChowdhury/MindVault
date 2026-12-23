@@ -9,7 +9,7 @@ assert!(drawing.svg.starts_with("<svg"));
 
 ## Diagram types
 
-`info`, `pie`, `xychart`, `quadrantChart`, `radar`, `sankey`, `treemap`, `gitGraph`, `packet`, `treeView`, `mindmap`, `railroad`, `venn`, `ishikawa`, `gantt`, `journey`, `kanban`, `timeline`, `classDiagram`, `flowchart`, `stateDiagram`, `erDiagram`, `requirementDiagram`, `sequenceDiagram`, `cynefin`, `wardley`, `eventmodeling`, `C4`, `architecture`, `block`, `agentflow`, `usecase` and `swimlane`.
+`info`, `pie`, `xychart`, `quadrantChart`, `radar`, `sankey`, `treemap`, `gitGraph`, `packet`, `treeView`, `mindmap`, `railroad`, `venn`, `ishikawa`, `gantt`, `journey`, `kanban`, `timeline`, `classDiagram`, `flowchart`, `stateDiagram`, `erDiagram`, `requirementDiagram`, `sequenceDiagram`, `cynefin`, `wardley`, `eventmodeling`, `C4`, `architecture`, `block`, `agentflow`, `usecase`, `swimlane` and `zenuml`.
 
 ## API
 

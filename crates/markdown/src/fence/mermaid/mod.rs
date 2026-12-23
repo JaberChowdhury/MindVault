@@ -112,12 +112,39 @@ impl Zoom {
     }
 }
 
-/// The largest scale, up to 1, at which `natural` fits in `frame`.
-fn fit(natural: (f32, f32), frame: Size<Pixels>) -> f32 {
-    let ratio = (f32::from(frame.width) / natural.0).min(f32::from(frame.height) / natural.1);
-    match ratio > 0.0 {
-        true => ratio.min(1.0),
-        false => 1.0,
+/// The smallest default scale: below this a diagram's labels stop being
+/// readable, so a very wide diagram opens at this scale and pans instead
+/// of shrinking to fit.
+const MIN_READABLE: f32 = 0.75;
+/// The largest default scale: a small diagram scales up to fill the width
+/// (so its labels are as readable as a wide one's), but not past this.
+const MAX_DEFAULT: f32 = 1.6;
+
+/// The scale a diagram opens at in a box `frame_width` wide: fill the
+/// width, scaling small diagrams up and wide ones down, within the
+/// readable band. Height never enters into it — the box stands as tall
+/// as the scaled diagram, so nothing is clipped vertically.
+fn fit(natural: (f32, f32), frame_width: f32) -> f32 {
+    if natural.0 <= 0.0 || frame_width <= 0.0 {
+        return 1.0;
+    }
+    (frame_width / natural.0).clamp(MIN_READABLE, MAX_DEFAULT)
+}
+
+/// `pan` kept so the scaled diagram cannot be dragged away from the box:
+/// an axis where it fits stays at 0, a larger axis pans between its edges.
+fn clamp_pan(pan: Point<Pixels>, scaled: (f32, f32), frame: Size<Pixels>) -> Point<Pixels> {
+    let clamp = |value: Pixels, size: f32, frame: Pixels| {
+        let frame = f32::from(frame);
+        if size <= frame {
+            px(0.0)
+        } else {
+            px(f32::from(value).clamp(frame - size, 0.0))
+        }
+    };
+    Point {
+        x: clamp(pan.x, scaled.0, frame.width),
+        y: clamp(pan.y, scaled.1, frame.height),
     }
 }
 
@@ -129,10 +156,6 @@ impl Global for Installed {}
 pub(crate) fn set_zoom(cx: &mut App, zoom: Zoom) {
     cx.set_global(Installed(zoom));
 }
-
-/// The tallest the diagram stands on its own, whatever its height. A height
-/// the fence states is the whole box's, band included, taken as it is.
-const MAX_HEIGHT: f32 = 480.0;
 
 /// A drawn diagram, or the error's text for source that did not draw, so a
 /// fence being typed is not parsed again every frame.
@@ -562,8 +585,9 @@ pub(crate) fn render(
         },
     };
     let Shown { id, diagram, .. } = shown;
-    // The box keeps the unzoomed diagram's height, so zooming moves what is in
-    // it rather than the page under it.
+    // The box stands as tall as the diagram at its opening scale, so the
+    // whole drawing shows without clipping; zooming in pans inside it
+    // rather than moving the page under it.
     let natural = diagram.read(cx).natural;
     let state = window.use_keyed_state(
         ElementId::from(SharedString::from(id.clone())),
@@ -572,10 +596,16 @@ pub(crate) fn render(
     );
     let view = *state.read(cx);
     let zoom = Zoom::of(cx);
-    let fit = view.frame.map_or(1.0, |frame| fit(natural, frame));
+    let fit = view
+        .frame
+        .map_or(1.0, |frame| fit(natural, f32::from(frame.width)));
     let floor = zoom.min.min(fit);
-    // Until a press, a diagram larger than its box opens fitted to it.
+    // Until a press, a diagram opens filling the width at a readable
+    // scale: small ones scale up, wide ones down to the readable floor.
     let scale = view.zoom.unwrap_or(fit).clamp(floor, zoom.max);
+    let pan = view.frame.map_or(view.pan, |frame| {
+        clamp_pan(view.pan, (natural.0 * scale, natural.1 * scale), frame)
+    });
     let image = diagram
         .update(cx, |diagram, cx| {
             diagram.raster(scale * window.scale_factor(), window, cx)
@@ -596,7 +626,7 @@ pub(crate) fn render(
         .w_full()
         .map(|el| match height {
             Some(_) => el.flex_1().min_h_0(),
-            None => el.h(px(natural.1.min(MAX_HEIGHT))),
+            None => el.h(px(natural.1 * fit)),
         })
         .overflow_hidden()
         .map(|el| match view.held {
@@ -645,8 +675,8 @@ pub(crate) fn render(
             div()
                 .debug_selector(|| DIAGRAM_SELECTOR.into())
                 .absolute()
-                .left(view.pan.x)
-                .top(view.pan.y)
+                .left(pan.x)
+                .top(pan.y)
                 .child(
                     img(ImageSource::Render(image))
                         .w(px(natural.0 * scale))
