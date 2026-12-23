@@ -253,6 +253,40 @@ fn a_block_prefix_typed_in_a_heading_stays_text(cx: &mut TestAppContext) {
     assert_eq!(source(&editor, &mut cx), "## 1. Foo");
 }
 
+/// Typing `====` under a paragraph and pressing Enter makes it an H1 —
+/// the setext spelling, converted the way `## ` converts, at the Enter
+/// that ends the underline.
+#[gpui::test]
+fn a_setext_underline_typed_under_a_paragraph_makes_a_heading(cx: &mut TestAppContext) {
+    let (editor, _window, mut cx) = open_with("", cx);
+    cx.simulate_input("Lecture 1");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("====");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("body");
+    assert_eq!(source(&editor, &mut cx), "# Lecture 1\n\nbody");
+}
+
+/// `---` under a paragraph is an H2 underline, not the thematic break
+/// the same three dashes make anywhere else.
+#[gpui::test]
+fn dashes_under_a_paragraph_make_an_h2_not_a_rule(cx: &mut TestAppContext) {
+    let (editor, _window, mut visual) = open_with("", cx);
+    visual.simulate_input("Lecture 1");
+    visual.simulate_keystrokes("enter");
+    visual.simulate_input("----");
+    visual.simulate_keystrokes("enter");
+    visual.simulate_input("body");
+    assert_eq!(source(&editor, &mut visual), "## Lecture 1\n\nbody");
+
+    // With a blank block between, the dashes are the break again.
+    let (editor, _window, mut visual) = open_with("", cx);
+    visual.simulate_input("Lecture 1");
+    visual.simulate_keystrokes("enter enter");
+    visual.simulate_input("---");
+    assert_eq!(source(&editor, &mut visual), "Lecture 1\n\n---");
+}
+
 #[gpui::test]
 fn text_goes_either_side_of_a_chip_alone_on_its_line(cx: &mut TestAppContext) {
     let chip = "[https://x.com](https://x.com \"chip\")";

@@ -134,6 +134,18 @@ impl Editor {
             .blocks
             .get(start.block)
             .and_then(|block| block.text_at(start.part))?;
+        // `=` under a paragraph is a setext underline being typed, not a
+        // highlight opening: pairing each one doubles the underline and
+        // strands the caret inside it, so Enter never converts. A
+        // highlight typed out literally still collapses on its closing
+        // `==` through the inline rule.
+        if typed == '='
+            && start == end
+            && body.text.bytes().all(|byte| byte == b'=')
+            && self.doc.underlines_paragraph(start.block)
+        {
+            return Some(markdown::edit::PairAction::Literal);
+        }
         Some(markdown::edit::pair_action(
             &body.text,
             start.offset..end.offset,
@@ -785,6 +797,13 @@ impl Editor {
         {
             return None;
         }
+        // `---` directly under a paragraph is a setext H2 underline, not
+        // a thematic break — CommonMark reads it that way, and Enter
+        // makes the heading. Spending it on a rule here would leave no
+        // way to type the heading at all.
+        if hit == markdown::Shortcut::Rule && self.doc.underlines_paragraph(at.block) {
+            return None;
+        }
         let turns = match hit {
             markdown::Shortcut::Quote => block.quote.is_none(),
             _ => matches!(block.kind, BlockKind::Paragraph(_)),
@@ -1041,6 +1060,32 @@ impl Editor {
                 .and_then(|block| block.text_at(Part::Body))
                 .is_some_and(Text::is_empty);
         self.edit(EditKind::Structure, cx, |this| {
+            // Enter at the end of a setext underline (`====` / `----`
+            // under a paragraph) makes that paragraph the heading; the
+            // underline block is the empty paragraph under it, which is
+            // where the caret already is. Mid-underline Enter keeps the
+            // ordinary split, so the spelling can still be edited.
+            if this.selection.is_collapsed() && at.part == Part::Body {
+                let underline = this
+                    .doc
+                    .blocks
+                    .get(at.block)
+                    .and_then(|block| block.text_at(Part::Body))
+                    .map(|text| text.text.clone());
+                if let Some(underline) = underline
+                    && at.offset >= underline.trim_end().len()
+                    && markdown::edit::setext_level(&underline).is_some()
+                    && this.doc.edit().setext_heading(at.block).is_some()
+                {
+                    this.selection =
+                        Selection::at(Cursor::new(at.block, Part::Body, 0).clamp(&this.doc));
+                    this.run.interrupt();
+                    return vec![Self::taken(
+                        Cursor::new(at.block, Part::Body, 0),
+                        0..underline.len(),
+                    )];
+                }
+            }
             // An empty nested item steps out one level first,
             // marker kept — the way a smart list leaves itself.
             if empty
