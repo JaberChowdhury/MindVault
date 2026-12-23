@@ -57,7 +57,7 @@ use caps::*;
 use code::*;
 use column::*;
 pub use layouts::*;
-pub use live::render_live_preview;
+pub use live::{LiveTableStep, live_prose_ranges, live_table_step, render_live_preview};
 use media::*;
 pub use source::*;
 use table::*;

@@ -4,7 +4,7 @@
 //! steps back over a switch into the form that was left.
 
 use editor::{Anchor, AnchorId, Editor, Mode};
-use gpui::{Entity, Focusable, TestAppContext, VisualTestContext, prelude::*, px, size};
+use gpui::{Entity, Focusable, TestAppContext, VisualTestContext, px, size};
 use markdown::{Cursor, Part, Selection};
 
 const PRIMARY: &str = if cfg!(target_os = "macos") {
@@ -158,4 +158,106 @@ fn toggle_source_keeps_its_cycle_and_leaves_live_preview(cx: &mut TestAppContext
     cx.update(|_, cx| editor.update(cx, |editor, cx| editor.toggle_source(cx)));
     cx.run_until_parked();
     assert_eq!(mode(&editor, &mut cx), Mode::Blocks);
+}
+
+#[gpui::test]
+fn tab_steps_table_cells_and_adds_a_row(cx: &mut TestAppContext) {
+    let text = "| A | B |\n| --- | ---: |\n| 1 | 2 |";
+    let (editor, mut cx) = open_with(text, cx);
+    set_mode(&editor, Mode::LivePreview, &mut cx);
+    let at = |offset| {
+        let cursor = Cursor::new(0, Part::Code, offset);
+        Selection::new(cursor, cursor)
+    };
+    cx.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.select(at(text.find('A').unwrap()), cx)
+        })
+    });
+    cx.run_until_parked();
+    // Tab selects the next cell's content, then the first body cell.
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    let (start, end) = selection(&editor, &mut cx).ordered();
+    let current = source(&editor, &mut cx);
+    assert_eq!(&current[start.offset..end.offset], "B");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    let (start, end) = selection(&editor, &mut cx).ordered();
+    let current = source(&editor, &mut cx);
+    assert_eq!(&current[start.offset..end.offset], "1");
+    // Shift-Tab steps back.
+    cx.simulate_keystrokes("shift-tab");
+    cx.run_until_parked();
+    let (start, end) = selection(&editor, &mut cx).ordered();
+    let current = source(&editor, &mut cx);
+    assert_eq!(&current[start.offset..end.offset], "B");
+    // Tab from the last cell adds a row and lands in its first cell;
+    // the source is otherwise byte-exact.
+    let before = source(&editor, &mut cx);
+    let two = before.find('2').unwrap();
+    cx.update(|_, cx| editor.update(cx, |editor, cx| editor.select(at(two), cx)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(source(&editor, &mut cx), format!("{before}\n|  |  |"));
+    let caret = selection(&editor, &mut cx).head.offset;
+    assert_eq!(caret, before.len() + 3);
+    // Typing fills the new cell in place.
+    cx.simulate_input("9");
+    assert_eq!(source(&editor, &mut cx), format!("{before}\n| 9 |  |"));
+}
+
+#[gpui::test]
+fn seeded_random_edits_round_trip_byte_exact(cx: &mut TestAppContext) {
+    // A deterministic fuzz over the text buffer: random typing,
+    // deletion, motion, table Tabs and mode switches must never
+    // rewrite bytes a switch did not have to, panic, or strand the
+    // selection outside the text.
+    let text = "# Title\n\nSome **bold** and [a link](https://example.com).\n\n\
+        | A | B |\n| --- | ---: |\n| 1 | 2 |\n\n- [ ] task\n\n```rust\nlet x = 1;\n```\n";
+    let (editor, mut cx) = open_with(text, cx);
+    set_mode(&editor, Mode::LivePreview, &mut cx);
+    let mut state = 0x9e37_79b9u32;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state
+    };
+    for step in 0..240 {
+        match next() % 10 {
+            0..=3 => {
+                let ch = ["a", "Z", " ", "*", "|", "#", "é"][(next() % 7) as usize];
+                cx.simulate_input(ch);
+            }
+            4 => cx.simulate_keystrokes("backspace"),
+            5 => cx.simulate_keystrokes("enter"),
+            6 => cx.simulate_keystrokes(["left", "right", "up", "down"][(next() % 4) as usize]),
+            7 => cx.simulate_keystrokes("tab"),
+            8 => {
+                // LP <-> Source is the same buffer: byte-exact.
+                let before = source(&editor, &mut cx);
+                set_mode(&editor, Mode::Source, &mut cx);
+                assert_eq!(source(&editor, &mut cx), before, "step {step} to source");
+                set_mode(&editor, Mode::LivePreview, &mut cx);
+                assert_eq!(source(&editor, &mut cx), before, "step {step} back");
+            }
+            _ => cx.simulate_keystrokes("shift-tab"),
+        }
+        cx.run_until_parked();
+        let current = source(&editor, &mut cx);
+        let sel = selection(&editor, &mut cx);
+        assert!(
+            sel.head.offset <= current.len() && sel.anchor.offset <= current.len(),
+            "step {step}: selection {sel:?} outside {} bytes",
+            current.len()
+        );
+    }
+    // Whatever the fuzz made of it, LP <-> Source still moves nothing.
+    let before = source(&editor, &mut cx);
+    set_mode(&editor, Mode::Source, &mut cx);
+    assert_eq!(source(&editor, &mut cx), before);
+    set_mode(&editor, Mode::LivePreview, &mut cx);
+    assert_eq!(source(&editor, &mut cx), before);
 }

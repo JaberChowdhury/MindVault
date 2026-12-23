@@ -21,6 +21,10 @@ pub struct SourceText {
     /// The highlighter generation the last [`SpanJob`], or the build, used.
     highlighter: u64,
     sized: RefCell<Option<Sized>>,
+    /// Live preview's per-frame tables, keyed by generation (see
+    /// `live::LiveFrame`): rebuilt when the text or the reveal moves,
+    /// reused by every frame in between.
+    pub(super) live: RefCell<Option<super::live::LiveFrame>>,
 }
 
 /// The per-line tables that also depend on what the text is set at.
@@ -77,6 +81,7 @@ impl SourceText {
             generation: 0,
             highlighter: crate::fence::highlight::generation(cx),
             sized: RefCell::new(None),
+            live: RefCell::new(None),
         }
     }
 
@@ -87,6 +92,11 @@ impl SourceText {
     /// Lines, counting the empty one after a trailing newline.
     pub fn lines(&self) -> usize {
         self.ranges.len()
+    }
+
+    /// The edit generation, for caches keyed on the text as it stands.
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// The line holding byte `offset`; past the end, the last line.
@@ -463,7 +473,7 @@ pub fn render_source(source: &SourceText, editing: Editing, cx: &mut App) -> Any
 
 /// The line numbers beside a source view, when it shows them.
 #[derive(Clone)]
-struct Gutter {
+pub(super) struct Gutter {
     shown: bool,
     width: f32,
     gap: f32,
@@ -472,7 +482,7 @@ struct Gutter {
 }
 
 impl Gutter {
-    fn new(
+    pub(super) fn new(
         style: &crate::SourceStyle,
         lines: usize,
         typography: &Typography,
@@ -489,13 +499,42 @@ impl Gutter {
         }
     }
 
-    fn width(&self) -> f32 {
+    pub(super) fn width(&self) -> f32 {
         if self.shown { self.width } else { 0.0 }
+    }
+
+    pub(super) fn shown(&self) -> bool {
+        self.shown
+    }
+
+    /// The numbers for a run of lines painted as one element (a live
+    /// preview table grid), each in a slot of the height its row
+    /// paints at, so the numbers stay beside their source lines.
+    pub(super) fn numbers(&self, rows: &[(usize, f32)]) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .w(px(self.width))
+            .flex_shrink_0()
+            .pr(px(self.gap))
+            .font_family(self.font.clone())
+            .text_color(self.color)
+            .text_right()
+            .children(rows.iter().map(|(index, height)| {
+                // A slot too short for a number (a table's delimiter
+                // divider) keeps its height but paints no digit, so
+                // numbers never overlap the row below.
+                div()
+                    .h(px(*height))
+                    .flex_none()
+                    .when(*height >= 8.0, |el| el.child((index + 1).to_string()))
+            }))
+            .into_any_element()
     }
 
     /// Keeps each number beside its source line, including wrapped and empty
     /// lines.
-    fn row(&self, index: usize, line: AnyElement) -> AnyElement {
+    pub(super) fn row(&self, index: usize, line: AnyElement) -> AnyElement {
         if !self.shown {
             return line;
         }
