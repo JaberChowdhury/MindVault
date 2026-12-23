@@ -602,6 +602,9 @@ impl NotesApp {
                 .map(|p| p.to_string_lossy().to_string())
                 .collect(),
             readable_line_length: self.readable_line_length,
+            editor_alignment: crate::settings::Choice::id(self.settings.editor_alignment)
+                .to_string(),
+            editor_defaults_version: crate::vault_config::EDITOR_DEFAULTS_VERSION,
             focus_mode: self.settings.focus_mode,
             line_numbers: self.settings.line_numbers,
             vim_enabled: self.settings.vim_enabled,
@@ -1283,6 +1286,7 @@ impl NotesApp {
         self.readable_line_length = global.readable_line_length;
         self.mermaid_viewer_bg =
             markdown::fence::mermaid::DiagramBackground::from_str(&global.mermaid_background);
+        self.settings.editor_alignment = crate::settings::Choice::from_id(&global.editor_alignment);
         self.settings.focus_mode = global.focus_mode;
         self.settings.line_numbers = global.line_numbers;
         self.apply_editor_view_settings(cx);

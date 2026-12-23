@@ -380,6 +380,11 @@ impl Choice for DefaultEditingMode {
     }
 }
 choice_enum!(
+    EditorAlignment,
+    (Left, "left", "Left"),
+    (Centered, "centered", "Centered"),
+);
+choice_enum!(
     PropertiesDisplay,
     (Visible, "visible", "Visible"),
     (Source, "source", "Source"),
@@ -525,8 +530,10 @@ pub struct SettingsState {
     /// Typewriter/focus mode (global, write-through; off by
     /// default). Applied to every open editor on toggle.
     pub focus_mode: bool,
-    /// Line numbers in source mode (global, write-through; on by
-    /// default, as the source view has always painted them).
+    /// Editor column alignment (global, write-through; Left by
+    /// default, MD 2026-12-23).
+    pub editor_alignment: EditorAlignment,
+    /// Line numbers (global, write-through; off by default).
     pub line_numbers: bool,
     /// Default per-note word goal (global, write-through; 0 = off).
     /// A note's `word-goal` frontmatter overrides it. See `writing.rs`.
@@ -721,7 +728,8 @@ impl Default for SettingsState {
             spellcheck_enabled: true,
             spellcheck_dictionary: crate::spellcheck::DictionaryKind::default(),
             focus_mode: false,
-            line_numbers: true,
+            editor_alignment: EditorAlignment::default(),
+            line_numbers: false,
             word_goal: 0,
             date_format: crate::writing::DEFAULT_DATE_FORMAT.to_string(),
             time_format: crate::writing::DEFAULT_TIME_FORMAT.to_string(),
@@ -3897,6 +3905,18 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 ),
                 setting_row(
                     theme,
+                    "Editor alignment",
+                    "Start the readable column at the left (default), or centre it in the pane. Applies to Block, Live Preview and Reading; Source always starts left.",
+                    choice_control(
+                        theme,
+                        "editor-alignment",
+                        app.editor_alignment(),
+                        cx,
+                        |this, choice, cx| this.set_editor_alignment(choice, cx),
+                    ),
+                ),
+                setting_row(
+                    theme,
                     "Formatting toolbar",
                     "Bold, headings, lists and more above the editor. Also in the note menu and command palette.",
                     toggle_switch(
@@ -3920,7 +3940,7 @@ fn editor_tab(app: &NotesApp, theme: &Theme, cx: &mut Context<NotesApp>) -> AnyE
                 setting_row(
                     theme,
                     "Show line numbers",
-                    "Number the lines in source mode.",
+                    "Number the lines in the editor gutter. Off by default.",
                     toggle_switch(
                         theme,
                         app.line_numbers(),
@@ -7307,6 +7327,12 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Editor",
         "Readable line length",
         "line width readable",
+    ),
+    entry(
+        SettingsTab::Editor,
+        "Editor",
+        "Editor alignment",
+        "left centered centre alignment readable column start",
     ),
     entry(
         SettingsTab::Editor,

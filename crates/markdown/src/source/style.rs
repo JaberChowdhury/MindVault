@@ -17,7 +17,7 @@ pub struct SourceStyle {
 impl Default for SourceStyle {
     fn default() -> Self {
         Self {
-            line_numbers: true,
+            line_numbers: false,
             gutter_min_digits: 1,
             gutter_gap: 1.0,
             gutter_color: None,

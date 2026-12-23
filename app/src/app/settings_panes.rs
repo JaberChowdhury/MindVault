@@ -516,6 +516,32 @@ impl NotesApp {
         cx.notify();
     }
 
+    pub(crate) fn editor_alignment(&self) -> crate::settings::EditorAlignment {
+        self.settings.editor_alignment
+    }
+
+    /// Settings -> Editor alignment choice, written through at once.
+    pub(crate) fn set_editor_alignment(
+        &mut self,
+        alignment: crate::settings::EditorAlignment,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.editor_alignment = alignment;
+        self.persist_state(cx);
+        cx.notify();
+    }
+
+    /// Command-palette toggle Left <-> Centered.
+    pub(crate) fn toggle_editor_alignment(&mut self, cx: &mut Context<Self>) {
+        use crate::settings::EditorAlignment;
+        self.settings.editor_alignment = match self.settings.editor_alignment {
+            EditorAlignment::Left => EditorAlignment::Centered,
+            EditorAlignment::Centered => EditorAlignment::Left,
+        };
+        self.persist_state(cx);
+        cx.notify();
+    }
+
     pub(crate) fn focus_mode(&self) -> bool {
         self.settings.focus_mode
     }
@@ -533,7 +559,7 @@ impl NotesApp {
         cx.notify();
     }
 
-    /// Flip source-mode line numbers and write it through
+    /// Flip line numbers and write it through
     /// immediately. Every open editor follows.
     pub(crate) fn toggle_line_numbers(&mut self, cx: &mut Context<Self>) {
         self.settings.line_numbers = !self.settings.line_numbers;
