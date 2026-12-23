@@ -57,7 +57,11 @@ use caps::*;
 use code::*;
 use column::*;
 pub use layouts::*;
-pub use live::{LiveTableStep, live_prose_ranges, live_table_step, render_live_preview};
+pub use live::{
+    LiveHit, LiveHitKind, LiveTableStep, follow_live_link, live_all_foldable, live_enclosing,
+    live_fold_range, live_foldable, live_hits, live_line_is_code, live_prose_ranges,
+    live_table_step, render_live_preview,
+};
 use media::*;
 pub use source::*;
 use table::*;

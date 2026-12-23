@@ -41,6 +41,13 @@ pub(super) struct Frames {
     /// A task block's checkbox, which is not its marker column: the column is
     /// gutter either side of the box, and a click there places a caret.
     checkboxes: Vec<(usize, Bounds<Pixels>)>,
+    /// Live preview's clickable ranges as they painted: the byte a
+    /// checkbox press flips, or the URL a link press follows. Keyed by
+    /// source offset, not block — live preview is one block of many
+    /// lines. The host takes these clicks itself: a press on a link
+    /// reveals its line, and the revealed text no longer stands where
+    /// the decorated label was clicked.
+    live_hits: Vec<(Option<usize>, Option<String>, Bounds<Pixels>)>,
     /// A table cell's box, padding included.
     cells: Vec<(usize, Part, Bounds<Pixels>)>,
     /// A widget standing for a span of source it does not paint as text —
@@ -516,6 +523,45 @@ impl BlockLayouts {
             .map(|(_, bounds)| *bounds)
     }
 
+    /// The source byte a live-preview checkbox press at `point` flips —
+    /// the space or `x` between its brackets — or `None` when the press
+    /// is not on a painted checkbox glyph (or revealed `[ ]`).
+    pub fn live_checkbox_at(&self, point: Point<Pixels>) -> Option<usize> {
+        self.0
+            .borrow()
+            .live_hits
+            .iter()
+            .find_map(|(mark, _, bounds)| (*mark).filter(|_| bounds.contains(&point)))
+    }
+
+    /// Where the live-preview checkbox flipping byte `mark` painted.
+    pub fn live_checkbox_bounds(&self, mark: usize) -> Option<Bounds<Pixels>> {
+        self.0
+            .borrow()
+            .live_hits
+            .iter()
+            .find_map(|(held, _, bounds)| (*held == Some(mark)).then_some(*bounds))
+    }
+
+    /// The URL of the live-preview link painted under `point`, if any.
+    pub fn live_link_at(&self, point: Point<Pixels>) -> Option<String> {
+        self.0
+            .borrow()
+            .live_hits
+            .iter()
+            .find_map(|(_, url, bounds)| url.clone().filter(|_| bounds.contains(&point)))
+    }
+
+    /// Whether `point` is over a live-preview checkbox or link as last
+    /// painted — where the pointer is a hand, not an I-beam.
+    pub fn live_over_actionable(&self, point: Point<Pixels>) -> bool {
+        self.0
+            .borrow()
+            .live_hits
+            .iter()
+            .any(|(_, _, bounds)| bounds.contains(&point))
+    }
+
     /// Where a table cell painted, padding included.
     pub fn cell_bounds(&self, ix: usize, part: Part) -> Option<Bounds<Pixels>> {
         self.0
@@ -617,6 +663,15 @@ impl BlockLayouts {
 
     pub(super) fn record_checkbox(&self, ix: usize, bounds: Bounds<Pixels>) {
         self.0.borrow_mut().checkboxes.push((ix, bounds));
+    }
+
+    pub(super) fn record_live_hit(
+        &self,
+        mark: Option<usize>,
+        url: Option<String>,
+        bounds: Bounds<Pixels>,
+    ) {
+        self.0.borrow_mut().live_hits.push((mark, url, bounds));
     }
 
     pub(super) fn record_cell(&self, ix: usize, part: Part, bounds: Bounds<Pixels>) {
@@ -747,6 +802,7 @@ impl BlockLayouts {
         frames.pictures.clear();
         frames.painted.clear();
         frames.checkboxes.clear();
+        frames.live_hits.clear();
         frames.cells.clear();
         frames.widgets.clear();
     }

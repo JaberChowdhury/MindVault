@@ -2042,7 +2042,7 @@ impl NotesApp {
             return;
         };
         open.editor.update(cx, |editor, cx| {
-            editor.select_to_top(Selection::at(Cursor::new(block, Part::Body, 0)), cx);
+            editor.select_block_to_top(block, cx);
         });
         if open.view.mode.is_reading() {
             // Reading: scroll the read-only surface and focus it,

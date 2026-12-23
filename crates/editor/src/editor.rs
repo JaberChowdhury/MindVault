@@ -429,6 +429,10 @@ pub struct Editor {
     /// Blocks folded shut, by root index. View state: not in the
     /// history, not in the document. See `folding.rs`.
     folded: std::collections::BTreeSet<usize>,
+    /// Folded root lines in a text-buffer mode (live preview and
+    /// source share the buffer, so they share the folds). Converted
+    /// to and from `folded` at a mode switch. See `folding.rs`.
+    folded_lines: std::collections::BTreeSet<usize>,
     fold_settings: FoldSettings,
     /// Typewriter/focus mode: the caret line stays centred in the
     /// scroll box and unfocused blocks (source: paragraphs) dim.
@@ -498,6 +502,9 @@ pub struct Editor {
     dropping_at: Option<gpui::Point<gpui::Pixels>>,
     /// The block the pointer is over, which is the only one showing a handle.
     hovered: Option<usize>,
+    /// The source line the pointer is over in a text-buffer mode, for
+    /// its fold chevron.
+    hovered_line: Option<usize>,
     /// The table cell the pointer is over, whose row and column show handles.
     hovered_cell: Option<(usize, Part)>,
     /// A table row's or column's menu: the table, the line and where it hangs.
@@ -543,6 +550,15 @@ pub struct Editor {
     /// The anchor whose text the pointer is over — see
     /// [`EditorEvent::AnchorHovered`].
     over_anchor: Option<AnchorId>,
+    /// The pointer is over a live-preview checkbox or link, where it
+    /// is a hand rather than an I-beam.
+    over_live: bool,
+    /// A live-preview link press being held: its URL, where it landed,
+    /// and whether Shift was held. The release follows it if it lands
+    /// where the press did — the press itself places the caret and
+    /// reveals the line, as a block link press does, so the link's own
+    /// element cannot take the click (see `follow_live_link`).
+    live_link_press: Option<(String, gpui::Point<gpui::Pixels>, bool)>,
     /// The host's scroll box, when it gave one, and the reveal the caret still
     /// owes it.
     scroll: Option<gpui::ScrollHandle>,
@@ -651,6 +667,7 @@ impl Editor {
             source_spans: None,
             chrome: Chrome::default(),
             folded: std::collections::BTreeSet::new(),
+            folded_lines: std::collections::BTreeSet::new(),
             fold_settings: FoldSettings::default(),
             focus_mode: false,
             line_numbers: true,
@@ -674,6 +691,7 @@ impl Editor {
             dropping: None,
             dropping_at: None,
             hovered: None,
+            hovered_line: None,
             hovered_cell: None,
             table_menu: Default::default(),
             text_menu: Default::default(),
@@ -691,6 +709,8 @@ impl Editor {
             dragging: None,
             over_text: false,
             over_anchor: None,
+            over_live: false,
+            live_link_press: None,
             scroll: None,
             reveal: None,
             drag_at: None,
@@ -938,6 +958,25 @@ impl Editor {
     /// box — what a jump to a heading wants, from either side of it.
     pub fn select_to_top(&mut self, selection: Selection, cx: &mut Context<Self>) {
         self.select_revealing(selection, Reveal::Top, cx);
+    }
+
+    /// Jump to the start of block `block` of the document as blocks
+    /// read it — an outline row, a heading fragment — in whichever
+    /// form it is being edited. In a text-buffer mode the block index
+    /// is resolved against the source as parsed, and the caret lands
+    /// at that block's first character in the buffer, scrolled to the
+    /// top; a fold hiding it opens first.
+    pub fn select_block_to_top(&mut self, block: usize, cx: &mut Context<Self>) {
+        if self.blocks() {
+            return self.select_to_top(Selection::at(Cursor::new(block, Part::Body, 0)), cx);
+        }
+        let source = self.source_text().to_string();
+        let doc = markdown::parse(&source);
+        let (_, offsets) =
+            markdown::serialize_at_many(&doc, &[Cursor::new(block, Part::Body, 0)], &self.marks);
+        if let Some(Some(offset)) = offsets.first() {
+            self.select_to_top(Selection::at(Cursor::new(0, Part::Code, *offset)), cx);
+        }
     }
 
     fn select_revealing(&mut self, selection: Selection, reveal: Reveal, cx: &mut Context<Self>) {
