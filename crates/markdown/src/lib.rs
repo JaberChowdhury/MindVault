@@ -95,10 +95,11 @@ pub use quote::Quote;
 #[cfg(feature = "gpui")]
 pub use render::{
     Annotation, BlockLayouts, Caption, CopyButton, Editing, FOCUS_DIM_OPACITY, FenceHost,
-    ImageOverlay, ImageOverlayCorner, LeaveBlock, OnImage, OnImageMenu, OnJump, OnLeave, OnResize,
-    OnRewrite, OnToggle, PAINTED_CONTEXT, RevealMode, SourceText, SpanJob, Spans, Toggle,
-    focus_opacity, focus_paragraph, image_source, markdown, render, render_live_preview,
-    render_source, render_with,
+    ImageOverlay, ImageOverlayCorner, LeaveBlock, LiveHit, LiveHitKind, OnImage, OnImageMenu,
+    OnJump, OnLeave, OnResize, OnRewrite, OnToggle, PAINTED_CONTEXT, RevealMode, SourceText,
+    SpanJob, Spans, Toggle, focus_opacity, focus_paragraph, follow_live_link, image_source,
+    live_all_foldable, live_enclosing, live_fold_range, live_foldable, live_hits,
+    live_line_is_code, markdown, render, render_live_preview, render_source, render_with,
 };
 pub use select::{Affinity, Cursor, Selection};
 pub use serialize::{

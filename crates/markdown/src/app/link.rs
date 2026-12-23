@@ -214,6 +214,21 @@ pub(crate) struct Jump {
 }
 
 impl Jump {
+    /// A jump table built by the caller: live preview's, whose targets
+    /// are source byte offsets rather than block indices — the
+    /// [`OnJump`] it is handed reads them that way.
+    pub(crate) fn from_parts(
+        to: OnJump,
+        anchors: Vec<(String, usize)>,
+        footnotes: Vec<(String, usize)>,
+    ) -> Self {
+        Self {
+            to,
+            anchors: anchors.into(),
+            footnotes: footnotes.into(),
+        }
+    }
+
     pub(crate) fn new(doc: &Doc, to: OnJump) -> Self {
         Self {
             to,

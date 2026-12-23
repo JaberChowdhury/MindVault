@@ -23,7 +23,7 @@
 //! shown text, hidden ranges, and offset round-trips through the pairs.
 
 use super::*;
-use ui::input::overdraw::Layers;
+use ui::{hover_card::HoverCard, input::overdraw::Layers};
 
 /// What ink a run is set in, resolved against the theme at paint.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,6 +112,38 @@ struct Deco {
     pairs: Vec<(Range<usize>, Range<usize>)>,
     kind: Kind,
     band: Band,
+    /// The clickable things on the line — checkboxes and links — in
+    /// shown order. See [`LiveHit`].
+    hits: Vec<LiveHit>,
+}
+
+/// A clickable thing live preview paints: a task's checkbox or a link.
+///
+/// `source` is the whole construct in the markdown (`- [ ]`, the label's
+/// brackets and destination, a `#tag`); `shown` is the part of the
+/// painted line that takes the click (the checkbox glyph, the label).
+/// In [`live_hits`] both are byte ranges over the whole source; the
+/// ranges a single decorated line carries are line-local, `shown`
+/// indexing that line's painted text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveHit {
+    pub source: Range<usize>,
+    pub shown: Range<usize>,
+    pub kind: LiveHitKind,
+}
+
+/// What a [`LiveHit`] does when clicked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveHitKind {
+    /// A task checkbox: flip the byte at `mark` (the space or `x`
+    /// between the brackets, a source offset in the same coordinates
+    /// as [`LiveHit::source`]) and nothing else moves.
+    Checkbox { checked: bool, mark: usize },
+    /// A link, as the URL the block renderer would hand the app: a web
+    /// or file destination as written, `wikilink:`/`wikilink-embed:`
+    /// for a wikilink, `tag:` for a `#tag`, `footnote:` for a footnote
+    /// reference, `#fragment` for a same-note heading link.
+    Link { url: String },
 }
 
 impl Deco {
@@ -128,6 +160,7 @@ struct Builder {
     text: String,
     runs: Vec<(usize, Style)>,
     pairs: Vec<(Range<usize>, Range<usize>)>,
+    hits: Vec<LiveHit>,
     /// The caret or selection is on this line: nothing hides, syntax is
     /// shown faint, and the pairs stay empty (shown text *is* the source).
     revealed: bool,
@@ -139,8 +172,27 @@ impl Builder {
             text: String::new(),
             runs: Vec::new(),
             pairs: Vec::new(),
+            hits: Vec::new(),
             revealed,
         }
+    }
+
+    /// Record a clickable thing. An outer construct recorded after its
+    /// label was painted (a link around a `#tag` in its label) takes
+    /// the click from anything it covers, the way the block renderer
+    /// gives the whole label to the link.
+    fn hit(&mut self, source: Range<usize>, shown: Range<usize>, kind: LiveHitKind) {
+        if shown.is_empty() {
+            return;
+        }
+        self.hits
+            .retain(|held| held.shown.end <= shown.start || held.shown.start >= shown.end);
+        self.hits.push(LiveHit {
+            source,
+            shown,
+            kind,
+        });
+        self.hits.sort_by_key(|hit| hit.shown.start);
     }
 
     /// Paint `piece` as shown text. Not source: the caller records the atom.
@@ -194,6 +246,7 @@ impl Builder {
             pairs: self.pairs,
             kind,
             band,
+            hits: self.hits,
         }
     }
 }
@@ -202,7 +255,7 @@ impl Builder {
 /// decide alone: a `#` inside a fence is code, a pipe row is a table only
 /// under its delimiter row.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Ctx {
+pub(super) enum Ctx {
     Normal,
     /// A fence's opening line; the range is its info string's first word
     /// within the line (empty when it has none).
@@ -865,14 +918,32 @@ fn block_line(
         b.verbatim(src, range.start..at, base);
         let mut content_style = base;
         match item.task {
-            Some(done) => {
+            Some((done, bracket)) => {
+                let glyph = if done { "☑" } else { "☐" };
+                let shown_start = b.text.len();
                 b.replace(
                     src,
                     at..item.content,
-                    if done { "☑ " } else { "☐ " },
+                    &format!("{glyph} "),
                     Style {
                         ink: Ink::Accent,
                         ..base
+                    },
+                );
+                // The click is the box itself: the glyph when decorated,
+                // the `[ ]` when the line is revealed raw. The space
+                // after it places a caret, as in blocks.
+                let shown = if b.revealed {
+                    bracket.clone()
+                } else {
+                    shown_start..shown_start + glyph.len()
+                };
+                b.hit(
+                    at..item.content,
+                    shown,
+                    LiveHitKind::Checkbox {
+                        checked: done,
+                        mark: bracket.start + 1,
                     },
                 );
                 if done {
@@ -970,11 +1041,11 @@ fn footnote_def(src: &str, range: Range<usize>) -> Option<usize> {
 }
 
 /// A list item's marker: where its content begins, whether the marker is a
-/// number, and for a task whether it is done.
+/// number, and for a task whether it is done and where its `[ ]` stands.
 struct Item {
     content: usize,
     ordered: bool,
-    task: Option<bool>,
+    task: Option<(bool, Range<usize>)>,
 }
 
 fn list_item(src: &str, range: Range<usize>) -> Option<Item> {
@@ -1004,7 +1075,7 @@ fn list_item(src: &str, range: Range<usize>) -> Option<Item> {
         if let Some(tail) = rest.strip_prefix(mark)
             && (tail.is_empty() || tail.starts_with([' ', '\t']))
         {
-            task = Some(done);
+            task = Some((done, content..content + mark.len()));
             content += mark.len() + (tail.len() - tail.trim_start_matches([' ', '\t']).len());
             break;
         }
@@ -1085,6 +1156,7 @@ fn construct(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> 
                 return None;
             }
             b.hide(src, at..at + 2, base);
+            let shown_start = b.text.len();
             b.verbatim(
                 src,
                 at + 2..at + close,
@@ -1093,7 +1165,15 @@ fn construct(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> 
                     ..base
                 },
             );
+            let shown = shown_start..b.text.len();
             b.hide(src, at + close..at + close + 1, base);
+            b.hit(
+                at..at + close + 1,
+                shown,
+                LiveHitKind::Link {
+                    url: crate::footnote_url(label),
+                },
+            );
             Some(at + close + 1)
         }
         b'[' => link(b, src, at, end, base),
@@ -1321,6 +1401,38 @@ fn destination(src: &str, at: usize, end: usize) -> Option<usize> {
     }
 }
 
+/// The URL a destination names, for the click: `(url "title")` and
+/// `(<url> "title")` answer the URL as written; a `[reference]` answers
+/// `reference:<label>` — a placeholder the whole-document pass resolves
+/// against the definitions (see [`resolve_hits`]), since one line cannot.
+/// `label` is the link text, which a collapsed `[]` reference names.
+fn destination_url(src: &str, at: usize, after: usize, label: &str) -> String {
+    let text = src[at..after].trim();
+    if let Some(inside) = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+        let inside = inside.trim();
+        if let Some(angle) = inside.strip_prefix('<') {
+            if let Some(close) = angle.find('>') {
+                return angle[..close].to_string();
+            }
+        }
+        // The URL is the first token; a title follows it. Escaped
+        // spaces and parens in a bare URL stay as written — the block
+        // parser unescapes them, and a click on such a spelling is
+        // rare enough to leave to it.
+        return inside
+            .split(char::is_whitespace)
+            .next()
+            .unwrap_or_default()
+            .to_string();
+    }
+    let reference = text
+        .strip_prefix('[')
+        .and_then(|t| t.strip_suffix(']'))
+        .filter(|reference| !reference.is_empty())
+        .unwrap_or(label);
+    format!("reference:{reference}")
+}
+
 /// `[label](url)`: the label, underlined, its marks still read.
 fn link(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Option<usize> {
     let (label, after_label) = bracket(src, at, end)?;
@@ -1330,8 +1442,12 @@ fn link(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Optio
         ..base
     };
     b.hide(src, at..label.start, style);
+    let shown_start = b.text.len();
     inline(b, src, label.clone(), style);
+    let shown = shown_start..b.text.len();
     b.hide(src, label.end..after, style);
+    let url = destination_url(src, after_label, after, &src[label.clone()]);
+    b.hit(at..after, shown, LiveHitKind::Link { url });
     Some(after)
 }
 
@@ -1346,19 +1462,29 @@ fn image(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Opti
         ink: Ink::Muted,
         ..base
     };
+    let mut shown_start = b.text.len();
+    let shown_end;
     if b.revealed {
         b.hide(src, at..alt.start, style);
+        shown_start = b.text.len();
         b.verbatim(src, alt.clone(), base);
+        shown_end = b.text.len();
         b.hide(src, alt.end..after, style);
     } else {
-        let label = &src[alt];
+        let label = &src[alt.clone()];
         let display = if label.is_empty() {
             "🖼".to_string()
         } else {
             format!("🖼 {label}")
         };
         b.replace(src, at..after, &display, style);
+        shown_end = b.text.len();
     }
+    // As in blocks, the picture is a link to where it points. Revealed,
+    // the alt text takes the click; decorated, the whole atom does.
+    let shown = shown_start..shown_end;
+    let url = destination_url(src, after_alt, after, &src[alt]);
+    b.hit(at..after, shown, LiveHitKind::Link { url });
     Some(after)
 }
 
@@ -1375,15 +1501,29 @@ fn wikilink(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> O
         ..base
     };
     b.hide(src, at..content.start, style);
-    match src[content.clone()].find('|') {
+    let (destination, shown_start) = match src[content.clone()].find('|') {
         Some(pipe) => {
             let label = content.start + pipe + 1..content.end;
             b.hide(src, content.start..label.start, style);
+            let shown_start = b.text.len();
             inline(b, src, label, style);
+            (&src[content.start..content.start + pipe], shown_start)
         }
-        None => inline(b, src, content.clone(), style),
-    }
+        None => {
+            let shown_start = b.text.len();
+            inline(b, src, content.clone(), style);
+            (&src[content.clone()], shown_start)
+        }
+    };
+    let shown = shown_start..b.text.len();
     b.hide(src, close..close + 2, style);
+    b.hit(
+        at..close + 2,
+        shown,
+        LiveHitKind::Link {
+            url: crate::Wikilink::new(destination).to_url(),
+        },
+    );
     Some(close + 2)
 }
 
@@ -1405,6 +1545,8 @@ fn embed(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Opti
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "avif" | "bmp"
         )
     }) && name.contains('.');
+    let shown_start = b.text.len();
+    let shown_end;
     if picture && !b.revealed {
         b.replace(
             src,
@@ -1415,15 +1557,38 @@ fn embed(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Opti
                 ..base
             },
         );
+        shown_end = b.text.len();
     } else {
         let style = Style {
             ink: Ink::Accent,
             ..base
         };
         b.hide(src, at..content.start, style);
+        let shown_start = b.text.len();
         b.verbatim(src, content.start..name_end, style);
+        shown_end = b.text.len();
         b.hide(src, name_end..close + 2, style);
+        // The name alone takes the click, as a wikilink's label does.
+        let mut target = crate::Wikilink::new(name);
+        target.embed = true;
+        b.hit(
+            at..close + 2,
+            shown_start..shown_end,
+            LiveHitKind::Link {
+                url: target.to_url(),
+            },
+        );
+        return Some(close + 2);
     }
+    let mut target = crate::Wikilink::new(name);
+    target.embed = true;
+    b.hit(
+        at..close + 2,
+        shown_start..shown_end,
+        LiveHitKind::Link {
+            url: target.to_url(),
+        },
+    );
     Some(close + 2)
 }
 
@@ -1450,8 +1615,21 @@ fn autolink(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> O
         ..base
     };
     b.hide(src, at..at + 1, style);
+    let shown_start = b.text.len();
     b.verbatim(src, at + 1..close, style);
+    let shown = shown_start..b.text.len();
     b.hide(src, close..close + 1, style);
+    b.hit(
+        at..close + 1,
+        shown,
+        LiveHitKind::Link {
+            url: if email && !scheme {
+                format!("mailto:{inside}")
+            } else {
+                inside.to_string()
+            },
+        },
+    );
     Some(close + 1)
 }
 
@@ -1471,10 +1649,17 @@ fn tag(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Option
         .map(|(ix, c)| ix + c.len_utf8())?;
     let name = &text[..len];
     let name = name.trim_end_matches(['-', '/']);
-    if name.is_empty() || name.chars().all(|c| c.is_ascii_digit()) {
+    // The block renderer's rule (`crate::tags::inline_tags`): a letter
+    // or underscore somewhere, and not starting with `-` or `/` — what
+    // paints as a tag is what the vault index counts.
+    if name.is_empty()
+        || name.starts_with(['-', '/'])
+        || !name.chars().any(|c| c.is_alphabetic() || c == '_')
+    {
         return None;
     }
     let after = at + 1 + name.len();
+    let shown_start = b.text.len();
     b.verbatim(
         src,
         at..after,
@@ -1483,7 +1668,312 @@ fn tag(b: &mut Builder, src: &str, at: usize, end: usize, base: Style) -> Option
             ..base
         },
     );
+    b.hit(
+        at..after,
+        shown_start..b.text.len(),
+        LiveHitKind::Link {
+            url: format!("tag:{name}"),
+        },
+    );
     Some(after)
+}
+
+/// Every clickable thing in `source` as live preview paints it away
+/// from the caret: checkboxes and links, in document order, with
+/// `source` ranges over the whole text and `shown` ranges over the
+/// decorated line each stands on, offset by that line's start in the
+/// source (so the two ranges of a hit are directly comparable).
+/// Reference links are resolved against the document's definitions;
+/// one naming no definition is not a link and does not appear.
+pub fn live_hits(source: &str) -> Vec<LiveHit> {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let ctxs = contexts(&lines);
+    let definitions = link_definitions(source);
+    let mut hits = Vec::new();
+    let mut start = 0;
+    for (index, line) in lines.iter().enumerate() {
+        let mut deco = decorate(line, &ctxs[index], false);
+        resolve_hits(&mut deco.hits, &definitions);
+        hits.extend(deco.hits.into_iter().map(|hit| LiveHit {
+            source: start + hit.source.start..start + hit.source.end,
+            shown: start + hit.shown.start..start + hit.shown.end,
+            kind: match hit.kind {
+                LiveHitKind::Checkbox { checked, mark } => LiveHitKind::Checkbox {
+                    checked,
+                    mark: start + mark,
+                },
+                link => link,
+            },
+        }));
+        start += line.len() + 1;
+    }
+    hits
+}
+
+/// The document's link reference definitions, normalized label to URL:
+/// `[label]: url "title"` at a line's start (quoted or indented a
+/// little). The first definition of a label wins, as CommonMark has it.
+fn link_definitions(source: &str) -> Vec<(String, String)> {
+    if !source.contains("]:") {
+        return Vec::new();
+    }
+    let mut definitions: Vec<(String, String)> = Vec::new();
+    for line in source.lines() {
+        let mut rest = line.trim_start_matches([' ', '\t']);
+        while let Some(after) = rest.strip_prefix('>') {
+            rest = after
+                .strip_prefix(' ')
+                .unwrap_or(after)
+                .trim_start_matches([' ', '\t']);
+        }
+        let Some(rest) = rest.strip_prefix('[') else {
+            continue;
+        };
+        let Some((label, after)) = rest.split_once("]:") else {
+            continue;
+        };
+        if label.is_empty() || label.starts_with('^') {
+            continue;
+        }
+        let after = after.trim();
+        let url = if let Some(angle) = after.strip_prefix('<') {
+            match angle.find('>') {
+                Some(close) => &angle[..close],
+                None => continue,
+            }
+        } else {
+            after.split(char::is_whitespace).next().unwrap_or_default()
+        };
+        if url.is_empty() {
+            continue;
+        }
+        let label = crate::normalize_label(label);
+        if !definitions.iter().any(|(held, _)| *held == label) {
+            definitions.push((label, url.to_string()));
+        }
+    }
+    definitions
+}
+
+/// Resolve `reference:<label>` link placeholders (see
+/// [`destination_url`]) against the document's definitions, dropping
+/// a hit whose reference names nothing — in blocks that spelling is
+/// prose, not a link.
+fn resolve_hits(hits: &mut Vec<LiveHit>, definitions: &[(String, String)]) {
+    hits.retain_mut(|hit| {
+        let LiveHitKind::Link { url } = &mut hit.kind else {
+            return true;
+        };
+        let Some(label) = url.strip_prefix("reference:") else {
+            return true;
+        };
+        let label = crate::normalize_label(label);
+        match definitions.iter().find(|(held, _)| *held == label) {
+            Some((_, resolved)) => {
+                *url = resolved.clone();
+                true
+            }
+            None => false,
+        }
+    });
+}
+
+/// Whether `line` of `source` paints as code — a fence's body or
+/// delimiters, math, frontmatter — where markdown constructs are
+/// literal text, not live ones.
+pub fn live_line_is_code(source: &str, line: usize) -> bool {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let ctxs = contexts(&lines);
+    ctxs.get(line).is_some_and(|ctx| {
+        matches!(
+            ctx,
+            Ctx::FenceOpen(_)
+                | Ctx::FenceBody
+                | Ctx::FenceClose
+                | Ctx::MathOpen
+                | Ctx::MathBody
+                | Ctx::MathClose
+                | Ctx::FrontDelimiter
+                | Ctx::Frontmatter
+        )
+    })
+}
+
+/// The lines a fold rooted at `line` hides in `source` — `line + 1..end`,
+/// never the root itself — or `None` when there is nothing under it.
+/// The line form of [`crate::fold::fold_range`]: a heading hides its
+/// section, any other line hides the more-indented lines under it
+/// (blank lines ridden over, not trailing). A line inside a fence,
+/// frontmatter or math roots nothing.
+pub fn live_fold_range(source: &str, line: usize) -> Option<Range<usize>> {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let ctxs = contexts(&lines);
+    fold_range_lines(&lines, &ctxs, line)
+}
+
+/// Whether `line` can root a fold in `source` under `options`, and of
+/// which kind — the line form of [`crate::fold::foldable`].
+pub fn live_foldable(
+    source: &str,
+    line: usize,
+    options: crate::FoldOptions,
+) -> Option<crate::FoldKind> {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let ctxs = contexts(&lines);
+    foldable_lines(&lines, &ctxs, line, options)
+}
+
+/// Every line that can root a fold in `source` under `options`.
+pub fn live_all_foldable(source: &str, options: crate::FoldOptions) -> Vec<usize> {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let ctxs = contexts(&lines);
+    (0..lines.len())
+        .filter(|line| foldable_lines(&lines, &ctxs, *line, options).is_some())
+        .collect()
+}
+
+/// The foldable lines whose range contains `line`, plus `line` itself
+/// when it is foldable, shallowest first — the line form of
+/// [`crate::fold::enclosing`].
+pub fn live_enclosing(source: &str, line: usize, options: crate::FoldOptions) -> Vec<usize> {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let ctxs = contexts(&lines);
+    (0..=line.min(lines.len().saturating_sub(1)))
+        .filter(|root| {
+            foldable_lines(&lines, &ctxs, *root, options).is_some()
+                && (*root == line
+                    || fold_range_lines(&lines, &ctxs, *root)
+                        .is_some_and(|range| range.contains(&line)))
+        })
+        .collect()
+}
+
+fn foldable_lines(
+    lines: &[&str],
+    ctxs: &[Ctx],
+    line: usize,
+    options: crate::FoldOptions,
+) -> Option<crate::FoldKind> {
+    let text = lines.get(line)?;
+    if !matches!(ctxs[line], Ctx::Normal | Ctx::CalloutBody) {
+        return None;
+    }
+    let kind = if heading_level(text).is_some() {
+        crate::FoldKind::Heading
+    } else {
+        crate::FoldKind::Indent
+    };
+    let allowed = match kind {
+        crate::FoldKind::Heading => options.heading,
+        crate::FoldKind::Indent => options.indent,
+    };
+    (allowed && fold_range_lines(lines, ctxs, line).is_some()).then_some(kind)
+}
+
+fn fold_range_lines(lines: &[&str], ctxs: &[Ctx], line: usize) -> Option<Range<usize>> {
+    let text = lines.get(line)?;
+    if !matches!(ctxs[line], Ctx::Normal | Ctx::CalloutBody) {
+        return None;
+    }
+    let end = if let Some(level) = heading_level(text) {
+        let mut end = line + 1;
+        while end < lines.len() {
+            if matches!(ctxs[end], Ctx::Normal | Ctx::CalloutBody)
+                && heading_level(lines[end]).is_some_and(|next| next <= level)
+            {
+                break;
+            }
+            end += 1;
+        }
+        end
+    } else {
+        let indent = indent_of(text);
+        let mut end = line + 1;
+        let mut scan = line + 1;
+        while scan < lines.len() {
+            if lines[scan].trim().is_empty() {
+                scan += 1;
+            } else if indent_of(lines[scan]) > indent
+                && matches!(
+                    ctxs[scan],
+                    Ctx::Normal | Ctx::CalloutBody | Ctx::TableRow(_)
+                )
+            {
+                scan += 1;
+                end = scan;
+            } else {
+                break;
+            }
+        }
+        end
+    };
+    (end > line + 1).then_some(line + 1..end)
+}
+
+/// A line's indent in columns, a tab counting four.
+fn indent_of(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| matches!(c, ' ' | '\t'))
+        .map(|c| if c == '\t' { 4 } else { 1 })
+        .sum()
+}
+
+/// Which lines the folded roots hide — the line form of
+/// [`crate::fold::hidden`]. A root that no longer folds hides nothing.
+pub(super) fn hidden_lines(
+    lines: &[&str],
+    ctxs: &[Ctx],
+    folded: &std::collections::BTreeSet<usize>,
+    options: crate::FoldOptions,
+) -> Vec<bool> {
+    let mut hidden = vec![false; lines.len()];
+    for root in folded {
+        if foldable_lines(lines, ctxs, *root, options).is_none() {
+            continue;
+        }
+        if let Some(range) = fold_range_lines(lines, ctxs, *root) {
+            for at in range {
+                if at < hidden.len() {
+                    hidden[at] = true;
+                }
+            }
+        }
+    }
+    hidden
+}
+
+/// The lines `folded` roots hide in a text-buffer render, with any
+/// line the selection touches kept visible — the caret must not sit
+/// in the dark because a host restored a fold over it.
+pub(super) fn source_hidden(
+    code: &str,
+    ranges: &[Range<usize>],
+    folded: &std::collections::BTreeSet<usize>,
+    options: crate::FoldOptions,
+    selection: Option<Selection>,
+) -> Vec<bool> {
+    if folded.is_empty() {
+        return vec![false; ranges.len()];
+    }
+    let lines: Vec<&str> = ranges.iter().map(|range| &code[range.clone()]).collect();
+    let ctxs = contexts(&lines);
+    let mut hidden = hidden_lines(&lines, &ctxs, folded, options);
+    if let Some(selection) = selection {
+        let (start, end) = selection.ordered();
+        if start.block == 0 && start.part == Part::Code {
+            let end = if end.block == 0 {
+                end.offset
+            } else {
+                code.len()
+            };
+            for (index, span) in ranges.iter().enumerate() {
+                if span.start <= end && start.offset <= span.end {
+                    hidden[index] = false;
+                }
+            }
+        }
+    }
+    hidden
 }
 
 /// What paints with a decorated line: the selection and annotations under
@@ -1504,6 +1994,10 @@ struct LiveRowPaint {
     font: SharedString,
     /// Washes over the whole text, in the order given.
     washes: Vec<(Range<usize>, Hsla)>,
+    /// IME composition ranges over the whole text, underlined straight
+    /// as blocks paint them. The source view leaves preedit unmarked
+    /// (it is code); live preview is prose, so it marks it.
+    composing: Vec<(Range<usize>, Hsla)>,
     selection: Option<(Range<usize>, Hsla)>,
     caret_color: Hsla,
     /// What the text is painted on.
@@ -1529,6 +2023,14 @@ impl LiveRowPaint {
                     // line's hidden syntax is not prose to spell-check, and
                     // the revealed line is the source view's shape.
                     AnnotationPaint::Wash(color) => Some((range, color)),
+                    _ => None,
+                })
+                .collect(),
+            composing: overlay
+                .annotated(code.len(), theme)
+                .into_iter()
+                .filter_map(|(range, paint)| match paint {
+                    AnnotationPaint::Composing(color) => Some((range, color)),
                     _ => None,
                 })
                 .collect(),
@@ -1616,6 +2118,29 @@ impl LiveRowPaint {
                 window,
             );
         }
+        // The composition's straight underline, in the last two pixels
+        // of the line box where gpui puts its own (see `paint_underline`
+        // in the block text paint).
+        for (range, color) in &self.composing {
+            let (from, to) = (range.start.max(span.start), range.end.min(span.end));
+            if from >= to {
+                continue;
+            }
+            let shown = shown.range(&(from - span.start..to - span.start));
+            for rect in range_rects(layout, &shown, 0.0, 0.0, TextAlign::Left) {
+                window.paint_quad(quad(
+                    Bounds::new(
+                        point(rect.left(), rect.bottom() - px(2.0)),
+                        gpui::size(rect.size.width, px(1.0)),
+                    ),
+                    px(0.0),
+                    *color,
+                    px(0.0),
+                    gpui::transparent_black(),
+                    BorderStyle::default(),
+                ));
+            }
+        }
         if let Some(offset) = self.caret.filter(|at| span.contains(at) || *at == span.end) {
             let at = shown.at(offset - span.start);
             let glyph = self
@@ -1656,10 +2181,102 @@ fn metrics(kind: Kind, typography: &Typography) -> (f32, f32, FontWeight) {
     (metrics.size(), metrics.line_height(), metrics.weight)
 }
 
+/// Where a `#fragment` or footnote click lands in the source: heading
+/// anchors (GitHub slugs, duplicates suffixed) and footnote definitions,
+/// each at its line's start offset. Lines inside a fence, frontmatter
+/// or math name nothing, as the parser would have it.
+fn jump_targets(
+    lines: &[&str],
+    ranges: &[Range<usize>],
+    ctxs: &[Ctx],
+) -> (Vec<(String, usize)>, Vec<(String, usize)>) {
+    let mut anchors: Vec<(String, usize)> = Vec::new();
+    let mut footnotes = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if !matches!(ctxs[index], Ctx::Normal | Ctx::CalloutBody) {
+            continue;
+        }
+        let at = ranges[index].start;
+        if let Some(level) = heading_level(line) {
+            let text = plain_heading(line, level);
+            let slug = crate::doc::slug(&text);
+            let taken = anchors
+                .iter()
+                .filter(|(held, _)| *held == slug || held.starts_with(&format!("{slug}-")))
+                .count();
+            let anchor = if taken == 0 {
+                slug
+            } else {
+                format!("{slug}-{taken}")
+            };
+            anchors.push((anchor, at));
+        }
+        let rest = line.trim_start_matches(' ');
+        if let Some(label_end) = footnote_def(rest, 0..rest.len()) {
+            footnotes.push((
+                crate::normalize_label(&rest[2..label_end]),
+                at + (line.len() - rest.len()),
+            ));
+        }
+    }
+    (anchors, footnotes)
+}
+
+/// A heading line's words as the parser reads them, near enough for a
+/// slug: hashes and quote markers off, closing hashes off, inline
+/// markup stripped to its text.
+fn plain_heading(line: &str, level: u8) -> String {
+    let mut rest = line.trim_start_matches(' ');
+    while let Some(after) = rest.strip_prefix('>') {
+        rest = after.strip_prefix(' ').unwrap_or(after);
+    }
+    let rest = rest[level as usize..].trim();
+    let rest = rest.trim_end_matches('#').trim_end();
+    let mut out = String::with_capacity(rest.len());
+    let mut chars = rest.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '*' | '_' | '~' | '`' => {}
+            '[' => {
+                // `[[target|alias]]` reads as the alias, `[label](url)`
+                // as the label; a bare bracket is a bracket.
+                let tail: String = chars.clone().collect();
+                if let Some(close) = tail.find(']') {
+                    let label = &tail[..close];
+                    let label = label.rsplit('|').next().unwrap_or(label);
+                    out.push_str(label.trim_start_matches('['));
+                    for _ in 0..close {
+                        chars.next();
+                    }
+                    // The closing bracket itself, and a destination
+                    // or second bracket after it, are machinery.
+                    chars.next();
+                    if chars.peek() == Some(&'(') || chars.peek() == Some(&'[') {
+                        let closer = if chars.peek() == Some(&'(') { ')' } else { ']' };
+                        for c in chars.by_ref() {
+                            if c == closer {
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out.trim().to_string()
+}
+
 /// One decorated line as an element: its shown text with runs resolved
 /// against the theme, the canvas under it recording its layout with its
 /// [`Shown`] pairs and painting the washes, the canvas over it painting the
-/// caret. `span` is the line's slice of the whole source.
+/// caret. `span` is the line's slice of the whole source. Links on the
+/// line click and hover exactly as the block renderer's do — the same
+/// [`InteractiveText`] ranges, the same `follow`, the same hover card —
+/// and every hit's painted rect is recorded for the editor's checkbox
+/// press and pointer shape.
 #[allow(clippy::too_many_arguments)]
 fn line_element(
     deco: Deco,
@@ -1670,6 +2287,7 @@ fn line_element(
     highlight: crate::HighlightPaint,
     layouts: Option<&BlockLayouts>,
     opacity: f32,
+    base: &Option<std::path::PathBuf>,
 ) -> AnyElement {
     let (size, line_height, base_weight) = metrics(deco.kind, typography);
     let mut runs: Vec<TextRun> = deco
@@ -1724,8 +2342,51 @@ fn line_element(
         });
     }
     let shown = deco.shown();
-    let styled = StyledText::new(SharedString::from(deco.text)).with_runs(runs.clone());
+    let styled = StyledText::new(SharedString::from(deco.text.clone())).with_runs(runs.clone());
     let layout = styled.layout().clone();
+    // The line's links hover as the block text paint wires them. The
+    // click itself is the host's ([`follow_live_link`]): the press
+    // places the caret and reveals the line, so by the release the
+    // label no longer stands where it was pressed, and a range test
+    // against the revealed text would miss short labels entirely.
+    let links: Vec<(Range<usize>, String)> = deco
+        .hits
+        .iter()
+        .filter_map(|hit| match &hit.kind {
+            LiveHitKind::Link { url } => Some((hit.shown.clone(), url.clone())),
+            LiveHitKind::Checkbox { .. } => None,
+        })
+        .collect();
+    let painted: AnyElement = if links.is_empty() {
+        styled.into_any_element()
+    } else {
+        let hovered = links.clone();
+        let hover_base = base.clone();
+        let delay_base = base.clone();
+        let trigger =
+            InteractiveText::new(ElementId::named_usize("md-live-text", span.start), styled);
+        let delayed = hovered.clone();
+        HoverCard::attach_text_delayed(
+            trigger,
+            move |at, cx| {
+                let Some((_, url)) = delayed.iter().find(|(range, _)| range.contains(&at)) else {
+                    return std::time::Duration::ZERO;
+                };
+                let link = crate::Link::new(url, delay_base.as_deref());
+                crate::app::link::hover_delay(link, cx)
+            },
+            move |at, _, _| {
+                let (_, url) = hovered.iter().find(|(range, _)| range.contains(&at))?;
+                let url = url.clone();
+                let base = hover_base.clone();
+                Some(move |window: &mut Window, cx: &mut App| {
+                    let link = crate::Link::new(&url, base.as_deref());
+                    crate::app::link::hover(link, window, cx)
+                })
+            },
+        )
+        .into_any_element()
+    };
     let over = {
         let (span, shown, layout, paint) =
             (span.clone(), shown.clone(), layout.clone(), paint.clone());
@@ -1738,6 +2399,7 @@ fn line_element(
     };
     let sink = layouts.cloned();
     let paint = paint.clone();
+    let hits = deco.hits.clone();
     let underlay = canvas(
         |_, _, _| (),
         move |_, _, window, _| {
@@ -1750,13 +2412,31 @@ fn line_element(
                     shown.clone(),
                     TextAlign::Left,
                 );
+                for hit in &hits {
+                    let (mark, url) = match &hit.kind {
+                        LiveHitKind::Checkbox { mark, .. } => (Some(span.start + mark), None),
+                        LiveHitKind::Link { url } => (None, Some(url.clone())),
+                    };
+                    for rect in range_rects(&layout, &hit.shown, 0.0, 0.0, TextAlign::Left) {
+                        sink.record_live_hit(mark, url.clone(), rect);
+                    }
+                }
             }
             paint.paint_under(&span, &shown, &layout, window);
         },
     )
     .absolute()
     .size_full();
-    let text = div().relative().child(underlay).child(styled).child(over);
+    let text = div()
+        .relative()
+        .child(underlay)
+        .child(painted)
+        .child(over)
+        // The press's modifiers are recorded for `follow` either way
+        // (Ctrl/Cmd+click routing), as in blocks.
+        .on_mouse_down(MouseButton::Left, move |event, _, _| {
+            crate::app::link::note_press(event.modifiers);
+        });
     let mut line = div()
         .px(px(CODE_PADDING_X))
         .opacity(opacity)
@@ -1768,6 +2448,32 @@ fn line_element(
         Band::Callout => line.bg(theme.accent.opacity(0.08)),
     };
     line.child(text).into_any_element()
+}
+
+/// Follow a live-preview link the host took a click on, exactly as a
+/// block link click is followed: a `#fragment` or footnote reference
+/// answers through `jump` with the target line's source byte offset,
+/// anything else goes to the app's installed handler against `base`
+/// (external URLs, wikilinks — broken ones included — tags, images).
+pub fn follow_live_link(
+    url: &str,
+    source: &str,
+    base: Option<&std::path::Path>,
+    jump: super::OnJump,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut ranges = Vec::with_capacity(lines.len());
+    let mut at = 0;
+    for line in &lines {
+        ranges.push(at..at + line.len());
+        at += line.len() + 1;
+    }
+    let ctxs = contexts(&lines);
+    let (anchors, footnotes) = jump_targets(&lines, &ranges, &ctxs);
+    let jump = crate::app::link::Jump::from_parts(jump, anchors, footnotes);
+    crate::app::link::follow(crate::Link::new(url, base), Some(&jump), window, cx);
 }
 
 /// Paint a document's markdown source as live preview: decorated in place,
@@ -1782,6 +2488,14 @@ fn line_element(
 /// view's furniture and are not painted here, whatever
 /// [`Editing::line_numbers`] says; typewriter dimming
 /// ([`Editing::focus_line`]) is honoured as in the source view.
+///
+/// Links hover as in blocks, against [`Editing::base`]; the host
+/// takes the click itself and answers it with [`follow_live_link`],
+/// whose jump target is the *source byte offset* of the heading or
+/// definition line (there are no blocks here to number).
+/// [`Editing::folded`] holds folded
+/// root *line* indices, gated by [`Editing::fold_options`]; the lines
+/// under a root are not painted, except any the selection touches.
 pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) -> AnyElement {
     let code: &str = &source.code;
     let theme = editing.theme(cx);
@@ -1795,8 +2509,12 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         keep,
         scroll,
         focus_line,
+        base,
+        folded,
+        fold_options,
         ..
     } = editing;
+    let base = base.map(Path::to_path_buf);
     let typography = typography.unwrap_or_else(|| cx.typography());
     let overlay = Overlay {
         block: 0,
@@ -1820,7 +2538,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         sizing: None,
         table_controls: false,
         copy: CopyButton::Hidden,
-        base: None,
+        base: base.as_deref(),
         highlight: crate::paint::marks::highlight_paint_of(cx),
         find: crate::paint::find::find_paint_of(cx),
         comment: crate::paint::comment::comment_paint_of(cx),
@@ -1859,6 +2577,10 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         .map(|range| &code[range.clone()])
         .collect();
     let ctxs: Rc<[Ctx]> = contexts(&lines).into();
+    let definitions: Rc<[(String, String)]> = link_definitions(code).into();
+    // Folded sections paint nothing.
+    let hidden: Rc<[bool]> =
+        source_hidden(code, &source.ranges, folded, fold_options, selection).into();
     let focus_range = focus_line.map(|line| {
         let blank: Vec<bool> = lines.iter().map(|line| line.trim().is_empty()).collect();
         focus_paragraph(&blank, line)
@@ -1877,9 +2599,11 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         let lines = lines
             .iter()
             .enumerate()
+            .filter(|(index, _)| !hidden[*index])
             .map(|(index, line)| {
                 let span = source.ranges[index].clone();
-                let deco = decorate(line, &ctxs[index], revealed(&span));
+                let mut deco = decorate(line, &ctxs[index], revealed(&span));
+                resolve_hits(&mut deco.hits, &definitions);
                 line_element(
                     deco,
                     span,
@@ -1889,6 +2613,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
                     highlight,
                     None,
                     opacity(index),
+                    &base,
                 )
             })
             .collect::<Vec<_>>();
@@ -1947,7 +2672,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
     let column = Column {
         layouts: layouts.clone(),
         keys,
-        hidden: Rc::from([]),
+        hidden,
         gaps,
         guesses,
         keep: kept,
@@ -1958,7 +2683,8 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         },
         build: Box::new(move |index, window, _| {
             let span = ranges[index].clone();
-            let deco = decorate(&code[span.clone()], &ctxs[index], revealed(&span));
+            let mut deco = decorate(&code[span.clone()], &ctxs[index], revealed(&span));
+            resolve_hits(&mut deco.hits, &definitions);
             line_element(
                 deco,
                 span,
@@ -1968,6 +2694,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
                 highlight,
                 Some(&sink),
                 opacity(index),
+                &base,
             )
         }),
     };
@@ -2251,6 +2978,75 @@ mod tests {
         );
         assert_eq!(paint("claim[^1] here").text, "claim1 here");
         assert_eq!(paint("[^1]: the note").text, "1 the note");
+    }
+
+    #[test]
+    fn hits_name_checkboxes_and_links() {
+        let source = "- [ ] open\n- [X] done\nsee [docs](https://example.com/x \"t\") and [[Note|alias]] #tag/x [^1]\n\n[^1]: def\n[ref]: https://ref.example\nuse [the ref][ref] and [missing][nope] and <a@b.example>";
+        let hits = live_hits(source);
+        let kinds: Vec<&LiveHitKind> = hits.iter().map(|hit| &hit.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                &LiveHitKind::Checkbox {
+                    checked: false,
+                    mark: 3
+                },
+                &LiveHitKind::Checkbox {
+                    checked: true,
+                    mark: 14
+                },
+                &LiveHitKind::Link {
+                    url: "https://example.com/x".into()
+                },
+                &LiveHitKind::Link {
+                    url: "wikilink:Note".into()
+                },
+                &LiveHitKind::Link {
+                    url: "tag:tag/x".into()
+                },
+                &LiveHitKind::Link {
+                    url: "footnote:1".into()
+                },
+                &LiveHitKind::Link {
+                    url: "https://ref.example".into()
+                },
+                &LiveHitKind::Link {
+                    url: "mailto:a@b.example".into()
+                },
+            ],
+            "in document order, references resolved, unresolved dropped"
+        );
+        // The shown range is the label/glyph, not the machinery.
+        let deco = paint("- [ ] open");
+        assert_eq!(deco.hits[0].shown, 0.."☐".len());
+        let deco = paint("see [[Note|alias]]");
+        assert_eq!(&deco.text[deco.hits[0].shown.clone()], "alias");
+        // A revealed line's checkbox hit is its brackets.
+        let deco = revealed("- [ ] open");
+        assert_eq!(deco.hits[0].shown, 2..5);
+        // Nothing clickable inside a fence or a code span.
+        assert!(live_hits("```\n- [ ] x [[Note]]\n```\n`[[Note]]`").is_empty());
+    }
+
+    #[test]
+    fn line_folds_hide_sections_and_children() {
+        let source = "# A\nbody\n## B\ndeep\n# C\n- one\n  - child\n  - child2\n- two\ntail";
+        assert_eq!(live_fold_range(source, 0), Some(1..4));
+        assert_eq!(live_fold_range(source, 2), Some(3..4));
+        assert_eq!(live_fold_range(source, 4), Some(5..10));
+        assert_eq!(live_fold_range(source, 5), Some(6..8));
+        assert_eq!(live_fold_range(source, 1), None);
+        assert_eq!(
+            live_all_foldable(source, crate::FoldOptions::default()),
+            [0, 2, 4, 5]
+        );
+        assert_eq!(
+            live_enclosing(source, 3, crate::FoldOptions::default()),
+            [0, 2]
+        );
+        // A heading in a fence folds nothing.
+        assert_eq!(live_fold_range("```\n# x\nbody\n```", 1), None);
     }
 
     #[test]

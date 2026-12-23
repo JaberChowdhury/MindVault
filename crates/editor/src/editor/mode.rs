@@ -90,6 +90,27 @@ impl Editor {
     /// Turn the document into the other form, caret and all. The half of
     /// [`Self::set_mode`] that needs no window.
     pub(super) fn switch(&mut self, mode: Mode) {
+        // Folds cross with the caret: block roots become line roots
+        // going into a text buffer, and line roots become block roots
+        // coming back, so a folded section stays folded in every form.
+        let from = self.mode;
+        if from == Mode::Blocks && mode.is_text_buffer() && !self.folded.is_empty() {
+            let mut synced = self.synced.borrow_mut();
+            synced.set_doc(self.doc.shared());
+            let at: Vec<Cursor> = self
+                .folded
+                .iter()
+                .map(|root| Cursor::new(*root, Part::Body, 0))
+                .collect();
+            let offsets = synced.offsets(&at);
+            let text = synced.text().to_string();
+            drop(synced);
+            self.folded_lines = offsets
+                .into_iter()
+                .filter_map(|offset| offset.map(|offset| super::folding::line_of(&text, offset)))
+                .filter(|line| markdown::live_fold_range(&text, *line).is_some())
+                .collect();
+        }
         let selection = switch(
             &mut self.doc,
             &mut self.synced.borrow_mut(),
@@ -100,6 +121,23 @@ impl Editor {
         );
         self.selection = selection;
         self.mode = mode;
+        if from.is_text_buffer() && mode == Mode::Blocks && !self.folded_lines.is_empty() {
+            let source = {
+                let synced = self.synced.borrow();
+                synced.text().to_string()
+            };
+            let offsets: Vec<usize> = self
+                .folded_lines
+                .iter()
+                .map(|line| super::folding::root_offset(&source, *line))
+                .collect();
+            let at = self.synced.borrow().cursors(&offsets);
+            self.folded = at
+                .into_iter()
+                .filter_map(|at| at.map(|at| at.block))
+                .filter(|root| markdown::fold::fold_range(&self.doc.blocks, *root).is_some())
+                .collect();
+        }
     }
 
     /// [`Mode::Source`] if the document is in blocks, and back again — what a
