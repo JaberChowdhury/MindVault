@@ -2523,72 +2523,6 @@ impl NotesApp {
                 ),
             );
 
-        // Explorer presentation switch (tree / navigator), labelled
-        // rather than icon-only so the mode is discoverable; the
-        // navigator side carries the command tooltip (name + hotkey).
-        let mode_row = (self.left_view == LeftView::Files).then(|| {
-            let mode = self.explorer_mode;
-            let mut segment =
-                |id: &'static str,
-                 label: &'static str,
-                 target: crate::explorer_ops::ExplorerMode| {
-                    let active = mode == target;
-                    self.tab_press(
-                        theme,
-                        id,
-                        gpui::div()
-                            .id(id)
-                            .role(gpui::Role::RadioButton)
-                            .aria_label(label)
-                            .aria_selected(active)
-                            .flex_1()
-                            .py(px(4.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(gpui::transparent_black())
-                            .text_center()
-                            .text_size(crate::ui_tokens::TEXT_SMALL)
-                            .text_color(if active { theme.text } else { theme.text_muted })
-                            .when(active, |el| el.bg(theme.element_hover))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme.element_hover))
-                            .child(label),
-                        cx,
-                        move |this, _window, cx| this.set_explorer_mode(target, cx),
-                    )
-                };
-            stack::row()
-                .flex_none()
-                .gap(px(2.0))
-                .mx(px(10.0))
-                .mb(px(6.0))
-                .p(px(2.0))
-                .rounded(px(8.0))
-                .bg(theme.surface_raised)
-                .child(
-                    segment(
-                        "explorer-mode-tree",
-                        "Tree",
-                        crate::explorer_ops::ExplorerMode::Tree,
-                    )
-                    .tooltip(|window, cx| {
-                        Tooltip::text("File tree — nested folders and files", window, cx)
-                    }),
-                )
-                .child(
-                    segment(
-                        "explorer-mode-navigator",
-                        "Navigator",
-                        crate::explorer_ops::ExplorerMode::Navigator,
-                    )
-                    .tooltip(shell::command_tip(
-                        "Navigator — folder tree + note previews",
-                        "toggle-navigator-explorer",
-                        &self.hotkey_overrides,
-                    )),
-                )
-        });
-
         let body = match self.left_view {
             LeftView::Files => match self.explorer_mode {
                 crate::explorer_ops::ExplorerMode::Tree => self.files_tree(theme, window, cx),
@@ -2607,7 +2541,6 @@ impl NotesApp {
             .w(px(width))
             .flex_none()
             .child(header)
-            .children(mode_row)
             .child(body)
             .into_any_element()
     }
