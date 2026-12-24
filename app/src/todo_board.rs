@@ -155,9 +155,97 @@ pub(crate) struct CardModal {
     priority: Priority,
     color: Option<String>,
     preview: bool,
+    /// Description opened in the big reading/editing modal.
+    big_desc: bool,
     error: Option<String>,
     confirm_delete: bool,
     focus_title: Cell<bool>,
+}
+
+/// Snapshot of a card for the drag ghost: the domain's ghost
+/// closure only receives the card id, so render keeps this map
+/// current and the closure paints a full replica from it
+/// (MD, 2026-12-24: dragging showed a little "Card" label
+/// instead of the entire box).
+#[derive(Clone)]
+struct GhostCard {
+    title: String,
+    description: String,
+    chips: Vec<String>,
+    color: Option<String>,
+    width: f32,
+}
+
+type GhostCards = Rc<RefCell<HashMap<String, GhostCard>>>;
+
+/// The dragged card, whole: title, description lines, chips and
+/// colour stripe at the card's own width, lifted (shadow) and
+/// slightly translucent so the drop target reads under it.
+fn ghost_card(theme: &Theme, snap: &GhostCard) -> gpui::Div {
+    let accent = snap.color.as_deref().and_then(|hex| strong(theme, hex));
+    let mut body = stack::column().gap(px(5.0)).child(
+        div()
+            .text_size(crate::ui_tokens::TEXT_SUBHEAD)
+            .line_height(px(18.0))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(theme.text)
+            .child(snap.title.clone()),
+    );
+    if !snap.description.is_empty() {
+        body = body.child(
+            div()
+                .text_size(crate::ui_tokens::TEXT_SMALL)
+                .text_color(theme.text_muted)
+                .child(snap.description.clone()),
+        );
+    }
+    if !snap.chips.is_empty() {
+        let mut chips = stack::row().flex_wrap().gap(px(5.0));
+        for chip in &snap.chips {
+            chips = chips.child(pill(theme, chip.clone(), None));
+        }
+        body = body.child(chips);
+    }
+    div()
+        .relative()
+        .w(px(snap.width))
+        .rounded(px(Theme::panel_radius()))
+        .border_1()
+        .border_color(theme.border)
+        .bg(card_bg(theme))
+        .px(px(12.0))
+        .py(px(10.0))
+        .shadow_lg()
+        .opacity(0.92)
+        .when_some(accent, |el, color| {
+            el.child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(10.0))
+                    .bottom(px(10.0))
+                    .w(px(3.0))
+                    .rounded(px(999.0))
+                    .bg(color),
+            )
+        })
+        .child(body)
+}
+
+/// Plain first lines of a markdown description for the ghost.
+fn ghost_description(source: &str) -> String {
+    source
+        .lines()
+        .map(|line| {
+            line.trim()
+                .trim_start_matches(['#', '>', '-', '*', ' '])
+                .replace("**", "")
+                .replace('`', "")
+        })
+        .filter(|line| !line.is_empty())
+        .take(3)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// One open board. `board` is `None` exactly when `parse_error`
@@ -189,6 +277,10 @@ pub(crate) struct TodoPane {
     /// Parsed description previews, keyed by card id + source hash
     /// so a repaint never re-parses markdown.
     md_cache: RefCell<HashMap<String, (u64, Rc<markdown::Doc>)>>,
+    /// Drag-ghost snapshots by card id, refreshed on render.
+    ghost_cards: GhostCards,
+    /// Screenshot seed: paint this card's ghost + placeholder.
+    shot_ghost: Option<String>,
 }
 
 impl TodoPane {
@@ -253,16 +345,32 @@ impl TodoPane {
             }
         })
         .detach();
+        let ghost_cards: GhostCards = Rc::new(RefCell::new(HashMap::new()));
         Self {
             path,
             name,
             board,
             parse_error,
             disk_hash,
-            domain: Domain::with_ghost(|id, _window, _cx| {
-                drag::ghost_label(SharedString::from(format!("todo-ghost-{id}")), "Card")
+            domain: {
+                let ghosts = ghost_cards.clone();
+                Domain::with_ghost(move |id, _window, _cx| {
+                    let snap = ghosts.borrow().get(id).cloned();
+                    match snap {
+                        Some(snap) => drag::ghost(
+                            SharedString::from(format!("todo-ghost-{id}")),
+                            move |theme, _, _| ghost_card(theme, &snap),
+                        )
+                        .into_any_element(),
+                        None => drag::ghost_label(
+                            SharedString::from(format!("todo-ghost-{id}")),
+                            "Card",
+                        )
+                        .into_any_element(),
+                    }
                     .into_any_element()
-            }),
+                })
+            },
             filter,
             field: cx.new(|cx| {
                 TextField::new(cx)
@@ -281,6 +389,8 @@ impl TodoPane {
             shown: HashMap::new(),
             press: Cell::new(None),
             md_cache: RefCell::new(HashMap::new()),
+            ghost_cards,
+            shot_ghost: None,
         }
     }
 
@@ -699,6 +809,16 @@ impl NotesApp {
     }
 
     pub(crate) fn todo_cancel_inline(&mut self, cx: &mut Context<Self>) {
+        // Esc in the big description returns to the card modal;
+        // it does not throw the whole edit away.
+        if let Some(pane) = &mut self.todo_pane
+            && let Some(modal) = &mut pane.modal
+            && modal.big_desc
+        {
+            modal.big_desc = false;
+            cx.notify();
+            return;
+        }
         if let Some(pane) = &mut self.todo_pane {
             pane.inline = None;
             pane.menu = Menu::None;
@@ -833,6 +953,7 @@ impl NotesApp {
                 priority,
                 color,
                 preview: false,
+                big_desc: false,
                 error: None,
                 confirm_delete: false,
                 focus_title: Cell::new(true),
@@ -1033,6 +1154,27 @@ impl NotesApp {
 // Rendering: shared pieces
 // ---------------------------------------------------------------------
 
+/// Column fill. Glass: the section-card wash over the pane's
+/// `content_bg` — painting `sidebar_bg` here stacked a second
+/// frost layer over the content layer and the board read opaque
+/// beside the editor (MD, 2026-12-24). Non-glass keeps the
+/// sidebar tone columns always had.
+fn column_bg(theme: &Theme) -> gpui::Hsla {
+    if theme.glass {
+        theme.card_glass_bg()
+    } else {
+        theme.sidebar_bg()
+    }
+}
+
+/// Card / inset-panel fill: the Settings grouped-card surface.
+/// In glass `surface_card` is already a translucent plate
+/// (alpha set by the glass curve), so cards stay readable over
+/// the washed column without going opaque.
+fn card_bg(theme: &Theme) -> gpui::Hsla {
+    theme.surface_card
+}
+
 fn chip(theme: &Theme, id: SharedString, label: String, active: bool) -> gpui::Stateful<gpui::Div> {
     let hover = theme.element_hover;
     div()
@@ -1054,11 +1196,82 @@ fn chip(theme: &Theme, id: SharedString, label: String, active: bool) -> gpui::S
         .bg(if active {
             theme.element_active
         } else {
-            // Settings-card surface, not the opaque-pill tone:
-            // surface_raised read as grey slabs on the board.
-            theme.surface_card
+            // Glass wash on the board/modal, Settings-card
+            // surface otherwise (surface_raised read as grey
+            // slabs on the board).
+            if theme.glass {
+                theme.card_glass_bg()
+            } else {
+                theme.surface_card
+            }
         })
         .text_color(if active { theme.text } else { theme.text_muted })
+        .hover(move |style| style.bg(hover))
+        .child(label)
+}
+
+/// Card-modal action buttons, theme primary/secondary/
+/// destructive (MD, 2026-12-24: the old chips all read the
+/// same grey). Primary = accent plate + on_accent label,
+/// hover accent; secondary = card surface, hover element;
+/// destructive = danger text on wash, solid danger plate
+/// once confirming.
+#[derive(Clone, Copy, PartialEq)]
+enum ModalButton {
+    Primary,
+    Secondary,
+    Destructive,
+    DestructiveConfirm,
+}
+
+fn modal_button(
+    theme: &Theme,
+    id: SharedString,
+    label: String,
+    kind: ModalButton,
+) -> gpui::Stateful<gpui::Div> {
+    let (bg, fg, border, hover) = match kind {
+        ModalButton::Primary => (
+            theme.accent_strong,
+            theme.on_accent,
+            theme.accent_strong,
+            theme.accent,
+        ),
+        ModalButton::Secondary => (
+            card_bg(theme),
+            theme.text,
+            theme.border_faint,
+            theme.element_hover,
+        ),
+        ModalButton::Destructive => (
+            if theme.glass {
+                theme.card_glass_bg()
+            } else {
+                theme.surface_card
+            },
+            theme.danger,
+            theme.border_faint,
+            theme.element_hover,
+        ),
+        ModalButton::DestructiveConfirm => {
+            (theme.danger, theme.on_accent, theme.danger, theme.danger)
+        }
+    };
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label.clone())
+        .px(px(14.0))
+        .py(px(7.0))
+        .rounded(px(Theme::control_radius()))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .text_color(fg)
+        .text_size(crate::ui_tokens::TEXT_LABEL)
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .flex_none()
         .hover(move |style| style.bg(hover))
         .child(label)
 }
@@ -1625,7 +1838,7 @@ pub(crate) fn render(
                 .rounded(px(Theme::panel_radius()))
                 .border_1()
                 .border_color(theme.border_faint)
-                .bg(theme.sidebar_bg())
+                .bg(column_bg(theme))
                 .p(px(12.0))
                 .child(shell::text(
                     TextStyle::Callout,
@@ -1656,7 +1869,22 @@ pub(crate) fn render(
         .min_h_0()
         .track_scroll(&pane.board_scroll)
         .child(row);
-    page.child(body).into_any_element()
+    let mut page = page.relative().child(body);
+    // Screenshot seed only: the drag ghost mid-flight over the
+    // board, source card faded as placeholder (real drags paint
+    // the same replica through the domain ghost closure).
+    if let Some(id) = &pane.shot_ghost
+        && let Some(snap) = pane.ghost_cards.borrow().get(id).cloned()
+    {
+        page = page.child(
+            div()
+                .absolute()
+                .left(px(420.0))
+                .top(px(240.0))
+                .child(ghost_card(theme, &snap)),
+        );
+    }
+    page.into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1725,7 +1953,7 @@ fn render_column(
             .rounded(px(Theme::panel_radius()))
             .border_1()
             .border_color(theme.border_faint)
-            .bg(theme.sidebar_bg())
+            .bg(column_bg(theme))
             .child(div().size(px(10.0)).rounded(px(999.0)).bg(dot))
             .child(
                 shell::icon(
@@ -1862,7 +2090,7 @@ fn render_column(
         .rounded(px(Theme::panel_radius()))
         .border_1()
         .border_color(theme.border_faint)
-        .bg(theme.sidebar_bg())
+        .bg(column_bg(theme))
         .p(px(8.0))
         .gap(px(8.0))
         .child(head);
@@ -2322,17 +2550,40 @@ fn render_card(
     // already shows as the header dot, so falling back to it put
     // a bright stripe on every card. It paints as one 3px bar.
     let accent = card.color.as_deref().and_then(|hex| strong(theme, hex));
-    // Same surface as Settings grouped cards / plugin cards:
-    // `surface_card` (#0e dark, white light) sits one hairline
-    // step over the column's sidebar tone. `surface_raised` is
-    // the opaque-pill tone (0.235 lightness) — as a card body it
-    // read as a light-grey slab against the near-black app.
-    // Glass themes take the section-card glass fill instead.
-    let bg = if theme.glass {
-        theme.card_glass_bg()
-    } else {
-        theme.surface_card
-    };
+    // Keep the drag-ghost snapshot current (see GhostCard).
+    // Width: pane estimate from the viewport minus open
+    // sidebars, split across columns, clamped to the column
+    // floor — the ghost matches the card it came from.
+    {
+        let viewport = f32::from(window.viewport_size().width);
+        let chrome =
+            if app.left_open { 390.0 } else { 48.0 } + if app.right_open { 250.0 } else { 0.0 };
+        let cols = board.columns.len().max(1) as f32;
+        let width = ((viewport - chrome - 28.0 - 14.0 * (cols - 1.0)) / cols - 16.0)
+            .clamp(COLUMN_MIN_W - 16.0, 560.0);
+        let mut chips = Vec::new();
+        if card.priority != Priority::None {
+            chips.push(card.priority.label().to_string());
+        }
+        if let Some(due) = &card.due {
+            chips.push(due_label(due));
+        }
+        chips.extend(card.labels.iter().map(|label| format!("#{label}")));
+        pane.ghost_cards.borrow_mut().insert(
+            card.id.clone(),
+            GhostCard {
+                title: card.title.clone(),
+                description: ghost_description(&card.description),
+                chips,
+                color: card.color.clone(),
+                width,
+            },
+        );
+    }
+    // Settings grouped-card surface (see `card_bg`): a
+    // translucent plate in glass, one hairline step over the
+    // washed column; `surface_raised` read as a grey slab.
+    let bg = card_bg(theme);
     let border = theme.border_faint;
 
     let mut body = stack::column().gap(px(5.0));
@@ -2570,6 +2821,10 @@ fn render_card(
         .child(actions);
 
     let hover_bg = theme.element_active;
+    // Source placeholder while dragging: the slot stays, faded,
+    // so the board doesn't collapse around the ghost.
+    let dragging =
+        pane.domain.carries(&card.id) || pane.shot_ghost.as_deref() == Some(card.id.as_str());
     let element = div()
         .id(SharedString::from(format!("todo-card-{}", card.id)))
         .group(group)
@@ -2591,6 +2846,7 @@ fn render_card(
             )
         })
         .bg(bg)
+        .when(dragging, |el| el.opacity(0.35).border_color(theme.accent))
         .px(px(12.0))
         .py(px(10.0))
         .cursor_pointer()
@@ -2773,8 +3029,8 @@ fn field_label(theme: &Theme, label: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// The create/edit card modal: `modal.rs` shell (topbar + opaque
-/// card) over an occluding scrim, mounted by the app frame like
+/// The create/edit card modal: `modal.rs` shell (topbar + glass
+/// plate card) over an occluding scrim, mounted by the app frame like
 /// the task dialog. Description is markdown source with a rendered
 /// preview toggle (the block editor is per-note; a card gets the
 /// honest source+preview pair).
@@ -2797,6 +3053,132 @@ pub(crate) fn render_modal(
     let painter = app.painter();
     let editing = modal.card_id.is_some();
     let board = pane.board.as_ref();
+
+    // Big description (MD, 2026-12-24): full markdown reading
+    // surface — headings/code/mermaid/table/tasks/SVG render
+    // through the same renderer as notes — with an Edit toggle
+    // back to the same field entity, so edits sync to the card
+    // modal by construction. Esc / Back returns (see
+    // todo_cancel_inline); Save saves the whole card.
+    if modal.big_desc {
+        let title = modal.title.read(cx).content().to_string();
+        let content: AnyElement = if modal.preview {
+            let source = modal.description.read(cx).content().to_string();
+            if source.trim().is_empty() {
+                shell::hint(theme, "Nothing to preview yet.").into_any_element()
+            } else {
+                let doc = markdown::parse(&source);
+                let base = pane.path.parent().map(Path::to_path_buf);
+                markdown::render_with(
+                    &doc,
+                    markdown::Editing {
+                        caption: markdown::Caption::Hidden,
+                        copy: markdown::CopyButton::Hidden,
+                        toggle: None,
+                        table_controls: false,
+                        fence: None,
+                        base: base.as_deref(),
+                        ..markdown::Editing::default()
+                    },
+                    window,
+                    cx,
+                )
+            }
+        } else {
+            modal.description.clone().into_any_element()
+        };
+        let body = stack::column()
+            .id("todo-big-desc-body")
+            .flex_1()
+            .min_h(px(0.0))
+            .gap(px(12.0))
+            .p(px(24.0))
+            .overflow_y_scroll()
+            .child(content);
+        let footer = stack::row()
+            .items_center()
+            .gap(px(8.0))
+            .p(px(16.0))
+            .child(
+                modal_button(
+                    theme,
+                    "todo-big-desc-back".into(),
+                    "Back".into(),
+                    ModalButton::Secondary,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.todo_cancel_inline(cx))),
+            )
+            .child(shell::spacer())
+            .child(
+                chip(
+                    theme,
+                    "todo-big-desc-edit".into(),
+                    "Edit".into(),
+                    !modal.preview,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(pane) = &mut this.todo_pane
+                        && let Some(modal) = &mut pane.modal
+                    {
+                        modal.preview = false;
+                    }
+                    cx.notify();
+                })),
+            )
+            .child(
+                chip(
+                    theme,
+                    "todo-big-desc-preview".into(),
+                    "Preview".into(),
+                    modal.preview,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(pane) = &mut this.todo_pane
+                        && let Some(modal) = &mut pane.modal
+                    {
+                        modal.preview = true;
+                    }
+                    cx.notify();
+                })),
+            )
+            .child(
+                modal_button(
+                    theme,
+                    "todo-big-desc-save".into(),
+                    if editing { "Save card" } else { "Add card" }.to_string(),
+                    ModalButton::Primary,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.todo_save_modal(cx))),
+            );
+        let card = crate::modal::card(theme)
+            .bg(theme.surface_overlay)
+            .w(px(980.0))
+            .max_w(gpui::relative(0.96))
+            .h(gpui::relative(0.92))
+            .occlude()
+            .key_context(TODO_CONTEXT)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(crate::modal::topbar(
+                theme,
+                if title.trim().is_empty() {
+                    "Description"
+                } else {
+                    title.trim()
+                },
+                crate::modal::close_button(theme, painter, "todo-big-desc-close", "Back")
+                    .on_click(cx.listener(|this, _, _, cx| this.todo_cancel_inline(cx))),
+            ))
+            .child(body)
+            .child(footer);
+        return crate::modal::backdrop(theme, "todo-big-desc-backdrop")
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.todo_cancel_inline(cx)),
+            )
+            .child(card)
+            .into_any_element();
+    }
 
     let mut body = stack::column()
         .id("todo-modal-body")
@@ -2844,6 +3226,23 @@ pub(crate) fn render_modal(
                     }
                     cx.notify();
                 })),
+            )
+            .child(
+                modal_button(
+                    theme,
+                    "todo-modal-open-big".into(),
+                    "Open big".into(),
+                    ModalButton::Secondary,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(pane) = &mut this.todo_pane
+                        && let Some(modal) = &mut pane.modal
+                    {
+                        modal.big_desc = true;
+                        modal.preview = true;
+                    }
+                    cx.notify();
+                })),
             ),
     );
     if modal.preview {
@@ -2877,7 +3276,7 @@ pub(crate) fn render_modal(
                 .rounded(px(Theme::panel_radius()))
                 .border_1()
                 .border_color(theme.border_faint)
-                .bg(theme.surface_card)
+                .bg(column_bg(theme))
                 .p(px(14.0))
                 .child(preview),
         );
@@ -3024,7 +3423,7 @@ pub(crate) fn render_modal(
                 .rounded(px(Theme::panel_radius()))
                 .border_1()
                 .border_color(theme.border_faint)
-                .bg(theme.surface_card)
+                .bg(column_bg(theme))
                 .child(modal.color_picker.clone()),
         );
     }
@@ -3066,7 +3465,7 @@ pub(crate) fn render_modal(
     let mut footer = stack::row().items_center().gap(px(8.0));
     if editing {
         footer = footer.child(
-            chip(
+            modal_button(
                 theme,
                 "todo-modal-delete".into(),
                 if modal.confirm_delete {
@@ -3074,7 +3473,11 @@ pub(crate) fn render_modal(
                 } else {
                     "Delete".to_string()
                 },
-                modal.confirm_delete,
+                if modal.confirm_delete {
+                    ModalButton::DestructiveConfirm
+                } else {
+                    ModalButton::Destructive
+                },
             )
             .on_click(cx.listener(|this, _, _, cx| this.todo_delete_modal_card(cx))),
         );
@@ -3082,21 +3485,33 @@ pub(crate) fn render_modal(
     footer = footer
         .child(shell::spacer())
         .child(
-            chip(theme, "todo-modal-cancel".into(), "Cancel".into(), false)
-                .on_click(cx.listener(|this, _, _, cx| this.todo_cancel_inline(cx))),
+            modal_button(
+                theme,
+                "todo-modal-cancel".into(),
+                "Cancel".into(),
+                ModalButton::Secondary,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.todo_cancel_inline(cx))),
         )
         .child(
-            chip(
+            modal_button(
                 theme,
                 "todo-modal-save".into(),
                 if editing { "Save card" } else { "Add card" }.to_string(),
-                true,
+                ModalButton::Primary,
             )
             .on_click(cx.listener(|this, _, _, cx| this.todo_save_modal(cx))),
         );
     body = body.child(footer);
 
+    // Theme-oriented modal: `surface_overlay` is the glass
+    // dialog plate (translucent in glass themes, opaque
+    // otherwise) instead of the shared shell's opaque
+    // `modal_bg` — MD asked the todo modal to carry the same
+    // transparency as the board (2026-12-24). The scrim under
+    // it keeps text contrast; topbar already paints sidebar_bg.
     let card = crate::modal::card(theme)
+        .bg(theme.surface_overlay)
         .w(px(640.0))
         .max_w(gpui::relative(0.94))
         .max_h(gpui::relative(0.92))
@@ -3147,6 +3562,11 @@ impl NotesApp {
             return;
         }
         let path = std::env::temp_dir().join("mindvault-shot-board.todo");
+        // Local SVG embed target for the rich description.
+        let _ = std::fs::write(
+            std::env::temp_dir().join("mindvault-shot-badge.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"220\" height=\"46\"><rect width=\"220\" height=\"46\" rx=\"10\" fill=\"#e5484d\"/><text x=\"16\" y=\"30\" font-size=\"18\" fill=\"#ffffff\">Local .svg embed</text></svg>",
+        );
         let mut board = TodoBoard::new("Product launch");
         if mode != "empty" {
             seed_rich_board(&mut board, mode == "custom");
@@ -3161,7 +3581,7 @@ impl NotesApp {
             return;
         }
         self.open_todo_path(path, cx);
-        if (mode == "modal" || mode == "modal-color")
+        if (mode == "modal" || mode == "modal-color" || mode == "big-desc")
             && let Some(pane) = &self.todo_pane
             && let Some(board) = &pane.board
             && let Some(card) = board
@@ -3177,6 +3597,23 @@ impl NotesApp {
             {
                 modal.color_open = true;
             }
+            if mode == "big-desc"
+                && let Some(pane) = &mut self.todo_pane
+                && let Some(modal) = &mut pane.modal
+            {
+                modal.big_desc = true;
+                modal.preview = true;
+            }
+        }
+        if mode == "drag-ghost"
+            && let Some(pane) = &mut self.todo_pane
+            && let Some(card) = pane
+                .board
+                .as_ref()
+                .and_then(|board| board.cards.first())
+                .map(|card| card.id.clone())
+        {
+            pane.shot_ghost = Some(card);
         }
         self.left_open = false;
         self.right_open = false;
@@ -3228,7 +3665,7 @@ fn seed_rich_board(board: &mut TodoBoard, custom: bool) {
         board,
         0,
         "Freeze the release scope",
-        "Lock the **0.0.4** list with MD before Friday.\n\n- [x] Draft the list\n- [x] Trim nice-to-haves\n- [ ] Final sign-off",
+        "# Freeze plan\n\nLock the **0.0.6** list with MD before Friday.\n\n- [x] Draft the list\n- [ ] Final sign-off\n\n| Area | State |\n| --- | --- |\n| Todo glass | Done |\n| SVG | Done |\n\n```rust\nfn ship() { println!(\"0.0.6\"); }\n```\n\n```mermaid\ngraph LR\n  A[Board] --> B[Modal]\n```\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"220\" height=\"70\"><rect width=\"220\" height=\"70\" rx=\"14\" fill=\"#0090ff\"/><circle cx=\"36\" cy=\"35\" r=\"18\" fill=\"#ffffff\"/><text x=\"66\" y=\"42\" font-size=\"20\" fill=\"#ffffff\">SVG fence</text></svg>\n```\n\n![badge](mindvault-shot-badge.svg)\n\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"220\" height=\"46\"><rect width=\"220\" height=\"46\" rx=\"10\" fill=\"#30a46c\"/><text x=\"16\" y=\"30\" font-size=\"18\" fill=\"#ffffff\">Inline SVG</text></svg>",
         Priority::Urgent,
         Some(day(-1)),
         &["release", "planning"],
@@ -3314,4 +3751,17 @@ fn seed_rich_board(board: &mut TodoBoard, custom: bool) {
         &["design"],
         None,
     );
+}
+
+#[cfg(test)]
+mod ghost_tests {
+    use super::ghost_description;
+
+    #[test]
+    fn ghost_description_strips_markdown() {
+        let text = ghost_description("Lock the **0.0.4** list.\n\n- [ ] Final sign-off\n> note");
+        assert!(text.contains("Lock the 0.0.4 list."));
+        assert!(!text.contains("**"));
+        assert_eq!(ghost_description(""), "");
+    }
 }

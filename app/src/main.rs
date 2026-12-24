@@ -4,6 +4,12 @@
 //! inspector. This file is only the window it lives in — fonts, the theme, the
 //! app's chords, and a client-decorated window the app paints the frame of.
 
+// GUI subsystem on Windows: no console window opens beside the
+// app, and closing a terminal cannot take the app with it
+// (MD, 2026-12-24). CLI (`mindvault`) and MCP (`mindvault-mcp`)
+// are separate binaries and keep their consoles.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
 use markdown_editor::app::NotesApp;
 use theme::appearance;
@@ -15,7 +21,48 @@ fn md_highlight(
     syntax::highlight(code, language)
 }
 
+/// `--help`/`--version` from a terminal still answer there:
+/// a GUI-subsystem process has no console of its own, so attach
+/// to the parent's before printing. Returns true when handled.
+#[allow(clippy::print_stdout, reason = "--help/--version answer on stdout")]
+fn cli_flag(args: &[String]) -> bool {
+    let flag = args
+        .iter()
+        .find(|arg| matches!(arg.as_str(), "--help" | "-h" | "--version" | "-V"));
+    let Some(flag) = flag else { return false };
+    #[cfg(windows)]
+    {
+        // ATTACH_PARENT_PROCESS = -1. No windows-sys dep for one call.
+        #[allow(unsafe_code, reason = "AttachConsole FFI, no safe wrapper in std")]
+        unsafe extern "system" {
+            fn AttachConsole(process_id: u32) -> i32;
+        }
+        // SAFETY: plain Win32 call; failure (no parent console,
+        // e.g. double-clicked) just leaves output nowhere.
+        #[allow(unsafe_code, reason = "AttachConsole FFI, no safe wrapper in std")]
+        unsafe {
+            AttachConsole(u32::MAX);
+        }
+    }
+    if matches!(flag.as_str(), "--version" | "-V") {
+        println!("MindVault {}", env!("CARGO_PKG_VERSION"));
+    } else {
+        println!(
+            "MindVault {} — Obsidian-style markdown vault\n\n             Usage: markdown-editor [mindvault:// URI]\n\n             The command-line tool is `mindvault` (try `mindvault --help`);\n             the MCP server is `mindvault-mcp`.",
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+    true
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    if cli_flag(&args) {
+        return;
+    }
     // Local log file + opt-in-gated panic hook, before anything can
     // fail. The persisted crash-report opt-in is applied when state
     // is restored (the hook reads it live); nothing is uploaded.
@@ -23,10 +70,6 @@ fn main() {
     // mindvault:// URI handed over by the OS scheme handler
     // (Linux .desktop Exec %u; see docs/publish-uri.md). Stashed
     // until the app has a window to route it in.
-    let args: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
     let pending_uri = markdown_editor::uri::uri_from_args(&args);
     // Single instance: when MindVault is already running, hand it
     // this launch's request (focus, or the URI) and exit instead

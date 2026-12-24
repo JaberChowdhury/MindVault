@@ -600,7 +600,15 @@ impl NotesApp {
             return;
         }
         if let Some(helper) = windows_helper {
-            let spawned = std::process::Command::new("powershell")
+            let mut command = std::process::Command::new("powershell");
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt as _;
+                // CREATE_NO_WINDOW: the helper must not flash a
+                // console beside the GUI-subsystem app.
+                command.creation_flags(0x0800_0000);
+            }
+            let spawned = command
                 .args([
                     "-NoProfile",
                     "-ExecutionPolicy",

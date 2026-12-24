@@ -245,7 +245,7 @@ impl Widget {
 pub(super) fn fence_paints(language: &str) -> bool {
     matches!(
         language,
-        "mermaid" | "chart" | "tasks" | "dataview" | "dataviewjs"
+        "mermaid" | "svg" | "chart" | "tasks" | "dataview" | "dataviewjs"
     )
 }
 
@@ -267,7 +267,14 @@ fn fence_element(
 ) -> AnyElement {
     #[cfg(feature = "mermaid")]
     if language == fence::mermaid::LANGUAGE {
-        return match fence::mermaid::render_full(code, height, line, typography.body.size() / cx.typography().body.size(), window, cx) {
+        return match fence::mermaid::render_full(
+            code,
+            height,
+            line,
+            typography.body.size() / cx.typography().body.size(),
+            window,
+            cx,
+        ) {
             Ok(element) => element,
             Err(note) => code_panel(language, code, Some(note), theme, *typography),
         };
@@ -342,6 +349,24 @@ fn image_element(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    #[cfg(feature = "mermaid")]
+    if let Some(picture) = super::svg::local_element(url, base, width, cx) {
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(CAPTION_GAP))
+            .child(picture)
+            .when(!alt.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_size(px(typography.caption.size()))
+                        .line_height(px(typography.caption.line_height()))
+                        .text_color(theme.text_muted)
+                        .child(SharedString::from(alt.to_string())),
+                )
+            })
+            .into_any_element();
+    }
     let picture = img(steady(image_source(url, base), window, cx));
     let (border, muted) = (theme.border, theme.text_muted);
     let label = SharedString::from(if alt.is_empty() {

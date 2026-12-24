@@ -47,6 +47,8 @@ mod live;
 mod live_widgets;
 pub(crate) mod math;
 mod media;
+#[cfg(feature = "mermaid")]
+pub mod svg;
 pub use media::{Bookmark, hover_bookmark};
 pub mod selectable;
 mod source;
@@ -2047,6 +2049,10 @@ fn html_block(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    #[cfg(feature = "mermaid")]
+    if let Some(picture) = svg::inline_element(raw, cx) {
+        return picture;
+    }
     if let Some(details) = crate::raw_html::details_of(raw) {
         let glyph = if overlay.folded {
             ui::icons::glyph::ChevronRight

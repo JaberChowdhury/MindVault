@@ -85,6 +85,13 @@ pub(crate) fn render(
         return Painted::Block(painted);
     }
     #[cfg(feature = "mermaid")]
+    if fence.language == "svg" {
+        return match crate::render::svg::element(fence.code, None, cx) {
+            Some(painted) => Painted::Block(painted),
+            None => Painted::Code(Some("SVG could not be rendered".into())),
+        };
+    }
+    #[cfg(feature = "mermaid")]
     if fence.language == self::mermaid::LANGUAGE {
         return match self::mermaid::render(fence.code, fence.height, block, doc_scale, window, cx) {
             Ok(painted) => Painted::Block(painted),
