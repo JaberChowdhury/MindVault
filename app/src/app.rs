@@ -5218,7 +5218,7 @@ impl Render for NotesApp {
                 .when(self.terminal.open, |column| {
                     column.child(self.render_terminal(&theme, cx))
                 })
-                .child(self.status_bar(&theme, cx));
+                .child(self.status_bar(&theme, window, cx));
         let root = crate::commands::register_handlers(root, cx);
 
         // Bezel `ui::pending` which-key overlay for multi-stroke
@@ -5329,13 +5329,13 @@ impl Render for NotesApp {
             frame = frame.child(self.render_snapshot_browser(&theme, cx));
         }
         if self.palette_open {
-            frame = frame.child(crate::commands::render_palette(self, &theme, cx));
+            frame = frame.child(crate::commands::render_palette(self, &theme, window, cx));
         }
         if let Some(view) = &self.slides {
             frame = frame.child(view.clone());
         }
         if self.switcher_open {
-            frame = frame.child(crate::switcher::render_switcher(self, &theme, cx));
+            frame = frame.child(crate::switcher::render_switcher(self, &theme, window, cx));
         }
         if self.template_picker_open {
             frame = frame.child(crate::templates::render_picker(self, &theme, cx));

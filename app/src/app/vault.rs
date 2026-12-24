@@ -1539,6 +1539,9 @@ impl NotesApp {
         let mut card = gpui::div()
             .id("snapshot-browser-card")
             .w(px(560.0))
+            // Compact windows: never wider/taller than the window.
+            .max_w_full()
+            .max_h_full()
             .h(px(600.0))
             .rounded(px(theme::corner::radius(12.0)))
             .border_1()

@@ -2159,7 +2159,9 @@ impl NotesApp {
         }
         let card = stack::column()
             .w(px(560.0))
-            .max_w(px(560.0))
+            // Compact windows: never wider/taller than the window.
+            .max_w_full()
+            .max_h_full()
             .rounded(px(theme::corner::radius(12.0)))
             .border_1()
             .border_color(theme.border)
@@ -2269,7 +2271,15 @@ impl NotesApp {
             .into_any_element()
     }
 
-    pub(super) fn status_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn status_bar(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // Compact windows: drop the secondary counts so the
+        // vault, notice, mode and update pill always fit.
+        let compact_status = f32::from(window.viewport_size().width) < 1000.0;
         let open = self.active_open();
         // Word/char counts, cached by document revision: counting
         // used to clone the whole document source and scan it twice
@@ -2679,11 +2689,13 @@ impl NotesApp {
                         cx.notify();
                     })),
             )
-            .child(shell::text(
-                TextStyle::Caption,
-                theme.text_muted,
-                format!("{chars} characters"),
-            ))
+            .when(!compact_status, |bar| {
+                bar.child(shell::text(
+                    TextStyle::Caption,
+                    theme.text_muted,
+                    format!("{chars} characters"),
+                ))
+            })
             .when(self.fonts.zoom.abs() > f32::EPSILON, |bar| {
                 bar.child(
                     shell::item(theme, "status-zoom")
@@ -2700,7 +2712,11 @@ impl NotesApp {
                         .on_click(cx.listener(|this, _, _, cx| this.reset_zoom(cx))),
                 )
             })
-            .when_some(crate::writing::reading_time(words), |bar, reading| {
+            .when_some(
+                (!compact_status)
+                    .then(|| crate::writing::reading_time(words))
+                    .flatten(),
+                |bar, reading| {
                 bar.child(shell::text(TextStyle::Caption, theme.text_muted, reading))
             })
             .when(goal > 0, |bar| {

@@ -1142,8 +1142,9 @@ impl NotesApp {
 
         let card = stack::column()
             .w(px(680.0))
-            .max_w(px(680.0))
-            .max_h(px(860.0))
+            // Compact windows: never wider/taller than the window.
+            .max_w_full()
+            .max_h_full()
             .rounded(px(theme::corner::radius(12.0)))
             .border_1()
             .border_color(theme.border)

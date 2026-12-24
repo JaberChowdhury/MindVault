@@ -2497,7 +2497,9 @@ pub(crate) fn render_prompt(
     let mut card = gpui::div()
         .id("template-prompt-card")
         .w(px(520.0))
-        .max_w(px(520.0))
+        // Compact windows: never wider/taller than the window.
+        .max_w_full()
+        .max_h_full()
         .rounded(px(theme::corner::radius(12.0)))
         .border_1()
         .border_color(theme.border)

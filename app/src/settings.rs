@@ -849,7 +849,7 @@ fn render_shell(
     // Narrow windows: the nav collapses to an icon rail so the
     // content keeps a usable measure instead of being crushed
     // beside a fixed 240px nav.
-    let narrow = card_w < 760.0;
+    let narrow = card_w < 900.0;
     let query = app.settings_search_query(cx);
     let searching = !query.trim().is_empty();
 
@@ -6999,7 +6999,12 @@ fn core_plugin_page(
             )]));
         }
         "command-palette" => {
-            col = col.child(group_section(theme, "Hotkeys", Some(Scope::Global), None, [setting_row(
+            col = col.child(group_section(
+                theme,
+                "Hotkeys",
+                Some(Scope::Global),
+                None,
+                [setting_row(
                     theme,
                     "Hotkeys",
                     "Rebind the palette and every other command.",
@@ -7020,7 +7025,8 @@ fn core_plugin_page(
                         }))
                         .child("Hotkeys")
                         .into_any_element(),
-                )]));
+                )],
+            ));
         }
         _ => {}
     }
