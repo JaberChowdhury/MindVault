@@ -17,10 +17,12 @@ banner shows them under "What's new".
 ### Bug fixes
 
 - **svg:** theme-adaptive monochrome paint, PDF vector for inline/embed/wikilink (`6a0eb36`)
+- **responsive:** compact breakpoints for low-res/old-aspect laptops (`37029a4`)
 
 ### Chores
 
 - **release:** v0.0.7 (`649fb87`)
+- **release:** v0.0.7 changelog (`f5e4ddc`)
 
 ## [0.0.6] - 2026-12-24
 
