@@ -418,7 +418,7 @@ pub(crate) fn element(
     let theme = Theme::of(cx).clone();
     Some(match gathered {
         Gathered::Attachment { path } => {
-            attachment_element(&host, &target, display, block, &path, &theme)
+            attachment_element(&host, &target, display, block, &path, &theme, cx)
         }
         Gathered::Drawing {
             path,
@@ -621,6 +621,7 @@ fn attachment_element(
     block: usize,
     path: &Path,
     theme: &Theme,
+    cx: &mut App,
 ) -> AnyElement {
     let kind = crate::attachments::classify(path);
     let name = path
@@ -720,12 +721,25 @@ fn attachment_element(
     .then(|| display.trim().to_string());
     let host = host.clone();
     let target = target.clone();
-    let picture = img(path.to_path_buf())
-        .max_w_full()
-        .rounded(px(theme::corner::radius(6.0)))
-        .border_1()
-        .border_color(theme.border)
-        .when_some(width, |el, width| el.w(px(width as f32)));
+    // SVG wikilink embeds go through the sanitised resvg
+    // raster (crisp, no external refs); raster images keep
+    // gpui's loader.
+    let picture: AnyElement = if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+        && let Some(picture) =
+            markdown::render::svg::local_element(&path.to_string_lossy(), None, width, cx)
+    {
+        picture
+    } else {
+        img(path.to_path_buf())
+            .max_w_full()
+            .rounded(px(theme::corner::radius(6.0)))
+            .border_1()
+            .border_color(theme.border)
+            .when_some(width, |el, width| el.w(px(width as f32)))
+            .into_any_element()
+    };
     div()
         .flex()
         .flex_col()

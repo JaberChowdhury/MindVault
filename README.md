@@ -5,7 +5,7 @@ Written in Rust with a GPU-rendered GPUI/Bezel interface. Your notes are plain `
 
 ![MindVault](assets/mindvault.webp)
 
-> **Status:** v0.0.5 — patch on the v0.0.4 final wrap-up release: Live Preview editor, `.todo` boards,
+> **Status:** v0.0.6 — patch on the v0.0.4 final wrap-up release: Live Preview editor, `.todo` boards,
 > built-in plugin ribbon, Settings redesign, graph parity, zoom to 500%, developer
 > overlay, MCP full app control (55 tools), memory/FPS/bundle optimisation (Wave 16). 236 of 242 Obsidian-parity
 > roadmap items done ([roadmap](context/obsidian-parity-roadmap.md)); remaining items

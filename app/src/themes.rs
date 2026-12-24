@@ -1074,6 +1074,24 @@ mod tests {
         // through a dialog in glass themes (MD, 2026-12-22).
         assert_eq!(t.modal_bg().a, 1.0);
         assert!(t.surface_card.a > t.content_opacity);
+        // Todo board/modal surfaces (MD, 2026-12-24): column wash,
+        // card plate and modal plate are all translucent in glass
+        // — none may regress to opaque — while primary text over
+        // the card plate flattened on the page stays readable.
+        assert!(
+            t.card_glass_bg().a < 0.2,
+            "column wash {}",
+            t.card_glass_bg().a
+        );
+        assert!(t.surface_card.a < 1.0, "card plate {}", t.surface_card.a);
+        assert!(
+            t.surface_overlay.a < 1.0,
+            "modal plate {}",
+            t.surface_overlay.a
+        );
+        let card = theme::flatten(t.surface_card, t.bg);
+        let ink = theme::contrast_ratio(theme::flatten(t.text, card), card);
+        assert!(ink > 4.5, "todo card ink {ink:.2}");
         // Hairlines doubled against the opaque def's.
         let opaque = build(&find_def("DBDelve Dark").unwrap(), 65);
         assert!(t.border.a > opaque.border.a * 1.9);

@@ -75,6 +75,26 @@ pub(super) fn steady(source: ImageSource, window: &mut Window, cx: &mut App) -> 
     }
 }
 
+/// A local SVG embed rasterised by us (sanitised, crisp);
+/// `None` for everything else, which gpui's loader paints —
+/// including remote SVGs, which it fetches itself.
+fn svg_picture(
+    url: &str,
+    base: Option<&Path>,
+    width: Option<u32>,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    #[cfg(feature = "mermaid")]
+    {
+        super::svg::local_element(url, base, width, cx)
+    }
+    #[cfg(not(feature = "mermaid"))]
+    {
+        let _ = (url, base, width, cx);
+        None
+    }
+}
+
 /// A picture and the caption under it, which is the alt text a caret can reach.
 ///
 /// The caption row appears when there is something to read or somewhere to
@@ -116,7 +136,16 @@ pub(super) fn image(
             .child(IMAGE_EMPTY)
             .into_any_element()
     } else {
-        let picture = img(steady(image_source(url, overlay.base), window, cx));
+        let picture = match svg_picture(url, overlay.base, width, cx) {
+            Some(picture) => picture,
+            None => {
+                let picture = img(steady(image_source(url, overlay.base), window, cx));
+                match width {
+                    Some(width) => picture.w(px(width as f32)).max_w_full().into_any_element(),
+                    None => picture.max_w_full().into_any_element(),
+                }
+            }
+        };
         let ix = overlay.block;
         let box_ = div()
             .id(ElementId::named_usize("md-picture", ix))
@@ -160,10 +189,10 @@ pub(super) fn image(
                 .self_start()
                 .max_w_full()
                 .w(px(width as f32))
-                .child(picture.w(px(width as f32)).max_w_full()),
+                .child(picture),
             // Unstated, the box hugs the picture at its own size, held inside
             // the page.
-            None => box_.self_start().max_w_full().child(picture.max_w_full()),
+            None => box_.self_start().max_w_full().child(picture),
         };
         match overlay
             .image_overlay

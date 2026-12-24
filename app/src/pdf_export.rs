@@ -1377,6 +1377,23 @@ fn render_fence(
                 .collect(),
         );
     }
+    if lang == "svg" {
+        // Vector, sanitised, same placeholder path as mermaid.
+        let clean = markdown::render::svg::sanitize(code);
+        if let Some((svg_pdf, svg_w_pt, svg_h_pt)) =
+            convert_svg(&clean, &theme.font_sans, &theme.font_mono)
+        {
+            return Some(mermaid_vector_images(
+                svg_pdf,
+                (svg_w_pt, svg_h_pt),
+                svg_w_pt * 96.0 / 72.0,
+                svg_h_pt * 96.0 / 72.0,
+                max_code_width_pt,
+                max_code_height_pt,
+                base_index,
+            ));
+        }
+    }
     let width = max_code_width_pt - indent as f32 * font_size * 0.6;
     Some(
         highlighted_code_pngs(

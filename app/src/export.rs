@@ -699,7 +699,20 @@ fn render_events(
             ),
             // Raw HTML in a note passes through, as in Obsidian's
             // reading view — it is the vault owner's own markup.
-            Event::Html(html) | Event::InlineHtml(html) => push_html(&mut out, &mut heading, &html),
+            Event::Html(html) | Event::InlineHtml(html) => {
+                // Inline SVG is sanitised before it reaches a browser.
+                // Inline SVG arrives as per-tag fragments, so
+                // sanitise any fragment that could carry a handler.
+                let lower = html.to_ascii_lowercase();
+                let html =
+                    if lower.contains("<svg") || lower.contains("<script") || lower.contains(" on")
+                    {
+                        markdown::render::svg::sanitize(&html)
+                    } else {
+                        html.to_string()
+                    };
+                push_html(&mut out, &mut heading, &html)
+            }
             Event::FootnoteReference(label) => push_html(
                 &mut out,
                 &mut heading,
@@ -766,6 +779,13 @@ fn push_code_block(out: &mut String, lang: &str, code: &str) {
             out.push_str("\n</figure>\n");
             return;
         }
+    }
+    if lang.eq_ignore_ascii_case("svg") {
+        // Sanitised inline vector, same as the editor paints.
+        out.push_str("<figure class=\"svg\">\n");
+        out.push_str(markdown::render::svg::sanitize(code).trim());
+        out.push_str("\n</figure>\n");
+        return;
     }
     if lang.is_empty() {
         out.push_str("<pre><code>");
@@ -2398,6 +2418,18 @@ mod tests {
         assert!(html.contains("<figure class=\"mermaid\">"), "{html}");
         assert!(html.contains("<svg"), "{html}");
         assert!(!html.contains("flowchart TD"), "{html}");
+    }
+
+    #[test]
+    fn svg_fence_and_inline_svg_are_sanitised_inline() {
+        let md = "```svg\n<svg onload=\"x()\"><script>alert(1)</script><rect width=\"9\"/></svg>\n```\n\n<svg><circle r=\"3\" onclick=\"y()\"/></svg>\n";
+        let html = markdown_to_html_body("T", md, &HtmlOptions::default(), None, None);
+        assert!(html.contains("<figure class=\"svg\">"), "{html}");
+        assert!(html.contains("<rect"), "{html}");
+        assert!(html.contains("<circle"), "{html}");
+        assert!(!html.contains("script"), "{html}");
+        assert!(!html.contains("onload"), "{html}");
+        assert!(!html.contains("onclick"), "{html}");
     }
 
     #[test]
