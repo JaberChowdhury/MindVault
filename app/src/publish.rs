@@ -485,8 +485,9 @@ pub(crate) fn render(
         .on_click(cx.listener(|this, _, _, cx| this.close_publish_dialog(cx)));
     let card = modal::card(theme)
         .w(px(680.0))
-        .max_w(px(680.0))
-        .max_h(px(780.0))
+        // Compact windows: never wider/taller than the window.
+        .max_w_full()
+        .max_h_full()
         .child(modal::topbar(theme, "Publish static site", close))
         .child(
             scroll::pane("publish-dialog-content", scroll::Axes::Vertical)

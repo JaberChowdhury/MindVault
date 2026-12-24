@@ -2262,8 +2262,9 @@ pub(crate) fn render(
         .on_click(cx.listener(|this, _, _, cx| this.close_export_dialog(cx)));
     let card = modal::card(theme)
         .w(px(640.0))
-        .max_w(px(640.0))
-        .max_h(px(760.0))
+        // Compact windows: never wider/taller than the window.
+        .max_w_full()
+        .max_h_full()
         .child(modal::topbar(theme, "Print & export", close))
         .child(
             scroll::pane("export-dialog-content", scroll::Axes::Vertical)

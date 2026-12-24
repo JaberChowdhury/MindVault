@@ -4145,6 +4145,7 @@ pub(crate) fn filter_commands(query: &str) -> Vec<&'static Command> {
 pub(crate) fn render_palette(
     app: &NotesApp,
     theme: &Theme,
+    window: &gpui::Window,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let query = app.palette.query.read(cx).content().to_string();
@@ -4154,10 +4155,10 @@ pub(crate) fn render_palette(
     } else {
         app.palette.active.min(rows.len() - 1)
     };
-    const VISIBLE: usize = 12;
+    let visible = crate::layout::palette_visible_rows(f32::from(window.viewport_size().height));
     let start = active
-        .saturating_sub(VISIBLE - 1)
-        .min(rows.len().saturating_sub(VISIBLE));
+        .saturating_sub(visible - 1)
+        .min(rows.len().saturating_sub(visible));
     let overrides = app.hotkey_overrides();
 
     let mut list = stack::column().gap(px(2.0));
@@ -4171,7 +4172,7 @@ pub(crate) fn render_palette(
                 .child(format!("No commands match “{query}” — try fewer letters")),
         );
     }
-    for (offset, row) in rows.iter().skip(start).take(VISIBLE).enumerate() {
+    for (offset, row) in rows.iter().skip(start).take(visible).enumerate() {
         let index = start + offset;
         let is_active = index == active;
         let id = row.id.clone();

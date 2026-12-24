@@ -1816,6 +1816,15 @@ pub(crate) fn render(
     }
 
     // ---- columns ----
+    // Compact windows: narrower column floor so all three
+    // default columns fit side by side at 800px instead of the
+    // third clipping off-screen (horizontal scroll still covers
+    // extra columns).
+    let column_min_w = if f32::from(window.viewport_size().width) < 1100.0 {
+        232.0
+    } else {
+        COLUMN_MIN_W
+    };
     let filter = pane.filter.read(cx).content().trim().to_ascii_lowercase();
     let mut row = stack::row()
         .items_start()
@@ -1833,7 +1842,7 @@ pub(crate) fn render(
         row = row.child(
             stack::column()
                 .flex_1()
-                .min_w(px(COLUMN_MIN_W))
+                .min_w(px(column_min_w))
                 .gap(px(8.0))
                 .rounded(px(Theme::panel_radius()))
                 .border_1()
@@ -2082,9 +2091,14 @@ fn render_column(
             );
     }
 
+    let column_min_w = if f32::from(window.viewport_size().width) < 1100.0 {
+        232.0
+    } else {
+        COLUMN_MIN_W
+    };
     let mut col = stack::column()
         .flex_1()
-        .min_w(px(COLUMN_MIN_W))
+        .min_w(px(column_min_w))
         .h_full()
         .min_h_0()
         .rounded(px(Theme::panel_radius()))

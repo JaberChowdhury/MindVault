@@ -3602,9 +3602,10 @@ pub fn render(
         .on_click(cx.listener(|this, _, _, cx| this.close_pdf_export(cx)));
     let card = modal::card(theme)
         .w(px(980.0))
-        .max_w(px(980.0))
+        // Compact windows: never wider/taller than the window.
+        .max_w_full()
+        .max_h_full()
         .h(px(700.0))
-        .max_h(px(700.0))
         .child(modal::topbar(theme, "Export PDF", close))
         .child(
             stack::row()

@@ -907,6 +907,7 @@ impl NotesApp {
 pub(crate) fn render_switcher(
     app: &mut NotesApp,
     theme: &Theme,
+    window: &gpui::Window,
     cx: &mut Context<NotesApp>,
 ) -> AnyElement {
     let rows = app.switcher_rows(cx);
@@ -916,10 +917,10 @@ pub(crate) fn render_switcher(
     } else {
         app.switcher.active.min(rows.len() - 1)
     };
-    const VISIBLE: usize = 12;
+    let visible = crate::layout::palette_visible_rows(f32::from(window.viewport_size().height));
     let start = active
-        .saturating_sub(VISIBLE - 1)
-        .min(rows.len().saturating_sub(VISIBLE));
+        .saturating_sub(visible - 1)
+        .min(rows.len().saturating_sub(visible));
 
     let mut list = stack::column().gap(px(2.0));
     if rows.is_empty() {
@@ -936,7 +937,7 @@ pub(crate) fn render_switcher(
                 }),
         );
     }
-    for (offset, row) in rows.iter().skip(start).take(VISIBLE).enumerate() {
+    for (offset, row) in rows.iter().skip(start).take(visible).enumerate() {
         let index = start + offset;
         let is_active = index == active;
         list = list.child(switcher_row(app, theme, row, index, is_active, cx));
