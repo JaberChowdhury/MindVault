@@ -3602,15 +3602,19 @@ impl NotesApp {
                 "live" | "live-preview" => Some(crate::reading::ViewMode::LivePreview),
                 "reading" => Some(crate::reading::ViewMode::Reading),
                 "blocks" => Some(crate::reading::ViewMode::Blocks),
+                "stick" => Some(crate::reading::ViewMode::Reading),
+                "stick-live" => Some(crate::reading::ViewMode::LivePreview),
+                "stick-blocks" => Some(crate::reading::ViewMode::Blocks),
                 _ => None,
             };
             if let Some(mode) = mode {
                 let dir = std::env::temp_dir();
-                let _ = std::fs::write(
-                    dir.join("mindvault-shot-diagram.svg"),
-                    crate::todo_board::SHOT_DIAGRAM_SVG,
-                );
-                let diagram = crate::todo_board::SHOT_DIAGRAM_SVG;
+                let diagram = if spec.starts_with("stick") {
+                    crate::todo_board::SHOT_STICK_SVG
+                } else {
+                    crate::todo_board::SHOT_DIAGRAM_SVG
+                };
+                let _ = std::fs::write(dir.join("mindvault-shot-diagram.svg"), diagram);
                 let note = this.notes.len();
                 this.notes.push(Note {
                     id: NoteId::next(),

@@ -3544,6 +3544,11 @@ pub(crate) fn render_modal(
 /// on purpose — the generic-family resolution is under test.
 pub(crate) const SHOT_DIAGRAM_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"760\" height=\"280\" viewBox=\"0 0 760 280\" font-family=\"sans-serif\">\n  <defs>\n    <linearGradient id=\"blue\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\">\n      <stop offset=\"0\" stop-color=\"#38bdf8\" stop-opacity=\"0.55\"/><stop offset=\"1\" stop-color=\"#2563eb\" stop-opacity=\"0.55\"/>\n    </linearGradient>\n    <linearGradient id=\"violet\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\">\n      <stop offset=\"0\" stop-color=\"#c084fc\" stop-opacity=\"0.55\"/><stop offset=\"1\" stop-color=\"#7c3aed\" stop-opacity=\"0.55\"/>\n    </linearGradient>\n    <linearGradient id=\"green\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\">\n      <stop offset=\"0\" stop-color=\"#34d399\" stop-opacity=\"0.55\"/><stop offset=\"1\" stop-color=\"#059669\" stop-opacity=\"0.55\"/>\n    </linearGradient>\n    <marker id=\"arrow\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"7\" markerHeight=\"7\" orient=\"auto-start-reverse\">\n      <path d=\"M0,0 L10,5 L0,10 z\" fill=\"#94a3b8\"/>\n    </marker>\n  </defs>\n  <text x=\"380\" y=\"44\" text-anchor=\"middle\" font-size=\"24\" font-weight=\"bold\" fill=\"#94a3b8\">How MindVault renders SVG (transparent)</text>\n  <rect x=\"40\" y=\"96\" width=\"180\" height=\"96\" rx=\"16\" fill=\"url(#blue)\"/>\n  <text x=\"130\" y=\"136\" text-anchor=\"middle\" font-size=\"21\" font-weight=\"bold\" fill=\"#ffffff\">Your note</text>\n  <text x=\"130\" y=\"164\" text-anchor=\"middle\" font-size=\"15\" fill=\"#dbeafe\">.svg file · fence · inline</text>\n  <line x1=\"228\" y1=\"144\" x2=\"282\" y2=\"144\" stroke=\"#94a3b8\" stroke-width=\"3\" marker-end=\"url(#arrow)\"/>\n  <text x=\"255\" y=\"128\" text-anchor=\"middle\" font-size=\"13\" fill=\"#cbd5e1\">parse</text>\n  <rect x=\"290\" y=\"96\" width=\"180\" height=\"96\" rx=\"16\" fill=\"url(#violet)\"/>\n  <text x=\"380\" y=\"136\" text-anchor=\"middle\" font-size=\"21\" font-weight=\"bold\" fill=\"#ffffff\">Renderer</text>\n  <text x=\"380\" y=\"164\" text-anchor=\"middle\" font-size=\"15\" fill=\"#ede9fe\">sanitize + resvg at 3x</text>\n  <line x1=\"478\" y1=\"144\" x2=\"532\" y2=\"144\" stroke=\"#94a3b8\" stroke-width=\"3\" marker-end=\"url(#arrow)\"/>\n  <text x=\"505\" y=\"128\" text-anchor=\"middle\" font-size=\"13\" fill=\"#cbd5e1\">paint</text>\n  <rect x=\"540\" y=\"96\" width=\"180\" height=\"96\" rx=\"16\" fill=\"url(#green)\"/>\n  <text x=\"630\" y=\"136\" text-anchor=\"middle\" font-size=\"21\" font-weight=\"bold\" fill=\"#ffffff\">On screen</text>\n  <text x=\"630\" y=\"164\" text-anchor=\"middle\" font-size=\"15\" fill=\"#d1fae5\">crisp text, no scripts</text>\n  <text x=\"380\" y=\"240\" text-anchor=\"middle\" font-size=\"15\" fill=\"#94a3b8\">Same diagram three ways: file embed, svg fence, inline SVG</text>\n</svg>";
 
+/// MD's stick diagram shape: black labels/linework and saturated
+/// rails on transparency — unreadable on dark before theme
+/// adaptation, the SHOT_SVG=stick regression seed.
+pub(crate) const SHOT_STICK_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"900\" height=\"420\" viewBox=\"0 0 900 420\" font-family=\"sans-serif\">\n<text x=\"40\" y=\"70\" font-size=\"22\" fill=\"#000\">VDD</text>\n<line x1=\"220\" y1=\"60\" x2=\"840\" y2=\"60\" stroke=\"#2563eb\" stroke-width=\"5\"/>\n<text x=\"40\" y=\"150\" font-size=\"22\" fill=\"#000\">P-diffusion</text>\n<line x1=\"220\" y1=\"140\" x2=\"840\" y2=\"140\" stroke=\"#f59e0b\" stroke-width=\"5\"/>\n<text x=\"40\" y=\"290\" font-size=\"22\" fill=\"#000\">N-diffusion</text>\n<line x1=\"220\" y1=\"280\" x2=\"840\" y2=\"280\" stroke=\"#16a34a\" stroke-width=\"5\"/>\n<text x=\"40\" y=\"370\" font-size=\"22\" fill=\"#000\">GND</text>\n<line x1=\"220\" y1=\"360\" x2=\"840\" y2=\"360\" stroke=\"#2563eb\" stroke-width=\"5\"/>\n<line x1=\"380\" y1=\"100\" x2=\"380\" y2=\"320\" stroke=\"#dc2626\" stroke-width=\"5\"/>\n<line x1=\"620\" y1=\"100\" x2=\"620\" y2=\"320\" stroke=\"#dc2626\" stroke-width=\"5\"/>\n<g stroke=\"#000\" stroke-width=\"3\" fill=\"none\">\n<path d=\"M300 60 V140 M288 48 L312 72 M312 48 L288 72 M288 128 L312 152 M312 128 L288 152\"/>\n<path d=\"M720 60 V140 M708 48 L732 72 M732 48 L708 72 M708 128 L732 152 M732 128 L708 152\"/>\n<path d=\"M500 140 V210 M488 128 L512 152 M512 128 L488 152\"/>\n<path d=\"M300 280 V210 H560 M288 268 L312 292 M312 268 L288 292\"/>\n<path d=\"M720 280 V360 M708 268 L732 292 M732 268 L708 292 M708 348 L732 372 M732 348 L708 372\"/>\n</g>\n<g font-size=\"20\" fill=\"#000\">\n<text x=\"330\" y=\"125\">S</text><text x=\"400\" y=\"125\">D</text>\n<text x=\"570\" y=\"125\">D</text><text x=\"650\" y=\"125\">S</text>\n<text x=\"330\" y=\"265\">D</text><text x=\"400\" y=\"265\">S</text>\n<text x=\"570\" y=\"265\">D</text><text x=\"650\" y=\"265\">S</text>\n<text x=\"575\" y=\"218\">Y = (AB)&#8315;</text>\n</g>\n</svg>\n";
+
 // Screenshot seed (SHOT_TODO)
 // ---------------------------------------------------------------------
 
@@ -3572,7 +3577,11 @@ impl NotesApp {
         // Local SVG diagram embed target for the rich description.
         let _ = std::fs::write(
             std::env::temp_dir().join("mindvault-shot-diagram.svg"),
-            SHOT_DIAGRAM_SVG,
+            if mode == "big-desc-stick" {
+                SHOT_STICK_SVG
+            } else {
+                SHOT_DIAGRAM_SVG
+            },
         );
         let mut board = TodoBoard::new("Product launch");
         if mode != "empty" {
@@ -3588,7 +3597,7 @@ impl NotesApp {
             return;
         }
         self.open_todo_path(path, cx);
-        if (mode == "modal" || mode == "modal-color" || mode == "big-desc")
+        if (mode == "modal" || mode == "modal-color" || mode == "big-desc" || mode == "big-desc-stick")
             && let Some(pane) = &self.todo_pane
             && let Some(board) = &pane.board
             && let Some(card) = board
@@ -3604,7 +3613,7 @@ impl NotesApp {
             {
                 modal.color_open = true;
             }
-            if mode == "big-desc"
+            if (mode == "big-desc" || mode == "big-desc-stick")
                 && let Some(pane) = &mut self.todo_pane
                 && let Some(modal) = &mut pane.modal
             {
