@@ -1379,7 +1379,7 @@ fn render_fence(
     }
     if lang == "svg" {
         // Vector, sanitised, same placeholder path as mermaid.
-        let clean = markdown::render::svg::sanitize(code);
+        let clean = markdown::render::svg::adapt_light(code);
         if let Some((svg_pdf, svg_w_pt, svg_h_pt)) =
             convert_svg(&clean, &theme.font_sans, &theme.font_mono)
         {
@@ -1486,6 +1486,159 @@ fn emit_images(
         temps.push(path);
         *idx += 1;
     }
+}
+
+/// Replace every SVG picture in a text block — inline `<svg>…</svg>`,
+/// `![alt](x.svg)` / `![[x.svg]]` embeds, `<img src="x.svg">` — with
+/// a placeholder image whose replacement is the vector form, the
+/// same path svg fences take. Without this the PDF lexer prints
+/// inline SVG as raw code and rasterises embeds with no fonts.
+/// Remote SVGs keep the export's no-network behaviour (alt text).
+#[allow(clippy::too_many_arguments)]
+fn extract_svg_images(
+    text: &str,
+    base_dir: Option<&std::path::Path>,
+    theme: &Theme,
+    font_size: f32,
+    max_height_pt: f32,
+    max_width_pt: f32,
+    idx: &mut usize,
+    temps: &mut Vec<PathBuf>,
+    replacements: &mut Vec<Replacement>,
+) -> String {
+    // (start, end, svg source) for each occurrence, in order.
+    let mut found: Vec<(usize, usize, String)> = Vec::new();
+    let lower = text.to_ascii_lowercase();
+    // Inline <svg>…</svg> (skip inside inline code spans on its line).
+    let mut at = 0;
+    while let Some(rel) = lower[at..].find("<svg") {
+        let start = at + rel;
+        let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+        let ticks = text[line_start..start].matches('`').count();
+        if ticks % 2 == 1 {
+            at = start + 4;
+            continue;
+        }
+        match lower[start..].find("</svg>") {
+            Some(rel_end) => {
+                let end = start + rel_end + "</svg>".len();
+                found.push((start, end, text[start..end].to_string()));
+                at = end;
+            }
+            None => break,
+        }
+    }
+    // Embeds: ![alt](path.svg), ![[path.svg|400]], <img src="path.svg">
+    let mut scan = 0;
+    while scan < text.len() {
+        let rest = &text[scan..];
+        let candidates = [
+            rest.find("![[").map(|i| (i, 0)),
+            rest.find("![").map(|i| (i, 1)),
+            rest.to_ascii_lowercase().find("<img").map(|i| (i, 2)),
+        ];
+        let Some((rel, kind)) = candidates.into_iter().flatten().min_by_key(|(i, _)| *i) else {
+            break;
+        };
+        let start = scan + rel;
+        let (end, target) = match kind {
+            0 => {
+                let Some(close) = text[start..].find("]]") else {
+                    break;
+                };
+                let inner = &text[start + 3..start + close];
+                let target = inner.split('|').next().unwrap_or("").trim();
+                (start + close + 2, target.to_string())
+            }
+            1 => {
+                let Some(close) = text[start..].find("](") else {
+                    scan = start + 2;
+                    continue;
+                };
+                let after = &text[start + close + 2..];
+                let Some(paren) = after.find(')') else { break };
+                let target = after[..paren]
+                    .trim()
+                    .trim_matches(['<', '>'])
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                (start + close + 2 + paren + 1, target)
+            }
+            _ => {
+                let Some(close) = text[start..].find('>') else {
+                    break;
+                };
+                let tag = &text[start..start + close];
+                let Some(src_at) = tag.to_ascii_lowercase().find("src=") else {
+                    scan = start + close + 1;
+                    continue;
+                };
+                let value = tag[src_at + 4..].trim_start_matches(['"', '\'']);
+                let target = value
+                    .split(['"', '\'', ' ', '>'])
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                (start + close + 1, target)
+            }
+        };
+        scan = end;
+        if !markdown::render::svg::is_svg(&target)
+            || target.contains("://")
+            || found.iter().any(|(s, e, _)| start >= *s && start < *e)
+        {
+            continue;
+        }
+        let path = match base_dir {
+            Some(dir) if !std::path::Path::new(&target).is_absolute() => dir.join(&target),
+            _ => PathBuf::from(&target),
+        };
+        if let Ok(source) = std::fs::read_to_string(&path) {
+            found.push((start, end, source));
+        }
+    }
+    if found.is_empty() {
+        return text.to_string();
+    }
+    found.sort_by_key(|(start, _, _)| *start);
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    for (start, end, source) in found {
+        if start < cursor {
+            continue;
+        }
+        out.push_str(&text[cursor..start]);
+        match render_fence_files(
+            0,
+            "svg",
+            &source,
+            theme,
+            font_size,
+            max_height_pt,
+            max_width_pt,
+            *idx,
+            replacements.len(),
+        ) {
+            Some((paths, mut reps)) => {
+                replacements.append(&mut reps);
+                let mut images = String::new();
+                let mut sink_temps = Vec::new();
+                emit_images(&mut images, &mut sink_temps, idx, paths, 0, "SVG diagram");
+                temps.extend(sink_temps);
+                out.push_str("\n\n");
+                out.push_str(images.trim_end());
+                out.push_str("\n\n");
+            }
+            // Unparseable SVG: keep the original markup rather than
+            // dropping the picture silently.
+            None => out.push_str(&text[start..end]),
+        }
+        cursor = end;
+    }
+    out.push_str(&text[cursor..]);
+    out
 }
 
 /// Emoji shortcodes commonly used in notes, mapped to Unicode. The PDF
@@ -2062,7 +2215,20 @@ pub fn export_markdown_to_pdf(markdown: &str, opts: &PdfExportOptions) -> Result
     let mut idx = 0usize;
     for block in split_blocks(markdown) {
         match block {
-            Block::Text(text) => out.push_str(&preprocess_text(&text, opts.base_dir.as_deref())),
+            Block::Text(text) => {
+                let text = extract_svg_images(
+                    &text,
+                    opts.base_dir.as_deref(),
+                    &paper_theme,
+                    render_font_size,
+                    max_code_height_pt,
+                    max_code_width_pt,
+                    &mut idx,
+                    &mut temps,
+                    &mut replacements,
+                );
+                out.push_str(&preprocess_text(&text, opts.base_dir.as_deref()))
+            }
             Block::Fence {
                 indent,
                 lang,
@@ -2275,7 +2441,20 @@ pub fn open_export_dialog(app: &mut NotesApp, _window: &mut Window, cx: &mut Con
 
         for block in blocks {
             match block {
-                Block::Text(text) => out.push_str(&preprocess_text(&text, note_dir.as_deref())),
+                Block::Text(text) => {
+                    let text = extract_svg_images(
+                        &text,
+                        note_dir.as_deref(),
+                        &paper_theme,
+                        render_font_size,
+                        max_code_height_pt,
+                        max_code_width_pt,
+                        &mut idx,
+                        &mut temps,
+                        &mut replacements,
+                    );
+                    out.push_str(&preprocess_text(&text, note_dir.as_deref()))
+                }
                 Block::Fence {
                     indent,
                     lang,
@@ -3604,6 +3783,40 @@ mod tests {
             .expect("export should succeed");
         assert!(bytes.starts_with(b"%PDF"), "not a pdf");
         assert!(bytes.len() > 1000);
+    }
+
+    #[test]
+    fn export_svg_every_form_is_vector_not_raw_code() {
+        // Inline (with a style background), fence, file embed and
+        // wikilink embed: none may print as raw <svg> code, and
+        // each must land as a vector Form XObject replacement.
+        let dir = std::env::temp_dir().join("mindvault-pdf-svg-test");
+        let _ = std::fs::create_dir_all(&dir);
+        let stick = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"200\" viewBox=\"0 0 400 200\"><text x=\"10\" y=\"30\" font-size=\"20\" fill=\"#000\">VDD</text><line x1=\"80\" y1=\"25\" x2=\"390\" y2=\"25\" stroke=\"#2563eb\" stroke-width=\"4\"/><line x1=\"80\" y1=\"100\" x2=\"390\" y2=\"100\" stroke=\"#dc2626\" stroke-width=\"4\"/></svg>";
+        std::fs::write(dir.join("stick.svg"), stick).expect("write svg");
+        let md = format!(
+            "# Stick\n\n<svg style=\"background:#ffffff\" xmlns=\"http://www.w3.org/2000/svg\" width=\"400\" height=\"200\" viewBox=\"0 0 400 200\">\n<text x=\"10\" y=\"30\" font-size=\"20\" fill=\"#000\">VDD inline</text>\n<line x1=\"80\" y1=\"25\" x2=\"390\" y2=\"25\" stroke=\"#2563eb\" stroke-width=\"4\"/>\n</svg>\n\n```svg\n{stick}\n```\n\n![stick](stick.svg)\n\n![[stick.svg]]\n"
+        );
+        let mut opts = PdfExportOptions::default();
+        opts.base_dir = Some(dir);
+        let bytes = export_markdown_to_pdf(&md, &opts).expect("export should succeed");
+        assert!(bytes.starts_with(b"%PDF"));
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("<svg"), "raw svg code leaked into PDF");
+        let doc = lopdf::Document::load_mem(&bytes).expect("parse pdf");
+        let forms = doc
+            .objects
+            .values()
+            .filter(|obj| {
+                matches!(
+                    obj,
+                    lopdf::Object::Stream(s)
+                        if s.dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok())
+                            == Some(b"Form".as_slice())
+                )
+            })
+            .count();
+        assert!(forms >= 4, "expected >=4 vector form xobjects, got {forms}");
     }
 
     /// Full showcase regression: set MINDVAULT_SHOWCASE_MD to the
