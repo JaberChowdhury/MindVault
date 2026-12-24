@@ -209,6 +209,47 @@ pub(crate) const PANE_MIN_WIDTH: f32 = 220.0;
 /// (right first, then left) until the window widens again.
 pub(crate) const SIDEBAR_EFFECTIVE_MIN: f32 = 168.0;
 
+/// Compact-window breakpoints (low-res / old-aspect laptops:
+/// 800x600, 1024x768, 1280x800, 1366x768). Pure arithmetic on the
+/// window width the paint already has — no per-frame cost, and
+/// stored widths/open flags are never touched, so widening past
+/// a breakpoint restores the user's layout exactly. At and above
+/// 1280 nothing here changes the layout at all.
+pub(crate) const COMPACT_WIDTH: f32 = 1280.0;
+
+/// Sidebar caps at compact widths: (left cap, right cap when both
+/// are open). `None` right cap = the inspector auto-hides while
+/// both are open (it still paints, capped, when it is the only
+/// sidebar open — the user asked for it explicitly). Without
+/// this, 800px painted ribbon+228+168 of chrome and squeezed the
+/// editor to its 360 floor; capped, the editor keeps ~550px.
+fn compact_sidebar_caps(window_width: f32) -> (f32, Option<f32>) {
+    if window_width < 900.0 {
+        (200.0, None)
+    } else if window_width < 1150.0 {
+        (240.0, None)
+    } else if window_width < COMPACT_WIDTH {
+        (280.0, Some(200.0))
+    } else {
+        (460.0, Some(460.0))
+    }
+}
+
+/// Rows a palette/switcher card may show at this window height:
+/// the full 12 on normal windows, fewer on short ones so the
+/// card (header + rows + footer) never runs off the bottom
+/// (12 rows overflowed a 600px window, footer unreachable).
+pub(crate) fn palette_visible_rows(window_height: f32) -> usize {
+    if !window_height.is_finite() || window_height >= 760.0 {
+        12
+    } else if window_height >= 640.0 {
+        10
+    } else {
+        8
+    }
+}
+
+
 /// The sidebar widths to actually paint at `window_width`, given the
 /// stored (user-chosen) widths of the open sidebars. Purely a paint
 /// decision: stored widths and open flags are untouched, so widening
@@ -236,6 +277,18 @@ pub(crate) fn effective_sidebars(
     if !window_width.is_finite() {
         return (left, right);
     }
+    // Compact caps first (see `compact_sidebar_caps`): shrink the
+    // explorer, auto-hide the inspector while both are open, so
+    // the editor — the point of the app — keeps a usable measure
+    // on small screens instead of its bare minimum.
+    let (left_cap, right_cap) = compact_sidebar_caps(window_width);
+    let left = left.map(|width| width.min(left_cap));
+    let right = match (left, right, right_cap) {
+        (Some(_), Some(_), None) => None,
+        (_, Some(width), Some(cap)) => Some(width.min(cap)),
+        (_, Some(width), None) => Some(width.min(left_cap)),
+        (_, None, _) => None,
+    };
     let budget = window_width - ribbon_width - editor_min;
     if budget < SIDEBAR_EFFECTIVE_MIN {
         return (None, None);
@@ -633,53 +686,64 @@ mod tests {
     }
 
     #[test]
-    fn effective_sidebars_shrink_proportionally_before_hiding() {
-        // 900 wide: budget 900-46-360=494 for 592 of sidebar.
-        let (left, right) =
-            effective_sidebars(900.0, 46.0, Some(342.0), Some(250.0), EDITOR_MIN_WIDTH);
-        let (left, right) = (left.unwrap(), right.unwrap());
-        assert!((left + right - 494.0).abs() < 0.01, "{left}+{right}");
-        assert!(left > right && right >= SIDEBAR_EFFECTIVE_MIN);
-        // 760 wide (the scenario audit's broken window): both at or
-        // above their floor, editor still gets its 360.
-        let (left, right) =
-            effective_sidebars(760.0, 46.0, Some(342.0), Some(250.0), EDITOR_MIN_WIDTH);
-        let (left, right) = (left.unwrap(), right.unwrap());
-        assert!(left >= SIDEBAR_EFFECTIVE_MIN && right >= SIDEBAR_EFFECTIVE_MIN);
-        assert!((left + right - 354.0).abs() < 0.01, "{left}+{right}");
+    fn effective_sidebars_compact_caps_keep_editor_usable() {
+        // The low-res matrix, both sidebars open at defaults
+        // (342+250, ribbon 46): the inspector auto-hides and the
+        // explorer caps, so the editor keeps a real measure.
+        for (window, want_left, want_right) in [
+            (800.0, Some(200.0), None),         // editor 554
+            (1024.0, Some(240.0), None),        // editor 738
+            (1200.0, Some(280.0), Some(200.0)), // editor 674
+            (1280.0, Some(342.0), Some(250.0)), // unchanged >=1280
+            (1366.0, Some(342.0), Some(250.0)),
+            (1920.0, Some(342.0), Some(250.0)),
+        ] {
+            let got = effective_sidebars(window, 46.0, Some(342.0), Some(250.0), EDITOR_MIN_WIDTH);
+            assert_eq!(got, (want_left, want_right), "window {window}");
+        }
+        // Inspector alone (explorer closed) still paints, capped.
+        let (left, right) = effective_sidebars(800.0, 46.0, None, Some(250.0), EDITOR_MIN_WIDTH);
+        assert_eq!((left, right), (None, Some(200.0)));
+        // A user-narrowed sidebar is never widened by the caps.
+        let (left, _) = effective_sidebars(800.0, 46.0, Some(180.0), None, EDITOR_MIN_WIDTH);
+        assert_eq!(left, Some(180.0));
     }
 
     #[test]
     fn effective_sidebars_hide_right_then_left() {
-        // 640: no room for both at the floor; inspector hides,
-        // explorer keeps a usable width, editor keeps 360.
+        // 640: explorer caps at 200, editor keeps 394.
         let (left, right) =
             effective_sidebars(640.0, 46.0, Some(342.0), Some(250.0), EDITOR_MIN_WIDTH);
-        assert_eq!(right, None);
-        assert_eq!(left, Some(234.0));
+        assert_eq!((left, right), (Some(200.0), None));
         // 520: neither fits beside a 360 editor.
         let (left, right) =
             effective_sidebars(520.0, 46.0, Some(342.0), Some(250.0), EDITOR_MIN_WIDTH);
         assert_eq!((left, right), (None, None));
-        // One sidebar alone shrinks to the budget, then hides.
+        // One sidebar alone caps, then hides.
         let (left, _) = effective_sidebars(700.0, 46.0, Some(342.0), None, EDITOR_MIN_WIDTH);
-        assert_eq!(left, Some(294.0));
+        assert_eq!(left, Some(200.0));
         let (left, _) = effective_sidebars(520.0, 46.0, Some(342.0), None, EDITOR_MIN_WIDTH);
         assert_eq!(left, None);
     }
 
     #[test]
     fn effective_sidebars_reserve_two_panes_when_split() {
-        // Side-by-side split at 900: editor needs 2*220+12, so the
-        // sidebars shrink further than the single-pane case.
+        // Side-by-side split at 900: inspector hidden, explorer
+        // capped, both panes keep well over their 220 minimum.
         let editor_min = 2.0 * PANE_MIN_WIDTH + 12.0;
         let (left, right) = effective_sidebars(900.0, 46.0, Some(342.0), Some(250.0), editor_min);
-        let (left, right) = (left.unwrap(), right.unwrap());
-        assert!((left + right - 402.0).abs() < 0.01, "{left}+{right}");
-        // Split at 760: inspector hides so both panes keep 220.
+        assert_eq!((left, right), (Some(240.0), None));
+        // Split at 760: same, explorer caps at 200.
         let (left, right) = effective_sidebars(760.0, 46.0, Some(342.0), Some(250.0), editor_min);
-        assert_eq!(right, None);
-        assert_eq!(left, Some(262.0));
+        assert_eq!((left, right), (Some(200.0), None));
+    }
+
+    #[test]
+    fn palette_rows_fit_short_windows() {
+        assert_eq!(palette_visible_rows(600.0), 8);
+        assert_eq!(palette_visible_rows(768.0), 12);
+        assert_eq!(palette_visible_rows(1120.0), 12);
+        assert_eq!(palette_visible_rows(f32::NAN), 12);
     }
 
     #[test]

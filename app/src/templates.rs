@@ -523,8 +523,9 @@ pub(crate) fn render_picker(
         )));
     let card = modal::card(theme)
         .w(px(560.0))
-        .max_w(px(560.0))
-        .max_h(px(640.0))
+        // Compact windows: never wider/taller than the window.
+        .max_w_full()
+        .max_h_full()
         .child(modal::topbar(theme, "Templates", close))
         .child(body);
 
