@@ -184,14 +184,12 @@ fn prepared_fonts() -> (Arc<usvg::fontdb::Database>, String) {
     (db, sans)
 }
 
-/// Parse + rasterise sanitised SVG text. `None` on any failure
-/// (caller paints its broken-image fallback).
-pub fn raster(source: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
-    let clean = sanitize(source);
-    let key = hash(clean.as_bytes());
-    if let Some(image) = cx.default_global::<Cache>().images.get(&key) {
-        return Some(image.clone());
-    }
+
+/// Rasterise to a pixmap with a fully transparent backing —
+/// no white/opaque plate is ever painted under an SVG, so the
+/// theme (or glass) shows through wherever the SVG paints
+/// nothing, and `fill-opacity` blends with it.
+fn raster_pixmap(clean: &str) -> Option<(resvg::tiny_skia::Pixmap, u32, u32)> {
     let (fonts, sans) = prepared_fonts();
     let font_resolver = {
         let db = fonts.clone();
@@ -222,11 +220,23 @@ pub fn raster(source: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
         resvg::tiny_skia::Transform::from_scale(SCALE, SCALE),
         &mut pixmap.as_mut(),
     );
+    Some((pixmap, size.width(), size.height()))
+}
+
+/// Parse + rasterise sanitised SVG text. `None` on any failure
+/// (caller paints its broken-image fallback).
+pub fn raster(source: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
+    let clean = sanitize(source);
+    let key = hash(clean.as_bytes());
+    if let Some(image) = cx.default_global::<Cache>().images.get(&key) {
+        return Some(image.clone());
+    }
+    let (pixmap, width, height) = raster_pixmap(&clean)?;
     let mut pixels = pixmap.take();
     for pixel in pixels.as_chunks_mut::<4>().0 {
         gpui::swap_rgba_pa_to_bgra(pixel);
     }
-    let buffer = image::RgbaImage::from_raw(size.width(), size.height(), pixels)?;
+    let buffer = image::RgbaImage::from_raw(width, height, pixels)?;
     let image = Arc::new(RenderImage::new([image::Frame::new(buffer)]));
     let cache = cx.default_global::<Cache>();
     cache.images.insert(key, image.clone());
@@ -293,7 +303,7 @@ pub fn inline_element(raw: &str, cx: &mut App) -> Option<AnyElement> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_svg, prepared_fonts, sanitize};
+    use super::{is_svg, prepared_fonts, raster_pixmap, sanitize};
 
     #[test]
     fn sanitize_strips_active_content() {
@@ -359,5 +369,19 @@ mod tests {
             bright > 100,
             "label text must paint, got {bright} bright px"
         );
+    }
+    #[test]
+    fn transparent_svg_has_no_backing_plate() {
+        // No background rect: corners stay alpha 0 (theme shows
+        // through), a fill-opacity rect blends (~50% alpha), an
+        // opaque shape is alpha 255. No white plate anywhere.
+        let source = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect x="10" y="10" width="40" height="40" fill="#2563eb" fill-opacity="0.5"/><circle cx="75" cy="75" r="15" fill="#059669"/></svg>"##;
+        let (pixmap, width, _) = raster_pixmap(&sanitize(source)).expect("rasterises");
+        let alpha = |x: u32, y: u32| pixmap.pixels()[(y * width + x) as usize].alpha();
+        assert_eq!(alpha(6, 6), 0, "corner must be transparent");
+        assert_eq!(alpha(291, 6), 0, "corner must be transparent");
+        let semi = alpha(90, 90); // 3x raster
+        assert!((100..=155).contains(&semi), "fill-opacity .5 alpha ~127, got {semi}");
+        assert_eq!(alpha(225, 225), 255, "opaque shape alpha");
     }
 }
