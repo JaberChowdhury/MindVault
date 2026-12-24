@@ -17,6 +17,11 @@ banner shows them under "What's new".
 ### Bug fixes
 
 - **todo:** glass board/modal, full-card drag ghost, big description, SVG support, Windows GUI subsystem (`23098c9`)
+- **svg:** generic font families resolve, live inline svg diagram widget (`cae6cf2`)
+
+### Chores
+
+- **release:** v0.0.6 (`52f090c`)
 
 ## [0.0.5] - 2026-12-24
 
