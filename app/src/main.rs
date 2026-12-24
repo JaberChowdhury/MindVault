@@ -113,7 +113,23 @@ fn main() {
         markdown::AppExt::set_highlighter(cx, md_highlight, syntax::registry::names());
         NotesApp::init(cx);
 
-        let bounds = Bounds::centered(None, size(px(1480.0), px(980.0)), cx);
+        // Default size, clamped to the display's visible area
+        // with a small margin: on a 1366x768 / 1024x768 laptop
+        // the window must open fully on-screen (caption buttons
+        // reachable), not edge-to-edge or larger than the panel.
+        // `Bounds::centered` already mins against visible bounds;
+        // the margin keeps it a window, not a fullscreen slab.
+        let desired = match cx.primary_display() {
+            Some(display) => {
+                let visible = display.visible_bounds().size;
+                size(
+                    px(1480.0_f32.min((f32::from(visible.width) - 32.0).max(640.0))),
+                    px(980.0_f32.min((f32::from(visible.height) - 32.0).max(400.0))),
+                )
+            }
+            None => size(px(1480.0), px(980.0)),
+        };
+        let bounds = Bounds::centered(None, desired, cx);
         // Window frame style (Settings → Appearance → Platform,
         // Wave 15): MindVault's own chrome by default — Linux is
         // where it pays, since a compositor with no
@@ -138,7 +154,7 @@ fn main() {
                 // Below this the responsive layout (sidebars shrink,
                 // then auto-hide; ribbon scrolls) has nothing left
                 // to give: ribbon + a usable editor column.
-                window_min_size: Some(size(px(720.0), px(480.0))),
+                window_min_size: Some(size(px(640.0), px(400.0))),
                 window_decorations: frame.window_decorations,
                 // MindVault frame: no strip of its own, the app
                 // paints the titlebar and caption buttons. Native

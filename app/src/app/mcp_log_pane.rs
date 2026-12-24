@@ -513,9 +513,10 @@ impl NotesApp {
             .on_click(cx.listener(|this, _, _, cx| this.close_mcp_log(cx)));
         let card = crate::modal::card(theme)
             .w(px(860.0))
-            .max_w(px(860.0))
+            // Compact windows: never wider/taller than the window.
+            .max_w_full()
+            .max_h_full()
             .h(px(640.0))
-            .max_h(px(640.0))
             .child(crate::modal::topbar(
                 theme,
                 &format!("MCP log — {total} calls, {errors} errors"),
