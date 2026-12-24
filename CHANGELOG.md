@@ -12,6 +12,12 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-24
+
+### Bug fixes
+
+- **todo:** glass board/modal, full-card drag ghost, big description, SVG support, Windows GUI subsystem (`23098c9`)
+
 ## [0.0.5] - 2026-12-24
 
 ### Bug fixes
