@@ -3591,6 +3591,49 @@ impl NotesApp {
                 this.pending_focus = this.note_id(note);
             }
         }
+
+        // SHOT_SVG=reading|live: one note painting the same labelled
+        // SVG diagram three ways (file embed, svg fence, inline),
+        // for the SVG-rendering screenshots. The diagram file sits
+        // beside the note in the temp dir so the relative embed
+        // resolves through the real path.
+        if let Ok(spec) = std::env::var("SHOT_SVG") {
+            let mode = match spec.as_str() {
+                "live" | "live-preview" => Some(crate::reading::ViewMode::LivePreview),
+                "reading" => Some(crate::reading::ViewMode::Reading),
+                "blocks" => Some(crate::reading::ViewMode::Blocks),
+                _ => None,
+            };
+            if let Some(mode) = mode {
+                let dir = std::env::temp_dir();
+                let _ = std::fs::write(
+                    dir.join("mindvault-shot-diagram.svg"),
+                    crate::todo_board::SHOT_DIAGRAM_SVG,
+                );
+                let diagram = crate::todo_board::SHOT_DIAGRAM_SVG;
+                let note = this.notes.len();
+                this.notes.push(Note {
+                    id: NoteId::next(),
+                    source: format!(
+                        "# SVG diagram test\n\n## 1. File embed\n\n![SVG diagram](mindvault-shot-diagram.svg)\n\n## 2. SVG fence\n\n```svg\n{diagram}\n```\n\n## 3. Inline SVG\n\n{diagram}\n"
+                    ),
+                    title: "SVG diagram test".to_string(),
+                    frontmatter: None,
+                    folder: None,
+                    path: Some(dir.join("svg-diagram-test.md")),
+                });
+                this.tabs = Strip::from_iter(this.note_id(note));
+                if let Some(id) = this.note_id(note) {
+                    this.tabs.activate(&id);
+                }
+                this.left_open = false;
+                this.right_open = false;
+                this.readable_line_length = false;
+                this.ensure_open(note, cx);
+                this.set_view_mode_for(note, mode, cx);
+                this.pending_focus = this.note_id(note);
+            }
+        }
         // SHOT_LINE_HEIGHT=blocks|live|source|reading seeds the
         // same wrapped-prose note in that face at Obsidian's
         // default type (16pt, 1.5 line height, zoom 100%),
