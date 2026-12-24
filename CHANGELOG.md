@@ -12,6 +12,16 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-12-25
+
+### Bug fixes
+
+- **svg:** theme-adaptive monochrome paint, PDF vector for inline/embed/wikilink (`6a0eb36`)
+
+### Chores
+
+- **release:** v0.0.7 (`649fb87`)
+
 ## [0.0.6] - 2026-12-24
 
 ### Bug fixes
