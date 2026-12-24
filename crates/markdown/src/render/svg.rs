@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use gpui::{AnyElement, App, RenderImage, div, img, prelude::*, px};
 
@@ -109,6 +109,81 @@ pub fn sanitize(source: &str) -> String {
         .replace("JavaScript:", "blocked:")
 }
 
+/// The font database with generic families (`sans-serif`,
+/// `serif`, `monospace`) pointed at faces that actually exist,
+/// plus the resolved sans family. `load_system_fonts` leaves
+/// the generics unset (fontdb defaults like "Times New Roman"
+/// may not exist), so SVG text with no `font-family` — or
+/// `font-family="sans-serif"` — silently painted nothing.
+/// Cached by the ui database generation.
+fn prepared_fonts() -> (Arc<usvg::fontdb::Database>, String) {
+    static PREPARED: Mutex<Option<(u64, Arc<usvg::fontdb::Database>, String)>> = Mutex::new(None);
+    let base = ui::fonts::database();
+    let mut held = PREPARED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((generation, db, sans)) = &*held
+        && *generation == base.generation
+    {
+        return (db.clone(), sans.clone());
+    }
+    let mut db = (*base.fonts).clone();
+    let pick = |db: &usvg::fontdb::Database, candidates: &[&str]| -> Option<String> {
+        candidates
+            .iter()
+            .find(|name| {
+                db.faces()
+                    .any(|face| face.families.iter().any(|(family, _)| family == *name))
+            })
+            .map(|name| (*name).to_string())
+            .or_else(|| {
+                db.faces()
+                    .next()
+                    .and_then(|face| face.families.first().map(|(family, _)| family.clone()))
+            })
+    };
+    let sans = pick(
+        &db,
+        &[
+            "Inter",
+            "Helvetica Neue",
+            "Segoe UI",
+            "Roboto",
+            "Ubuntu",
+            "Cantarell",
+            "Noto Sans",
+            "DejaVu Sans",
+            "Liberation Sans",
+            "Arial",
+        ],
+    )
+    .unwrap_or_else(|| "sans-serif".to_string());
+    if let Some(serif) = pick(
+        &db,
+        &["Georgia", "Noto Serif", "DejaVu Serif", "Liberation Serif"],
+    ) {
+        db.set_serif_family(serif);
+    }
+    if let Some(mono) = pick(
+        &db,
+        &[
+            "JetBrains Mono",
+            "SF Mono",
+            "Consolas",
+            "Ubuntu Mono",
+            "DejaVu Sans Mono",
+            "Liberation Mono",
+            "Noto Sans Mono",
+        ],
+    ) {
+        db.set_monospace_family(mono);
+    }
+    db.set_sans_serif_family(sans.clone());
+    db.set_cursive_family(sans.clone());
+    db.set_fantasy_family(sans.clone());
+    let db = Arc::new(db);
+    *held = Some((base.generation, db.clone(), sans.clone()));
+    (db, sans)
+}
+
 /// Parse + rasterise sanitised SVG text. `None` on any failure
 /// (caller paints its broken-image fallback).
 pub fn raster(source: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
@@ -117,9 +192,9 @@ pub fn raster(source: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
     if let Some(image) = cx.default_global::<Cache>().images.get(&key) {
         return Some(image.clone());
     }
-    let fonts = ui::fonts::database();
+    let (fonts, sans) = prepared_fonts();
     let font_resolver = {
-        let db = fonts.fonts.clone();
+        let db = fonts.clone();
         usvg::FontdbResolver::new(move || db)
     };
     // No external references: only embedded data: images resolve.
@@ -132,8 +207,11 @@ pub fn raster(source: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
         font: &font_resolver,
         image_href: image_resolver,
     };
-    let tree =
-        usvg::Tree::from_data(clean.as_bytes(), &usvg::Options::default(), &resolvers).ok()?;
+    let options = usvg::Options {
+        font_family: sans,
+        ..usvg::Options::default()
+    };
+    let tree = usvg::Tree::from_data(clean.as_bytes(), &options, &resolvers).ok()?;
     let size = tree.size().to_int_size().scale_by(SCALE)?;
     if u64::from(size.width()) * u64::from(size.height()) > MAX_PIXELS {
         return None;
@@ -215,7 +293,7 @@ pub fn inline_element(raw: &str, cx: &mut App) -> Option<AnyElement> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_svg, sanitize};
+    use super::{is_svg, prepared_fonts, sanitize};
 
     #[test]
     fn sanitize_strips_active_content() {
@@ -235,5 +313,51 @@ mod tests {
         assert!(is_svg("a.SVG?v=2"));
         assert!(!is_svg("a.png"));
         assert!(!is_svg("svg"));
+    }
+
+    #[test]
+    fn generic_family_text_resolves_to_a_real_face() {
+        // The blue/red seed bug: text with font-family="sans-serif"
+        // (or none) painted nothing because the generics were unset.
+        let (db, sans) = prepared_fonts();
+        assert!(
+            db.faces()
+                .any(|face| face.families.iter().any(|(family, _)| family == &sans)),
+            "resolved sans {sans:?} must be a loaded face"
+        );
+        assert_eq!(db.family_name(&usvg::fontdb::Family::SansSerif), sans);
+        let source = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" font-family="sans-serif"><rect width="200" height="60" fill="#000"/><text x="10" y="38" font-size="24" fill="#fff">Renderer</text></svg>"##;
+        let font_resolver = {
+            let db = db.clone();
+            usvg::FontdbResolver::new(move || db)
+        };
+        let resolvers = usvg::Resolvers {
+            font: &font_resolver,
+            image_href: usvg::ImageHrefResolver {
+                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+                resolve_string: Box::new(|_, _, _| None),
+            },
+        };
+        let options = usvg::Options {
+            font_family: sans,
+            ..usvg::Options::default()
+        };
+        let tree =
+            usvg::Tree::from_data(source.as_bytes(), &options, &resolvers).expect("diagram parses");
+        let mut pixmap = resvg::tiny_skia::Pixmap::new(200, 60).expect("pixmap");
+        resvg::render(
+            &tree,
+            resvg::tiny_skia::Transform::identity(),
+            &mut pixmap.as_mut(),
+        );
+        let bright = pixmap
+            .pixels()
+            .iter()
+            .filter(|pixel| pixel.red() > 200 && pixel.green() > 200)
+            .count();
+        assert!(
+            bright > 100,
+            "label text must paint, got {bright} bright px"
+        );
     }
 }

@@ -4610,6 +4610,12 @@ struct Plan {
     force_reveal: Vec<bool>,
 }
 
+/// A line opening an inline SVG diagram.
+fn svg_open(line: &str) -> bool {
+    let lower = line.trim_start().to_ascii_lowercase();
+    lower.starts_with("<svg") && lower[4..].starts_with(['>', ' ', '\t'])
+}
+
 fn plan(
     lines: &[&str],
     ranges: &[Range<usize>],
@@ -4667,6 +4673,31 @@ fn plan(
             }
             index = last + 1;
             continue;
+        }
+        // Inline `<svg>…</svg>` opening at the line's start, closing
+        // on this line or a later one: a diagram widget, like a
+        // fence. Without this the tags hide as HTML and the
+        // diagram's text labels paint as stray prose.
+        if matches!(ctxs[index], Ctx::Normal) && svg_open(lines[index]) {
+            let mut last = index;
+            while last < lines.len() && !lines[last].to_ascii_lowercase().contains("</svg>") {
+                last += 1;
+            }
+            if last < lines.len() {
+                let span = ranges[index].start..ranges[last].end;
+                if touched(&span) {
+                    for line in index..=last {
+                        force_reveal[line] = true;
+                    }
+                } else {
+                    widgets[index] = Some(Widget::Svg { span });
+                    for line in index + 1..=last {
+                        hidden[line] = true;
+                    }
+                }
+                index = last + 1;
+                continue;
+            }
         }
         if matches!(ctxs[index], Ctx::Normal) {
             // Alone on its line, or alone after a list marker: a picture
@@ -4804,7 +4835,7 @@ pub(super) struct LiveFrame {
     /// The widget-hidden subset of `hidden`, so the no-layouts path —
     /// which cannot paint widgets and shows their source decorated
     /// instead — can keep those lines.
-        widget_hidden: Rc<[bool]>,
+    widget_hidden: Rc<[bool]>,
     /// The line-fold subset of `hidden`, so the no-layouts path keeps
     /// widget lines only when no fold hides them too.
     fold_hidden: Rc<[bool]>,
@@ -5743,8 +5774,7 @@ pub fn render_live_preview(source: &SourceText, editing: Editing, cx: &mut App) 
         }
         let items = (0..ranges.len())
             .filter(|index| {
-                !frame.hidden[*index]
-                    || (frame.widget_hidden[*index] && !frame.fold_hidden[*index])
+                !frame.hidden[*index] || (frame.widget_hidden[*index] && !frame.fold_hidden[*index])
             })
             .map(|index| {
                 let gap = frame.gaps[index];
@@ -6603,6 +6633,30 @@ mod tests {
         // A language with words after it is not the painted language,
         // matching the block parser's reading of the info string.
         let plan = planned("```mermaid foo\ngraph TD\n```", None);
+        assert!(plan.widgets.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn multiline_inline_svg_is_a_widget_until_the_caret_arrives() {
+        let source =
+            "before\n\n<svg width=\"10\">\n<rect/>\n<text>Renderer</text>\n</svg>\n\nafter";
+        let plan = planned(source, None);
+        let Some(Widget::Svg { span }) = &plan.widgets[2] else {
+            panic!("the inline svg paints as a diagram");
+        };
+        assert!(source[span.clone()].starts_with("<svg"));
+        assert!(source[span.clone()].ends_with("</svg>"));
+        assert_eq!(
+            plan.hidden,
+            vec![false, false, false, true, true, true, false, false]
+        );
+        // The caret inside reveals every line for editing.
+        let at = source.find("Renderer").expect("label");
+        let plan = planned(source, Some(at..at));
+        assert!(plan.widgets[2].is_none());
+        assert!(plan.force_reveal[2..=5].iter().all(|reveal| *reveal));
+        // Unclosed svg keeps its source.
+        let plan = planned("<svg>\n<rect/>", None);
         assert!(plan.widgets.iter().all(Option::is_none));
     }
 

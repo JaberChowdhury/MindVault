@@ -48,6 +48,9 @@ pub(super) enum Widget {
     },
     /// `![[note]]`, `![[note#heading]]`, `![[image.png]]` alone on its
     /// line: the app's transclusion, picture or placeholder.
+    /// Inline `<svg>…</svg>`, one line or many: the diagram paints
+    /// at its first line, the rest hide while it stands.
+    Svg { span: Range<usize> },
     Embed {
         destination: String,
         display: String,
@@ -62,6 +65,7 @@ impl Widget {
         match self {
             Widget::Fence { span, .. }
             | Widget::Image { span, .. }
+            | Widget::Svg { span }
             | Widget::Embed { span, .. } => span.clone(),
         }
     }
@@ -87,6 +91,10 @@ impl Widget {
                 "live-image".hash(&mut hasher);
                 url.hash(&mut hasher);
                 width.hash(&mut hasher);
+            }
+            Widget::Svg { span } => {
+                "live-svg".hash(&mut hasher);
+                code[span.clone()].hash(&mut hasher);
             }
             Widget::Embed {
                 destination,
@@ -137,6 +145,7 @@ impl Widget {
                 let picture = width.map_or(260.0, |width| (width as f32 * 0.75).clamp(60.0, 520.0));
                 picture + if alt.is_empty() { 0.0 } else { 24.0 } + PAD
             }
+            Widget::Svg { .. } => 288.0,
             Widget::Embed { .. } => 220.0,
         }
     }
@@ -175,6 +184,18 @@ impl Widget {
             Widget::Image {
                 url, alt, width, ..
             } => image_element(url, alt, *width, base, theme, typography, window, cx),
+            Widget::Svg { span } => {
+                #[cfg(feature = "mermaid")]
+                {
+                    super::svg::inline_element(&code[span.clone()], cx)
+                        .unwrap_or_else(|| div().child("SVG").into_any_element())
+                }
+                #[cfg(not(feature = "mermaid"))]
+                {
+                    let _ = span;
+                    div().child("SVG").into_any_element()
+                }
+            }
             Widget::Embed {
                 destination,
                 display,
