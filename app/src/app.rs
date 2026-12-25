@@ -856,6 +856,17 @@ pub struct NotesApp {
     pub(crate) git_panel: crate::git_panel::GitPanelState,
     /// Sync dialog state: git sync + WebDAV/S3 remote (see `sync_panel.rs`).
     pub(crate) sync_panel: crate::sync_panel::SyncPanelState,
+    /// LAN sync controller for the open vault (Settings → Sync;
+    /// see `lan_sync.rs` / `app/sync_pane.rs`).
+    pub(crate) lan_sync: crate::lan_sync::LanSync,
+    /// Bumped on every LAN-sync stop/restart so a stale drain
+    /// loop exits (the watcher-generation pattern).
+    lan_sync_generation: u64,
+    /// Debounce generation for device-name edits (restarting the
+    /// server per keystroke would drop live sessions).
+    lan_name_debounce: u64,
+    /// Settings → Sync device-name field (write-through).
+    lan_device_name_field: Entity<TextField>,
     /// External-change watcher for the open vault (see `watcher.rs`).
     watcher: Option<crate::watcher::VaultWatcher>,
     /// Bumped on every vault switch so a stale drain loop exits.
@@ -1512,6 +1523,19 @@ impl NotesApp {
         })
         .detach();
 
+        // LAN-sync device-name field, same write-through pattern
+        // (restore sets the setting before the field, so an equal
+        // value is the restore echo, not a user edit).
+        let lan_device_name_field =
+            cx.new(|cx| TextField::new(cx).with_placeholder("This device"));
+        cx.subscribe(&lan_device_name_field, |this, field, event, cx| {
+            if let FieldEvent::Changed(_) = event {
+                let value = field.read(cx).content().to_string();
+                this.lan_device_name_changed(value, cx);
+            }
+        })
+        .detach();
+
         // Excluded-files settings field, same write-through pattern:
         // restore sets the patterns before the field, so an equal
         // parsed value is the restore echo, not a user edit.
@@ -1962,6 +1986,10 @@ impl NotesApp {
             git_status_pending: false,
             git_panel: crate::git_panel::GitPanelState::new(cx),
             sync_panel: crate::sync_panel::SyncPanelState::new(cx),
+            lan_sync: crate::lan_sync::LanSync::new(),
+            lan_sync_generation: 0,
+            lan_name_debounce: 0,
+            lan_device_name_field,
             watcher: None,
             watcher_generation: 0,
             own_writes: crate::watcher::OwnWrites::default(),
@@ -2360,6 +2388,12 @@ impl NotesApp {
             if let Some(tab) = crate::settings::SettingsTab::from_id(&tab) {
                 this.settings.open = true;
                 this.settings.tab = tab;
+                // SHOT_SETTINGS=sync: seed a paired, connected
+                // phone + pairing code so the page photographs
+                // populated. In-memory only, no listener started.
+                if tab == crate::settings::SettingsTab::Sync {
+                    this.seed_lan_sync_shot(cx);
+                }
             }
         }
         // SHOT_PLUGIN_PAGE=<plugin id>: Settings → Core plugins
@@ -4826,6 +4860,8 @@ mod plugin_host;
 mod publish_pane;
 mod reading_pane;
 mod settings_panes;
+mod sync_pane;
+pub(crate) use sync_pane::render_sync_settings;
 mod templates_capture;
 mod update_pane;
 pub(crate) use update_pane::render_notes_markdown;

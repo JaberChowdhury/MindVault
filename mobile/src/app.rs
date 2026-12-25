@@ -12,6 +12,7 @@ use crate::layout::{
     pinch_zoom,
 };
 use crate::markdown_view::{RenderBlock, Span, plain, render_blocks};
+use crate::sync::{SyncController, SyncEffect};
 use crate::text_buffer::TextBuffer;
 use crate::vault::{NoteMeta, Vault};
 use gpui::{
@@ -50,6 +51,8 @@ enum Field {
     Editor,
     CaptureTitle,
     CaptureBody,
+    SyncAddr,
+    SyncCode,
 }
 
 struct Press {
@@ -64,6 +67,7 @@ struct Press {
 /// Material 3 color roles, generated from a seed color with
 /// gpui-kit-material's dynamic-color engine (HCT / tonal spot).
 #[derive(Clone, Copy)]
+#[allow(dead_code)] // full role set kept for components; some roles unused per screen
 struct Palette {
     bg: u32,
     surface: u32,
@@ -88,9 +92,13 @@ struct Palette {
     border: u32,
 }
 
-/// Default Material You seed (M3 baseline violet); user-pickable in Settings.
-const DEFAULT_SEED: u32 = 0x6750a4;
-const SEED_CHOICES: [(&str, u32); 6] = [
+/// Default seed: clay orange sampled #da7757. The default palette is hand-tuned
+/// (near-black neutral dark / neutral light; surfaces monochrome, no warm tint, grouped cards, muted
+/// gray secondary text, orange used sparingly); other seeds still
+/// generate a full Material You scheme in Settings.
+const DEFAULT_SEED: u32 = 0xda7757;
+const SEED_CHOICES: [(&str, u32); 7] = [
+    ("Clay", 0xda7757),
     ("Violet", 0x6750a4),
     ("Blue", 0x1a56db),
     ("Teal", 0x0e7c86),
@@ -100,6 +108,57 @@ const SEED_CHOICES: [(&str, u32); 6] = [
 ];
 
 fn palette(seed: u32, dark: bool) -> Palette {
+    if seed == DEFAULT_SEED {
+        return if dark {
+            Palette {
+                bg: 0x0b0b0b,
+                surface: 0x1f1f1f,
+                surface_low: 0x111111,
+                surface_container: 0x191919,
+                surface_high: 0x2f2f2f,
+                surface_highest: 0x303030,
+                text: 0xf5f5f5,
+                subtext: 0x9c9c9c,
+                accent: 0xda7757,
+                on_accent: 0xffffff,
+                accent_bg: 0x3d2a22,
+                on_accent_bg: 0xf0c4ae,
+                secondary_bg: 0x2b2b2b,
+                on_secondary_bg: 0xf5f5f5,
+                tertiary_bg: 0x262626,
+                on_tertiary_bg: 0xc9c9c9,
+                inverse_surface: 0xf5f5f5,
+                inverse_on: 0x1f1e1d,
+                inverse_accent: 0xc15f3c,
+                danger: 0xe5484d,
+                border: 0x2a2a2a,
+            }
+        } else {
+            Palette {
+                bg: 0xfafafa,
+                surface: 0xffffff,
+                surface_low: 0xf5f5f5,
+                surface_container: 0xf0f0f0,
+                surface_high: 0xe8e8e8,
+                surface_highest: 0xdedede,
+                text: 0x1f1f1f,
+                subtext: 0x6b6b6b,
+                accent: 0xc15f3c,
+                on_accent: 0xffffff,
+                accent_bg: 0xf3ddd2,
+                on_accent_bg: 0x7a3a22,
+                secondary_bg: 0xe8e8e8,
+                on_secondary_bg: 0x1f1f1f,
+                tertiary_bg: 0xececec,
+                on_tertiary_bg: 0x444444,
+                inverse_surface: 0x1f1f1f,
+                inverse_on: 0xfafafa,
+                inverse_accent: 0xda7757,
+                danger: 0xc62f3b,
+                border: 0xe0e0e0,
+            }
+        };
+    }
     let scheme = SeedScheme::new(seed).dark(dark).scheme();
     let role = |r: ColorRole| scheme.get(r).to_argb() & 0xff_ffff;
     Palette {
@@ -161,11 +220,19 @@ pub struct MindVaultApp {
     pull_start: Option<(f32, f32)>,
     root_focus: Option<FocusHandle>,
     chrome: Option<(bool, u32)>,
+    sync: SyncController,
+    sync_addr: TextBuffer,
+    sync_code: TextBuffer,
+    sync_tick_started: bool,
 }
 
 impl MindVaultApp {
     pub fn new(vault: Vault) -> Self {
         install_keyboard_callback();
+        let mut sync = SyncController::new(vault.root().to_path_buf());
+        let sync_addr = TextBuffer::new(sync.config.peer_addr.clone());
+        // Resume LAN sync in the background if it was left enabled+paired.
+        sync.start();
         Self {
             vault,
             tab: Tab::Notes,
@@ -194,6 +261,10 @@ impl MindVaultApp {
             pull_start: None,
             root_focus: None,
             chrome: None,
+            sync,
+            sync_addr,
+            sync_code: TextBuffer::default(),
+            sync_tick_started: false,
         }
     }
 
@@ -206,8 +277,13 @@ impl MindVaultApp {
         let Some(field) = self.focus else { return };
         let mut changed = false;
         for fragment in &fragments {
-            // Search/capture titles are single-line: Enter dismisses instead.
-            if fragment == "\r" && matches!(field, Field::Search | Field::CaptureTitle) {
+            // Single-line fields: Enter dismisses instead of inserting.
+            if fragment == "\r"
+                && matches!(
+                    field,
+                    Field::Search | Field::CaptureTitle | Field::SyncAddr | Field::SyncCode
+                )
+            {
                 self.unfocus();
                 continue;
             }
@@ -216,6 +292,8 @@ impl MindVaultApp {
                 Field::Editor => self.editor.apply_fragment(fragment),
                 Field::CaptureTitle => self.capture_title.apply_fragment(fragment),
                 Field::CaptureBody => self.capture_body.apply_fragment(fragment),
+                Field::SyncAddr => self.sync_addr.apply_fragment(fragment),
+                Field::SyncCode => self.sync_code.apply_fragment(fragment),
             };
         }
         if changed && field == Field::Editor {
@@ -228,6 +306,63 @@ impl MindVaultApp {
             match self.vault.write_note(&rel, &self.editor.text) {
                 Ok(()) => self.status = "Saved".into(),
                 Err(err) => self.status = format!("Save failed: {err}"),
+            }
+        }
+    }
+
+    /// Apply LAN-sync worker events. The note list re-reads the vault on
+    /// every render, so list refresh is just the re-render this triggers;
+    /// the open note needs an explicit buffer reload.
+    fn drain_sync(&mut self) {
+        for effect in self.sync.drain() {
+            match effect {
+                SyncEffect::RemoteChanged(path) => {
+                    if self.selected_rel_posix().as_deref() == Some(path.as_str()) {
+                        self.reload_open_note();
+                    }
+                }
+                SyncEffect::RemoteDeleted(path) => {
+                    if self.selected_rel_posix().as_deref() == Some(path.as_str()) {
+                        self.selected = None;
+                        self.editing = false;
+                        self.unfocus();
+                        self.status = format!("Deleted on sync peer: {path}");
+                    }
+                }
+                SyncEffect::Conflict { path, copy } => {
+                    if self.selected_rel_posix().as_deref() == Some(path.as_str()) {
+                        self.reload_open_note();
+                    }
+                    self.status = format!("Sync conflict in {path} — copy saved as {copy}");
+                }
+                SyncEffect::Snackbar(message) => self.status = message,
+            }
+        }
+    }
+
+    fn selected_rel_posix(&self) -> Option<String> {
+        self.selected
+            .as_ref()
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+    }
+
+    /// Reload the open note from disk after a remote change, keeping the
+    /// caret where it was (clamped to the new text, on a char boundary).
+    /// Local edits save on every keystroke, so the buffer being replaced
+    /// is not holding unsaved work.
+    fn reload_open_note(&mut self) {
+        let Some(rel) = self.selected.clone() else {
+            return;
+        };
+        if let Ok(body) = self.vault.read(&rel) {
+            if body != self.editor.text {
+                let cursor = self.editor.cursor.min(body.len());
+                self.editor.text = body;
+                let mut cursor = cursor;
+                while cursor > 0 && !self.editor.text.is_char_boundary(cursor) {
+                    cursor -= 1;
+                }
+                self.editor.cursor = cursor;
             }
         }
     }
@@ -380,6 +515,7 @@ enum Icon {
     Link,
     Layers,
     Vault,
+    Wifi,
 }
 
 fn icon_paths(icon: Icon) -> &'static str {
@@ -444,6 +580,9 @@ fn icon_paths(icon: Icon) -> &'static str {
         Icon::Vault => {
             "<rect x='3' y='3' width='18' height='18' rx='2'/><circle cx='12' cy='12' r='3'/><path d='M12 9V7M12 17v-2M9 12H7M17 12h-2'/>"
         }
+        Icon::Wifi => {
+            "<path d='M2 8.82a15 15 0 0 1 20 0'/><path d='M5 13a10 10 0 0 1 14 0'/><path d='M8.5 16.5a5 5 0 0 1 7 0'/><path d='M12 20h.01'/>"
+        }
     }
 }
 
@@ -461,8 +600,28 @@ fn icon(icon: Icon, color: u32, size: f32) -> Svg {
         .text_color(rgb(color))
 }
 
-/// Icon-only 44pt button.
+/// Icon-only 44pt circular button on a charcoal disc (top-bar style).
 fn icon_btn(
+    ic: Icon,
+    color: u32,
+    p: Palette,
+    listener: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(MIN_TARGET))
+        .flex_none()
+        .rounded_full()
+        .bg(rgb(p.surface_high))
+        .child(icon(ic, color, 22.0))
+        .on_mouse_down(MouseButton::Left, listener)
+}
+
+/// Icon-only 44pt button with no background (bottom bar / toolbar:
+/// icons only, selection shown by a pill behind the selected item).
+fn icon_btn_plain(
     ic: Icon,
     color: u32,
     listener: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
@@ -472,6 +631,7 @@ fn icon_btn(
         .items_center()
         .justify_center()
         .size(px(MIN_TARGET))
+        .flex_none()
         .rounded_full()
         .child(icon(ic, color, 22.0))
         .on_mouse_down(MouseButton::Left, listener)
@@ -505,6 +665,108 @@ fn row_btn(
                 .truncate()
                 .text_size(px(15.0))
                 .child(label.into()),
+        )
+        .on_mouse_down(MouseButton::Left, listener)
+}
+
+/// M3 switch: track + thumb (check when on). Tap handling is the caller's.
+fn m3_switch(on: bool, p: Palette) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .w(px(52.0))
+        .h(px(32.0))
+        .flex_none()
+        .rounded_full()
+        .px(px(2.0))
+        .bg(rgb(if on { p.accent } else { p.surface_highest }))
+        .border_2()
+        .border_color(rgb(if on { p.accent } else { p.border }))
+        .when(on, |d| d.justify_end())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(if on { 24.0 } else { 16.0 }))
+                .rounded_full()
+                .bg(rgb(if on { p.on_accent } else { p.subtext }))
+                .when(on, |d| d.child(icon(Icon::Check, p.accent, 16.0))),
+        )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BtnStyle {
+    Filled,
+    Tonal,
+    Outlined,
+}
+
+/// M3 button (filled / tonal / outlined), 44pt min height.
+fn sync_button(
+    label: impl Into<String>,
+    style: BtnStyle,
+    p: Palette,
+    listener: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    let mut d = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .min_h(px(MIN_TARGET))
+        .px_4()
+        .rounded_full()
+        .text_size(px(14.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(label.into());
+    d = match style {
+        BtnStyle::Filled => d.bg(rgb(p.accent)).text_color(rgb(p.on_accent)),
+        BtnStyle::Tonal => d.bg(rgb(p.secondary_bg)).text_color(rgb(p.on_secondary_bg)),
+        BtnStyle::Outlined => d
+            .border_1()
+            .border_color(rgb(p.border))
+            .text_color(rgb(p.text)),
+    };
+    d.on_mouse_down(MouseButton::Left, listener)
+}
+
+/// M3 filled text field (capture-field style): surface fill, accent
+/// underline while focused, placeholder in subtext.
+fn sync_field(
+    value: String,
+    placeholder: &str,
+    focused: bool,
+    mono: bool,
+    p: Palette,
+    listener: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    let empty = value.is_empty();
+    div()
+        .min_h(px(MIN_TARGET))
+        .w_full()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .rounded_t(px(12.0))
+        .bg(rgb(p.surface_high))
+        .border_b_2()
+        .border_color(rgb(if focused { p.accent } else { p.border }))
+        .px_4()
+        .text_size(px(15.0))
+        .when(mono, |d| d.font_family("monospace"))
+        .when(empty && !focused, |d| d.text_color(rgb(p.subtext)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(if empty && !focused {
+                    placeholder.to_string()
+                } else {
+                    value
+                }),
         )
         .on_mouse_down(MouseButton::Left, listener)
 }
@@ -643,25 +905,11 @@ impl MindVaultApp {
                             0.08,
                         )))
                     })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(40.0))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(rgb(if selected { p.accent_bg } else { p.tertiary_bg }))
-                            .child(icon(
-                                Icon::File,
-                                if selected {
-                                    p.on_accent_bg
-                                } else {
-                                    p.on_tertiary_bg
-                                },
-                                20.0,
-                            )),
-                    )
+                    .child(icon(
+                        Icon::File,
+                        if selected { p.accent } else { p.subtext },
+                        20.0,
+                    ))
                     .child(
                         div()
                             .flex()
@@ -796,7 +1044,7 @@ impl MindVaultApp {
                         }),
                     ),
             );
-            list = list.child(div().ml(px(68.0)).mr_4().h(px(1.0)).bg(rgb(p.border)));
+            list = list.child(div().ml(px(52.0)).mr_4().h(px(1.0)).bg(rgb(p.border)));
         }
         list.into_any_element()
     }
@@ -986,6 +1234,7 @@ impl MindVaultApp {
                             .child(icon_btn(
                                 Icon::SquarePen,
                                 p.text,
+                                p,
                                 cx.listener(|this, _ev, _window, cx| {
                                     this.drawer_open = false;
                                     this.tab = Tab::Capture;
@@ -1018,6 +1267,7 @@ impl MindVaultApp {
                             .child(icon_btn(
                                 Icon::Settings,
                                 p.text,
+                                p,
                                 cx.listener(|this, _ev, _window, cx| {
                                     this.drawer_open = false;
                                     this.tab = Tab::Settings;
@@ -1189,6 +1439,7 @@ impl MindVaultApp {
                             .child(icon_btn(
                                 Icon::X,
                                 p.text,
+                                p,
                                 cx.listener(|this, _ev, _window, cx| {
                                     this.right_drawer = false;
                                     cx.notify();
@@ -1481,6 +1732,7 @@ impl MindVaultApp {
                 .child(icon_btn(
                     Icon::ChevronLeft,
                     p.text,
+                    p,
                     cx.listener(|this, _ev, _window, cx| {
                         this.back();
                         cx.notify();
@@ -1502,6 +1754,7 @@ impl MindVaultApp {
                         Icon::Pencil
                     },
                     if editing { p.accent } else { p.text },
+                    p,
                     cx.listener(|this, _ev, _window, cx| {
                         if this.editing {
                             this.save_editor();
@@ -1517,6 +1770,7 @@ impl MindVaultApp {
                 .child(icon_btn(
                     Icon::PanelRight,
                     p.text,
+                    p,
                     cx.listener(|this, _ev, _window, cx| {
                         this.right_drawer = true;
                         cx.notify();
@@ -1525,6 +1779,7 @@ impl MindVaultApp {
                 .child(icon_btn(
                     Icon::Dots,
                     p.text,
+                    p,
                     cx.listener(move |this, _ev, _window, cx| {
                         this.menu_for = Some(menu_rel.clone());
                         cx.notify();
@@ -1935,6 +2190,7 @@ impl MindVaultApp {
                             .child(root),
                     ),
             )
+            .child(self.render_sync_card(p, cx))
             .child(
                 div()
                     .flex()
@@ -1964,34 +2220,7 @@ impl MindVaultApp {
                                 "Theme · Light"
                             }),
                     )
-                    .child(
-                        // M3 switch: track + thumb (check when on).
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .w(px(52.0))
-                            .h(px(32.0))
-                            .flex_none()
-                            .rounded_full()
-                            .px(px(2.0))
-                            .bg(rgb(if dark { p.accent } else { p.surface_highest }))
-                            .border_2()
-                            .border_color(rgb(if dark { p.accent } else { p.border }))
-                            .when(dark, |d| d.justify_end())
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(if dark { 24.0 } else { 16.0 }))
-                                    .rounded_full()
-                                    .bg(rgb(if dark { p.on_accent } else { p.subtext }))
-                                    .when(dark, |d| {
-                                        d.child(icon(Icon::Check, p.accent, 16.0))
-                                    }),
-                            ),
-                    )
+                    .child(m3_switch(dark, p))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _ev, _window, cx| {
@@ -2027,7 +2256,7 @@ impl MindVaultApp {
                             .text_size(px(13.0))
                             .text_color(rgb(p.subtext))
                             .child(
-                                "External vault folders (Android SAF / iCloud), sync, \
+                                "External vault folders (Android SAF / iCloud), \
                                  mermaid/table rendering, and attachments. The file \
                                  picker in gpui-mobile imports copies, so external \
                                  vaults wait for a real folder API rather than \
@@ -2042,6 +2271,406 @@ impl MindVaultApp {
                     .child("MindVault mobile · gpui 0.3 + gpui-mobile · Material 3 dynamic color (gpui-kit-material)"),
             )
             .into_any_element()
+    }
+
+    /// LAN sync card: enable switch, presence, discovery, manual address
+    /// (emulator `10.0.2.2` etc.), pairing code, sync/pause/cancel.
+    fn render_sync_card(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let enabled = self.sync.config.enabled;
+        let paired = self.sync.config.paired();
+        let pairing = self.sync.pairing;
+        let connected = self.sync.is_connected();
+        let addr_value = if self.focus == Some(Field::SyncAddr) {
+            self.sync_addr.with_caret()
+        } else {
+            self.sync_addr.text.clone()
+        };
+        let code_value = if self.focus == Some(Field::SyncCode) {
+            self.sync_code.with_caret()
+        } else {
+            self.sync_code.text.clone()
+        };
+
+        let mut card =
+            div()
+                .rounded(px(24.0))
+                .bg(rgb(p.surface))
+                .px_4()
+                .py_3()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(icon(Icon::Wifi, p.accent, 18.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(15.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("LAN sync"),
+                        )
+                        .child(m3_switch(enabled, p))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _window, cx| {
+                                this.sync.set_enabled(!enabled);
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(div().size(px(10.0)).flex_none().rounded_full().bg(rgb(
+                            if connected {
+                                p.accent
+                            } else if enabled {
+                                p.subtext
+                            } else {
+                                p.border
+                            },
+                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.0))
+                                .text_color(rgb(p.subtext))
+                                .child(self.sync.status_line()),
+                        ),
+                );
+
+        if let Some(line) = self.sync.server_line() {
+            card = card.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(p.subtext))
+                    .child(line),
+            );
+        }
+        if let Some(line) = &self.sync.last_summary {
+            card = card.child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(rgb(p.subtext))
+                    .child(line.clone()),
+            );
+        }
+        if let Some(line) = self.sync.progress_line() {
+            let frac = match &self.sync.progress {
+                Some((_, done, total)) if *total > 0 => {
+                    (*done as f32 / *total as f32).clamp(0.0, 1.0)
+                }
+                _ => 0.0,
+            };
+            card = card
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.0))
+                        .text_color(rgb(p.subtext))
+                        .child(line),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(6.0))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(rgb(p.surface_highest))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(gpui::relative(frac))
+                                .rounded_full()
+                                .bg(rgb(p.accent)),
+                        ),
+                );
+        }
+
+        // Actions: discover / sync now / pause-resume / cancel pairing.
+        let mut actions = div().flex().flex_row().flex_wrap().gap_2();
+        actions = actions.child(sync_button(
+            if self.sync.discovering {
+                "Discovering…"
+            } else {
+                "Discover"
+            },
+            BtnStyle::Tonal,
+            p,
+            cx.listener(|this, _ev, _window, cx| {
+                this.sync.discover();
+                cx.notify();
+            }),
+        ));
+        actions = actions.child(sync_button(
+            "Sync now",
+            BtnStyle::Filled,
+            p,
+            cx.listener(|this, _ev, _window, cx| {
+                let addr = this.sync_addr.text.clone();
+                this.sync.sync_now(&addr);
+                cx.notify();
+            }),
+        ));
+        if pairing {
+            actions = actions.child(sync_button(
+                "Cancel pairing",
+                BtnStyle::Outlined,
+                p,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.sync.cancel_pairing();
+                    cx.notify();
+                }),
+            ));
+        } else if enabled && paired {
+            let paused = self.sync.paused;
+            actions = actions.child(sync_button(
+                if paused { "Resume" } else { "Pause" },
+                BtnStyle::Outlined,
+                p,
+                cx.listener(move |this, _ev, _window, cx| {
+                    this.sync.set_paused(!paused);
+                    cx.notify();
+                }),
+            ));
+        }
+        card = card.child(actions);
+
+        // Bulk-transfer controls, only while a big transfer is in flight
+        // (or paused): pause holds chunks, cancel keeps the partial.
+        if self.sync.progress.is_some() || self.sync.transfers_paused {
+            let transfers_paused = self.sync.transfers_paused;
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(sync_button(
+                        if transfers_paused {
+                            "Resume transfers"
+                        } else {
+                            "Pause transfers"
+                        },
+                        BtnStyle::Tonal,
+                        p,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            this.sync.set_transfers_paused(!transfers_paused);
+                            cx.notify();
+                        }),
+                    ))
+                    .child(sync_button(
+                        "Cancel transfer",
+                        BtnStyle::Outlined,
+                        p,
+                        cx.listener(|this, _ev, _window, cx| {
+                            this.sync.cancel_transfers();
+                            cx.notify();
+                        }),
+                    )),
+            );
+        }
+
+        // Discovered peers: tap to fill the address field.
+        if self.sync.discovering && self.sync.peers.is_empty() {
+            card = card.child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(rgb(p.subtext))
+                    .child("Searching for devices on your Wi-Fi…"),
+            );
+        } else if self.sync.discover_done && self.sync.peers.is_empty() {
+            card = card.child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(rgb(p.subtext))
+                    .child("No devices found — is LAN sync on in the desktop app?"),
+            );
+        }
+        for peer in self.sync.peers.clone() {
+            let selected = self.sync_addr.text == peer.addr;
+            let tap_peer = peer.clone();
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .min_w_0()
+                    .min_h(px(52.0))
+                    .rounded(px(16.0))
+                    .bg(rgb(if selected {
+                        p.secondary_bg
+                    } else {
+                        p.surface_high
+                    }))
+                    .px_3()
+                    .py_2()
+                    .child(icon(Icon::Wifi, p.subtext, 20.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(14.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(peer.device_name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(12.0))
+                                    .font_family("monospace")
+                                    .text_color(rgb(p.subtext))
+                                    .child(peer.addr.clone()),
+                            ),
+                    )
+                    .when(selected, |d| d.child(icon(Icon::Check, p.accent, 20.0)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            this.sync.select_peer(&tap_peer);
+                            this.sync_addr = TextBuffer::new(tap_peer.addr.clone());
+                            this.status = if this.sync.config.paired() {
+                                format!("Selected {}", tap_peer.device_name)
+                            } else {
+                                format!(
+                                    "Selected {} — enter its pairing code",
+                                    tap_peer.device_name
+                                )
+                            };
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+
+        card = card
+            .child(sync_field(
+                addr_value,
+                &format!(
+                    "Desktop address · e.g. 192.168.1.10:{}",
+                    crate::sync::default_port()
+                ),
+                self.focus == Some(Field::SyncAddr),
+                true,
+                p,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.focus_field(Field::SyncAddr);
+                    cx.notify();
+                }),
+            ))
+            .child(sync_field(
+                code_value,
+                "Pairing code from desktop",
+                self.focus == Some(Field::SyncCode),
+                true,
+                p,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.focus_field(Field::SyncCode);
+                    cx.notify();
+                }),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .min_h(px(48.0))
+                    .w_full()
+                    .rounded_full()
+                    .bg(rgb(p.accent))
+                    .text_color(rgb(p.on_accent))
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(if pairing { "Pairing…" } else { "Pair & sync" })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _ev, _window, cx| {
+                            let addr = this.sync_addr.text.clone();
+                            let code = this.sync_code.text.clone();
+                            this.sync.pair(&addr, &code);
+                            if this.sync.pairing {
+                                this.unfocus();
+                            }
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(div().text_size(px(12.0)).text_color(rgb(p.subtext)).child(
+                "Phone and desktop must be on the same Wi-Fi. The desktop \
+                         shows a pairing code in its sync settings; after pairing, \
+                         edits sync live while LAN sync is on.",
+            ));
+
+        if paired {
+            let peer = if self.sync.config.peer_name.is_empty() {
+                "desktop".to_string()
+            } else {
+                self.sync.config.peer_name.clone()
+            };
+            card = card.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(rgb(p.subtext))
+                            .child(format!("Paired with {peer}")),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .px_2()
+                            .py_1()
+                            .rounded_full()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(p.danger))
+                            .child("Forget pairing")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.sync.forget_pairing();
+                                    this.sync_code.clear();
+                                    cx.notify();
+                                }),
+                            ),
+                    ),
+            );
+        }
+        card
     }
 
     /// Material You seed-color picker: the whole scheme regenerates from
@@ -2209,6 +2838,30 @@ impl MindVaultApp {
 impl Render for MindVaultApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drain_pending_text();
+        self.drain_sync();
+        if !self.sync_tick_started {
+            // Live sync events arrive off-thread; poll-drain twice a second
+            // so presence/progress/remote edits show without waiting for a
+            // touch. Re-renders only when sync state actually changed.
+            self.sync_tick_started = true;
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(500))
+                        .await;
+                    let alive = this.update(cx, |this, cx| {
+                        this.drain_sync();
+                        if this.sync.take_dirty() {
+                            cx.notify();
+                        }
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let p = palette(self.seed, self.dark);
         if self.chrome != Some((self.dark, p.bg)) {
             self.chrome = Some((self.dark, p.bg));
@@ -2219,7 +2872,7 @@ impl Render for MindVaultApp {
                 } else {
                     gpui_mobile::StatusBarContentStyle::Dark
                 },
-                navigation_bar_color: Some(p.surface_container),
+                navigation_bar_color: Some(p.bg),
             });
         }
         let safe = self.safe_area();
@@ -2321,6 +2974,7 @@ impl Render for MindVaultApp {
                     .child(icon_btn(
                         Icon::Menu,
                         p.text,
+                        p,
                         cx.listener(|this, _ev, _window, cx| {
                             this.drawer_open = true;
                             cx.notify();
@@ -2342,6 +2996,7 @@ impl Render for MindVaultApp {
                         } else {
                             p.text
                         },
+                        p,
                         cx.listener(|this, _ev, _window, cx| {
                             this.tab = Tab::Search;
                             this.selected = None;
@@ -2352,6 +3007,7 @@ impl Render for MindVaultApp {
                     .child(icon_btn(
                         Icon::SquarePen,
                         p.text,
+                        p,
                         cx.listener(|this, _ev, _window, cx| {
                             this.tab = Tab::Capture;
                             this.focus_field(Field::CaptureTitle);
@@ -2391,7 +3047,7 @@ impl Render for MindVaultApp {
                             .child(query),
                     )
                     .when(!empty, |d| {
-                        d.child(icon_btn(
+                        d.child(icon_btn_plain(
                             Icon::X,
                             p.subtext,
                             cx.listener(|this, _ev, _window, cx| {
@@ -2512,10 +3168,9 @@ impl Render for MindVaultApp {
                 .gap_1()
                 .px_2()
                 .h(px(48.0))
-                .overflow_x_scroll()
-                .bg(rgb(p.surface_container));
+                .overflow_x_scroll();
             for (ic, snippet) in tools {
-                bar = bar.child(icon_btn(
+                bar = bar.child(icon_btn_plain(
                     ic,
                     p.text,
                     cx.listener(move |this, _ev, _window, cx| {
@@ -2525,7 +3180,7 @@ impl Render for MindVaultApp {
                     }),
                 ));
             }
-            bar = bar.child(icon_btn(
+            bar = bar.child(icon_btn_plain(
                 Icon::Check,
                 p.accent,
                 cx.listener(|this, _ev, _window, cx| {
@@ -2548,8 +3203,7 @@ impl Render for MindVaultApp {
                     .justify_between()
                     .h(px(BOTTOM_NAV_HEIGHT))
                     .px_4()
-                    .bg(rgb(p.surface_container))
-                    .child(icon_btn(
+                    .child(icon_btn_plain(
                         Icon::ChevronLeft,
                         if can_back { p.text } else { p.border },
                         cx.listener(|this, _ev, _window, cx| {
@@ -2557,7 +3211,7 @@ impl Render for MindVaultApp {
                             cx.notify();
                         }),
                     ))
-                    .child(icon_btn(
+                    .child(icon_btn_plain(
                         Icon::ChevronRight,
                         if can_fwd { p.text } else { p.border },
                         cx.listener(|this, _ev, _window, cx| {
@@ -2570,11 +3224,11 @@ impl Render for MindVaultApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(56.0))
-                            .rounded(px(16.0))
-                            .bg(rgb(p.accent_bg))
-                            .shadow_md()
-                            .child(icon(Icon::Plus, p.on_accent_bg, 24.0))
+                            .w(px(64.0))
+                            .h(px(MIN_TARGET))
+                            .rounded_full()
+                            .when(self.palette_open, |d| d.bg(rgb(p.secondary_bg)))
+                            .child(icon(Icon::Plus, p.accent, 28.0))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _ev, _window, cx| {
@@ -2589,7 +3243,12 @@ impl Render for MindVaultApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(MIN_TARGET))
+                            .w(px(64.0))
+                            .h(px(MIN_TARGET))
+                            .rounded_full()
+                            .when(self.tab == Tab::Notes && !show_note, |d| {
+                                d.bg(rgb(p.secondary_bg))
+                            })
                             .child(
                                 div()
                                     .flex()
@@ -2614,7 +3273,7 @@ impl Render for MindVaultApp {
                                 }),
                             ),
                     )
-                    .child(icon_btn(
+                    .child(icon_btn_plain(
                         Icon::Dots,
                         p.text,
                         cx.listener(|this, _ev, _window, cx| {
@@ -2662,6 +3321,18 @@ mod material_tests {
         // M3 on-primary must contrast with primary.
         assert_ne!(dark.accent, dark.on_accent);
         assert_ne!(light.accent, light.on_accent);
+    }
+
+    #[test]
+    fn default_palette_is_near_black_charcoal_with_clay_accent() {
+        let dark = palette(DEFAULT_SEED, true);
+        assert_eq!(dark.bg, 0x0b0b0b);
+        assert_eq!(dark.surface, 0x1f1f1f);
+        assert_eq!(dark.accent, 0xda7757);
+        assert_eq!(SEED_CHOICES[0].1, DEFAULT_SEED);
+        let light = palette(DEFAULT_SEED, false);
+        assert_eq!(light.bg, 0xfafafa);
+        assert_eq!(light.surface, 0xffffff);
     }
 
     #[test]
