@@ -79,7 +79,7 @@ Android (SDK + NDK r25+, JDK 21, `cargo install cargo-ndk`):
 ```sh
 rustup target add aarch64-linux-android
 cd mobile
-cargo ndk -t arm64-v8a -P 26 -o android/app/src/main/jniLibs build --locked
+cargo ndk -t arm64-v8a -P 26 -o android/app/src/main/jniLibs build --locked --release
 cd android && ./gradlew assembleDebug
 # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
