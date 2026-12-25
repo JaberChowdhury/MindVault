@@ -1,0 +1,40 @@
+[package]
+name = "mindvault-mobile"
+version = "0.0.7"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "MindVault for Android and iOS (isolated from the desktop workspace)"
+
+# Own workspace root: nothing here may join or perturb the desktop workspace.
+[workspace]
+
+[lib]
+name = "mindvault_mobile"
+crate-type = ["cdylib", "staticlib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "mindvault-mobile"
+path = "src/main.rs"
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "a6d4262a4d2b5cb75faf609b9e325e4df08f78c4", default-features = false, features = ["path_provider", "url_launcher"] }
+# Pure document model only: default-features=false drops the Bezel gpui
+# painting layer. Verified with `cargo tree` (see mobile/README.md).
+markdown = { package = "bezel-markdown", path = "../crates/markdown", default-features = false }
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6.1", features = ["native-activity"] }
+android_logger = "0.15"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = true
