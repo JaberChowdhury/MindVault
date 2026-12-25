@@ -18,7 +18,7 @@ banner shows them under "What's new".
 
 - **mobile:** isolated Android/iOS port on gpui 0.3 + gpui-mobile (`be48dd6`)
 - **mobile:** Obsidian-style UI - vector icons, explorer drawer, icon bottom bar, palette, editor toolbar (`c22cf10`)
-- **mobile:** Material 3 / Material You UI - seed dynamic color (gpui-kit-material-color), tonal surfaces, FAB, snackbar, switch, seed picker
+- **mobile:** Material 3 / Material You UI via gpui-kit-material-color seed schemes (`562498c`)
 - **release:** Android arm64 APK (debug-signed) in release assets
 
 ### Bug fixes
@@ -31,12 +31,15 @@ banner shows them under "What's new".
 - **mobile:** system back navigates in-app, constrain card/text overflow, ascii glyphs (`74852bb`)
 - **mobile:** paint svg icons (text_color) and focus root so system back reaches escape handler (`9380ac4`)
 - **mobile:** back from Search/Capture/Settings, overlay safe-area, long-press menu on release (`1c6e200`)
+- **mobile:** real long-press menu via GPUI gesture, occluded backdrop, themed status bar (`fb78e79`)
 
 ### Chores
 
+- **release:** update.json for v0.0.6 (`ae01f17`)
 - **release:** v0.0.7 (`649fb87`)
 - **release:** v0.0.7 changelog (`f5e4ddc`)
 - **release:** v0.0.7 changelog with responsive fix (`87516df`)
+- **release:** v0.0.7 changelog with mobile port (`dec3e22`)
 
 ## [0.0.6] - 2026-12-24
 
