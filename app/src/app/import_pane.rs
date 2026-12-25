@@ -463,8 +463,9 @@ fn overlay_card(
         .max_w(px(1500.0))
         .rounded(px(theme::corner::radius(14.0)))
         .border_1()
-        .border_color(theme.border)
+        .border_color(theme.border_strong)
         .bg(theme.modal_bg())
+        .shadow_lg()
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -1024,6 +1025,7 @@ impl NotesApp {
                     .border_l_1()
                     .border_color(theme.border)
                     .overflow_hidden()
+                    .bg(theme.bg)
                     .p(px(12.0))
                     .child(preview),
             );
@@ -1062,6 +1064,7 @@ impl NotesApp {
                     .overflow_hidden()
                     .border_l_1()
                     .border_color(theme.border)
+                    .bg(theme.surface)
                     .child(
                         scroll::pane("diagram-gallery", Axes::Vertical)
                             .h_full()

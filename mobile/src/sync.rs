@@ -22,7 +22,7 @@ use std::io::Write;
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 pub const DEFAULT_DEVICE_NAME: &str = "MindVault mobile";
@@ -212,7 +212,10 @@ pub enum SyncEffect {
     /// A remote delete landed; close it if it is the open note.
     RemoteDeleted(String),
     /// Both sides edited; loser's copy preserved at `copy`.
-    Conflict { path: String, copy: String },
+    Conflict {
+        path: String,
+        copy: String,
+    },
     Snackbar(String),
 }
 
@@ -229,8 +232,15 @@ enum NetEvent {
     Disconnected,
     RemoteChanged(String),
     RemoteDeleted(String),
-    Conflict { path: String, copy: String },
-    Progress { path: String, done: u64, total: u64 },
+    Conflict {
+        path: String,
+        copy: String,
+    },
+    Progress {
+        path: String,
+        done: u64,
+        total: u64,
+    },
     /// Catch-up finished (or a server session ended) with these counts.
     Summary(SummaryInfo),
     /// Pairing completed inside a live session; persist this token (hex).
@@ -267,10 +277,20 @@ enum UiEvent {
         event: NetEvent,
     },
     /// Client reconnect loop hit an error and is backing off.
-    ClientSearching { gen: u64, error: String },
-    ClientEnded { gen: u64 },
-    ServerListening { gen: u64 },
-    ServerError { gen: u64, error: String },
+    ClientSearching {
+        gen: u64,
+        error: String,
+    },
+    ClientEnded {
+        gen: u64,
+    },
+    ServerListening {
+        gen: u64,
+    },
+    ServerError {
+        gen: u64,
+        error: String,
+    },
     OwnDeviceId(String),
     Discovered {
         result: Result<Vec<PeerInfo>, String>,
@@ -283,7 +303,9 @@ enum UiEvent {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn spawn_named<F>(name: &str, body: F) -> Result<(), String>
@@ -955,9 +977,7 @@ impl SyncController {
             }
             NetEvent::RemoteChanged(path) => effects.push(SyncEffect::RemoteChanged(path)),
             NetEvent::RemoteDeleted(path) => effects.push(SyncEffect::RemoteDeleted(path)),
-            NetEvent::Conflict { path, copy } => {
-                effects.push(SyncEffect::Conflict { path, copy })
-            }
+            NetEvent::Conflict { path, copy } => effects.push(SyncEffect::Conflict { path, copy }),
             NetEvent::Progress { path, done, total } => {
                 self.progress = if done >= total && total > 0 {
                     None
@@ -1499,10 +1519,8 @@ mod tests {
 
     #[test]
     fn config_save_load_roundtrip() {
-        let root = std::env::temp_dir().join(format!(
-            "mindvault-mobile-sync-test-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("mindvault-mobile-sync-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let cfg = SyncConfig {
             enabled: true,
@@ -1520,7 +1538,10 @@ mod tests {
     #[test]
     fn normalize_addr_adds_default_port() {
         let port = default_port();
-        assert_eq!(normalize_addr("192.168.1.10"), format!("192.168.1.10:{port}"));
+        assert_eq!(
+            normalize_addr("192.168.1.10"),
+            format!("192.168.1.10:{port}")
+        );
         assert_eq!(normalize_addr("10.0.2.2:42425"), "10.0.2.2:42425");
         assert_eq!(normalize_addr("my-desktop"), format!("my-desktop:{port}"));
         assert_eq!(normalize_addr("::1"), format!("[::1]:{port}"));

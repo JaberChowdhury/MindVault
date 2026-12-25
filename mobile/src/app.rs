@@ -67,6 +67,7 @@ struct Press {
 /// Material 3 color roles, generated from a seed color with
 /// gpui-kit-material's dynamic-color engine (HCT / tonal spot).
 #[derive(Clone, Copy)]
+#[allow(dead_code)] // full role set kept for components; some roles unused per screen
 struct Palette {
     bg: u32,
     surface: u32,
@@ -91,9 +92,13 @@ struct Palette {
     border: u32,
 }
 
-/// Default Material You seed (M3 baseline violet); user-pickable in Settings.
-const DEFAULT_SEED: u32 = 0x6750a4;
-const SEED_CHOICES: [(&str, u32); 6] = [
+/// Default seed: clay orange sampled #da7757. The default palette is hand-tuned
+/// (near-black neutral dark / neutral light; surfaces monochrome, no warm tint, grouped cards, muted
+/// gray secondary text, orange used sparingly); other seeds still
+/// generate a full Material You scheme in Settings.
+const DEFAULT_SEED: u32 = 0xda7757;
+const SEED_CHOICES: [(&str, u32); 7] = [
+    ("Clay", 0xda7757),
     ("Violet", 0x6750a4),
     ("Blue", 0x1a56db),
     ("Teal", 0x0e7c86),
@@ -103,6 +108,57 @@ const SEED_CHOICES: [(&str, u32); 6] = [
 ];
 
 fn palette(seed: u32, dark: bool) -> Palette {
+    if seed == DEFAULT_SEED {
+        return if dark {
+            Palette {
+                bg: 0x0b0b0b,
+                surface: 0x1f1f1f,
+                surface_low: 0x111111,
+                surface_container: 0x191919,
+                surface_high: 0x2f2f2f,
+                surface_highest: 0x303030,
+                text: 0xf5f5f5,
+                subtext: 0x9c9c9c,
+                accent: 0xda7757,
+                on_accent: 0xffffff,
+                accent_bg: 0x3d2a22,
+                on_accent_bg: 0xf0c4ae,
+                secondary_bg: 0x2b2b2b,
+                on_secondary_bg: 0xf5f5f5,
+                tertiary_bg: 0x262626,
+                on_tertiary_bg: 0xc9c9c9,
+                inverse_surface: 0xf5f5f5,
+                inverse_on: 0x1f1e1d,
+                inverse_accent: 0xc15f3c,
+                danger: 0xe5484d,
+                border: 0x2a2a2a,
+            }
+        } else {
+            Palette {
+                bg: 0xfafafa,
+                surface: 0xffffff,
+                surface_low: 0xf5f5f5,
+                surface_container: 0xf0f0f0,
+                surface_high: 0xe8e8e8,
+                surface_highest: 0xdedede,
+                text: 0x1f1f1f,
+                subtext: 0x6b6b6b,
+                accent: 0xc15f3c,
+                on_accent: 0xffffff,
+                accent_bg: 0xf3ddd2,
+                on_accent_bg: 0x7a3a22,
+                secondary_bg: 0xe8e8e8,
+                on_secondary_bg: 0x1f1f1f,
+                tertiary_bg: 0xececec,
+                on_tertiary_bg: 0x444444,
+                inverse_surface: 0x1f1f1f,
+                inverse_on: 0xfafafa,
+                inverse_accent: 0xda7757,
+                danger: 0xc62f3b,
+                border: 0xe0e0e0,
+            }
+        };
+    }
     let scheme = SeedScheme::new(seed).dark(dark).scheme();
     let role = |r: ColorRole| scheme.get(r).to_argb() & 0xff_ffff;
     Palette {
@@ -544,8 +600,28 @@ fn icon(icon: Icon, color: u32, size: f32) -> Svg {
         .text_color(rgb(color))
 }
 
-/// Icon-only 44pt button.
+/// Icon-only 44pt circular button on a charcoal disc (top-bar style).
 fn icon_btn(
+    ic: Icon,
+    color: u32,
+    p: Palette,
+    listener: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(MIN_TARGET))
+        .flex_none()
+        .rounded_full()
+        .bg(rgb(p.surface_high))
+        .child(icon(ic, color, 22.0))
+        .on_mouse_down(MouseButton::Left, listener)
+}
+
+/// Icon-only 44pt button with no background (bottom bar / toolbar:
+/// icons only, selection shown by a pill behind the selected item).
+fn icon_btn_plain(
     ic: Icon,
     color: u32,
     listener: impl Fn(&MouseDownEvent, &mut Window, &mut gpui::App) + 'static,
@@ -555,6 +631,7 @@ fn icon_btn(
         .items_center()
         .justify_center()
         .size(px(MIN_TARGET))
+        .flex_none()
         .rounded_full()
         .child(icon(ic, color, 22.0))
         .on_mouse_down(MouseButton::Left, listener)
@@ -828,25 +905,11 @@ impl MindVaultApp {
                             0.08,
                         )))
                     })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(40.0))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(rgb(if selected { p.accent_bg } else { p.tertiary_bg }))
-                            .child(icon(
-                                Icon::File,
-                                if selected {
-                                    p.on_accent_bg
-                                } else {
-                                    p.on_tertiary_bg
-                                },
-                                20.0,
-                            )),
-                    )
+                    .child(icon(
+                        Icon::File,
+                        if selected { p.accent } else { p.subtext },
+                        20.0,
+                    ))
                     .child(
                         div()
                             .flex()
@@ -981,7 +1044,7 @@ impl MindVaultApp {
                         }),
                     ),
             );
-            list = list.child(div().ml(px(68.0)).mr_4().h(px(1.0)).bg(rgb(p.border)));
+            list = list.child(div().ml(px(52.0)).mr_4().h(px(1.0)).bg(rgb(p.border)));
         }
         list.into_any_element()
     }
@@ -1171,6 +1234,7 @@ impl MindVaultApp {
                             .child(icon_btn(
                                 Icon::SquarePen,
                                 p.text,
+                                p,
                                 cx.listener(|this, _ev, _window, cx| {
                                     this.drawer_open = false;
                                     this.tab = Tab::Capture;
@@ -1203,6 +1267,7 @@ impl MindVaultApp {
                             .child(icon_btn(
                                 Icon::Settings,
                                 p.text,
+                                p,
                                 cx.listener(|this, _ev, _window, cx| {
                                     this.drawer_open = false;
                                     this.tab = Tab::Settings;
@@ -1374,6 +1439,7 @@ impl MindVaultApp {
                             .child(icon_btn(
                                 Icon::X,
                                 p.text,
+                                p,
                                 cx.listener(|this, _ev, _window, cx| {
                                     this.right_drawer = false;
                                     cx.notify();
@@ -1666,6 +1732,7 @@ impl MindVaultApp {
                 .child(icon_btn(
                     Icon::ChevronLeft,
                     p.text,
+                    p,
                     cx.listener(|this, _ev, _window, cx| {
                         this.back();
                         cx.notify();
@@ -1687,6 +1754,7 @@ impl MindVaultApp {
                         Icon::Pencil
                     },
                     if editing { p.accent } else { p.text },
+                    p,
                     cx.listener(|this, _ev, _window, cx| {
                         if this.editing {
                             this.save_editor();
@@ -1702,6 +1770,7 @@ impl MindVaultApp {
                 .child(icon_btn(
                     Icon::PanelRight,
                     p.text,
+                    p,
                     cx.listener(|this, _ev, _window, cx| {
                         this.right_drawer = true;
                         cx.notify();
@@ -1710,6 +1779,7 @@ impl MindVaultApp {
                 .child(icon_btn(
                     Icon::Dots,
                     p.text,
+                    p,
                     cx.listener(move |this, _ev, _window, cx| {
                         this.menu_for = Some(menu_rel.clone());
                         cx.notify();
@@ -2221,69 +2291,66 @@ impl MindVaultApp {
             self.sync_code.text.clone()
         };
 
-        let mut card = div()
-            .rounded(px(24.0))
-            .bg(rgb(p.surface))
-            .px_4()
-            .py_3()
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(icon(Icon::Wifi, p.accent, 18.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(15.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("LAN sync"),
-                    )
-                    .child(m3_switch(enabled, p))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _ev, _window, cx| {
-                            this.sync.set_enabled(!enabled);
-                            cx.notify();
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(px(10.0))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(rgb(if connected {
+        let mut card =
+            div()
+                .rounded(px(24.0))
+                .bg(rgb(p.surface))
+                .px_4()
+                .py_3()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .overflow_hidden()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(icon(Icon::Wifi, p.accent, 18.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(15.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("LAN sync"),
+                        )
+                        .child(m3_switch(enabled, p))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _ev, _window, cx| {
+                                this.sync.set_enabled(!enabled);
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(div().size(px(10.0)).flex_none().rounded_full().bg(rgb(
+                            if connected {
                                 p.accent
                             } else if enabled {
                                 p.subtext
                             } else {
                                 p.border
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(13.0))
-                            .text_color(rgb(p.subtext))
-                            .child(self.sync.status_line()),
-                    ),
-            );
+                            },
+                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(13.0))
+                                .text_color(rgb(p.subtext))
+                                .child(self.sync.status_line()),
+                        ),
+                );
 
         if let Some(line) = self.sync.server_line() {
             card = card.child(
@@ -2505,7 +2572,10 @@ impl MindVaultApp {
         card = card
             .child(sync_field(
                 addr_value,
-                &format!("Desktop address · e.g. 192.168.1.10:{}", crate::sync::default_port()),
+                &format!(
+                    "Desktop address · e.g. 192.168.1.10:{}",
+                    crate::sync::default_port()
+                ),
                 self.focus == Some(Field::SyncAddr),
                 true,
                 p,
@@ -2552,16 +2622,11 @@ impl MindVaultApp {
                         }),
                     ),
             )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(rgb(p.subtext))
-                    .child(
-                        "Phone and desktop must be on the same Wi-Fi. The desktop \
+            .child(div().text_size(px(12.0)).text_color(rgb(p.subtext)).child(
+                "Phone and desktop must be on the same Wi-Fi. The desktop \
                          shows a pairing code in its sync settings; after pairing, \
                          edits sync live while LAN sync is on.",
-                    ),
-            );
+            ));
 
         if paired {
             let peer = if self.sync.config.peer_name.is_empty() {
@@ -2779,18 +2844,20 @@ impl Render for MindVaultApp {
             // so presence/progress/remote edits show without waiting for a
             // touch. Re-renders only when sync state actually changed.
             self.sync_tick_started = true;
-            cx.spawn(async move |this, cx| loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(500))
-                    .await;
-                let alive = this.update(cx, |this, cx| {
-                    this.drain_sync();
-                    if this.sync.take_dirty() {
-                        cx.notify();
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(500))
+                        .await;
+                    let alive = this.update(cx, |this, cx| {
+                        this.drain_sync();
+                        if this.sync.take_dirty() {
+                            cx.notify();
+                        }
+                    });
+                    if alive.is_err() {
+                        break;
                     }
-                });
-                if alive.is_err() {
-                    break;
                 }
             })
             .detach();
@@ -2907,6 +2974,7 @@ impl Render for MindVaultApp {
                     .child(icon_btn(
                         Icon::Menu,
                         p.text,
+                        p,
                         cx.listener(|this, _ev, _window, cx| {
                             this.drawer_open = true;
                             cx.notify();
@@ -2928,6 +2996,7 @@ impl Render for MindVaultApp {
                         } else {
                             p.text
                         },
+                        p,
                         cx.listener(|this, _ev, _window, cx| {
                             this.tab = Tab::Search;
                             this.selected = None;
@@ -2938,6 +3007,7 @@ impl Render for MindVaultApp {
                     .child(icon_btn(
                         Icon::SquarePen,
                         p.text,
+                        p,
                         cx.listener(|this, _ev, _window, cx| {
                             this.tab = Tab::Capture;
                             this.focus_field(Field::CaptureTitle);
@@ -2977,7 +3047,7 @@ impl Render for MindVaultApp {
                             .child(query),
                     )
                     .when(!empty, |d| {
-                        d.child(icon_btn(
+                        d.child(icon_btn_plain(
                             Icon::X,
                             p.subtext,
                             cx.listener(|this, _ev, _window, cx| {
@@ -3098,10 +3168,9 @@ impl Render for MindVaultApp {
                 .gap_1()
                 .px_2()
                 .h(px(48.0))
-                .overflow_x_scroll()
-                .bg(rgb(p.surface_container));
+                .overflow_x_scroll();
             for (ic, snippet) in tools {
-                bar = bar.child(icon_btn(
+                bar = bar.child(icon_btn_plain(
                     ic,
                     p.text,
                     cx.listener(move |this, _ev, _window, cx| {
@@ -3111,7 +3180,7 @@ impl Render for MindVaultApp {
                     }),
                 ));
             }
-            bar = bar.child(icon_btn(
+            bar = bar.child(icon_btn_plain(
                 Icon::Check,
                 p.accent,
                 cx.listener(|this, _ev, _window, cx| {
@@ -3134,7 +3203,7 @@ impl Render for MindVaultApp {
                     .justify_between()
                     .h(px(BOTTOM_NAV_HEIGHT))
                     .px_4()
-                    .child(icon_btn(
+                    .child(icon_btn_plain(
                         Icon::ChevronLeft,
                         if can_back { p.text } else { p.border },
                         cx.listener(|this, _ev, _window, cx| {
@@ -3142,7 +3211,7 @@ impl Render for MindVaultApp {
                             cx.notify();
                         }),
                     ))
-                    .child(icon_btn(
+                    .child(icon_btn_plain(
                         Icon::ChevronRight,
                         if can_fwd { p.text } else { p.border },
                         cx.listener(|this, _ev, _window, cx| {
@@ -3155,7 +3224,10 @@ impl Render for MindVaultApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(56.0))
+                            .w(px(64.0))
+                            .h(px(MIN_TARGET))
+                            .rounded_full()
+                            .when(self.palette_open, |d| d.bg(rgb(p.secondary_bg)))
                             .child(icon(Icon::Plus, p.accent, 28.0))
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -3171,7 +3243,12 @@ impl Render for MindVaultApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(MIN_TARGET))
+                            .w(px(64.0))
+                            .h(px(MIN_TARGET))
+                            .rounded_full()
+                            .when(self.tab == Tab::Notes && !show_note, |d| {
+                                d.bg(rgb(p.secondary_bg))
+                            })
                             .child(
                                 div()
                                     .flex()
@@ -3196,7 +3273,7 @@ impl Render for MindVaultApp {
                                 }),
                             ),
                     )
-                    .child(icon_btn(
+                    .child(icon_btn_plain(
                         Icon::Dots,
                         p.text,
                         cx.listener(|this, _ev, _window, cx| {
@@ -3244,6 +3321,18 @@ mod material_tests {
         // M3 on-primary must contrast with primary.
         assert_ne!(dark.accent, dark.on_accent);
         assert_ne!(light.accent, light.on_accent);
+    }
+
+    #[test]
+    fn default_palette_is_near_black_charcoal_with_clay_accent() {
+        let dark = palette(DEFAULT_SEED, true);
+        assert_eq!(dark.bg, 0x0b0b0b);
+        assert_eq!(dark.surface, 0x1f1f1f);
+        assert_eq!(dark.accent, 0xda7757);
+        assert_eq!(SEED_CHOICES[0].1, DEFAULT_SEED);
+        let light = palette(DEFAULT_SEED, false);
+        assert_eq!(light.bg, 0xfafafa);
+        assert_eq!(light.surface, 0xffffff);
     }
 
     #[test]

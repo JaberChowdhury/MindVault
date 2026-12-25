@@ -423,6 +423,7 @@ pub(crate) fn render_overlay(
         .border_1()
         .border_color(theme.border)
         .bg(theme.modal_bg())
+        .shadow_lg()
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             gpui::div()
