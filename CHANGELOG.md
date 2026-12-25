@@ -36,6 +36,7 @@ banner shows them under "What's new".
 - **mobile:** back from Search/Capture/Settings, overlay safe-area, long-press menu on release (`1c6e200`)
 - **mobile:** real long-press menu via GPUI gesture, occluded backdrop, themed status bar (`fb78e79`)
 - **mermaid:** editor preview fits pane, centered, clipped (`da4b3ac`)
+- **i18n,diagnostics:** sync tab strings all locales; serialize last-error tests (`19f343d`)
 
 ### Chores
 
@@ -45,6 +46,7 @@ banner shows them under "What's new".
 - **release:** v0.0.7 changelog with responsive fix (`87516df`)
 - **release:** v0.0.7 changelog with mobile port (`dec3e22`)
 - **release:** v0.0.7 changelog final (`a800c65`)
+- **release:** v0.0.7 changelog final (`4686430`)
 
 ## [0.0.6] - 2026-12-24
 
