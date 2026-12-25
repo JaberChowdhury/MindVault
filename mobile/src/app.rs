@@ -15,9 +15,12 @@ use crate::markdown_view::{RenderBlock, Span, plain, render_blocks};
 use crate::text_buffer::TextBuffer;
 use crate::vault::{NoteMeta, Vault};
 use gpui::{
-    Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PinchEvent, Svg, Window, div, prelude::*, px, rgb, svg,
+    Animation, AnimationExt, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Svg, Window, div, prelude::*, px,
+    rgb, svg,
 };
+use gpui_kit_material_color::dynamic::SeedScheme;
+use gpui_kit_material_color::{Color, ColorRole};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -58,45 +61,76 @@ struct Press {
     long_fired: bool,
 }
 
+/// Material 3 color roles, generated from a seed color with
+/// gpui-kit-material's dynamic-color engine (HCT / tonal spot).
 #[derive(Clone, Copy)]
 struct Palette {
     bg: u32,
     surface: u32,
+    surface_low: u32,
+    surface_container: u32,
     surface_high: u32,
+    surface_highest: u32,
     text: u32,
     subtext: u32,
     accent: u32,
+    on_accent: u32,
     accent_bg: u32,
+    on_accent_bg: u32,
+    secondary_bg: u32,
+    on_secondary_bg: u32,
+    tertiary_bg: u32,
+    on_tertiary_bg: u32,
+    inverse_surface: u32,
+    inverse_on: u32,
+    inverse_accent: u32,
     danger: u32,
     border: u32,
 }
 
-fn palette(dark: bool) -> Palette {
-    if dark {
-        Palette {
-            bg: 0x101114,
-            surface: 0x1a1b20,
-            surface_high: 0x26282f,
-            text: 0xe6e6ec,
-            subtext: 0x9a9daa,
-            accent: 0x8ab4f8,
-            accent_bg: 0x2b3a55,
-            danger: 0xf28b82,
-            border: 0x3a3d46,
-        }
-    } else {
-        Palette {
-            bg: 0xf7f7fa,
-            surface: 0xffffff,
-            surface_high: 0xededf4,
-            text: 0x1a1b20,
-            subtext: 0x44474f,
-            accent: 0x1a56db,
-            accent_bg: 0xdbe7fd,
-            danger: 0xb3261e,
-            border: 0xd6d8e0,
-        }
+/// Default Material You seed (M3 baseline violet); user-pickable in Settings.
+const DEFAULT_SEED: u32 = 0x6750a4;
+const SEED_CHOICES: [(&str, u32); 6] = [
+    ("Violet", 0x6750a4),
+    ("Blue", 0x1a56db),
+    ("Teal", 0x0e7c86),
+    ("Green", 0x2e7d32),
+    ("Amber", 0xb26a00),
+    ("Pink", 0xc2185b),
+];
+
+fn palette(seed: u32, dark: bool) -> Palette {
+    let scheme = SeedScheme::new(seed).dark(dark).scheme();
+    let role = |r: ColorRole| scheme.get(r).to_argb() & 0xff_ffff;
+    Palette {
+        bg: role(ColorRole::SURFACE),
+        surface: role(ColorRole::SURFACE_CONTAINER_LOW),
+        surface_low: role(ColorRole::SURFACE_CONTAINER_LOWEST),
+        surface_container: role(ColorRole::SURFACE_CONTAINER),
+        surface_high: role(ColorRole::SURFACE_CONTAINER_HIGH),
+        surface_highest: role(ColorRole::SURFACE_CONTAINER_HIGHEST),
+        text: role(ColorRole::ON_SURFACE),
+        subtext: role(ColorRole::ON_SURFACE_VARIANT),
+        accent: role(ColorRole::PRIMARY),
+        on_accent: role(ColorRole::ON_PRIMARY),
+        accent_bg: role(ColorRole::PRIMARY_CONTAINER),
+        on_accent_bg: role(ColorRole::ON_PRIMARY_CONTAINER),
+        secondary_bg: role(ColorRole::SECONDARY_CONTAINER),
+        on_secondary_bg: role(ColorRole::ON_SECONDARY_CONTAINER),
+        tertiary_bg: role(ColorRole::TERTIARY_CONTAINER),
+        on_tertiary_bg: role(ColorRole::ON_TERTIARY_CONTAINER),
+        inverse_surface: role(ColorRole::INVERSE_SURFACE),
+        inverse_on: role(ColorRole::INVERSE_ON_SURFACE),
+        inverse_accent: role(ColorRole::INVERSE_PRIMARY),
+        danger: role(ColorRole::ERROR),
+        border: role(ColorRole::OUTLINE_VARIANT),
     }
+}
+
+/// M3 state layer: `on` color blended over `base` at the state opacity
+/// (hover 8%, focus/pressed 10-12%), via the kit's own blend.
+fn state_layer(base: u32, on: u32, alpha: f32) -> u32 {
+    Color::hex(base).blend(Color::hex(on), alpha).to_argb() & 0xff_ffff
 }
 
 pub struct MindVaultApp {
@@ -115,6 +149,7 @@ pub struct MindVaultApp {
     zoom: f32,
     status: String,
     dark: bool,
+    seed: u32,
     press: Option<Press>,
     swipe: EdgeSwipe,
     history: Vec<PathBuf>,
@@ -145,6 +180,7 @@ impl MindVaultApp {
             zoom: 1.0,
             status: String::new(),
             dark: true,
+            seed: DEFAULT_SEED,
             press: None,
             swipe: EdgeSwipe::default(),
             history: Vec::new(),
@@ -587,15 +623,38 @@ impl MindVaultApp {
                     .w_full()
                     .min_w_0()
                     .overflow_hidden()
-                    .min_h(px(56.0))
-                    .px_4()
+                    .min_h(px(64.0))
+                    .mx_2()
+                    .px_3()
                     .py_2()
-                    .when(selected, |d| d.bg(rgb(p.accent_bg)))
-                    .child(icon(
-                        Icon::File,
-                        if selected { p.accent } else { p.subtext },
-                        20.0,
-                    ))
+                    .rounded(px(16.0))
+                    .when(selected, |d| d.bg(rgb(p.secondary_bg)))
+                    .hover(move |st| {
+                        st.bg(rgb(state_layer(
+                            if selected { p.secondary_bg } else { p.bg },
+                            p.text,
+                            0.08,
+                        )))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(40.0))
+                            .flex_none()
+                            .rounded_full()
+                            .bg(rgb(if selected { p.accent_bg } else { p.tertiary_bg }))
+                            .child(icon(
+                                Icon::File,
+                                if selected {
+                                    p.on_accent_bg
+                                } else {
+                                    p.on_tertiary_bg
+                                },
+                                20.0,
+                            )),
+                    )
                     .child(
                         div()
                             .flex()
@@ -690,7 +749,7 @@ impl MindVaultApp {
                         }),
                     ),
             );
-            list = list.child(div().ml(px(52.0)).h(px(1.0)).bg(rgb(p.border)));
+            list = list.child(div().ml(px(68.0)).mr_4().h(px(1.0)).bg(rgb(p.border)));
         }
         list.into_any_element()
     }
@@ -735,11 +794,15 @@ impl MindVaultApp {
                     .gap_2()
                     .w_full()
                     .min_w_0()
-                    .min_h(px(40.0))
+                    .min_h(px(48.0))
                     .px_3()
-                    .rounded_lg()
-                    .when(active, |d| d.bg(rgb(p.accent_bg)))
-                    .child(icon(Icon::Folder, p.accent, 18.0))
+                    .rounded_full()
+                    .when(active, |d| d.bg(rgb(p.secondary_bg)))
+                    .child(icon(
+                        Icon::Folder,
+                        if active { p.on_secondary_bg } else { p.accent },
+                        18.0,
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -852,9 +915,8 @@ impl MindVaultApp {
                     .h_full()
                     .pt(px(safe.top))
                     .pb(px(safe.bottom))
-                    .bg(rgb(p.surface))
-                    .border_r_1()
-                    .border_color(rgb(p.border))
+                    .bg(rgb(p.surface_low))
+                    .rounded_r(px(16.0))
                     .on_mouse_down(MouseButton::Left, |_ev, _window, cx| cx.stop_propagation())
                     .child(
                         div()
@@ -1222,7 +1284,7 @@ impl MindVaultApp {
                     .flex_col()
                     .w_full()
                     .bg(rgb(p.surface))
-                    .rounded_t(px(20.0))
+                    .rounded_t(px(28.0))
                     .px_3()
                     .pt_2()
                     .pb_3()
@@ -1696,9 +1758,11 @@ impl MindVaultApp {
                     .min_h(px(MIN_TARGET))
                     .flex()
                     .items_center()
-                    .rounded_lg()
-                    .bg(rgb(p.surface))
-                    .px_3()
+                    .rounded_t(px(12.0))
+                    .bg(rgb(p.surface_high))
+                    .border_b_2()
+                    .border_color(rgb(p.accent))
+                    .px_4()
                     .text_size(px(16.0))
                     .child(title)
                     .on_mouse_down(
@@ -1714,9 +1778,11 @@ impl MindVaultApp {
                     .id("capture-scroll")
                     .flex_1()
                     .overflow_y_scroll()
-                    .rounded_lg()
-                    .bg(rgb(p.surface))
-                    .px_3()
+                    .rounded_t(px(12.0))
+                    .bg(rgb(p.surface_high))
+                    .border_b_2()
+                    .border_color(rgb(p.accent))
+                    .px_4()
                     .py_3()
                     .child(div().text_size(px(15.0)).child(body))
                     .on_mouse_down(
@@ -1735,12 +1801,12 @@ impl MindVaultApp {
                     .justify_center()
                     .gap_2()
                     .min_h(px(48.0))
-                    .rounded_lg()
+                    .rounded_full()
                     .bg(rgb(p.accent))
-                    .text_color(rgb(0xffffff))
+                    .text_color(rgb(p.on_accent))
                     .text_size(px(15.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(icon(Icon::Check, 0xffffff, 18.0))
+                    .child(icon(Icon::Check, p.on_accent, 18.0))
                     .child("Save note")
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1781,7 +1847,7 @@ impl MindVaultApp {
             .gap_3()
             .child(
                 div()
-                    .rounded(px(14.0))
+                    .rounded(px(24.0))
                     .bg(rgb(p.surface))
                     .px_4()
                     .py_3()
@@ -1831,7 +1897,7 @@ impl MindVaultApp {
                     .w_full()
                     .min_w_0()
                     .min_h(px(52.0))
-                    .rounded(px(14.0))
+                    .rounded(px(24.0))
                     .bg(rgb(p.surface))
                     .px_4()
                     .child(icon(
@@ -1851,7 +1917,34 @@ impl MindVaultApp {
                                 "Theme · Light"
                             }),
                     )
-                    .child(icon(Icon::ChevronRight, p.subtext, 18.0))
+                    .child(
+                        // M3 switch: track + thumb (check when on).
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .w(px(52.0))
+                            .h(px(32.0))
+                            .flex_none()
+                            .rounded_full()
+                            .px(px(2.0))
+                            .bg(rgb(if dark { p.accent } else { p.surface_highest }))
+                            .border_2()
+                            .border_color(rgb(if dark { p.accent } else { p.border }))
+                            .when(dark, |d| d.justify_end())
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(if dark { 24.0 } else { 16.0 }))
+                                    .rounded_full()
+                                    .bg(rgb(if dark { p.on_accent } else { p.subtext }))
+                                    .when(dark, |d| {
+                                        d.child(icon(Icon::Check, p.accent, 16.0))
+                                    }),
+                            ),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _ev, _window, cx| {
@@ -1860,9 +1953,10 @@ impl MindVaultApp {
                         }),
                     ),
             )
+            .child(self.render_seed_picker(p, cx))
             .child(
                 div()
-                    .rounded(px(14.0))
+                    .rounded(px(24.0))
                     .border_1()
                     .border_color(rgb(p.border))
                     .px_4()
@@ -1898,9 +1992,77 @@ impl MindVaultApp {
                 div()
                     .text_size(px(12.0))
                     .text_color(rgb(p.subtext))
-                    .child("MindVault mobile · gpui 0.3 + gpui-mobile"),
+                    .child("MindVault mobile · gpui 0.3 + gpui-mobile · Material 3 dynamic color (gpui-kit-material)"),
             )
             .into_any_element()
+    }
+
+    /// Material You seed-color picker: the whole scheme regenerates from
+    /// the chosen seed (gpui-kit-material dynamic color).
+    fn render_seed_picker(&mut self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let mut row = div().flex().flex_row().flex_wrap().gap_3().pt_2();
+        for (name, seed) in SEED_CHOICES {
+            let selected = self.seed == seed;
+            row = row.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(48.0))
+                            .rounded_full()
+                            .bg(rgb(seed))
+                            .when(selected, |d| {
+                                d.border_2().border_color(rgb(p.text)).child(icon(
+                                    Icon::Check,
+                                    0xffffff,
+                                    22.0,
+                                ))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(rgb(if selected { p.text } else { p.subtext }))
+                            .child(name),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _ev, _window, cx| {
+                            this.seed = seed;
+                            this.status = format!("Theme seed: {name}");
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        div()
+            .rounded(px(24.0))
+            .bg(rgb(p.surface))
+            .px_4()
+            .py_3()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .child(
+                div()
+                    .text_size(px(15.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Material You seed color"),
+            )
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .text_color(rgb(p.subtext))
+                    .child("Dynamic color scheme generated from the seed."),
+            )
+            .child(row)
     }
 
     fn render_menu(&mut self, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
@@ -1932,7 +2094,7 @@ impl MindVaultApp {
                         .flex_col()
                         .w_full()
                         .bg(rgb(p.surface))
-                        .rounded_t_lg()
+                        .rounded_t(px(28.0))
                         .px_4()
                         .py_3()
                         .gap_1()
@@ -1992,7 +2154,7 @@ impl MindVaultApp {
 impl Render for MindVaultApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drain_pending_text();
-        let p = palette(self.dark);
+        let p = palette(self.seed, self.dark);
         let safe = self.safe_area();
         let keyboard = gpui_mobile::keyboard_height();
         let width = window.viewport_size().width.as_f32();
@@ -2102,8 +2264,8 @@ impl Render for MindVaultApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(17.0))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(22.0))
+                            .font_weight(FontWeight::MEDIUM)
                             .child(title),
                     )
                     .child(icon_btn(
@@ -2141,17 +2303,17 @@ impl Render for MindVaultApp {
             };
             root = root.child(
                 div()
-                    .mx_3()
+                    .mx_4()
                     .mb_2()
-                    .min_h(px(46.0))
+                    .min_h(px(56.0))
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .rounded(px(12.0))
-                    .bg(rgb(p.surface))
-                    .px_3()
-                    .child(icon(Icon::Search, p.subtext, 18.0))
+                    .rounded_full()
+                    .bg(rgb(p.surface_high))
+                    .px_4()
+                    .child(icon(Icon::Search, p.subtext, 20.0))
                     .child(
                         div()
                             .flex_1()
@@ -2216,15 +2378,48 @@ impl Render for MindVaultApp {
         if !self.status.is_empty() {
             root = root.child(
                 div()
-                    .mx_auto()
+                    .mx_4()
                     .mb_2()
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .bg(rgb(p.surface_high))
-                    .text_size(px(12.0))
-                    .text_color(rgb(p.subtext))
-                    .child(self.status.clone()),
+                    .px_4()
+                    .py_3()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .rounded(px(12.0))
+                    .bg(rgb(p.inverse_surface))
+                    .text_size(px(14.0))
+                    .text_color(rgb(p.inverse_on))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.status.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .px_2()
+                            .py_1()
+                            .rounded_full()
+                            .text_color(rgb(p.inverse_accent))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("OK")
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _ev, _window, cx| {
+                                    this.status.clear();
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                    .with_animation(
+                        "snackbar-in",
+                        Animation::new(Duration::from_millis(220))
+                            .with_easing(gpui::ease_out_quint()),
+                        |d, t| d.opacity(0.2 + 0.8 * t),
+                    ),
             );
         }
 
@@ -2251,9 +2446,7 @@ impl Render for MindVaultApp {
                 .px_2()
                 .h(px(48.0))
                 .overflow_x_scroll()
-                .bg(rgb(p.surface))
-                .border_t_1()
-                .border_color(rgb(p.border));
+                .bg(rgb(p.surface_container));
             for (ic, snippet) in tools {
                 bar = bar.child(icon_btn(
                     ic,
@@ -2288,9 +2481,7 @@ impl Render for MindVaultApp {
                     .justify_between()
                     .h(px(BOTTOM_NAV_HEIGHT))
                     .px_4()
-                    .bg(rgb(p.surface))
-                    .border_t_1()
-                    .border_color(rgb(p.border))
+                    .bg(rgb(p.surface_container))
                     .child(icon_btn(
                         Icon::ChevronLeft,
                         if can_back { p.text } else { p.border },
@@ -2312,10 +2503,11 @@ impl Render for MindVaultApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(46.0))
-                            .rounded_full()
-                            .bg(rgb(p.accent))
-                            .child(icon(Icon::Plus, 0xffffff, 24.0))
+                            .size(px(56.0))
+                            .rounded(px(16.0))
+                            .bg(rgb(p.accent_bg))
+                            .shadow_md()
+                            .child(icon(Icon::Plus, p.on_accent_bg, 24.0))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _ev, _window, cx| {
@@ -2387,5 +2579,29 @@ impl Render for MindVaultApp {
             root = root.child(menu);
         }
         root
+    }
+}
+
+#[cfg(test)]
+mod material_tests {
+    use super::*;
+
+    #[test]
+    fn seed_scheme_differs_dark_light_and_by_seed() {
+        let dark = palette(DEFAULT_SEED, true);
+        let light = palette(DEFAULT_SEED, false);
+        assert_ne!(dark.bg, light.bg);
+        assert_ne!(dark.accent, palette(0x2e7d32, true).accent);
+        // M3 on-primary must contrast with primary.
+        assert_ne!(dark.accent, dark.on_accent);
+        assert_ne!(light.accent, light.on_accent);
+    }
+
+    #[test]
+    fn state_layer_blends_toward_on_color() {
+        assert_eq!(state_layer(0x000000, 0xffffff, 0.0), 0x000000);
+        assert_eq!(state_layer(0x000000, 0xffffff, 1.0), 0xffffff);
+        let mid = state_layer(0x000000, 0xffffff, 0.08);
+        assert!(mid > 0 && mid < 0xffffff);
     }
 }

@@ -18,6 +18,8 @@ banner shows them under "What's new".
 
 - **mobile:** isolated Android/iOS port on gpui 0.3 + gpui-mobile (`be48dd6`)
 - **mobile:** Obsidian-style UI - vector icons, explorer drawer, icon bottom bar, palette, editor toolbar (`c22cf10`)
+- **mobile:** Material 3 / Material You UI - seed dynamic color (gpui-kit-material-color), tonal surfaces, FAB, snackbar, switch, seed picker
+- **release:** Android arm64 APK (debug-signed) in release assets
 
 ### Bug fixes
 

@@ -15,6 +15,17 @@ app is never migrated, re-depended, or behaviour-changed by mobile work.
   pinch, momentum scroll, safe-area insets, and multistage IME.
   Parallax was rejected: pre-alpha, never run on a real phone, single
   author, and it forks gpui.
+- UI design: **Material 3 / Material You** over the Obsidian-mobile layout
+  (explorer drawer, icon bottom bar, pull-down switcher, editor toolbar).
+  Color comes from `gpui-kit-material-color` 0.1.1 (MIT AND Apache-2.0),
+  the GPUI-free dynamic-color crate of gpui-kit-material: HCT seed schemes,
+  color roles, state-layer blends. The full `gpui-kit-material` component
+  crate targets gpui-kit 1.x (gpui-fast/gpui-pre element types, ~800
+  transitive packages, desktop/web platforms) and cannot compose into
+  gpui 0.3.0 + gpui-mobile's tree, so components (navigation bar, FAB,
+  snackbar, switch, search pill, tonal list, seed picker) are implemented
+  here against its color system and M3 tokens. Seed is user-pickable in
+  Settings; dark/light regenerates the scheme.
 - The one reused desktop piece is the pure document model:
   `crates/markdown` with `default-features = false`. Verified with
   `cargo tree`: that pulls `bezel-gpui-shared-string` (a leaf) and

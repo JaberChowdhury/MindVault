@@ -1212,6 +1212,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "gpui-kit-material-color"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94c4246166376753d28ba209629c4176839820bb8ca4c946dd9c0c2eee565cfc"
+
+[[package]]
 name = "gpui-macros"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2067,6 +2073,7 @@ dependencies = [
  "android_logger",
  "bezel-markdown",
  "gpui",
+ "gpui-kit-material-color",
  "gpui-mobile",
  "log",
  "objc2",
