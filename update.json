@@ -1,47 +1,47 @@
 {
   "schema": 1,
-  "version": "0.0.4",
-  "tag": "v0.0.4",
-  "name": "MindVault v0.0.4",
-  "html_url": "https://github.com/JaberChowdhury/MindVault/releases/tag/v0.0.4",
+  "version": "0.0.6",
+  "tag": "v0.0.6",
+  "name": "MindVault v0.0.6",
+  "html_url": "https://github.com/JaberChowdhury/MindVault/releases/tag/v0.0.6",
   "draft": false,
   "prerelease": false,
-  "notes": "## What's new in v0.0.4\n\nAll changes since v0.0.4 (0 commits).\n\nNo changes since the previous release.\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.4...v0.0.4",
+  "notes": "## What's new in v0.0.6\n\nAll changes since v0.0.5 (6 commits).\n\n### 🐛 Bug fixes\n\n- **todo:** glass board/modal, full-card drag ghost, big description, SVG support, Windows GUI subsystem (`23098c9`)\n- **svg:** generic font families resolve, live inline svg diagram widget (`cae6cf2`)\n\n### 🧪 Tests\n\n- **svg:** transparent backing pixel-alpha assert, transparent diagram seed (`b9e52fa`)\n\n### 🧹 Chores\n\n- **release:** update.json for v0.0.5 (`6d83438`)\n- **release:** v0.0.6 (`52f090c`)\n- **release:** v0.0.6 changelog with svg diagram fix (`ae7b7f4`)\n\n### Contributors\n\ngithub-actions[bot], Muse\n\n**Full changelog:** https://github.com/JaberChowdhury/MindVault/compare/v0.0.5...v0.0.6",
   "assets": [
     {
       "name": "SHA256SUMS",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/SHA256SUMS",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.6/SHA256SUMS",
       "size": 618
     },
     {
-      "name": "mindvault-v0.0.4-linux-x86_64.AppImage",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-linux-x86_64.AppImage",
-      "size": 55724536
+      "name": "mindvault-v0.0.6-linux-x86_64.AppImage",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.6/mindvault-v0.0.6-linux-x86_64.AppImage",
+      "size": 55519736
     },
     {
-      "name": "mindvault-v0.0.4-linux-x86_64.deb",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-linux-x86_64.deb",
-      "size": 46045090
+      "name": "mindvault-v0.0.6-linux-x86_64.deb",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.6/mindvault-v0.0.6-linux-x86_64.deb",
+      "size": 45872678
     },
     {
-      "name": "mindvault-v0.0.4-linux-x86_64.rpm",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-linux-x86_64.rpm",
-      "size": 46051322
+      "name": "mindvault-v0.0.6-linux-x86_64.rpm",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.6/mindvault-v0.0.6-linux-x86_64.rpm",
+      "size": 45893945
     },
     {
-      "name": "mindvault-v0.0.4-linux-x86_64.tar.gz",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-linux-x86_64.tar.gz",
-      "size": 59959331
+      "name": "mindvault-v0.0.6-linux-x86_64.tar.gz",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.6/mindvault-v0.0.6-linux-x86_64.tar.gz",
+      "size": 59762416
     },
     {
-      "name": "mindvault-v0.0.4-windows-x86_64-setup.exe",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-windows-x86_64-setup.exe",
-      "size": 39018387
+      "name": "mindvault-v0.0.6-windows-x86_64-setup.exe",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.6/mindvault-v0.0.6-windows-x86_64-setup.exe",
+      "size": 38922233
     },
     {
-      "name": "mindvault-v0.0.4-windows-x86_64.zip",
-      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.4/mindvault-v0.0.4-windows-x86_64.zip",
-      "size": 55000791
+      "name": "mindvault-v0.0.6-windows-x86_64.zip",
+      "url": "https://github.com/JaberChowdhury/MindVault/releases/download/v0.0.6/mindvault-v0.0.6-windows-x86_64.zip",
+      "size": 54767583
     }
   ]
 }
