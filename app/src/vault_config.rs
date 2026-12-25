@@ -351,6 +351,10 @@ pub(crate) struct GlobalState {
     /// Expanded mermaid viewer background: theme|transparent|white|dark.
     #[serde(default = "default_mermaid_background")]
     pub(crate) mermaid_background: String,
+    /// Name this device shows to LAN-sync peers (Settings -> Sync;
+    /// see `lan_sync.rs`). Empty = hostname default at runtime.
+    #[serde(default)]
+    pub(crate) lan_device_name: String,
 }
 
 fn default_mermaid_background() -> String {
@@ -454,6 +458,7 @@ impl Default for GlobalState {
             ai_endpoint: default_ai_endpoint(),
             ai_model: default_ai_model(),
             mermaid_background: default_mermaid_background(),
+            lan_device_name: String::new(),
         }
     }
 }
@@ -593,6 +598,12 @@ pub(crate) struct VaultState {
     /// off by default, secret in OS keychain only — see `sync.rs`).
     #[serde(default)]
     pub(crate) sync: crate::sync::SyncSettings,
+    /// LAN sync for this vault (Settings -> Sync; see
+    /// `lan_sync.rs`). Per vault and off by default, like MCP:
+    /// enabling serves this vault on the local network, and the
+    /// choice never carries into another vault.
+    #[serde(default)]
+    pub(crate) lan_sync_enabled: bool,
     #[serde(default)]
     pub(crate) terminal_open: bool,
     #[serde(default = "default_terminal_height")]
@@ -691,6 +702,7 @@ impl Default for VaultState {
             file_icons: crate::iconize::IconMap::new(),
             git_auto_commit: crate::git::GitAutoCommitSettings::default(),
             sync: crate::sync::SyncSettings::default(),
+            lan_sync_enabled: false,
             terminal_open: false,
             terminal_height: default_terminal_height(),
             linter: crate::linter::LinterConfig::default(),
@@ -1838,6 +1850,7 @@ mod tests {
             ai_endpoint: "http://localhost:11434/v1".to_string(),
             ai_model: "llama3.1".to_string(),
             mermaid_background: "dark".to_string(),
+            lan_device_name: "hyper".to_string(),
         };
         write_json(&file, &state).unwrap();
         let loaded: GlobalState = read_json(&file).unwrap();
@@ -1846,6 +1859,7 @@ mod tests {
         assert_eq!(loaded.corner_curve, "g3");
         assert!(loaded.readable_line_length);
         assert_eq!(loaded.mermaid_background, "dark");
+        assert_eq!(loaded.lan_device_name, "hyper");
         assert_eq!(loaded.editor_alignment, "centered");
         assert_eq!(loaded.editor_defaults_version, EDITOR_DEFAULTS_VERSION);
         assert!(loaded.focus_mode);
@@ -2001,6 +2015,12 @@ mod tests {
         save_vault_state(&vault, &state);
         let (loaded, _) = load_vault_state(&vault, None);
         assert!(loaded.templater_allow_execution);
+        // LAN sync is off by default and round-trips per vault.
+        assert!(!loaded.lan_sync_enabled);
+        state.lan_sync_enabled = true;
+        save_vault_state(&vault, &state);
+        let (loaded, _) = load_vault_state(&vault, None);
+        assert!(loaded.lan_sync_enabled);
         assert_eq!(
             loaded.open_tabs,
             vec!["a.md".to_string(), "b.md".to_string()]

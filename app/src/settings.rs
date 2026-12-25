@@ -26,11 +26,12 @@ pub enum SettingsTab {
     Ai,
     Plugins,
     Updates,
+    Sync,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::General,
         Self::Appearance,
         Self::Editor,
@@ -44,6 +45,7 @@ impl SettingsTab {
         Self::Ai,
         Self::Plugins,
         Self::Updates,
+        Self::Sync,
         Self::About,
     ];
 
@@ -60,6 +62,7 @@ impl SettingsTab {
                 Self::Hotkeys,
                 Self::Migration,
                 Self::Updates,
+                Self::Sync,
                 Self::About,
             ],
         ),
@@ -92,6 +95,7 @@ impl SettingsTab {
             Self::Ai => "ai",
             Self::Plugins => "plugins",
             Self::Updates => "updates",
+            Self::Sync => "sync",
             Self::About => "about",
         }
     }
@@ -115,6 +119,7 @@ impl SettingsTab {
             Self::Ai => "AI",
             Self::Plugins => "Community plugins",
             Self::Updates => "Updates",
+            Self::Sync => "Sync",
             Self::About => "About",
         }
     }
@@ -134,6 +139,7 @@ impl SettingsTab {
             Self::Ai => glyph::Sparkles,
             Self::Plugins => glyph::Gem,
             Self::Updates => glyph::RefreshCw,
+            Self::Sync => glyph::ArrowRightLeft,
             Self::About => glyph::Info,
         }
     }
@@ -164,6 +170,9 @@ impl SettingsTab {
             }
             Self::Plugins => "Sandboxed JavaScript plugins for this vault, capability-gated.",
             Self::Updates => "Version, update source, automatic checks and release notes.",
+            Self::Sync => {
+                "Sync this vault with your phone over your local network. Direct and encrypted, no account."
+            }
             Self::About => "Version, config locations and app information.",
         }
     }
@@ -188,6 +197,7 @@ impl SettingsTab {
                 Self::Ai => "settings.tab.ai",
                 Self::Plugins => "settings.tab.plugins",
                 Self::Updates => "settings.tab.updates",
+                Self::Sync => "settings.tab.sync",
                 Self::About => "settings.tab.about",
             },
         )
@@ -211,6 +221,7 @@ impl SettingsTab {
                 Self::Ai => "settings.tab.ai.desc",
                 Self::Plugins => "settings.tab.plugins.desc",
                 Self::Updates => "settings.tab.updates.desc",
+                Self::Sync => "settings.tab.sync.desc",
                 Self::About => "settings.tab.about.desc",
             },
         )
@@ -487,6 +498,13 @@ pub struct SettingsState {
     /// target (per vault, opt-in, off by default; see `sync.rs`).
     /// The secret is never here — OS keychain only.
     pub sync: crate::sync::SyncSettings,
+    /// LAN sync for the open vault (per-vault, off by default;
+    /// see `lan_sync.rs` / Settings → Sync). Enabling serves this
+    /// vault to paired devices on the local network only.
+    pub lan_sync_enabled: bool,
+    /// Name this device shows to sync peers (global; defaults to
+    /// the hostname, see `lan_sync::default_device_name`).
+    pub lan_device_name: String,
     pub mcp_enabled: bool,
     /// MCP write capability for the open vault; only takes effect
     /// while `mcp_enabled` is on.
@@ -723,6 +741,8 @@ impl Default for SettingsState {
             attachments_folder: crate::attachments::DEFAULT_FOLDER.to_string(),
             git_auto_commit: crate::git::GitAutoCommitSettings::default(),
             sync: crate::sync::SyncSettings::default(),
+            lan_sync_enabled: false,
+            lan_device_name: crate::lan_sync::default_device_name(),
             mcp_enabled: false,
             mcp_allow_write: false,
             mcp_allow_destructive: false,
@@ -1277,6 +1297,7 @@ fn content_body(
         SettingsTab::Hotkeys => crate::commands::render_hotkeys(app, theme, window, cx),
         SettingsTab::Migration => crate::app::render_migration(app, theme, cx),
         SettingsTab::Updates => updates_tab(app, theme, window, cx),
+        SettingsTab::Sync => crate::app::render_sync_settings(app, theme, cx),
         SettingsTab::About => about_tab(app, theme, window, cx),
     };
     centred_content(body)
@@ -7103,6 +7124,31 @@ pub const SEARCH_ENTRIES: &[SettingEntry] = &[
         "Semantic search",
         "Semantic search",
         "semantic search embeddings related offline local",
+    ),
+    // Sync (LAN)
+    entry(
+        SettingsTab::Sync,
+        "LAN sync",
+        "Sync this vault over your local network",
+        "sync lan phone mobile wifi local network pair pairing device",
+    ),
+    entry(
+        SettingsTab::Sync,
+        "LAN sync",
+        "This device's name",
+        "sync device name hostname phone",
+    ),
+    entry(
+        SettingsTab::Sync,
+        "Pairing",
+        "Pair a new device",
+        "sync pair pairing code phone qr connect device",
+    ),
+    entry(
+        SettingsTab::Sync,
+        "Paired devices",
+        "Paired devices",
+        "sync paired devices forget unpair revoke token",
     ),
     // Updates
     entry(
