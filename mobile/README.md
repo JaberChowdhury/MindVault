@@ -34,12 +34,14 @@ app is never migrated, re-depended, or behaviour-changed by mobile work.
 
 ## UI
 
-Phone-first single column with bottom nav (Notes / Search / Capture /
-Settings), a folder drawer, 44pt+ touch targets, safe-area padding,
-keyboard-inset-aware layout (bottom nav yields to the keyboard), edge
-swipe-back, long-press note menus (Open / Edit / Move to trash), pinch
-zoom in the reading view, and platform momentum scrolling. At ≥700pt
-(tablet, phone landscape) it splits into list + note panes.
+Obsidian-mobile-shaped: file-list rows (no cards), left drawer =
+file-explorer tree with vault name + settings gear at the bottom, right
+drawer = outline + backlinks, icon-only bottom bar (back / forward /
+centre + quick switcher / tabs count / menu sheet), pull-down quick
+switcher + command palette, editor formatting toolbar above the
+keyboard, real vector (SVG path) icons throughout, 44pt+ targets,
+safe-area + keyboard insets, edge swipe-back, long-press menus, pinch
+zoom, momentum scrolling. At ≥700pt it splits into list + note panes.
 
 Reading renders headings, paragraphs, bullets, ordered lists, tasks
 (tap to toggle, saved to source), code fences, quotes, rules, and inline
