@@ -17,11 +17,13 @@ banner shows them under "What's new".
 ### Bug fixes
 
 - **pdf:** table inline math glyphs so row height matches wrap (`c8fdfea`)
+- **syntax:** serialize registry install test for plain cargo test (`74fa69f`)
 
 ### Chores
 
 - **release:** update.json for v0.0.7 (`a940f92`)
 - **release:** v0.0.8 (`d2d2ec0`)
+- **release:** v0.0.8 changelog (`b98a93f`)
 
 ## [0.0.7] - 2026-12-25
 
