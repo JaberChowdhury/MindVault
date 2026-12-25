@@ -24,7 +24,7 @@ Design is our own; DBDelve's site was inspiration for tone (plain, specific),
 not a template — no code, assets or text copied.
 
 Honesty rules (2026-12-25): desktop first; LAN sync is the v0.0.7 headline;
-v0.0.8 is in-progress patch work, not a download. Mobile is parked (tried,
+v0.0.8 is the current desktop release. Mobile is parked (tried,
 not good enough) — say so plainly, never imply an app is coming. macOS
 release archives have lagged and there is no Flatpak yet; Linux/Windows are
 the reliable downloads. Screenshots are real app captures of demo/seed
