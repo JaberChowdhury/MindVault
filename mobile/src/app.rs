@@ -2150,6 +2150,7 @@ impl MindVaultApp {
             .child(
                 div()
                     .rounded(px(24.0))
+                    .flex_shrink_0()
                     .bg(rgb(p.surface))
                     .px_4()
                     .py_3()
@@ -2201,6 +2202,7 @@ impl MindVaultApp {
                     .min_w_0()
                     .min_h(px(52.0))
                     .rounded(px(24.0))
+                    .flex_shrink_0()
                     .bg(rgb(p.surface))
                     .px_4()
                     .child(icon(
@@ -2233,6 +2235,7 @@ impl MindVaultApp {
             .child(
                 div()
                     .rounded(px(24.0))
+                    .flex_shrink_0()
                     .border_1()
                     .border_color(rgb(p.border))
                     .px_4()
@@ -2294,6 +2297,7 @@ impl MindVaultApp {
         let mut card =
             div()
                 .rounded(px(24.0))
+                .flex_shrink_0()
                 .bg(rgb(p.surface))
                 .px_4()
                 .py_3()
@@ -2719,6 +2723,7 @@ impl MindVaultApp {
         }
         div()
             .rounded(px(24.0))
+            .flex_shrink_0()
             .bg(rgb(p.surface))
             .px_4()
             .py_3()
