@@ -10,9 +10,7 @@
 //! upstream but this vendored stack (filesystem vault, curl/git/
 //! ffmpeg subprocesses, keyring, PTY, notify) is native-shaped, and
 //! there is no browser filesystem story for a vault folder yet.
-//! What *does* compile to `wasm32-unknown-unknown` today is the
-//! markdown core — proven by the standalone crate in `web/` — and
-//! the generated page's initial preview for every note is rendered
+//! The generated page's initial preview for every note is rendered
 //! by the real export renderer (`export::markdown_to_html_body`),
 //! not by the page's own JS. Only *edited* text re-renders through
 //! the small JS subset renderer in the shell, and the page says so
