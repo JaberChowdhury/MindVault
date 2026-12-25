@@ -50,7 +50,12 @@ android {
 
     packaging {
         jniLibs {
-            keepDebugSymbols += listOf("*/arm64-v8a/libmindvault_mobile.so")
+            // cargo-ndk copies every cdylib in the graph; gpui-mobile's
+            // own .so is statically linked into libmindvault_mobile.so
+            // and must not ship twice (it added ~370MB unstripped).
+            // No keepDebugSymbols: AGP strips the debug .so, otherwise
+            // the debug APK is ~830MB and barely installable.
+            excludes += listOf("**/libgpui_mobile.so")
         }
     }
 
