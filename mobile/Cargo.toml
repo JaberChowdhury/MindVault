@@ -24,6 +24,8 @@ gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "a6d
 # Pure document model only: default-features=false drops the Bezel gpui
 # painting layer. Verified with `cargo tree` (see mobile/README.md).
 markdown = { package = "bezel-markdown", path = "../crates/markdown", default-features = false }
+# LAN vault sync (desktop <-> mobile), edition-2021 self-contained crate.
+vault-sync = { path = "../crates/vault-sync" }
 log = "0.4"
 # Material 3 dynamic color (seed schemes, color roles, state-layer blends)
 # from gpui-kit-material. The component crate itself targets gpui-kit 1.x

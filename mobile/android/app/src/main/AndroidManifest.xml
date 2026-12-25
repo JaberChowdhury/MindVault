@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Only what the app uses: opening http(s) links from notes. -->
+    <!-- Opening http(s) links from notes, and LAN vault sync (TCP session
+         + UDP peer discovery on the local network). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Receiving UDP broadcast/multicast discovery announces; some OEM
+         Wi-Fi drivers also need a WifiManager.MulticastLock held at
+         runtime (not yet acquired — see sync notes). -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <uses-feature
         android:name="android.hardware.vulkan.level"
