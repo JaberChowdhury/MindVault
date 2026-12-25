@@ -1949,6 +1949,134 @@ fn preprocess_line(line: &str, base_dir: Option<&std::path::Path>) -> String {
     out
 }
 
+/// Inline math inside a table cell breaks the backend's row-height
+/// measure: `count_wrapped_lines` does not count the rendered math
+/// width, so a cell that wraps to 3 lines is given a 2-line row and
+/// the last line collides with the next row (MD 2026-12-25, DBMS
+/// table with `$\sigma$`/`$\bowtie$`). Flatten simple inline math in
+/// table rows to the Unicode glyphs it renders as, so measuring and
+/// drawing see the same text. Code spans are left alone.
+fn table_math_to_unicode(line: &str) -> String {
+    fn glyph(cmd: &str) -> Option<&'static str> {
+        Some(match cmd {
+            "alpha" => "\u{03b1}",
+            "beta" => "\u{03b2}",
+            "gamma" => "\u{03b3}",
+            "delta" => "\u{03b4}",
+            "epsilon" => "\u{03b5}",
+            "theta" => "\u{03b8}",
+            "lambda" => "\u{03bb}",
+            "mu" => "\u{03bc}",
+            "pi" => "\u{03c0}",
+            "rho" => "\u{03c1}",
+            "sigma" => "\u{03c3}",
+            "tau" => "\u{03c4}",
+            "phi" => "\u{03c6}",
+            "omega" => "\u{03c9}",
+            "Sigma" => "\u{03a3}",
+            "Pi" => "\u{03a0}",
+            "Delta" => "\u{0394}",
+            "Omega" => "\u{03a9}",
+            "bowtie" => "\u{22c8}",
+            "div" => "\u{00f7}",
+            "times" => "\u{00d7}",
+            "leq" => "\u{2264}",
+            "geq" => "\u{2265}",
+            "neq" => "\u{2260}",
+            "approx" => "\u{2248}",
+            "infty" => "\u{221e}",
+            "sum" => "\u{2211}",
+            "prod" => "\u{220f}",
+            "in" => "\u{2208}",
+            "notin" => "\u{2209}",
+            "subset" => "\u{2282}",
+            "supset" => "\u{2283}",
+            "cup" => "\u{222a}",
+            "cap" => "\u{2229}",
+            "emptyset" => "\u{2205}",
+            "forall" => "\u{2200}",
+            "exists" => "\u{2203}",
+            "rightarrow" => "\u{2192}",
+            "leftarrow" => "\u{2190}",
+            "Rightarrow" => "\u{21d2}",
+            "cdot" => "\u{00b7}",
+            "pm" => "\u{00b1}",
+            "sqrt" => "\u{221a}",
+            _ => return None,
+        })
+    }
+    fn flatten_math(math: &str) -> String {
+        let mut out = String::new();
+        let mut rest = math;
+        while let Some(pos) = rest.find('\\') {
+            out.push_str(&rest[..pos]);
+            let after = &rest[pos + 1..];
+            let name_len = after
+                .chars()
+                .take_while(|c| c.is_ascii_alphabetic())
+                .map(|c| c.len_utf8())
+                .sum::<usize>();
+            if name_len == 0 {
+                rest = after;
+                continue;
+            }
+            match glyph(&after[..name_len]) {
+                Some(g) => out.push_str(g),
+                None => out.push_str(&after[..name_len]),
+            }
+            rest = &after[name_len..];
+        }
+        out.push_str(rest);
+        out.chars().filter(|c| !matches!(c, '{' | '}')).collect()
+    }
+    fn flatten_segment(seg: &str) -> String {
+        let mut out = String::with_capacity(seg.len());
+        let mut rest = seg;
+        while let Some(start) = rest.find('$') {
+            if rest[start..].starts_with("$$") {
+                out.push_str(&rest[..start + 2]);
+                rest = &rest[start + 2..];
+                continue;
+            }
+            let Some(rel) = rest[start + 1..].find('$') else {
+                break;
+            };
+            out.push_str(&rest[..start]);
+            out.push_str(&flatten_math(&rest[start + 1..start + 1 + rel]));
+            rest = &rest[start + 1 + rel + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+    // Skip `code spans`: a literal $...$ there is not math.
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    loop {
+        match rest.find('`') {
+            None => {
+                out.push_str(&flatten_segment(rest));
+                break;
+            }
+            Some(start) => {
+                let run = rest[start..].chars().take_while(|c| *c == '`').count();
+                let ticks = &rest[start..start + run];
+                match rest[start + run..].find(ticks) {
+                    Some(rel) => {
+                        out.push_str(&flatten_segment(&rest[..start]));
+                        out.push_str(&rest[start..start + run + rel + run]);
+                        rest = &rest[start + run + rel + run..];
+                    }
+                    None => {
+                        out.push_str(&flatten_segment(rest));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Prepare a text block (no fenced code) for the PDF renderer: Obsidian
 /// syntax the lexer does not know is normalised instead of printed
 /// literally. Fenced blocks never pass through here.
@@ -2054,6 +2182,7 @@ fn preprocess_text(text: &str, base_dir: Option<&std::path::Path>) -> String {
         // lexer; bold keeps the emphasis visible there.
         if line.trim_start().starts_with('|') {
             line = line.replace("==", "**");
+            line = table_math_to_unicode(&line);
         }
 
         out_lines.push(line);
@@ -3660,6 +3789,24 @@ mod tests {
             .and_then(|id| doc.get_dictionary(id))
             .expect("info dict");
         assert!(info.get(b"Title").is_err());
+    }
+
+    #[test]
+    fn table_inline_math_flattens_to_glyphs_for_row_height() {
+        // MD 2026-12-25: $\sigma$/$\bowtie$ cells wrapped to 3 lines
+        // but the row was measured as 2, overlapping the next row.
+        let line = "| **Relational Algebra** | $\\sigma$ selects rows; $\\pi$ projects columns; $\\bowtie$ joins; $\\div$ handles queries. |";
+        let out = table_math_to_unicode(line);
+        assert_eq!(
+            out,
+            "| **Relational Algebra** | \u{03c3} selects rows; \u{03c0} projects columns; \u{22c8} joins; \u{00f7} handles queries. |"
+        );
+        // Code spans and prices stay literal.
+        assert_eq!(
+            table_math_to_unicode("| `a$b$c` | $5 and $6 |"),
+            "| `a$b$c` | 5 and 6 |"
+        );
+        assert_eq!(table_math_to_unicode("| x | no math |"), "| x | no math |");
     }
 
     #[test]
