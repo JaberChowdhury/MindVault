@@ -15,9 +15,9 @@ use crate::markdown_view::{RenderBlock, Span, plain, render_blocks};
 use crate::text_buffer::TextBuffer;
 use crate::vault::{NoteMeta, Vault};
 use gpui::{
-    Animation, AnimationExt, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Svg, Window, div, prelude::*, px,
-    rgb, svg,
+    Animation, AnimationExt, Context, Div, FocusHandle, FontWeight, KeyDownEvent, LongPressEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Svg, TouchPhase, Window,
+    canvas, div, prelude::*, px, rgb, svg,
 };
 use gpui_kit_material_color::dynamic::SeedScheme;
 use gpui_kit_material_color::{Color, ColorRole};
@@ -146,6 +146,7 @@ pub struct MindVaultApp {
     capture_body: TextBuffer,
     focus: Option<Field>,
     menu_for: Option<PathBuf>,
+    menu_guard_armed: bool,
     zoom: f32,
     status: String,
     dark: bool,
@@ -159,6 +160,7 @@ pub struct MindVaultApp {
     palette_open: bool,
     pull_start: Option<(f32, f32)>,
     root_focus: Option<FocusHandle>,
+    chrome: Option<(bool, u32)>,
 }
 
 impl MindVaultApp {
@@ -177,6 +179,7 @@ impl MindVaultApp {
             capture_body: TextBuffer::default(),
             focus: None,
             menu_for: None,
+            menu_guard_armed: false,
             zoom: 1.0,
             status: String::new(),
             dark: true,
@@ -190,6 +193,7 @@ impl MindVaultApp {
             palette_open: false,
             pull_start: None,
             root_focus: None,
+            chrome: None,
         }
     }
 
@@ -613,9 +617,12 @@ impl MindVaultApp {
             let rel_down = note.rel_path.clone();
             let rel_move = note.rel_path.clone();
             let rel_up = note.rel_path.clone();
+            let rel_lp = note.rel_path.clone();
+            let weak_lp = cx.weak_entity();
             let selected = self.selected.as_ref() == Some(&note.rel_path);
             list = list.child(
                 div()
+                    .relative()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -681,6 +688,45 @@ impl MindVaultApp {
                                     .child(format!("{} · {}", note.display_folder(), note.excerpt)),
                             ),
                     )
+                    .child(
+                        // gpui-mobile synthesizes mouse down+up together at
+                        // touch release, so press timing is always ~0 and a
+                        // mouse-based long-press can never fire. GPUI's own
+                        // gesture recognizer emits LongPressEvent from the
+                        // raw touch stream; register for it during paint.
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, _, window, _| {
+                                let weak = weak_lp.clone();
+                                let rel = rel_lp.clone();
+                                window.on_mouse_event(
+                                    move |ev: &LongPressEvent, phase, _window, cx| {
+                                        if phase.bubble()
+                                            && bounds.contains(&ev.start_position)
+                                            && matches!(
+                                                ev.phase,
+                                                TouchPhase::Started | TouchPhase::Ended
+                                            )
+                                        {
+                                            // Started opens the menu; Ended
+                                            // refreshes the guard so the
+                                            // synthesized release click does
+                                            // not dismiss it, however long
+                                            // the press was held.
+                                            let rel = rel.clone();
+                                            let _ = weak.update(cx, |this, cx| {
+                                                this.menu_for = Some(rel);
+                                                this.menu_guard_armed = true;
+                                                cx.notify();
+                                            });
+                                        }
+                                    },
+                                );
+                            },
+                        )
+                        .absolute()
+                        .inset_0(),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
@@ -738,6 +784,7 @@ impl MindVaultApp {
                                     // the menu on release.
                                     this.menu_for = Some(rel_up.clone());
                                 } else if press.rel == rel_up
+                                    && this.menu_for.as_ref() != Some(&rel_up)
                                     && !press.long_fired
                                     && !is_long_press(held, press.moved)
                                     && press.moved <= 10.0
@@ -2081,9 +2128,17 @@ impl MindVaultApp {
                 .flex()
                 .items_end()
                 .bg(gpui::rgba(0x00000066))
+                .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _ev, _window, cx| {
+                        // The release that ends a long-press synthesizes a
+                        // mouse down on this backdrop; don't let it dismiss
+                        // the menu it just opened.
+                        if this.menu_guard_armed {
+                            this.menu_guard_armed = false;
+                            return;
+                        }
                         this.menu_for = None;
                         cx.notify();
                     }),
@@ -2155,6 +2210,18 @@ impl Render for MindVaultApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.drain_pending_text();
         let p = palette(self.seed, self.dark);
+        if self.chrome != Some((self.dark, p.bg)) {
+            self.chrome = Some((self.dark, p.bg));
+            gpui_mobile::set_system_chrome(&gpui_mobile::SystemChromeStyle {
+                status_bar_color: Some(p.bg),
+                status_bar_style: if self.dark {
+                    gpui_mobile::StatusBarContentStyle::Light
+                } else {
+                    gpui_mobile::StatusBarContentStyle::Dark
+                },
+                navigation_bar_color: Some(p.surface_container),
+            });
+        }
         let safe = self.safe_area();
         let keyboard = gpui_mobile::keyboard_height();
         let width = window.viewport_size().width.as_f32();
