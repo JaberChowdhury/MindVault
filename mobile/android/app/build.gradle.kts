@@ -10,8 +10,8 @@ android {
         applicationId = "app.mindvault.mobile"
         minSdk = 26 // Vulkan 1.0 is mandatory from API 26+ (gpui-mobile)
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.0.7"
+        versionCode = 8
+        versionName = "0.0.8"
         ndk {
             // arm64 for real phones, x86_64 for the emulator.
             abiFilters += listOf("arm64-v8a", "x86_64")
