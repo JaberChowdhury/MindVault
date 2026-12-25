@@ -17,6 +17,7 @@ members = [
     "crates/agent",
     "crates/bezel",
     "crates/diff_view",
+    "crates/vault-sync",
     "app",
 ]
 
