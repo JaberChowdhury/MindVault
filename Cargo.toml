@@ -1,5 +1,8 @@
 [workspace]
 resolver = "2"
+# mobile/ is a separate workspace (official gpui 0.3 + gpui-mobile); it must
+# never join or perturb this desktop workspace or its Cargo.lock.
+exclude = ["mobile"]
 members = [
     "crates/theme",
     "crates/motion",

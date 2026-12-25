@@ -1,0 +1,6 @@
+/target/
+**/build/
+.gradle/
+android/app/src/main/jniLibs/
+ios/*.xcodeproj/
+local.properties

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="MindVaultTheme" parent="@android:style/Theme.NoTitleBar">
+        <!-- Match the app's dark surface (0x121318) so startup has no flash. -->
+        <item name="android:windowBackground">#FF121318</item>
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:hardwareAccelerated">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowFullscreen">false</item>
+        <item name="android:statusBarColor">#FF121318</item>
+        <item name="android:navigationBarColor">#FF121318</item>
+        <item name="android:windowContentTransitions">false</item>
+    </style>
+</resources>
