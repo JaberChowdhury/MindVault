@@ -12,6 +12,17 @@ banner shows them under "What's new".
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-25
+
+### Bug fixes
+
+- **pdf:** table inline math glyphs so row height matches wrap (`c8fdfea`)
+
+### Chores
+
+- **release:** update.json for v0.0.7 (`a940f92`)
+- **release:** v0.0.8 (`d2d2ec0`)
+
 ## [0.0.7] - 2026-12-25
 
 ### Features
