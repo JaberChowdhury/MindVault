@@ -463,8 +463,9 @@ fn overlay_card(
         .max_w(px(1500.0))
         .rounded(px(theme::corner::radius(14.0)))
         .border_1()
-        .border_color(theme.border)
+        .border_color(theme.border_strong)
         .bg(theme.modal_bg())
+        .shadow_lg()
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -931,16 +932,38 @@ impl NotesApp {
                 (image, natural)
             }
         };
+        // Fit the whole diagram inside the preview pane: the card is
+        // 1240x820 clamped to the window (24px backdrop padding), the
+        // preview is half the remaining width (less the 220px gallery
+        // when open) minus pane padding, and the height left after
+        // header/footer. Explicit fitted size + overflow clip, so a
+        // large diagram can never overlap the source pane or spill
+        // past the card edge (MD bug, v0.0.7).
+        let gallery_open_early = self
+            .diagram_editor
+            .as_ref()
+            .is_some_and(|editor| editor.gallery_open);
+        let viewport = window.viewport_size();
+        let card_w = (viewport.width.as_f32() - 48.0).clamp(320.0, 1240.0);
+        let card_h = (viewport.height.as_f32() - 48.0).clamp(320.0, 820.0);
+        let avail_w =
+            ((card_w - if gallery_open_early { 220.0 } else { 0.0 }) / 2.0 - 24.0).max(50.0);
+        let avail_h = (card_h - 170.0).max(50.0);
+        let (fit_w, fit_h) = fit_preview(natural, (avail_w, avail_h), preview_zoom);
         let preview: AnyElement = match image {
             Some(render) => gpui::div()
                 .flex()
                 .items_center()
                 .justify_center()
                 .size_full()
+                .min_w_0()
+                .min_h_0()
+                .overflow_hidden()
                 .child(
                     gpui::img(gpui::ImageSource::Render(render))
-                        .max_w(px((natural.0 * preview_zoom).max(1.0)))
-                        .max_h(px((natural.1 * preview_zoom).max(1.0))),
+                        .w(px(fit_w))
+                        .h(px(fit_h))
+                        .object_fit(gpui::ObjectFit::Contain),
                 )
                 .into_any_element(),
             None => preview_placeholder(
@@ -1001,6 +1024,8 @@ impl NotesApp {
                     .min_h_0()
                     .border_l_1()
                     .border_color(theme.border)
+                    .overflow_hidden()
+                    .bg(theme.bg)
                     .p(px(12.0))
                     .child(preview),
             );
@@ -1039,6 +1064,7 @@ impl NotesApp {
                     .overflow_hidden()
                     .border_l_1()
                     .border_color(theme.border)
+                    .bg(theme.surface)
                     .child(
                         scroll::pane("diagram-gallery", Axes::Vertical)
                             .h_full()
@@ -1187,5 +1213,35 @@ impl NotesApp {
             self.close_mermaid_viewer(cx);
             self.open_diagram_editor(&code, cx);
         }
+    }
+}
+
+/// Scale a diagram's natural size to fit `avail` (never distorting),
+/// multiplied by document zoom. At zoom 1 the result always fits.
+fn fit_preview(natural: (f32, f32), avail: (f32, f32), zoom: f32) -> (f32, f32) {
+    if natural.0 <= 0.0 || natural.1 <= 0.0 {
+        return (1.0, 1.0);
+    }
+    let zoom = zoom.max(0.1);
+    let scale = ((avail.0 / natural.0).min(avail.1 / natural.1) * zoom).min(zoom);
+    ((natural.0 * scale).max(1.0), (natural.1 * scale).max(1.0))
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::fit_preview;
+
+    #[test]
+    fn large_diagram_fits_pane() {
+        // MD's flowchart: natural far wider/taller than the pane.
+        let (w, h) = fit_preview((2400.0, 1800.0), (560.0, 620.0), 1.0);
+        assert!(w <= 560.0 && h <= 620.0, "{w}x{h}");
+        assert!((w / h - 2400.0 / 1800.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn small_diagram_keeps_natural_size() {
+        let (w, h) = fit_preview((200.0, 100.0), (560.0, 620.0), 1.0);
+        assert!((w - 200.0).abs() < 0.1 && (h - 100.0).abs() < 0.1);
     }
 }

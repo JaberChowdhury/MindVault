@@ -37,6 +37,7 @@ mod iconize;
 mod importer;
 mod kanban;
 mod large_note;
+mod lan_sync;
 mod layout;
 mod link_intel;
 mod link_rewrite;

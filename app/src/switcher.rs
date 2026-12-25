@@ -980,6 +980,7 @@ pub(crate) fn render_switcher(
         .border_1()
         .border_color(theme.border)
         .bg(theme.modal_bg())
+        .shadow_lg()
         .p(px(12.0))
         .flex()
         .flex_col()

@@ -7,6 +7,7 @@
 pub mod app;
 pub mod layout;
 pub mod markdown_view;
+pub mod sync;
 pub mod text_buffer;
 pub mod vault;
 

@@ -790,6 +790,7 @@ impl NotesApp {
             canvas_snap_objects: self.settings.canvas_snap_objects,
             canvas_card_names: self.settings.canvas_card_names.id().to_string(),
             canvas_zoom_threshold: self.settings.canvas_zoom_threshold,
+            lan_device_name: self.settings.lan_device_name.clone(),
             ai_enabled: self.settings.ai.enabled,
             ai_endpoint: self.settings.ai.endpoint.clone(),
             ai_model: self.settings.ai.model.clone(),
@@ -841,6 +842,7 @@ impl NotesApp {
                     file_icons: self.file_icons.clone(),
                     git_auto_commit: self.settings.git_auto_commit.clone(),
                     sync: self.settings.sync.clone(),
+                    lan_sync_enabled: self.settings.lan_sync_enabled,
                     terminal_open: self.terminal.open,
                     terminal_height: self.terminal.height,
                     linter: self.linter.clone(),
@@ -1472,6 +1474,12 @@ impl NotesApp {
         self.settings.canvas_card_names =
             crate::settings::Choice::from_id(&global.canvas_card_names);
         self.settings.canvas_zoom_threshold = global.canvas_zoom_threshold.min(100);
+        if !global.lan_device_name.trim().is_empty() {
+            self.settings.lan_device_name = global.lan_device_name.clone();
+        }
+        let lan_device_name = self.settings.lan_device_name.clone();
+        self.lan_device_name_field
+            .update(cx, |field, cx| field.set_content(lan_device_name, cx));
         self.settings.ai = crate::ai::AiSettings {
             enabled: global.ai_enabled,
             endpoint: global.ai_endpoint.clone(),
@@ -1689,6 +1697,7 @@ impl NotesApp {
             self.recent_files.clear();
             self.settings.git_auto_commit = crate::git::GitAutoCommitSettings::default();
             self.settings.sync = crate::sync::SyncSettings::default();
+            self.settings.lan_sync_enabled = false;
             self.settings.confirm_before_delete = true;
             self.settings.delete_attachments = crate::settings::DeleteAttachments::default();
             self.settings.always_focus_new_tabs = true;
@@ -1728,6 +1737,8 @@ impl NotesApp {
             self.arm_git_auto_commit_timer(cx);
             self.reset_sync_status();
             self.arm_sync_timers(cx);
+            // No vault: LAN sync stops, never carries over.
+            self.sync_lan_sync_state(cx);
             return;
         };
         self.file_icons = state.file_icons.clone();
@@ -1776,6 +1787,7 @@ impl NotesApp {
         };
         self.settings.git_auto_commit = state.git_auto_commit.clone().sanitized();
         self.settings.sync = state.sync.clone().sanitized();
+        self.settings.lan_sync_enabled = state.lan_sync_enabled;
         self.plugin_settings = state.plugins.clone();
         self.left_open = state.left_open;
         self.left_width = state.left_width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
@@ -1966,6 +1978,8 @@ impl NotesApp {
         self.reset_sync_status();
         self.sync_fields_from_settings(cx);
         self.arm_sync_timers(cx);
+        // Serve this vault over LAN if it was enabled for it.
+        self.sync_lan_sync_state(cx);
         if self.left_view == LeftView::Git {
             self.refresh_git_panel(cx);
         }
@@ -4787,6 +4801,7 @@ impl NotesApp {
             .border_1()
             .border_color(theme.border)
             .bg(theme.modal_bg())
+.shadow_lg()
             .p(px(20.0))
             .flex()
             .flex_col()
