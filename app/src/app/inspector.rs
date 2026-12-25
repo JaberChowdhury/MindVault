@@ -2475,6 +2475,35 @@ impl NotesApp {
                         .on_click(cx.listener(|this, _, _, cx| this.open_mcp_log(cx))),
                 )
             })
+            .when_some(self.lan_sync_pill(), |bar, (label, connected)| {
+                bar.child(
+                    shell::item(theme, "status-lan-sync")
+                        .tooltip(|window, cx| {
+                            Tooltip::text(
+                                "LAN sync for this vault — click for Settings \u{2192} Sync",
+                                window,
+                                cx,
+                            )
+                        })
+                        .gap(px(5.0))
+                        .px(px(6.0))
+                        .child(
+                            theme
+                                .icon(glyph::ArrowRightLeft)
+                                .size(crate::ui_tokens::icon_12())
+                                .text_color(if connected {
+                                    theme.success
+                                } else {
+                                    theme.text_faint
+                                }),
+                        )
+                        .child(gpui::div().max_w(px(140.0)).truncate().child(label))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_settings(cx);
+                            this.jump_to_setting(crate::settings::SettingsTab::Sync, cx);
+                        })),
+                )
+            })
             .children(self.commander.statusbar.iter().filter_map(|pinned| {
                 let command = crate::commands::command(pinned)?;
                 let id = command.id;
