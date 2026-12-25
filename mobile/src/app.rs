@@ -15,7 +15,7 @@ use crate::markdown_view::{RenderBlock, Span, plain, render_blocks};
 use crate::text_buffer::TextBuffer;
 use crate::vault::{NoteMeta, Vault};
 use gpui::{
-    Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Context, Div, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     PinchEvent, Window, div, prelude::*, px, rgb,
 };
 use std::cell::RefCell;
@@ -332,6 +332,7 @@ impl MindVaultApp {
             .flex()
             .flex_col()
             .flex_1()
+            .min_w_0()
             .overflow_y_scroll()
             .px_3()
             .py_2()
@@ -353,6 +354,9 @@ impl MindVaultApp {
                 div()
                     .flex()
                     .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
                     .justify_center()
                     .min_h(px(ROW_HEIGHT))
                     .px_3()
@@ -513,6 +517,8 @@ impl MindVaultApp {
             .flex()
             .flex_col()
             .flex_1()
+            .min_w_0()
+            .overflow_hidden()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, _window, _cx| {
@@ -684,9 +690,9 @@ impl MindVaultApp {
                     .min_h(px(MIN_TARGET))
                     .pl(px(16.0 * indent as f32))
                     .child(div().text_size(px(size * 1.15)).child(if checked {
-                        "☑"
+                        "[x]"
                     } else {
-                        "☐"
+                        "[ ]"
                     }))
                     .child(div().flex_1().child(inline(&spans, p, size, cx)));
                 if checked {
@@ -748,6 +754,9 @@ impl MindVaultApp {
                 div()
                     .flex()
                     .flex_col()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
                     .justify_center()
                     .min_h(px(MIN_TARGET))
                     .rounded_lg()
@@ -891,6 +900,7 @@ impl MindVaultApp {
         div()
             .id("settings-scroll")
             .flex_1()
+            .min_w_0()
             .overflow_y_scroll()
             .px_4()
             .py_3()
@@ -1072,10 +1082,25 @@ impl Render for MindVaultApp {
         let phone_note = show_note && mode == LayoutMode::Phone;
 
         let mut root = div()
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _window, cx| {
+                if ev.keystroke.key == "escape" {
+                    if this.drawer_open {
+                        this.drawer_open = false;
+                    } else if this.menu_for.is_some() {
+                        this.menu_for = None;
+                    } else if this.focus.is_some() {
+                        this.unfocus();
+                    } else if this.selected.is_some() {
+                        this.back();
+                    }
+                    cx.notify();
+                }
+            }))
             .relative()
             .flex()
             .flex_col()
             .size_full()
+            .overflow_hidden()
             .bg(rgb(p.bg))
             .text_color(rgb(p.text));
 
@@ -1103,7 +1128,7 @@ impl Render for MindVaultApp {
                 .min_h(px(APP_BAR_HEIGHT));
             if self.tab == Tab::Notes {
                 bar = bar.child(tap(
-                    "☰",
+                    "Menu",
                     p,
                     self.drawer_open,
                     cx.listener(|this, _ev, _window, cx| {
@@ -1164,7 +1189,7 @@ impl Render for MindVaultApp {
         }
 
         // Body.
-        let mut body = div().flex().flex_row().flex_1().min_h(px(0.0));
+        let mut body = div().flex().flex_row().flex_1().min_h(px(0.0)).min_w_0().overflow_hidden();
         if self.drawer_open && self.tab == Tab::Notes && !phone_note {
             body = body.child(self.render_drawer(p, cx));
         }
