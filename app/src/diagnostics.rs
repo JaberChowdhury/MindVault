@@ -397,6 +397,7 @@ pub(crate) fn startup_breakdown_line(phases: &[(String, u64)]) -> String {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    static LAST_ERROR_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn scratch(label: &str) -> PathBuf {
         static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -494,6 +495,7 @@ mod tests {
 
     #[test]
     fn warn_on_err_only_logs_failures() {
+        let _guard = LAST_ERROR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // Success is a no-op; failure must not panic or propagate.
         warn_on_err("cleanup", Ok::<(), std::io::Error>(()));
         warn_on_err(
@@ -509,6 +511,7 @@ mod tests {
 
     #[test]
     fn error_records_last_error() {
+        let _guard = LAST_ERROR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         error("saving note", &"disk full");
         assert_eq!(last_error().as_deref(), Some("saving note: disk full"));
     }
