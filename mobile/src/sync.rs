@@ -1437,17 +1437,25 @@ mod adapter {
         *lock(pair_handle) = Some(handle.clone());
         let (sync_tx, sync_rx) = mpsc::channel();
         forward_events(sync_rx, events, handle.disconnected.clone());
-        let result = vault_sync::connect_and_sync_with_control(
+        // Pair against a live server (desktop/mobile serve live sessions):
+        // a one-shot Done finish is rejected by a LiveBegin server, so
+        // pair over a live session and shut it down once the token lands.
+        // The caller then restarts sync, which reconnects with the token.
+        let result = vault_sync::connect_live_with_control(
             addr,
             root,
             device_name,
             Auth::pair(code),
+            sync_tx,
             control,
-            Some(sync_tx),
         );
         unregister(handles, &handle);
         result
-            .map(|summary| summary_info(&summary))
+            .map(|session| {
+                let summary = summary_info(&session.initial_summary);
+                session.shutdown();
+                summary
+            })
             .map_err(|error| error.to_string())
     }
 
