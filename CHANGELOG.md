@@ -19,7 +19,10 @@ banner shows them under "What's new".
 - **mobile:** isolated Android/iOS port on gpui 0.3 + gpui-mobile (`be48dd6`)
 - **mobile:** Obsidian-style UI - vector icons, explorer drawer, icon bottom bar, palette, editor toolbar (`c22cf10`)
 - **mobile:** Material 3 / Material You UI via gpui-kit-material-color seed schemes (`562498c`)
-- **release:** Android arm64 APK (debug-signed) in release assets
+- **sync:** vault-sync crate - binary Noise-PSK LAN protocol, live push, chunked delta big files (`02955e1`)
+- **sync:** desktop LAN sync settings, pairing, live reload, presence (`44eb310`)
+- **sync:** mobile LAN sync settings/pairing/live; bottom bar icons only no background (`35f7243`)
+- **mobile,desktop:** Claude-style neutral default theme; modal depth (`3bd8431`)
 
 ### Bug fixes
 
@@ -32,6 +35,7 @@ banner shows them under "What's new".
 - **mobile:** paint svg icons (text_color) and focus root so system back reaches escape handler (`9380ac4`)
 - **mobile:** back from Search/Capture/Settings, overlay safe-area, long-press menu on release (`1c6e200`)
 - **mobile:** real long-press menu via GPUI gesture, occluded backdrop, themed status bar (`fb78e79`)
+- **mermaid:** editor preview fits pane, centered, clipped (`da4b3ac`)
 
 ### Chores
 
@@ -40,6 +44,7 @@ banner shows them under "What's new".
 - **release:** v0.0.7 changelog (`f5e4ddc`)
 - **release:** v0.0.7 changelog with responsive fix (`87516df`)
 - **release:** v0.0.7 changelog with mobile port (`dec3e22`)
+- **release:** v0.0.7 changelog final (`a800c65`)
 
 ## [0.0.6] - 2026-12-24
 
